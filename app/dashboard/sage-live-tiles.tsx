@@ -245,7 +245,7 @@ function useToken() {
   return () => requireAccessToken(supabase);
 }
 
-type Loadable<T> = { data: T | null; error: string | null; loading: boolean };
+export type Loadable<T> = { data: T | null; error: string | null; loading: boolean };
 
 /**
  * Runs `load` on mount (and every `pollMs`), exposing loading/error state.
@@ -299,7 +299,7 @@ export function useLoad<T>(
   return { ...state, refreshing, reload: () => setTick((t) => t + 1) };
 }
 
-function Status({ s, empty }: { s: Loadable<unknown>; empty?: string }) {
+export function Status({ s, empty }: { s: Loadable<unknown>; empty?: string }) {
   const t = useT();
   if (s.loading) return <Empty>{t.common.loading}</Empty>;
   if (s.error) return <Empty>{fill(t.common.unavailableWith, { error: s.error })}</Empty>;
@@ -3363,8 +3363,9 @@ export function ColonyTile({
   );
 }
 
-/** Centered modal rendered on document.body (escapes the tile's scroll clipping). */
-function AgentModal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+/** Centered modal rendered on document.body (escapes the tile's scroll clipping).
+ *  Also used by the Research Hub (research-hub.tsx). */
+export function AgentModal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);

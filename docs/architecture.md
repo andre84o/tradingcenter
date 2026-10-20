@@ -521,6 +521,66 @@ Validation of one candidate on a new period replaces that candidate's
 the manual runs; the persisted experiment of each earlier entry stays, and
 that is what a verdict is built from.
 
+### Research Hub (dashboard)
+
+**Status:** implemented 2026-10-20, built and tested in CI, **not yet
+deployed or verified on the VPS**. Read-only view plus one AI endpoint;
+zero PAPER/LIVE authority.
+
+The dashboard section **Research Hub** (`app/dashboard/research-hub.tsx`,
+nav id `sg-research-hub`, texts in `app/i18n/dashboard/research.ts`) is a
+separate view, not part of Strategy Lab and not the Strategy Advisor:
+
+- **Start form:** dropdowns for strategy family (`breakout-trend-v2`,
+  `trend-following`, `mean-reversion`), timeframe, period and symbol, and a
+  **disabled** "Starta test" button with the tooltip "Kön är inte
+  tillgänglig än. Använd skripten tills vidare." The Test-Robot queue
+  (above) is a JSON file on the VPS without an API, so tests still start
+  from `run_research_orchestrator.py`. Strategy and symbol already filter the
+  cards.
+- **Cards:** one per row of `GET /v1/research/experiments?experiment_type=walk_forward&limit=20`
+  (the existing endpoint, refreshed every 30 seconds): strategy name,
+  lineage, symbol, trade count and a status chip with a colour dot: yellow
+  *Körs* (`status = running`), red *Avvisad* (`summary.evidence_level`
+  `REJECTED`/`TESTED_NOT_SUPPORTED`) or *Misslyckad* (`status = failed`),
+  green *Klar* otherwise. The mapping is pure code in
+  `app/dashboard/research-hub-model.ts`.
+- **Popup:** trades, net PnL, compound return, win rate, Sharpe (annualised
+  window Sharpe from `GET /v1/research/experiments/{id}/windows`, the same
+  formula as the research report), max drawdown (worst window), evidence
+  level and exit reasons (from `summary.diagnosis` when the run was
+  persisted with a diagnosis, else `summary.exit_reason_counts`).
+- **"Förklara med AI":** `POST /v1/research/explain` with
+  `{"experiment_id": …}` (or `{"summary": {...}}`, at most 20,000
+  characters). The API loads the experiment and its windows, sends a compact
+  view (result keys of the summary, up to 24 windows, the cost assumption;
+  the per-window list inside the summary is left out) to the new
+  `research_explain` AI role with the prompt "Du är en trading-expert. Här
+  är resultatet av ett strategitest: [DATA]. Förklara på enkel svenska (som
+  om du pratade med en utvecklare) vad problemet är och vad som behöver
+  lösas. Var kortfattad och konkret." and returns `explanation`, `provider`,
+  `model`, `estimated_cost_usd` and `cached`
+  (`backend/app/services/research_explain.py`).
+
+**Cost and gating.** `research_explain` is DeepSeek Flash with thinking off
+and at most 900 output tokens (`backend/app/ai/catalog.py`), one call per
+click, through `AIProviderClient` and its budget guard (429 when blocked).
+Each call is recorded in `ai_usage` with purpose `research:explain`, so it
+counts against the AI budgets, and the answer is cached in the API process
+per experiment id and `updated_at` (up to 50), so a repeated click costs
+nothing until the experiment changes or the API restarts. Kill switch
+`RESEARCH_EXPLAIN_AI_ENABLED` (default `true`; `false` returns 409).
+
+**Tests.** `backend/tests/test_research_explain.py` (endpoint, prompt,
+cost recording, cache, gating) and
+`backend/tests/test_research_hub_dashboard_contract.py` (section wiring,
+disabled start button, modal, explain call, both languages). The card,
+modal and AI-request logic is covered by
+`app/dashboard/research-hub-model.test.ts` with Node's built-in runner
+(`npm test`, no extra dependencies); the pytest contract test runs it when
+`node` is installed, so CI exercises it. `tsconfig.json` sets
+`allowImportingTsExtensions` for that test's `.ts` import.
+
 ### Challenger eligibility
 
 `challenger-eligibility-v1` (unchanged): at least four walk-forward windows,

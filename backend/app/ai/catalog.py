@@ -64,6 +64,17 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     "synthesis": ModelSpec(
         "chief_trader", "openai", "gpt-5.6-terra", 1800, "medium"
     ),
+    # Research Hub: plain-Swedish explanation of one strategy test, on
+    # operator demand only. DeepSeek Flash with thinking off keeps a call
+    # at a fraction of a cent; the answer is a few short paragraphs.
+    "research_explain": ModelSpec(
+        "research_explain",
+        "deepseek",
+        "deepseek-flash",
+        900,
+        None,
+        deepseek_thinking="disabled",
+    ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
     # Output tokens include adaptive thinking. The bilingual answer for five

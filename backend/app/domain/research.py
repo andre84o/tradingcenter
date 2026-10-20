@@ -102,3 +102,10 @@ class ResearchExperimentWindow(BaseModel):
 class ResearchExperimentWindowsResponse(BaseModel):
     experiment_id: UUID
     windows: list[ResearchExperimentWindow]
+
+
+class ResearchExplainRequest(BaseModel):
+    """Research Hub: explain one persisted experiment, or a given summary."""
+
+    experiment_id: UUID | None = None
+    summary: dict[str, Any] | None = None

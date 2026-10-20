@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     # to the existing research validation chain (never to PAPER/LIVE).
     advisor_ai_enabled: bool = False
     advisor_validation_queue_enabled: bool = False
+    # Research Hub "Explain with AI": one DeepSeek Flash call per click
+    # (research_explain role), budget guarded, cached per experiment version.
+    research_explain_ai_enabled: bool = True
     # Phase 3 autonomous learning integration. Both default off. The
     # autonomous hand-off needs the operator queue flag (same path, same
     # safety checks) and runs in the learning worker at most once per
@@ -298,6 +301,8 @@ class Settings(BaseSettings):
             return self.openai_synthesis_enabled
         if normalized == "advisor":
             return self.advisor_ai_enabled
+        if normalized == "research_explain":
+            return self.research_explain_ai_enabled
         return True
 
     @property

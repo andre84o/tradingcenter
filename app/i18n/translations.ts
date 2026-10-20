@@ -4,6 +4,7 @@ import { dashboard } from "./dashboard/dashboard";
 import { lab } from "./dashboard/lab";
 import { learning } from "./dashboard/learning";
 import { portfolio } from "./dashboard/portfolio";
+import { research } from "./dashboard/research";
 import { system } from "./dashboard/system";
 
 export type Lang = "sv" | "en";
@@ -16,6 +17,7 @@ export const translations = {
     lab: lab.sv,
     learning: learning.sv,
     portfolio: portfolio.sv,
+    researchHub: research.sv,
     system: system.sv,
 
     header: {
@@ -1068,6 +1070,7 @@ export const translations = {
     lab: lab.en,
     learning: learning.en,
     portfolio: portfolio.en,
+    researchHub: research.en,
     system: system.en,
 
     header: {

@@ -8,7 +8,8 @@
     "start": "next start",
     "tauri:dev": "tauri dev",
     "tauri:build": "cross-env TAURI_BUILD=1 tauri build",
-    "tauri:prepare": "node scripts/prepare-tauri.mjs"
+    "tauri:prepare": "node scripts/prepare-tauri.mjs",
+    "test": "node --test app/dashboard/research-hub-model.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
