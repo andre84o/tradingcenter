@@ -5,6 +5,12 @@ from hashlib import sha256
 import json
 from typing import Any
 
+from app.services.quant import (
+    QUANT_RESEARCH_FEATURE_WARMUPS,
+    quant_research_feature_series,
+)
+from app.services.research_rules import SUPPORTED_FEATURES
+
 FEATURE_ENGINE_VERSION = "research-feature-engine-v2"
 HISTORY_SPEC_VERSION = "history-feature-v1"
 HISTORY_FEATURE_MODES = {
@@ -44,7 +50,8 @@ def _number(value: Any) -> Decimal | None:
     if isinstance(value, bool) or value is None:
         return None
     try:
-        return Decimal(str(value))
+        number = Decimal(str(value))
+        return number if number.is_finite() else None
     except (InvalidOperation, TypeError, ValueError):
         return None
 
@@ -136,6 +143,7 @@ def _validate_node(
         raw = node["rolling"]
         op = str(raw.get("op") or "").strip().lower()
         field = str(raw.get("field") or "").strip().lower()
+        feature = str(raw.get("feature") or "").strip().lower()
         lookback = _int_between(
             raw.get("lookback"), minimum=2, maximum=MAX_HISTORY_BARS
         )
@@ -145,13 +153,22 @@ def _validate_node(
         errors = []
         if op not in _ALLOWED_ROLLING:
             errors.append(f"unsupported_history_rolling_op:{op or 'missing'}")
-        if field not in _RAW_FIELD_ALIASES:
-            errors.append(f"unsupported_history_field:{field or 'missing'}")
+        if (bool(field) == bool(feature)):
+            errors.append("history_rolling_requires_field_xor_feature")
+        elif field and field not in _RAW_FIELD_ALIASES:
+            errors.append(f"unsupported_history_field:{field}")
+        elif feature and feature not in SUPPORTED_FEATURES:
+            errors.append(f"unsupported_history_feature:{feature}")
         if lookback is None:
             errors.append("invalid_history_rolling_lookback")
         if offset is None:
             errors.append("invalid_history_rolling_offset")
-        return errors, (lookback or 0) + (offset or 0)
+        required = (lookback or 0) + (offset or 0)
+        if feature:
+            required += QUANT_RESEARCH_FEATURE_WARMUPS.get(feature, 1) - 1
+            if required > MAX_HISTORY_BARS:
+                errors.append("history_required_bars_exceeded")
+        return errors, required
 
     if "slope" in node:
         if set(node) != {"slope"} or not isinstance(node["slope"], dict):
@@ -343,10 +360,26 @@ def _evaluate_node(
         start = end - lookback
         if start < 0 or end <= start:
             return None
-        values = [
-            _number(_raw_value(candle, str(raw["field"]).strip().lower()))
-            for candle in candles[start:end]
-        ]
+        feature = str(raw.get("feature") or "").strip().lower()
+        if feature:
+            # Use provided point-in-time feature values where available.
+            selected = candles[start:end]
+            if all(feature in candle for candle in selected):
+                values = [_number(candle[feature]) for candle in selected]
+            elif any(feature in candle for candle in selected):
+                return None  # Mixed provenance is not reproducible.
+            else:
+                # Computed Quant indicators reuse the original Quant
+                # implementation, never a separate research formula.
+                series = quant_research_feature_series(candles[:end], feature)
+                if series is None:
+                    return None
+                values = [_number(value) for value in series[start:end]]
+        else:
+            values = [
+                _number(_raw_value(candle, str(raw["field"]).strip().lower()))
+                for candle in candles[start:end]
+            ]
         if any(value is None for value in values):
             return None
         numbers = [value for value in values if value is not None]

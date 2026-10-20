@@ -11,6 +11,48 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
+### Research indicators: ADX14, EMA50 distance, feature rolling
+
+The existing Quant Engine exposes two research-only numeric snapshot
+features on all native intervals (1/5/15/60/240/1440 minutes):
+`adx_14` (Wilder +DM/-DM/TR, +DI/-DI, DX and smoothed ADX;
+`None` before 28 closed candles) and `ema_50_distance_pct`
+(`(close-EMA50)/EMA50*100`, `None` before 50 closed candles).
+Both are accepted by the `research_rule_spec_v1` feature registry.
+They do not contribute to the existing Quant score or PAPER decisions.
+
+The existing research Feature Engine `rolling` DSL now accepts either
+`field` (legacy OHLC) or `feature` for numeric closed-candle values.
+For instance, 30-candle Bollinger compression from the native Quant
+bandwidth feature can use:
+
+```json
+{
+  "rolling": {
+    "op": "min",
+    "feature": "bollinger_bandwidth_pct",
+    "lookback": 30,
+    "offset": 0
+  }
+}
+```
+
+An `offset` of zero includes the latest **closed** candle, not an
+in-progress candle; omitted `offset` retains the old default of 1.
+The computed Bollinger feature needs 49 source candles for this example
+(20 to warm up the earliest bandwidth plus 29 subsequent closes).
+Rolling `max` and `mean` accept the same `feature` form. Any
+supported numeric feature **already present** in the historical feature
+values can be rolled. Quant-derived values for
+`bollinger_bandwidth_pct`, `adx_14` and
+`ema_50_distance_pct` can also be reconstructed from OHLC by the
+shared Quant implementation. Other supported features that are not in
+the history input, or nonnumeric features, return `None` rather than
+guessing their missing historical context. Parameters remain
+source-evidence-bound and insufficient or partial windows fail closed.
+No PAPER/LIVE/Risk Guard configuration or strategy execution changed.
+
+
 
 ### XRP/USD and DOGE/USD historical research archive (VPS import verified 2026-10-20)
 
