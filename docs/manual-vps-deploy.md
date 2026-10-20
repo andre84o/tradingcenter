@@ -19,10 +19,20 @@ sudo install -o root -g root -m 0755 /opt/tradingcenter/app/deploy/tradingcenter
 sudo /usr/local/sbin/tradingcenter-deploy verify "$(git -C /opt/tradingcenter/app rev-parse HEAD)"
 ```
 
-Until that install has been done, the VPS still runs the old entrypoint and
-`deploy-api` must not be used; deploy the API with
-`docs/api-release-operations.md` instead. Workers are never touched by this
+**Verified 2026-10-20:** the repository entrypoint was installed on the VPS
+at main `9eff0e9`. The GitHub workflow then ran `verify` (green, 4 s,
+`VERIFY_OK 9eff0e9…`, `api-verified=7def6fc…`) and `deploy-api` (green:
+staged `/opt/tradingcenter/releases/6cd3c22…`, switched the API from
+`7def6fc` to `6cd3c22`, rollback pointer `7def6fc`). SSH, the pinned host
+key and the `sudo -n` rule for `/usr/local/sbin/tradingcenter-deploy` are
+therefore confirmed working end to end. Workers are never touched by this
 workflow; see `docs/worker-release-operations.md`.
+
+Known pitfall: other sessions have left `/opt/tradingcenter/app` on a
+`claude/*` branch. Both the old and the new entrypoint refuse unless the
+checkout is on `main` with no tracked changes, so a red `verify` with "not on
+main" means `git -C /opt/tradingcenter/app switch main` first, which affects
+no running service.
 
 Workflow: `.github/workflows/deploy-vps.yml`. It is started manually on **main** through GitHub Actions, never on push or PR merge.
 
