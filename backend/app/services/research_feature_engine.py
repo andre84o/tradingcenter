@@ -11,7 +11,7 @@ from app.services.quant import (
 )
 from app.services.research_rules import SUPPORTED_FEATURES
 
-FEATURE_ENGINE_VERSION = "research-feature-engine-v3"
+FEATURE_ENGINE_VERSION = "research-feature-engine-v2"
 HISTORY_SPEC_VERSION = "history-feature-v1"
 HISTORY_FEATURE_MODES = {
     "stateful_sequence",
