@@ -402,6 +402,50 @@ class PostgresAgentReplayRepository:
                 f"market regime read failed: {exc}"
             ) from exc
 
+    async def get_recent_executions(
+        self,
+        *,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Actual PAPER fills, including protective exits without a signal."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                            t.id,
+                            t.agent_id,
+                            a.lineage,
+                            a.generation,
+                            t.symbol,
+                            t.side,
+                            t.quantity,
+                            t.average_price,
+                            t.exchange_fee_usd,
+                            t.slippage_cost_usd,
+                            t.realized_pnl_usd,
+                            t.opened_at
+                          from public.trades t
+                          join public.agents a on a.id = t.agent_id
+                         where t.symbol = %s
+                           and t.opened_at >= %s
+                           and t.opened_at < %s
+                         order by t.opened_at desc, t.id desc
+                         limit %s
+                        """,
+                        (symbol.upper(), start, end, limit),
+                    )
+                    rows = [dict(row) for row in await cur.fetchall()]
+                    return list(reversed(rows))
+        except Exception as exc:
+            raise AgentReplayRepositoryError(
+                f"Live executed trades read failed: {exc}"
+            ) from exc
+
     async def get_recent_decisions(
         self,
         *,

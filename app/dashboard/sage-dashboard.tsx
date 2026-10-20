@@ -29,7 +29,6 @@ import {
   TradeBlotterTile,
   ResearchTiles,
   LearningTiles,
-  SignalsChartTile,
   CalibrationTable,
   RegimeTile,
   CorrelatedExposurePanel,
@@ -37,6 +36,7 @@ import {
   type ColonyAgent,
   useCapabilities,
 } from "./sage-live-tiles";
+import { ExecutedTradesChartTile } from "./executed-trades-chart";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
 import { AiBudgetTile } from "./ai-budget-tile";
@@ -133,10 +133,8 @@ const H = {
   blotter: 399,
   colony: 440,
   advisor: 760,
-  market: 302,
   intel: 278,
-  signals: 480,
-  actions: 480,
+  actions: 780,
   latest: 400,
   edge: 658,
   strategy: 882,
@@ -240,11 +238,9 @@ const SECTIONS = [
   { id: "sg-blotter", label: "Trade blotter" },
   { id: "sg-colony", label: "Agent colony" },
   { id: "sg-advisor", label: "Strategy advisor" },
-  { id: "sg-market", label: "Market" },
   { id: "sg-intel", label: "Market intelligence" },
-  { id: "sg-signals", label: "Signals & accuracy" },
-  { id: "sg-actions", label: "Buy / Sell signals" },
-  { id: "sg-latest", label: "Latest buy / sell" },
+  { id: "sg-actions", label: "Market & executed trades" },
+  { id: "sg-latest", label: "Latest executed trades" },
   { id: "sg-strategy", label: "Strategy Lab" },
   { id: "sg-challengers", label: "Challengers" },
   { id: "sg-learning", label: "Learning" },
@@ -602,75 +598,6 @@ export function SageDashboard({
             {/* STRATEGY ADVISOR — why agents do not trade / do not profit, and what to fix */}
             <StrategyAdvisorTile apiUrl={apiUrl} maxH={H.advisor} />
 
-            {/* 4. MARKET — real quant grid (per symbol / timeframe) */}
-            <Tile id="sg-market" className="md:col-span-6 xl:col-span-12" maxH={H.market}>
-              <div className="mb-3 flex items-center justify-between">
-                <TileTitle>Market — timeframe scan</TileTitle>
-                <Chip tone="accent">{quantRows.length} rows</Chip>
-              </div>
-              {symbols.length === 0 ? (
-                <p className="text-sm text-slate-500">No quant data.</p>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                  {symbols.map((sym) => {
-                    const rows = quantRows
-                      .filter((q) => q.symbol === sym)
-                      .sort((a, b) => a.interval_minutes - b.interval_minutes);
-                    const close = num(rows[0]?.close_price) ?? 0;
-                    return (
-                      <div key={sym} className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                        <div className="mb-2 flex items-baseline justify-between">
-                          <span className="text-sm font-semibold text-slate-800">{sym}</span>
-                          <span className="text-sm font-semibold tabular-nums text-slate-800">{plain(close)}</span>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs">
-                            <thead>
-                              <tr className="text-slate-500">
-                                <th className="pb-1 text-left font-medium">TF</th>
-                                <th className="pb-1 text-right font-medium">Close</th>
-                                <th className="pb-1 text-right font-medium">RSI</th>
-                                <th className="pb-1 text-right font-medium">Score</th>
-                                <th className="pb-1 text-right font-medium">Bias</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {rows.map((r) => {
-                                const score = num(r.score) ?? 0;
-                                return (
-                                  <tr key={r.interval_minutes}>
-                                    <td className="py-0.5 font-medium text-slate-700">{tfLabel(r.interval_minutes)}</td>
-                                    <td className="py-0.5 text-right tabular-nums text-slate-600">{plain(num(r.close_price) ?? 0)}</td>
-                                    <td className="py-0.5 text-right tabular-nums text-slate-600">{(num(r.rsi_14) ?? 0).toFixed(0)}</td>
-                                    <td className="py-0.5 text-right tabular-nums font-medium" style={{ color: toneColor(score) }}>
-                                      {score >= 0 ? "+" : ""}{score.toFixed(2)}
-                                    </td>
-                                    <td className="py-0.5 text-right">
-                                      <span
-                                        style={{
-                                          color: r.bias?.includes("up")
-                                            ? POS
-                                            : r.bias?.includes("down")
-                                            ? NEG
-                                            : "#64748b",
-                                        }}
-                                      >
-                                        {r.bias?.replace(/_/g, " ") ?? "—"}
-                                      </span>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </Tile>
-
             {/* 4b. MARKET INTELLIGENCE — real snapshot */}
             <Tile id="sg-intel" className="md:col-span-6 xl:col-span-12" maxH={H.intel}>
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
@@ -741,39 +668,8 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* 5. SIGNALS & ACCURACY — recent decisions */}
-            <Tile id="sg-signals" className="md:col-span-2 md:row-span-1 xl:col-span-4" maxH={H.signals}>
-              <TileTitle>Signals &amp; accuracy</TileTitle>
-              <div className="mt-3 space-y-2">
-                {decisions.length === 0 ? (
-                  <p className="text-sm text-slate-500">No recent decisions.</p>
-                ) : (
-                  decisions.slice(0, 6).map((d) => {
-                    const score = num(d.strategy_score);
-                    const conf = num(d.confidence);
-                    const a = d.action?.toLowerCase();
-                    return (
-                      <div key={d.id} className="rounded-xl p-2.5" style={{ background: SURFACE_ALT }}>
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-semibold text-slate-800">{d.agent_name}</span>
-                          <Chip tone={a === "buy" ? "pos" : a === "sell" ? "neg" : "neutral"}>{d.action}</Chip>
-                        </div>
-                        <p className="mt-1 text-xs text-slate-600">{d.symbol}</p>
-                        <div className="mt-1 flex gap-3 text-xs tabular-nums text-slate-500">
-                          {score !== null && (
-                            <span style={{ color: toneColor(score) }}>score {score >= 0 ? "+" : ""}{score.toFixed(2)}</span>
-                          )}
-                          {conf !== null && <span>conf {Math.round(conf * 100)}%</span>}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </Tile>
-
-            {/* BUY / SELL signals — price curve, signal markers, score curve */}
-            <SignalsChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
+            {/* Real market candles, RSI and executed PAPER fills only */}
+            <ExecutedTradesChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
 
             {/* AI shadow edge — real shadow_summary */}
             <Tile className="md:col-span-6 xl:col-span-12" maxH={H.edge}>
