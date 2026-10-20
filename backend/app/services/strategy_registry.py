@@ -288,9 +288,22 @@ def research_evaluation_interval_for_genome(
 # walk-forward runner. PAPER/LIVE ignore both: the runtime keeps the genome's
 # stop_loss_pct/take_profit_rr and Risk Guard exits.
 RESEARCH_EXIT_POLICY_TRAILING_V1 = "profit-protection-trailing-v1"
+# v2 adds scale-out, move-to-breakeven and ATR trailing. Every mechanism is
+# optional; v1 keeps its exact validation and replay behaviour.
+RESEARCH_EXIT_POLICY_V2 = "research-exit-policy-v2"
 RESEARCH_ENTRY_RISK_ATR_V1 = "atr-entry-risk-v1"
 _EXIT_POLICY_KEYS = frozenset(
     {"policy_version", "activation_pct", "trail_pct"}
+)
+_EXIT_POLICY_V2_KEYS = frozenset(
+    {
+        "policy_version",
+        "activation_pct",
+        "trail_pct",
+        "partial_exit",
+        "breakeven",
+        "atr_trail",
+    }
 )
 _ENTRY_RISK_KEYS = frozenset(
     {
@@ -320,6 +333,8 @@ def normalize_research_exit_policy(
     """Validate a research exit policy; values are returned as strings."""
     if not isinstance(policy, dict):
         raise ValueError("research_exit_policy must be a mapping")
+    if policy.get("policy_version") == RESEARCH_EXIT_POLICY_V2:
+        return _normalize_research_exit_policy_v2(policy)
     unknown = set(policy) - _EXIT_POLICY_KEYS
     if unknown:
         raise ValueError(
@@ -345,6 +360,153 @@ def normalize_research_exit_policy(
             )
         normalized[field] = str(value)
     return normalized
+
+
+def _positive_int(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{field} must be a positive integer")
+    return value
+
+
+def _normalize_research_exit_policy_v2(
+    policy: dict[str, Any],
+) -> dict[str, Any]:
+    """v2: optional percent trail, ATR trail, scale-out and breakeven.
+
+    A mechanism is only active when its block is present and complete;
+    a present but malformed block fails closed instead of being skipped.
+    """
+    unknown = set(policy) - _EXIT_POLICY_V2_KEYS
+    if unknown:
+        raise ValueError(
+            "research_exit_policy has unknown keys: "
+            + ",".join(sorted(unknown))
+        )
+    normalized: dict[str, Any] = {"policy_version": RESEARCH_EXIT_POLICY_V2}
+
+    has_activation = policy.get("activation_pct") is not None
+    has_trail = policy.get("trail_pct") is not None
+    if has_activation != has_trail:
+        raise ValueError(
+            "research_exit_policy.activation_pct and trail_pct must be "
+            "set together"
+        )
+    if has_activation:
+        for field in ("activation_pct", "trail_pct"):
+            value = _finite_decimal(
+                policy.get(field), f"research_exit_policy.{field}"
+            )
+            if not ZERO < value < Decimal("1"):
+                raise ValueError(
+                    f"research_exit_policy.{field} must be a fraction "
+                    "> 0 and < 1"
+                )
+            normalized[field] = str(value)
+
+    def _block(name: str, keys: frozenset[str]) -> dict[str, Any] | None:
+        raw = policy.get(name)
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise ValueError(f"research_exit_policy.{name} must be a mapping")
+        extra = set(raw) - keys
+        if extra:
+            raise ValueError(
+                f"research_exit_policy.{name} has unknown keys: "
+                + ",".join(sorted(extra))
+            )
+        return raw
+
+    partial = _block("partial_exit", frozenset({"trigger_r", "fraction"}))
+    if partial is not None:
+        trigger_r = _finite_decimal(
+            partial.get("trigger_r"), "research_exit_policy.partial_exit.trigger_r"
+        )
+        fraction = _finite_decimal(
+            partial.get("fraction"), "research_exit_policy.partial_exit.fraction"
+        )
+        if trigger_r <= ZERO:
+            raise ValueError(
+                "research_exit_policy.partial_exit.trigger_r must be positive"
+            )
+        if not ZERO < fraction < Decimal("1"):
+            raise ValueError(
+                "research_exit_policy.partial_exit.fraction must be a "
+                "fraction > 0 and < 1"
+            )
+        normalized["partial_exit"] = {
+            "trigger_r": str(trigger_r),
+            "fraction": str(fraction),
+        }
+
+    breakeven = _block("breakeven", frozenset({"trigger_r", "offset_r"}))
+    if breakeven is not None:
+        trigger_r = _finite_decimal(
+            breakeven.get("trigger_r"), "research_exit_policy.breakeven.trigger_r"
+        )
+        offset_raw = breakeven.get("offset_r", 0)
+        offset_r = _finite_decimal(
+            offset_raw, "research_exit_policy.breakeven.offset_r"
+        )
+        if trigger_r <= ZERO:
+            raise ValueError(
+                "research_exit_policy.breakeven.trigger_r must be positive"
+            )
+        if offset_r < ZERO or offset_r >= trigger_r:
+            raise ValueError(
+                "research_exit_policy.breakeven.offset_r must be >= 0 and "
+                "below trigger_r"
+            )
+        normalized["breakeven"] = {
+            "trigger_r": str(trigger_r),
+            "offset_r": str(offset_r),
+        }
+
+    atr_trail = _block(
+        "atr_trail", frozenset({"atr_multiple", "atr_timeframe"})
+    )
+    if atr_trail is not None:
+        multiple = _finite_decimal(
+            atr_trail.get("atr_multiple"),
+            "research_exit_policy.atr_trail.atr_multiple",
+        )
+        if multiple <= ZERO:
+            raise ValueError(
+                "research_exit_policy.atr_trail.atr_multiple must be positive"
+            )
+        normalized["atr_trail"] = {
+            "atr_multiple": str(multiple),
+            "atr_timeframe": _positive_int(
+                atr_trail.get("atr_timeframe"),
+                "research_exit_policy.atr_trail.atr_timeframe",
+            ),
+        }
+
+    if len(normalized) == 1:
+        raise ValueError(
+            "research_exit_policy v2 must configure at least one mechanism"
+        )
+    return normalized
+
+
+def research_exit_policy_timeframes(
+    genome: dict[str, Any],
+) -> tuple[int, ...]:
+    """ATR-trail timeframe that the research replay must load."""
+    raw = (
+        genome.get("research_exit_policy")
+        if isinstance(genome, dict)
+        else None
+    )
+    if not isinstance(raw, dict):
+        return ()
+    atr_trail = raw.get("atr_trail")
+    if not isinstance(atr_trail, dict):
+        return ()
+    timeframe = atr_trail.get("atr_timeframe")
+    if isinstance(timeframe, bool) or not isinstance(timeframe, int):
+        return ()
+    return (timeframe,) if timeframe > 0 else ()
 
 
 def research_exit_policy_for_genome(
@@ -506,6 +668,8 @@ def required_timeframes_for_genome(
     dynamic.update(primary_timeframe_filter_timeframes(genome))
     # The ATR entry-risk timeframe must be loaded for the research replay.
     dynamic.update(research_entry_risk_timeframes(genome))
+    # Likewise the ATR-trail timeframe of a v2 research exit policy.
+    dynamic.update(research_exit_policy_timeframes(genome))
 
     return tuple(
         sorted(

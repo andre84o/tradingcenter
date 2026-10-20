@@ -922,8 +922,8 @@ win rate går inte att jämföra med v1; avkastning och R per trade avgör.
 
 #### `mean_reversion` v3: RR 1,0 utan VWAP-exit
 
-**Status:** förberedd 2026-10-20, ej körd. Resultat registreras här när
-körningen är gjord.
+**Status:** klart 2026-10-20. Avvisat (TESTED_NOT_SUPPORTED), se
+`MEAN_REVERSION_NO_EDGE` nedan.
 
 **Syfte:** se om ett lägre mål räcker för att ta v1 (brutto −0,44 USD) över
 break-even. Enda ändringen mot v1 är `take_profit_rr` 1,5 → 1,0 (mål +2,0 %).
@@ -959,6 +959,8 @@ två versioner, båda med 10 bps avgift + 5 bps slippage per sida, beslut var
   bara stopp, mål och maxhålltid.
 - v2 (kandidat `bc5a1f10-97f9-575e-a82d-d0c3e0a15644`): SL 2,0 %, TP RR 1,2,
   plus VWAP-exit (`close > vwap_20`).
+- v3 (kandidat `744aa050-335b-5a8f-b60a-9fffad1b9ffc`): SL 2,0 %, TP RR 1,0,
+  bara stopp, mål och maxhålltid.
 
 Båda kördes på VPS:en 2026-10-20 från en separat klon (v1 på `d259e59`, v2 på
 `a0169a7`, som efter rebase på main är `e4299fb` med samma innehåll). Valideringen gav `status=rejected`
@@ -971,13 +973,25 @@ Båda kördes på VPS:en 2026-10-20 från en separat klon (v1 på `d259e59`, v2 
 - v2: 306 trades, 23,9 % win rate, −0,14 R per trade, −7,20 USD netto,
   0 av 5 fönster positiva. VWAP-exit stängde 288 av 306 trades, medianhålltid
   75 minuter. Brutto +0,08 USD, avgifter och slippage 7,28 USD.
+- v3: 166 trades, 77 vinster, 46,4 % win rate mot break-even cirka 57,5 %,
+  1 av 5 fönster positiva (range +0,36 %), snitt −0,87 % per fönster (bear
+  −1,27 % över tre fönster, bull −0,91 %). Exits: 71 mål, 73 stopp, 19
+  maxhålltid, 3 slut på backtest. Medianhålltid 945 minuter. 60 av 89
+  förlust-trades (67 %) låg på nettovinst innan de vände. Validering
+  `status=rejected` (`one_or_more_challenger_gates_failed`), `saved_windows=5`,
+  körd från research-klonen på main `fa5da04`.
 
 **Varför det inte fungerar:** v1 var nära noll brutto men under break-even
 (cirka 46 % vid 10 + 5 bps). v2 visade att VWAP-exit stänger för tidigt:
 priset når VWAP inom någon timme, långt innan målet, så vinsterna blir för små
 för att bära kostnaderna. Brutto var v2 i stort sett noll, men dubbelt så många
 trades gav dubbelt så höga kostnader. Signalen ger ingen rörelse som är större
-än kostnaden för en tur och retur (cirka 0,30 %).
+än kostnaden för en tur och retur (cirka 0,30 %). v3 visade att ett lägre fast
+mål inte hjälper: win rate steg 7,6 punkter (38,8 → 46,4 %) men break-even steg
+11,5 punkter (46 → 57,5 %), så avståndet till lönsamhet växte. Mål och stopp
+träffades ungefär lika ofta, och två av tre förlust-trades var nettopositiva
+innan de vände till stoppet. Kvarvarande hål är exit-tajmingen, inte målets
+nivå.
 
 **Vad som inte testades:**
 - Bredare stopp (2,5 %).
@@ -1991,6 +2005,75 @@ carried in the window payload and the run summary. The ATR timeframe is part
 of `required_timeframes_for_genome`, so its candles are loaded, and both fields
 are in the genome and therefore in the checkpoint identity. Genomes without
 the fields keep byte-identical protocols, checkpoints and replays.
+
+#### `research-exit-policy-v2`: scale-out, move-to-breakeven, ATR trailing
+
+Status (2026-10-20): in code, not used by any candidate yet, no validation
+run. A second policy version for `research_exit_policy`; v1 keeps its exact
+validation and replay path. Research replay only: PAPER/LIVE, Risk Guard and
+every non-research strategy type ignore it.
+
+```json
+{"policy_version": "research-exit-policy-v2",
+ "partial_exit": {"trigger_r": 1.0, "fraction": 0.5},
+ "breakeven":    {"trigger_r": 1.0, "offset_r": 0.1},
+ "atr_trail":    {"atr_multiple": 2.0, "atr_timeframe": 15},
+ "activation_pct": 0.01, "trail_pct": 0.01}
+```
+
+Every block is optional, at least one must be present. An absent block turns
+the mechanism off; a present block with a missing or out-of-range value
+raises (fail closed) instead of being skipped. `offset_r` defaults to 0 and
+must be below `trigger_r`; `fraction` is strictly between 0 and 1;
+`activation_pct`/`trail_pct` (percent trail) must be set together. When
+`atr_trail` is present it replaces the percent trail.
+
+**R.** One R is `entry fill price − initial stop` (the ATR stop from
+`research_entry_risk` or the genome's `stop_loss_pct` stop). Without a valid
+initial stop below the entry, scale-out and breakeven stay off for that
+trade; the ATR trail still runs.
+
+**Order per closed base candle** (`_scan_research_exit_v2`): (1) the
+effective stop known from earlier candles, which is the highest of initial,
+breakeven and trail stop, exits the whole position at `min(stop, open)`;
+(2) the fixed take-profit, if any; (3) scale-out at `entry + trigger_r × R`;
+(4) breakeven moves the stop to `entry + offset_r × R`; (5) the high-water mark
+updates and the trail stop is recomputed. A stop raised in a candle applies
+from the next candle, so a candle never stops itself out on its own high, and
+the stop only ever rises. Stop before target stays the conservative tie
+break. Exit reasons: `stop_loss_exit`, `research_breakeven_stop_exit`,
+`research_trailing_stop_exit`, `research_atr_trailing_stop_exit`,
+`take_profit_exit`.
+
+**Scale-out** reuses the engine's existing partial-SELL accounting: a SELL
+fill of `fraction × quantity` at the trigger price (fee and slippage
+applied) updates cash and position and accumulates `partial_exit_*` on the
+open trade, so the round trip stays one `trade_audit` record whose exit price
+is the quantity-weighted blend and whose net P&L is the cash difference. The
+scan then resumes after the trigger candle for the rest of the position. A
+scale-out is deferred while a liquidity-limited order is still pending, and
+it is not itself limited by candle volume (its size is at most the
+already-filled position).
+
+**ATR trail** is `high since entry − atr_multiple × ATR(14)` of
+`atr_timeframe`. The ATR used for candles after an evaluation is the snapshot
+value as of that evaluation (the entry snapshot for the first scan), so no
+future candle informs it. The timeframe is in `required_timeframes_for_genome`.
+
+**Audit.** Each trade record carries `research_exit_events`: `partial_exit`
+(`partial_exit_r`, `partial_exit_fraction`, `partial_exit_price`, fill and
+remaining quantity), `breakeven` (`breakeven_triggered_at_r`,
+`breakeven_stop_price`, `stop_raised`) and every `atr_trail_update`
+(`atr_trail_stop_price`, high-water mark, ATR). The run result adds
+`research_exit_v2_counts`. Both keys exist only for a v2 policy.
+
+**Unchanged, proven.** A full-result SHA-256 of `run_multitimeframe_backtest`
+on the same candles was identical before and after the change for all five
+seed genomes (FAITHFUL and RESEARCH) and for a `research_rule_spec_v1`
+candidate without policy, with the v1 trailing policy, with ATR entry risk and
+with both. The agent-score baselines (`agent_score_v2`–`v5`) are unaffected
+because exits are not part of the score, so no new baseline was needed. Tests:
+`tests/test_research_exit_policy_v2.py` (hand-derived candle paths).
 
 ## Roadmap
 

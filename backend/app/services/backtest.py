@@ -38,6 +38,7 @@ from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     evaluate_registered_strategy,
     get_strategy_definition,
+    normalize_research_exit_policy,
     required_timeframes_for_genome,
 )
 
@@ -273,6 +274,227 @@ def _detect_intrabar_trailing_exit(
             high_water = candle_high
 
     return None, high_water
+
+
+RESEARCH_EXIT_POLICY_V2_VERSION = "research-exit-policy-v2"
+
+
+def _new_research_exit_v2_state(
+    *,
+    entry_price: Decimal,
+    initial_stop: Decimal | None,
+    atr_value: Decimal | None,
+) -> dict[str, Any]:
+    """Per-trade state for the v2 research exit policy (long only).
+
+    ``r_unit`` is the initial risk per unit, entry minus initial stop.
+    Without a valid initial stop the R-based mechanisms stay disabled.
+    """
+    r_unit = (
+        entry_price - initial_stop
+        if initial_stop is not None
+        and ZERO < initial_stop < entry_price
+        else None
+    )
+    return {
+        "entry_price": entry_price,
+        "initial_stop": initial_stop,
+        "r_unit": r_unit,
+        "stop": initial_stop,
+        "stop_source": "initial" if initial_stop is not None else None,
+        "high_water": None,
+        "partial_done": False,
+        "breakeven_done": False,
+        "atr_value": atr_value,
+        "events": [],
+    }
+
+
+_V2_STOP_REASONS = {
+    "initial": "stop_loss_exit",
+    "breakeven": "research_breakeven_stop_exit",
+    "pct_trail": "research_trailing_stop_exit",
+    "atr_trail": "research_atr_trailing_stop_exit",
+}
+
+
+def _scan_research_exit_v2(
+    *,
+    base_candles: list[dict[str, Any]],
+    base_close_times: list[datetime],
+    after: datetime,
+    through: datetime,
+    state: dict[str, Any],
+    policy: dict[str, Any],
+    take_profit: Decimal | None,
+    allow_partial: bool,
+) -> dict[str, Any] | None:
+    """Walk closed base candles in (after, through] for one v2 trade.
+
+    Per candle, in this order: the effective stop known from earlier
+    candles (initial, breakeven or trail, whichever is highest), then the
+    fixed take-profit, then the scale-out trigger, then the breakeven
+    trigger, then the trail update from the new high. A stop raised in a
+    candle applies from the next candle, so no candle uses its own high to
+    stop itself out (no intrabar look-ahead). The stop only ever rises.
+
+    Returns the first event that needs an order: ``kind == "exit"`` for a
+    full close or ``kind == "partial"`` for a scale-out, the latter with
+    ``resume_after`` so the caller can continue the scan for the rest.
+    """
+    entry = state["entry_price"]
+    r_unit = state["r_unit"]
+    partial = policy.get("partial_exit")
+    breakeven = policy.get("breakeven")
+    atr_trail = policy.get("atr_trail")
+    pct_activation = (
+        _d(policy["activation_pct"])
+        if policy.get("activation_pct") is not None
+        else None
+    )
+    pct_trail = (
+        _d(policy["trail_pct"])
+        if policy.get("trail_pct") is not None
+        else None
+    )
+
+    start = bisect_right(base_close_times, after)
+    end = bisect_right(base_close_times, through)
+    for index in range(start, end):
+        candle = base_candles[index]
+        candle_open = _d(candle.get("open"))
+        candle_high = _d(candle.get("high"))
+        candle_low = _d(candle.get("low"))
+        close_time = base_close_times[index]
+        open_iso = _time(candle["open_time"]).isoformat()
+
+        stop = state["stop"]
+        stop_touched = stop is not None and candle_low <= stop
+        take_touched = (
+            take_profit is not None and candle_high >= take_profit
+        )
+        if stop_touched:
+            source = state["stop_source"]
+            return {
+                "kind": "exit",
+                "reason": _V2_STOP_REASONS.get(source, "stop_loss_exit"),
+                "trigger_time": close_time,
+                "market_price_usd": min(stop, candle_open),
+                "base_candle_open_time": open_iso,
+                "stop_price_usd": str(stop),
+                "stop_source": source,
+                "gap_through": candle_open < stop,
+                "take_profit_touched": take_touched,
+                "both_touched": take_touched,
+                "tie_break_rule": (
+                    "stop_first_conservative" if take_touched else None
+                ),
+                "policy_version": RESEARCH_EXIT_POLICY_V2_VERSION,
+                "lookahead_rule": "stop_from_prior_closed_base_candles_only",
+                "trigger_time_resolution": "base_candle_close",
+            }
+        if take_touched:
+            return {
+                "kind": "exit",
+                "reason": "take_profit_exit",
+                "trigger_time": close_time,
+                "market_price_usd": take_profit,
+                "base_candle_open_time": open_iso,
+                "stop_price_usd": str(stop) if stop is not None else None,
+                "stop_source": state["stop_source"],
+                "policy_version": RESEARCH_EXIT_POLICY_V2_VERSION,
+                "trigger_time_resolution": "base_candle_close",
+            }
+
+        partial_event: dict[str, Any] | None = None
+        if (
+            allow_partial
+            and partial is not None
+            and r_unit is not None
+            and not state["partial_done"]
+        ):
+            trigger_r = _d(partial["trigger_r"])
+            trigger_price = entry + trigger_r * r_unit
+            if candle_high >= trigger_price:
+                state["partial_done"] = True
+                partial_event = {
+                    "kind": "partial",
+                    "event": "partial_exit",
+                    "trigger_time": close_time,
+                    "market_price_usd": trigger_price,
+                    "base_candle_open_time": open_iso,
+                    "partial_exit_r": str(trigger_r),
+                    "partial_exit_fraction": str(partial["fraction"]),
+                    "partial_exit_price": str(trigger_price),
+                    "resume_after": close_time,
+                }
+
+        if (
+            breakeven is not None
+            and r_unit is not None
+            and not state["breakeven_done"]
+        ):
+            trigger_r = _d(breakeven["trigger_r"])
+            if candle_high >= entry + trigger_r * r_unit:
+                state["breakeven_done"] = True
+                new_stop = entry + _d(breakeven["offset_r"]) * r_unit
+                raised = state["stop"] is None or new_stop > state["stop"]
+                if raised:
+                    state["stop"] = new_stop
+                    state["stop_source"] = "breakeven"
+                state["events"].append(
+                    {
+                        "event": "breakeven",
+                        "time": close_time.isoformat(),
+                        "breakeven_triggered_at_r": str(trigger_r),
+                        "breakeven_stop_price": str(new_stop),
+                        "stop_raised": raised,
+                    }
+                )
+
+        if candle_high > ZERO and (
+            state["high_water"] is None
+            or candle_high > state["high_water"]
+        ):
+            state["high_water"] = candle_high
+        high_water = state["high_water"]
+        if high_water is not None:
+            candidate: Decimal | None = None
+            source: str | None = None
+            if atr_trail is not None:
+                atr_value = state["atr_value"]
+                if atr_value is not None and atr_value > ZERO:
+                    candidate = (
+                        high_water
+                        - _d(atr_trail["atr_multiple"]) * atr_value
+                    )
+                    source = "atr_trail"
+            elif pct_activation is not None and pct_trail is not None:
+                if high_water >= entry * (ONE + pct_activation):
+                    candidate = high_water * (ONE - pct_trail)
+                    source = "pct_trail"
+            if (
+                candidate is not None
+                and candidate > ZERO
+                and (state["stop"] is None or candidate > state["stop"])
+            ):
+                state["stop"] = candidate
+                state["stop_source"] = source
+                if source == "atr_trail":
+                    state["events"].append(
+                        {
+                            "event": "atr_trail_update",
+                            "time": close_time.isoformat(),
+                            "high_water_usd": str(high_water),
+                            "atr_value": str(state["atr_value"]),
+                            "atr_trail_stop_price": str(candidate),
+                        }
+                    )
+
+        if partial_event is not None:
+            return partial_event
+
+    return None
 
 
 def _trade_path_metrics(
@@ -1488,7 +1710,17 @@ def run_multitimeframe_backtest(
     frozen_research_exit_policy: dict[str, Any] | None = None
     research_trailing_activation_pct: Decimal | None = None
     research_trailing_trail_pct: Decimal | None = None
-    if research_exit_policy is not None:
+    research_exit_v2: dict[str, Any] | None = None
+    if (
+        isinstance(research_exit_policy, dict)
+        and research_exit_policy.get("policy_version")
+        == RESEARCH_EXIT_POLICY_V2_VERSION
+    ):
+        research_exit_v2 = normalize_research_exit_policy(
+            research_exit_policy
+        )
+        frozen_research_exit_policy = dict(research_exit_v2)
+    elif research_exit_policy is not None:
         if not isinstance(research_exit_policy, dict):
             raise ValueError(
                 "research_exit_policy must be a mapping"
@@ -1646,6 +1878,10 @@ def run_multitimeframe_backtest(
     last_trade_at: datetime | None = None
     last_protective_check_at: datetime | None = None
     research_trailing_high_water: Decimal | None = None
+    research_exit_v2_state: dict[str, Any] | None = None
+    research_partial_exit_count = 0
+    research_breakeven_count = 0
+    research_atr_trail_update_count = 0
     pending_liquidity_order: dict[str, Any] | None = None
 
     peak_net = initial_capital_usd
@@ -1906,24 +2142,139 @@ def run_multitimeframe_backtest(
                 last_protective_check_at
                 or opened_at
             )
-            standard_protective_hit = (
-                _detect_intrabar_protective_exit(
-                    base_candles=base_candles,
-                    base_close_times=base_close_times,
-                    after=scan_after,
-                    through=now,
-                    base_interval_minutes=(
-                        base_interval_minutes
-                    ),
-                    stop_loss=stop_loss,
-                    take_profit=take_profit,
+            v2_exit_hit: dict[str, Any] | None = None
+            if (
+                research_exit_v2 is not None
+                and research_exit_v2_state is not None
+            ):
+                # Scale-outs are executed inline and the scan resumes after
+                # the trigger candle; the first full exit ends the loop.
+                while quantity > ZERO:
+                    v2_event = _scan_research_exit_v2(
+                        base_candles=base_candles,
+                        base_close_times=base_close_times,
+                        after=scan_after,
+                        through=now,
+                        state=research_exit_v2_state,
+                        policy=research_exit_v2,
+                        take_profit=take_profit,
+                        allow_partial=pending_liquidity_order is None,
+                    )
+                    if v2_event is None:
+                        break
+                    if v2_event["kind"] == "exit":
+                        v2_exit_hit = v2_event
+                        break
+                    partial_price = _d(v2_event["market_price_usd"])
+                    sell_quantity = quantity * _d(
+                        v2_event["partial_exit_fraction"]
+                    )
+                    partial_fill = execute_paper_order(
+                        PaperOrderRequest(
+                            agent_id=agent_id,
+                            symbol=symbol,
+                            action=TradeAction.SELL,
+                            market_price_usd=partial_price,
+                            notional_usd=sell_quantity
+                            * paper_fill_price(
+                                partial_price,
+                                TradeAction.SELL,
+                                slippage_bps,
+                            ),
+                            cash_balance_usd=cash,
+                            position_quantity=quantity,
+                            average_entry_price_usd=average_entry,
+                            fee_bps=fee_bps,
+                            slippage_bps=slippage_bps,
+                            trading_style=str(
+                                genome.get("trading_style") or "day"
+                            ),
+                        )
+                    )
+                    scan_after = v2_event["resume_after"]
+                    if not partial_fill.filled:
+                        continue
+                    cash = partial_fill.cash_balance_after_usd
+                    quantity = partial_fill.position_quantity_after
+                    average_entry = (
+                        partial_fill.average_entry_price_after_usd
+                    )
+                    total_fee += partial_fill.exchange_fee_usd
+                    total_slippage += partial_fill.slippage_cost_usd
+                    fills += 1
+                    research_partial_exit_count += 1
+                    if open_trade is not None:
+                        for key, value in (
+                            ("partial_exit_quantity", partial_fill.quantity),
+                            (
+                                "partial_exit_market_value_usd",
+                                partial_price * partial_fill.quantity,
+                            ),
+                            (
+                                "partial_exit_fill_value_usd",
+                                partial_fill.fill_price_usd
+                                * partial_fill.quantity,
+                            ),
+                            (
+                                "partial_exit_fee_usd",
+                                partial_fill.exchange_fee_usd,
+                            ),
+                            (
+                                "partial_exit_slippage_cost_usd",
+                                partial_fill.slippage_cost_usd,
+                            ),
+                        ):
+                            open_trade[key] = (
+                                _d(open_trade.get(key)) + value
+                            )
+                    research_exit_v2_state["events"].append(
+                        {
+                            "event": "partial_exit",
+                            "time": v2_event["trigger_time"].isoformat(),
+                            "partial_exit_r": v2_event["partial_exit_r"],
+                            "partial_exit_fraction": (
+                                v2_event["partial_exit_fraction"]
+                            ),
+                            "partial_exit_price": (
+                                v2_event["partial_exit_price"]
+                            ),
+                            "quantity": str(partial_fill.quantity),
+                            "fill_price_usd": str(
+                                partial_fill.fill_price_usd
+                            ),
+                            "exchange_fee_usd": str(
+                                partial_fill.exchange_fee_usd
+                            ),
+                            "remaining_quantity": str(quantity),
+                        }
+                    )
+                if quantity <= ZERO:
+                    # Defensive: a scale-out never closes the position
+                    # because the fraction is strictly below 1.
+                    raise ValueError(
+                        "Research partial exit closed the whole position"
+                    )
+                standard_protective_hit = v2_exit_hit
+            else:
+                standard_protective_hit = (
+                    _detect_intrabar_protective_exit(
+                        base_candles=base_candles,
+                        base_close_times=base_close_times,
+                        after=scan_after,
+                        through=now,
+                        base_interval_minutes=(
+                            base_interval_minutes
+                        ),
+                        stop_loss=stop_loss,
+                        take_profit=take_profit,
+                    )
                 )
-            )
 
             trailing_hit: dict[str, Any] | None = None
             updated_trailing_high = research_trailing_high_water
             if (
-                frozen_research_exit_policy is not None
+                research_exit_v2 is None
+                and frozen_research_exit_policy is not None
                 and research_trailing_activation_pct is not None
                 and research_trailing_trail_pct is not None
             ):
@@ -1996,6 +2347,22 @@ def run_multitimeframe_backtest(
                 research_trailing_high_water = (
                     updated_trailing_high
                 )
+                if (
+                    research_exit_v2_state is not None
+                    and research_exit_v2 is not None
+                    and research_exit_v2.get("atr_trail") is not None
+                ):
+                    # ATR as of this close is used for later candles only.
+                    atr_snapshot = prepared_snapshots.get(
+                        int(research_exit_v2["atr_trail"]["atr_timeframe"])
+                    ) or {}
+                    atr_now = (
+                        _d(atr_snapshot.get("atr_14"))
+                        if atr_snapshot.get("atr_14") is not None
+                        else None
+                    )
+                    if atr_now is not None and atr_now > ZERO:
+                        research_exit_v2_state["atr_value"] = atr_now
 
             if (
                 forced_reason is None
@@ -2431,6 +2798,7 @@ def run_multitimeframe_backtest(
             last_protective_check_at = execution_time
             if not was_open:
                 research_trailing_high_water = None
+                research_exit_v2_state = None
             stop_loss = (
                 _d(
                     candidate_risk_plan[
@@ -2518,6 +2886,25 @@ def run_multitimeframe_backtest(
                         )
                     ),
                 }
+                if research_exit_v2 is not None:
+                    entry_atr: Decimal | None = None
+                    if research_exit_v2.get("atr_trail") is not None:
+                        atr_snapshot = prepared_snapshots.get(
+                            int(
+                                research_exit_v2["atr_trail"][
+                                    "atr_timeframe"
+                                ]
+                            )
+                        ) or {}
+                        if atr_snapshot.get("atr_14") is not None:
+                            entry_atr = _d(atr_snapshot.get("atr_14"))
+                    research_exit_v2_state = (
+                        _new_research_exit_v2_state(
+                            entry_price=_d(fill.fill_price_usd),
+                            initial_stop=stop_loss,
+                            atr_value=entry_atr,
+                        )
+                    )
             elif open_trade is not None:
                 previous_quantity = _d(
                     open_trade.get("quantity")
@@ -2710,6 +3097,20 @@ def run_multitimeframe_backtest(
                 ),
                 exit_intrabar=forced_intrabar,
             )
+            if research_exit_v2_state is not None:
+                record["research_exit_events"] = list(
+                    research_exit_v2_state["events"]
+                )
+                research_breakeven_count += sum(
+                    1
+                    for item in research_exit_v2_state["events"]
+                    if item["event"] == "breakeven"
+                )
+                research_atr_trail_update_count += sum(
+                    1
+                    for item in research_exit_v2_state["events"]
+                    if item["event"] == "atr_trail_update"
+                )
             trade_audit.append(record)
             exit_reason_counts[reason] = (
                 exit_reason_counts.get(reason, 0) + 1
@@ -2725,6 +3126,7 @@ def run_multitimeframe_backtest(
             take_profit = None
             last_protective_check_at = None
             research_trailing_high_water = None
+            research_exit_v2_state = None
 
     if evaluated_steps == 0:
         raise ValueError(
@@ -2812,6 +3214,20 @@ def run_multitimeframe_backtest(
                 exit_strategy_snapshot
             ),
         )
+        if research_exit_v2_state is not None:
+            record["research_exit_events"] = list(
+                research_exit_v2_state["events"]
+            )
+            research_breakeven_count += sum(
+                1
+                for item in research_exit_v2_state["events"]
+                if item["event"] == "breakeven"
+            )
+            research_atr_trail_update_count += sum(
+                1
+                for item in research_exit_v2_state["events"]
+                if item["event"] == "atr_trail_update"
+            )
         trade_audit.append(record)
         exit_reason_counts["end_of_backtest"] = (
             exit_reason_counts.get(
@@ -3062,6 +3478,19 @@ def run_multitimeframe_backtest(
             dict(frozen_research_exit_policy)
             if frozen_research_exit_policy is not None
             else None
+        ),
+        # Present only for a v2 policy, so every other replay result keeps
+        # its exact key set.
+        **(
+            {
+                "research_exit_v2_counts": {
+                    "partial_exits": research_partial_exit_count,
+                    "breakeven_moves": research_breakeven_count,
+                    "atr_trail_updates": research_atr_trail_update_count,
+                }
+            }
+            if research_exit_v2 is not None
+            else {}
         ),
         "protective_exit_time_resolution_minutes": (
             base_interval_minutes
