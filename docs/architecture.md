@@ -1227,8 +1227,25 @@ tredjedelar av rörelsen i de stora tjurfönstren (t.ex. fönster 4: +7,6 % mot
 +180 %, fönster 15: +4,1 % mot +61 %), och den stod utanför kraschfönstren
 2022 och 2025–2026.
 
+**ETH/USD** (samma kandidat och kod, 24 fönster, 2026-10-20): 63 trades,
+29 vinster, **46,0 % win rate, +0,33 R per trade**, brutto +22,39 USD,
+kostnader 1,31 USD, netto **+21,08 USD**, sammansatt +23,0 %, 13 av 24
+fönster positiva, fönster-Sharpe 1,09, största fönsterdrawdown 2,2 %. Exits:
+41 ATR-trail, 12 regel-exit, 10 slut på fönster.
+
+| Regim (ETH) | Fönster | Positiva | Snitt per fönster |
+|---|---|---|---|
+| Tjur | 11 | **11** | +2,02 % |
+| Björn | 11 | 1 | −0,23 % (fyra fönster utan trades) |
+| Range | 2 | 1 | +0,69 % |
+
+Kanten håller på en andra symbol med samma form: alla tjurfönster positiva,
+små förluster i björn. ETH är starkt korrelerad med BTC, så det är en
+bekräftelse av mekanismen, inte ett oberoende bevis.
+
 **Förbehåll:**
-- En symbol, 87 trades. Ett positivt resultat, inte ett bevis.
+- Två korrelerade symboler, 150 trades sammanlagt. Ett positivt resultat,
+  inte ett bevis.
 - Körningsloggen på VPS:en innehåller två valideringspass. Det är två olika
   kandidater, inte ickedeterminism: först den borttagna egna chandeliern
   (`ec36c1d1`, kod `3fb86ea`), sedan v3 på `research-exit-policy-v2`
@@ -1240,9 +1257,11 @@ tredjedelar av rörelsen i de stora tjurfönstren (t.ex. fönster 4: +7,6 % mot
 - Absolut avkastning beror på risknivån (1 % per trade); att höja den skalar
   både vinst och drawdown och är ett separat beslut.
 
-**Nästa steg (beslut):** samma kandidat på ETH/USD för att se om kanten
-håller på en andra symbol. Först därefter EMA50-filter, delexits eller
-högre risk.
+**Nästa steg (beslut):** kanten har hållit på BTC och ETH. Det som återstår
+före något PAPER-beslut är att se vad challenger-kraven faller på (båda
+körningarna blev `rejected`), och sedan eventuella förbättringar
+(EMA50-filter, delexits, risknivå) mot samma 24 fönster. Ingen
+PAPER-aktivering utan ett separat, uttryckligt beslut.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 
@@ -1326,6 +1345,7 @@ avgift + 5 bps slippage per sida, 72 h maxhålltid.
 | `trend_following` | v1 (1d/4h, ATR-stopp, 6 % trail, 72 h) | 52 | 36,5 % | −0,04 | −0,49 USD (brutto +0,60) | 1 av 5 | REJECTED |
 | `trend_following` | v2 (samma, 30 dagars hålltid) | 23 | 26,1 % | −0,05 | −0,66 USD (brutto −0,18) | 1 av 5 | REJECTED |
 | `trend_following` | v3 (1d > EMA200, 3 × ATR-stopp och trail, exit under EMA200, 90 d; **24 fönster**) | 87 | 34,5 % | **+0,20** | **+17,67 USD** (brutto +19,95) | 8 av 24 | positivt, ej validerat |
+| `trend_following` | v3 på **ETH/USD** (samma kandidat, 24 fönster) | 63 | 46,0 % | **+0,33** | **+21,08 USD** (brutto +22,39) | 13 av 24 | positivt, ej validerat |
 
 **Slutsats:** ingen av de korta 15m/5m-strategierna har en edge efter
 kostnader. Brutto ligger alla nära noll (−0,88, −0,44 och +0,08 USD); det är
