@@ -436,7 +436,7 @@ export function SageDashboard({
         <div className="min-w-0 flex-1 pt-4 md:pt-6">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
             {/* 1. PORTFOLIO OVERVIEW — hero tile */}
-            <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-6 xl:row-auto" maxH={H.portfolio}>
+            <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-12 xl:row-auto min-[1920px]:col-span-6" maxH={H.portfolio}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <TileTitle>Portfolio</TileTitle>
                 <div className="flex flex-wrap items-center gap-2">
@@ -484,7 +484,7 @@ export function SageDashboard({
             />
 
             {/* Fleet micro tile */}
-            <Tile className="md:col-span-2 xl:col-span-3" maxH={H.fleet}>
+            <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={H.fleet}>
               <TileTitle>Fleet</TileTitle>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <div>

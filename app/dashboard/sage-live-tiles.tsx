@@ -2316,7 +2316,7 @@ export function RegimeTile({
     );
 
   return (
-    <Tile className="md:col-span-2 xl:col-span-3" maxH={maxH}>
+    <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={maxH}>
       <TileTitle>Regime</TileTitle>
       {!symbol ? (
         <div className="mt-3">
@@ -2324,22 +2324,22 @@ export function RegimeTile({
         </div>
       ) : r ? (
         <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-slate-600">Primary</span>
             <Chip tone="accent">{humanize(r.primary_regime)}</Chip>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-slate-600">Direction</span>
             <Chip tone={dirTone(r.directional_state)}>{humanize(r.directional_state)}</Chip>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-slate-600">Volatility</span>
             <Chip>
               {humanize(r.volatility_state)}
               {num(r.volatility_ratio ?? null) !== null ? ` · ×${num(r.volatility_ratio ?? null)!.toFixed(2)}` : ""}
             </Chip>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-slate-600">Trend agreement</span>
             <Chip tone={r.trend_agreement ? "pos" : "warn"}>
               {r.trend_agreement ? "local = macro" : `${r.local_consensus ?? "—"} / ${r.macro_consensus ?? "—"}`}
@@ -2353,16 +2353,16 @@ export function RegimeTile({
         </div>
       ) : (
         <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-slate-600">Symbol</span>
             <Chip tone="accent">{symbol}</Chip>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm text-slate-600">Direction</span>
             <Chip tone={dirTone(fallback.direction)}>{fallback.direction}</Chip>
           </div>
           {newsRegime && (
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-sm text-slate-600">News regime</span>
               <Chip>{humanize(newsRegime)}</Chip>
             </div>
@@ -2444,7 +2444,7 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
 
   return (
     <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <Label>Champion health</Label>
         <Chip tone={HEALTH_TONE[h.status] ?? "neutral"}>{humanize(h.status).toLowerCase()}</Chip>
       </div>
