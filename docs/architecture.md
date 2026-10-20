@@ -1135,8 +1135,9 @@ experimentets poster finns. Verifieringen läggs in här när den är gjord.
 
 **Status:** körd 2026-10-20 (kandidat `4d455cb1-4ea0-546b-90d9-6511789044b4`,
 VPS, kod `1cfac7a`). Inte avgjort: 41 av 52 exits var maxhålltiden 72 h, så
-exit-tesen (trailing och ATR-stopp) prövades knappt. `diagnose` återstår
-(kraschade på ett saknat fält, rättat i `7277f47`:s efterföljare).
+exit-tesen (trailing och ATR-stopp) prövades knappt. `diagnose` körd på
+`c5c6824` (första körningen kraschade på ett saknat genomfält i den delade
+diagnoskoden, rättat i samma commit).
 
 **Resultat (BTC/USD, fönster 10–14):** 52 trades, 36,5 % win rate, −0,04 R
 per trade, brutto +0,60 USD, kostnader 1,09 USD, netto −0,49 USD, 1 av 5
@@ -1147,6 +1148,12 @@ Exits: 41 maxhålltid, 5 ATR-stopp, 4 trailing, 2 slut på fönster;
 medianhålltid 4320 min = taket. Förlusttrades som låg på vinst först: 72,7 %
 netto (78,8 % brutto), alltså oförändrat mot mean_reversion v1 (72 %) och
 något lägre än breakout v3 (78,3 % netto).
+
+**Regelpassage** (`diagnose`, 30 dagar till 2023-10-04, en punkt per dag):
+EMA200 varm 100 %, 1d över EMA200 16,7 %, `bullish_structure_240` 0 %, alla
+tre samtidigt 0 av 30. Månaden var sidledes-svag, så det stämmer med att
+villkoret ska hålla strategin utanför; det säger inget om testperioden som
+helhet.
 
 **Tolkning:** första kandidaten med positivt brutto. Per trade gav signalen
 cirka +0,17 % brutto på en notional om 7 USD, mot 0,30 % tur och retur, så
