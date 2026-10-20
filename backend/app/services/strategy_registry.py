@@ -610,6 +610,34 @@ def research_entry_risk_for_genome(
     return normalize_research_entry_risk(raw)
 
 
+# Research-only maximum hold. Replay otherwise uses the runtime style limit
+# (swing 4320 min, day 1080); PAPER keeps the agent row's max_holding_minutes.
+RESEARCH_MAX_HOLD_MINUTES_MAX = 90 * 24 * 60
+
+
+def research_max_hold_minutes_for_genome(
+    genome: dict[str, Any],
+    *,
+    default: int,
+) -> int:
+    """Research-replay maximum hold in minutes; ``default`` without the field."""
+    raw = (
+        genome.get("research_max_hold_minutes")
+        if isinstance(genome, dict)
+        else None
+    )
+    if raw is None:
+        return int(default)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError("research_max_hold_minutes must be an integer")
+    if not 1 <= raw <= RESEARCH_MAX_HOLD_MINUTES_MAX:
+        raise ValueError(
+            "research_max_hold_minutes must be between 1 and "
+            f"{RESEARCH_MAX_HOLD_MINUTES_MAX}"
+        )
+    return raw
+
+
 def research_entry_risk_timeframes(
     genome: dict[str, Any],
 ) -> tuple[int, ...]:

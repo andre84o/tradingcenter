@@ -25,6 +25,7 @@ from app.services.strategy_registry import (
     research_evaluation_interval_for_genome,
     research_exit_policy_for_genome,
     research_history_candles_for_genome,
+    research_max_hold_minutes_for_genome,
 )
 from app.services.backtest_analysis import build_research_entry_risk_plan
 from app.services.research_timeframe_synthesis import (
@@ -757,6 +758,12 @@ async def validate_strategy_candidate(
         research_entry_risk = None
         hard_blockers.append("invalid_research_entry_risk")
     entry_risk_plan = build_research_entry_risk_plan(research_entry_risk)
+    try:
+        # Replay reads the field itself; validated here so an invalid value
+        # rejects the candidate instead of failing inside a window.
+        research_max_hold_minutes_for_genome(genome, default=1)
+    except ValueError:
+        hard_blockers.append("invalid_research_max_hold_minutes")
 
     evidence = (
         candidate.get("evidence")
