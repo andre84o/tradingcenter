@@ -29,6 +29,11 @@ PROMOTION_GATE_VERSION = PROMOTION_GATE_VERSION_V2
 RISK_ADJUSTED_ELIGIBILITY_VERSION = "challenger-eligibility-v2"
 RISK_ADJUSTED_MIN_WINDOW_SHARPE = Decimal("0.5")
 RISK_ADJUSTED_MAX_DRAWDOWN_PCT = Decimal("20")
+# promotion-gate-v2 window consistency: when the benchmark comparison passed
+# only through the risk-adjusted path, a non-positive median over all
+# windows may be replaced by the median over exposed windows (windows with
+# at least one trade). Flat windows are capital not at risk, not losses.
+RISK_ADJUSTED_MIN_EXPOSED_WINDOWS = 4
 RISK_ADJUSTED_REQUIRED_CHECKS = (
     "minimum_windows",
     "minimum_trades",
@@ -94,6 +99,13 @@ def promotion_policy_snapshot() -> dict[str, Any]:
             "max_drawdown_pct": str(RISK_ADJUSTED_MAX_DRAWDOWN_PCT),
             "required_checks": list(RISK_ADJUSTED_REQUIRED_CHECKS),
         },
+        "risk_adjusted_window_consistency": {
+            "applies_only_with_risk_adjusted_benchmark_path": True,
+            "metric": "median_exposed_window_return_pct",
+            "exposed_window": "trade_count > 0",
+            "required": "> 0",
+            "min_exposed_windows": RISK_ADJUSTED_MIN_EXPOSED_WINDOWS,
+        },
         "min_observations": MIN_OBSERVATIONS,
         "min_actionable_signals_per_side": MIN_ACTIONABLE_SIGNALS,
         "min_challenger_positive_action_rate_pct": str(
@@ -120,6 +132,16 @@ def promotion_policy_snapshot() -> dict[str, Any]:
         "risk_guard_mutation": False,
         "live_authority": False,
     }
+
+
+def _median(values: list[Decimal]) -> Decimal | None:
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / Decimal("2")
 
 
 def _historical_evidence(
@@ -151,6 +173,7 @@ def _historical_evidence(
     sma_wins = 0
     regime_keys: set[str] = set()
     window_returns: list[Decimal] = []
+    exposed_window_returns: list[Decimal] = []
     worst_window_return: Decimal | None = None
     net_pnl_seen = False
     selection_bias_rows: list[dict[str, Any]] = []
@@ -238,18 +261,11 @@ def _historical_evidence(
             )
             if window_return is not None:
                 window_returns.append(window_return)
+                if int(window_strategy.get("trade_count") or 0) > 0:
+                    exposed_window_returns.append(window_return)
 
-    sorted_window_returns = sorted(window_returns)
-    median_window_return: Decimal | None = None
-    if sorted_window_returns:
-        middle = len(sorted_window_returns) // 2
-        if len(sorted_window_returns) % 2:
-            median_window_return = sorted_window_returns[middle]
-        else:
-            median_window_return = (
-                sorted_window_returns[middle - 1]
-                + sorted_window_returns[middle]
-            ) / Decimal("2")
+    median_window_return = _median(window_returns)
+    median_exposed_window_return = _median(exposed_window_returns)
 
     def rate(count: int) -> str | None:
         if total_windows <= 0:
@@ -303,6 +319,12 @@ def _historical_evidence(
             "median_window_return_pct": (
                 str(median_window_return)
                 if median_window_return is not None
+                else None
+            ),
+            "exposed_windows": len(exposed_window_returns),
+            "median_exposed_window_return_pct": (
+                str(median_exposed_window_return)
+                if median_exposed_window_return is not None
                 else None
             ),
             "worst_window_return_pct": (
@@ -390,6 +412,35 @@ def risk_adjusted_benchmark_path(
         ),
         "max_drawdown_pct": str(RISK_ADJUSTED_MAX_DRAWDOWN_PCT),
         "actual_drawdown_pct": None if drawdown is None else str(drawdown),
+    }
+
+
+def risk_adjusted_window_consistency(
+    consistency: dict[str, Any],
+) -> dict[str, Any]:
+    """Median return over exposed windows, for the risk-adjusted path.
+
+    Used only when the benchmark comparison passed through the
+    risk-adjusted path. Requires at least
+    ``RISK_ADJUSTED_MIN_EXPOSED_WINDOWS`` windows with trades and a
+    positive median over them; anything missing fails closed.
+    """
+    exposed_windows = int(consistency.get("exposed_windows") or 0)
+    median = _decimal(consistency.get("median_exposed_window_return_pct"))
+    failures = []
+    if exposed_windows < RISK_ADJUSTED_MIN_EXPOSED_WINDOWS:
+        failures.append("min_exposed_windows")
+    if median is None or median <= Decimal("0"):
+        failures.append("median_exposed_window_return")
+    return {
+        "passed": not failures,
+        "failed": failures,
+        "exposed_windows": exposed_windows,
+        "min_exposed_windows": RISK_ADJUSTED_MIN_EXPOSED_WINDOWS,
+        "median_exposed_window_return_pct": (
+            None if median is None else str(median)
+        ),
+        "required": "> 0",
     }
 
 
@@ -534,6 +585,7 @@ def evaluate_promotion_policy(
     deferred: list[str] = []
     rejected: list[str] = []
     reason_details: dict[str, Any] = {}
+    risk_adjusted_benchmark = False
 
     if not manual_evidence_override:
         historical = historical_evidence or {}
@@ -589,6 +641,7 @@ def evaluate_promotion_policy(
                         eligibility
                     )
                     if risk_adjusted["passed"]:
+                        risk_adjusted_benchmark = True
                         reason_details["benchmark_path"] = {
                             "path": "risk_adjusted",
                             **risk_adjusted,
@@ -659,13 +712,29 @@ def evaluate_promotion_policy(
                         ),
                     }
                 elif median_window_return <= Decimal("0"):
-                    rejected.append("poor_window_consistency")
-                    reason_details["poor_window_consistency"] = {
-                        "median_window_return_pct": str(
-                            median_window_return
-                        ),
-                        "required": "> 0",
-                    }
+                    exposed = risk_adjusted_window_consistency(
+                        consistency
+                    )
+                    if risk_adjusted_benchmark and exposed["passed"]:
+                        reason_details["window_consistency_path"] = {
+                            "path": "risk_adjusted",
+                            "median_window_return_pct": str(
+                                median_window_return
+                            ),
+                            **exposed,
+                        }
+                    else:
+                        rejected.append("poor_window_consistency")
+                        reason_details["poor_window_consistency"] = {
+                            "median_window_return_pct": str(
+                                median_window_return
+                            ),
+                            "required": "> 0",
+                            "risk_adjusted_benchmark_path": (
+                                risk_adjusted_benchmark
+                            ),
+                            "risk_adjusted_path": exposed,
+                        }
 
                 if (
                     eligibility.get("eligible") is False

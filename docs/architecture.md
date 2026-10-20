@@ -511,19 +511,32 @@ nytt, append-only beslut i stället för det gamla idempotenta.
 `PROMOTED`-beslut ger som förut bara en `PENDING`-aktivering; PAPER Shadow,
 Evidence Policy och alla andra Promotion Gate-krav gäller oförändrat.
 
-**Trendföljning v3 kvalificerar ännu inte.** Med de verkliga fönstren
+**Fönsterkonsistens (riskjusterad väg, 2026-10-20):** grinden kräver att
+medianen av alla fönsters avkastning är > 0 (`poor_window_consistency`).
+Fönster utan trades har 0 % avkastning, så en strategi med låg exponering
+får median 0 utan att ha förlorat något. När benchmarkjämförelsen har
+godkänts via den riskjusterade vägen får medianen i stället räknas över
+exponerade fönster (fönster med `trade_count > 0`):
+`median_exposed_window_return_pct > 0` med minst 4 sådana fönster
+(`risk_adjusted_window_consistency`). En strategi som klarar de råa
+benchmarks får inget alternativ. `window_consistency` i evidensen får
+`exposed_windows` och `median_exposed_window_return_pct`; det ändrar
+evidensens fingeravtryck, så en Challenger som utvärderas igen får ett nytt
+beslut. Godkänd väg syns i `reason_details.window_consistency_path`.
+
+**Trendföljning v3 kvalificerar historiskt.** Med de verkliga fönstren
 (BTC/USD Sharpe 0,6498, ETH/USD 1,0864, drawdown 2,59 %) godkänns
-benchmarkjämförelsen via den riskjusterade vägen, men grinden avvisar på
-`poor_window_consistency`: medianen av de 48 fönstrens avkastning är exakt
-0 (21 positiva, 8 utan trades), och grinden kräver > 0. Det är också en
-jämförelse i rå avkastning som straffar låg exponering, men den är inte
-ändrad här (eget beslut). Dessutom: PAPER kör inte v3:s valideringsexits.
-`research_exit_policy` (3×ATR-chandelier), `research_entry_risk` och
-`research_max_hold_minutes` (90 dagar) läses bara av replay; PAPER skulle
-använda genomets `stop_loss_pct = 0.03`, `take_profit_rr = 2.2` och
-swing-standardhålltiden. En v3 i PAPER vore alltså inte den strategi som
-validerades. PAPER Shadow kräver också 192 mognade observationer och 24
-handlingsbara signaler per sida.
+benchmarkjämförelsen via den riskjusterade vägen, och fönsterkonsistensen
+via exponerade fönster: medianen över alla 48 fönster är exakt 0 (21
+positiva, 8 utan trades), över de 40 exponerade +0,243 %. Per symbol är
+medianen över exponerade fönster negativ för BTC/USD (−0,278 %, 8 av 20
+positiva) och positiv för ETH/USD (+0,576 %, 13 av 20); grinden mäter som
+förut poolat över symbolerna. Det som återstår före PAPER: PAPER kör inte
+v3:s valideringsexits (`research_exit_policy`, `research_entry_risk`,
+`research_max_hold_minutes` läses bara av replay; PAPER skulle använda
+`stop_loss_pct = 0.03`, `take_profit_rr = 2.2` och swing-hålltiden), och
+PAPER Shadow mäter en dagsstrategi på 4-timmars avkastning. Båda är
+beslutade att åtgärdas (2026-10-20) i separata ändringar.
 
 ## Champion PAPER Activation v1
 

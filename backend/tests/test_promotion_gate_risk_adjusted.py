@@ -223,11 +223,22 @@ def test_policy_snapshot_records_the_gate_version_and_path():
             "minimum_window_sharpe",
         ],
     }
+    assert snapshot["risk_adjusted_window_consistency"] == {
+        "applies_only_with_risk_adjusted_benchmark_path": True,
+        "metric": "median_exposed_window_return_pct",
+        "exposed_window": "trade_count > 0",
+        "required": "> 0",
+        "min_exposed_windows": 4,
+    }
 
 
-def test_trend_following_v3_real_evidence_still_fails_window_consistency():
-    # Through the gate's own evidence builder, as the repository calls it.
-    per_symbol = _trend_v3()
+def _v3_historical(per_symbol: dict | None = None) -> dict:
+    """Through the gate's own evidence builder, as the repository calls it.
+
+    Window trade counts: the real runs' flat windows are exactly the windows
+    with a 0 return (no trade).
+    """
+    per_symbol = per_symbol or _trend_v3()
     per_symbol["BTC/USD"]["walk_forward"]["strategy"].update(
         net_pnl_usd="17.67338301", total_execution_cost_usd="2.27604721"
     )
@@ -235,26 +246,85 @@ def test_trend_following_v3_real_evidence_still_fails_window_consistency():
         net_pnl_usd="21.07955774", total_execution_cost_usd="1.30682239"
     )
     for value in per_symbol.values():
-        value["walk_forward"]["regime_breakdown"] = {
-            "bull": {},
-            "bear": {},
-            "range": {},
-        }
-    historical = _historical_evidence(
+        walk_forward = value["walk_forward"]
+        walk_forward["regime_breakdown"] = {"bull": {}, "bear": {}, "range": {}}
+        for window in walk_forward["windows"]:
+            strategy = window["strategy"]
+            strategy.setdefault(
+                "trade_count", 0 if strategy["return_pct"] == "0" else 1
+            )
+    return _historical_evidence(
         {
             "per_symbol": per_symbol,
             "challenger_eligibility": _eligibility(per_symbol),
         }
     )
 
+
+def test_trend_following_v3_promotes_through_both_risk_adjusted_paths():
+    historical = _v3_historical()
+
     result = _evaluate(historical)
 
-    # The benchmark comparison now passes through the risk-adjusted path;
-    # the pooled median of the 48 windows is exactly 0 (21 positive, 8 flat),
-    # and the gate requires > 0.
-    assert historical["window_consistency"]["median_window_return_pct"] == "0"
+    # The pooled median of the 48 windows is exactly 0 (21 positive, 8 flat);
+    # over the 40 exposed windows it is +0.24308503.
+    consistency = historical["window_consistency"]
+    assert consistency["median_window_return_pct"] == "0"
+    assert consistency["exposed_windows"] == 40
+    assert consistency["median_exposed_window_return_pct"] == "0.24308503"
+    assert result["decision"] == "PROMOTED"
     assert result["reason_details"]["benchmark_path"]["path"] == (
         "risk_adjusted"
     )
+    window_path = result["reason_details"]["window_consistency_path"]
+    assert window_path["path"] == "risk_adjusted"
+    assert window_path["median_exposed_window_return_pct"] == "0.24308503"
+
+
+def test_exposed_window_median_needs_the_risk_adjusted_benchmark_path():
+    # A raw-benchmark winner with a non-positive median gets no alternative.
+    eligibility = _eligibility(_fully_invested_winner())
+    historical = _historical(eligibility)
+    historical["window_consistency"] = {
+        "median_window_return_pct": "0",
+        "exposed_windows": 12,
+        "median_exposed_window_return_pct": "1.5",
+    }
+
+    result = _evaluate(historical)
+
     assert result["decision"] == "REJECTED"
     assert result["reason_codes"] == ["poor_window_consistency"]
+    detail = result["reason_details"]["poor_window_consistency"]
+    assert detail["risk_adjusted_benchmark_path"] is False
+
+
+def test_exposed_window_median_must_be_positive_with_enough_windows():
+    for exposed_windows, median, failed in (
+        (40, "0", "median_exposed_window_return"),
+        (40, "-0.1", "median_exposed_window_return"),
+        (3, "0.5", "min_exposed_windows"),
+        (40, None, "median_exposed_window_return"),
+    ):
+        historical = _historical(_eligibility(_trend_v3()))
+        historical["window_consistency"] = {
+            "median_window_return_pct": "0",
+            "exposed_windows": exposed_windows,
+            "median_exposed_window_return_pct": median,
+        }
+
+        result = _evaluate(historical)
+
+        assert result["decision"] == "REJECTED"
+        assert result["reason_codes"] == ["poor_window_consistency"]
+        path = result["reason_details"]["poor_window_consistency"][
+            "risk_adjusted_path"
+        ]
+        assert failed in path["failed"]
+
+
+def test_positive_raw_median_needs_no_alternative():
+    result = _evaluate(_historical(_eligibility(_trend_v3())))
+
+    assert result["decision"] == "PROMOTED"
+    assert "window_consistency_path" not in result["reason_details"]
