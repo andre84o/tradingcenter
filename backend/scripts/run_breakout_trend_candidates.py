@@ -635,17 +635,33 @@ async def _checkpoint_windows(
             f"Candidate {candidate['id']} has no completed validation; "
             "run `validate` first"
         )
-    rows = await research_repository.get_validation_checkpoints(
-        candidate_id=UUID(str(candidate["id"])),
-        validation_fingerprint=fingerprint,
-    )
+    # Each symbol's windows live under the fingerprint of the run that
+    # validated it; symbols kept from an earlier run carry their own.
+    symbol_fingerprints: dict[str, str] = {}
+    for symbol, value in (summary.get("per_symbol") or {}).items():
+        if isinstance(value, dict):
+            symbol_fingerprints[symbol] = str(
+                value.get("checkpoint_fingerprint") or fingerprint
+            )
     windows: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        if row["checkpoint_kind"] != "walk_forward":
-            continue
-        result = (row.get("payload") or {}).get("result")
-        if isinstance(result, dict):
-            windows.setdefault(row["symbol"], []).append(result)
+    for symbol_fingerprint in sorted(
+        set(symbol_fingerprints.values()) | {fingerprint}
+    ):
+        rows = await research_repository.get_validation_checkpoints(
+            candidate_id=UUID(str(candidate["id"])),
+            validation_fingerprint=symbol_fingerprint,
+        )
+        for row in rows:
+            if row["checkpoint_kind"] != "walk_forward":
+                continue
+            symbol = row["symbol"]
+            if symbol_fingerprints.get(symbol, fingerprint) != (
+                symbol_fingerprint
+            ):
+                continue
+            result = (row.get("payload") or {}).get("result")
+            if isinstance(result, dict):
+                windows.setdefault(symbol, []).append(result)
     for results in windows.values():
         results.sort(key=lambda item: int(item["window"]["index"]))
     return windows
@@ -781,8 +797,11 @@ async def cmd_persist(args, candidates) -> dict[str, Any]:
                     "genome": spec["genome"],
                     "provenance": spec["evidence"]["provenance"],
                     "validation_fingerprint": (
-                        summary.get("checkpointing") or {}
-                    ).get("fingerprint"),
+                        history.get("checkpoint_fingerprint")
+                        or (summary.get("checkpointing") or {}).get(
+                            "fingerprint"
+                        )
+                    ),
                     "source": "research_validation_checkpoints",
                 },
                 extra_summary={
@@ -1299,9 +1318,21 @@ async def cmd_report(args, candidates) -> dict[str, Any]:
                     for symbol, metrics in per_symbol.items()
                 },
                 "pooled_challenger_eligibility": {
+                    "version": summary.get("challenger_eligibility_version")
+                    or "challenger-eligibility-v1",
                     "eligible": eligibility.get("eligible"),
                     "reason": eligibility.get("reason"),
+                    "paths": eligibility.get("paths"),
                     "checks": eligibility.get("checks"),
+                    "risk_adjusted_checks": eligibility.get(
+                        "risk_adjusted_checks"
+                    ),
+                    "symbols": sorted(
+                        (summary.get("per_symbol") or {}).keys()
+                    ),
+                    "carried_over_symbols": (
+                        summary.get("checkpointing") or {}
+                    ).get("carried_over_symbols", []),
                 },
                 "per_symbol_vs_pooled_flag": (
                     bool(eligibility.get("eligible"))

@@ -553,6 +553,19 @@ async def _exercise_validation_checkpoint_round_trip() -> None:
                 "backtest_id": "test",
             },
         )
+        # Scoped to ETH/USD: the BTC/USD row under fingerprint-a stays.
+        removed = await repository.prune_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-b",
+            symbols=["ETH/USD"],
+        )
+        assert removed == 0
+        kept = await repository.get_validation_checkpoints(
+            candidate_id=candidate_id,
+            validation_fingerprint="fingerprint-a",
+        )
+        assert len(kept) == 1
+
         removed = await repository.prune_validation_checkpoints(
             candidate_id=candidate_id,
             validation_fingerprint="fingerprint-b",

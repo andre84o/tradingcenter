@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, timedelta, timezone
@@ -368,13 +369,172 @@ def _challenger_rejection_details(
         eligibility.get("reason")
         or "challenger_eligibility_failed"
     )
-    return {
+    details: dict[str, Any] = {
         "rejection_reason": reason,
         "failed_challenger_checks": failed_checks,
     }
+    risk_adjusted = eligibility.get("risk_adjusted_checks")
+    if isinstance(risk_adjusted, dict):
+        details["failed_risk_adjusted_checks"] = [
+            name
+            for name, detail in risk_adjusted.items()
+            if isinstance(detail, dict) and detail.get("passed") is False
+        ]
+    return details
+
+
+CHALLENGER_ELIGIBILITY_V1 = "challenger-eligibility-v1"
+CHALLENGER_ELIGIBILITY_V2 = "challenger-eligibility-v2"
+CHALLENGER_ELIGIBILITY_VERSIONS = frozenset(
+    {CHALLENGER_ELIGIBILITY_V1, CHALLENGER_ELIGIBILITY_V2}
+)
 
 
 def challenger_eligibility(
+    *,
+    per_symbol: dict[str, dict[str, Any]],
+    settings: Settings,
+    version: str = CHALLENGER_ELIGIBILITY_V1,
+) -> dict[str, Any]:
+    """Challenger gate over every symbol's walk-forward summary.
+
+    v1 (default, unchanged output) requires beating fully invested buy &
+    hold and SMA trend in raw mean return. v2 keeps v1 as one path and adds
+    a risk-adjusted path: the same sample, return and drawdown checks plus
+    every symbol's annualized window Sharpe at or above
+    ``research_challenger_min_sharpe``. v2's ``checks`` are v1's checks
+    unchanged, so readers of individual checks (Promotion Gate) see the
+    same values; the risk-adjusted checks are reported separately.
+    """
+    if version not in CHALLENGER_ELIGIBILITY_VERSIONS:
+        raise ValueError(f"Unsupported challenger eligibility {version}")
+    v1 = _challenger_eligibility_v1(per_symbol=per_symbol, settings=settings)
+    if version == CHALLENGER_ELIGIBILITY_V1:
+        return v1
+    return _challenger_eligibility_v2(
+        v1=v1, per_symbol=per_symbol, settings=settings
+    )
+
+
+def window_sharpe_annualized(
+    window_returns_pct: list[Decimal],
+    *,
+    test_days: int,
+) -> Decimal | None:
+    """Mean / sample stdev of window returns, annualized by sqrt(365/test).
+
+    The same formula as the research report's ``window_sharpe_annualized``.
+    None with fewer than two windows or zero variance.
+    """
+    if len(window_returns_pct) < 2 or test_days <= 0:
+        return None
+    mean = sum(window_returns_pct, ZERO) / Decimal(len(window_returns_pct))
+    variance = sum(
+        ((value - mean) ** 2 for value in window_returns_pct), ZERO
+    ) / Decimal(len(window_returns_pct) - 1)
+    if variance <= ZERO:
+        return None
+    return Decimal(
+        str(
+            float(mean)
+            / math.sqrt(float(variance))
+            * math.sqrt(365 / test_days)
+        )
+    )
+
+
+def _symbol_window_returns(value: dict[str, Any]) -> list[Decimal]:
+    walk_forward = value.get("walk_forward")
+    if not isinstance(walk_forward, dict):
+        return []
+    returns = []
+    for window in walk_forward.get("windows") or []:
+        if not isinstance(window, dict):
+            continue
+        strategy = window.get("strategy") or {}
+        if strategy.get("return_pct") is not None:
+            returns.append(_d(strategy.get("return_pct")))
+    return returns
+
+
+def _challenger_eligibility_v2(
+    *,
+    v1: dict[str, Any],
+    per_symbol: dict[str, dict[str, Any]],
+    settings: Settings,
+) -> dict[str, Any]:
+    v1_checks = v1.get("checks") or {}
+    raw_benchmark_passed = bool(v1.get("eligible"))
+    test_days = int(settings.research_walk_forward_test_days)
+    required = settings.research_challenger_min_sharpe
+    sharpe_by_symbol: dict[str, str | None] = {}
+    sharpe_values: list[Decimal] = []
+    sharpe_missing = False
+    for symbol, value in per_symbol.items():
+        walk_forward = value.get("walk_forward")
+        if not (
+            isinstance(walk_forward, dict)
+            and int(walk_forward.get("window_count") or 0) > 0
+        ):
+            continue
+        sharpe = window_sharpe_annualized(
+            _symbol_window_returns(value), test_days=test_days
+        )
+        sharpe_by_symbol[symbol] = None if sharpe is None else str(sharpe)
+        if sharpe is None:
+            sharpe_missing = True
+        else:
+            sharpe_values.append(sharpe)
+    weakest = min(sharpe_values) if sharpe_values else None
+    sharpe_check = {
+        # Every symbol must clear the floor: a strong symbol cannot hide a
+        # weak one. A symbol without a defined Sharpe fails closed.
+        "passed": bool(
+            sharpe_by_symbol
+            and not sharpe_missing
+            and weakest is not None
+            and weakest >= required
+        ),
+        "actual_min": None if weakest is None else str(weakest),
+        "per_symbol": sharpe_by_symbol,
+        "required": f">= {required}",
+        "annualization": f"sqrt(365 / {test_days})",
+    }
+    risk_adjusted_checks = {
+        key: v1_checks[key]
+        for key in (
+            "minimum_windows",
+            "minimum_trades",
+            "positive_mean_return",
+            "drawdown_limit",
+        )
+        if key in v1_checks
+    }
+    risk_adjusted_checks["minimum_window_sharpe"] = sharpe_check
+    risk_adjusted_passed = len(risk_adjusted_checks) == 5 and all(
+        bool(item.get("passed")) for item in risk_adjusted_checks.values()
+    )
+    eligible = raw_benchmark_passed or risk_adjusted_passed
+    if raw_benchmark_passed:
+        reason = "all_challenger_gates_passed"
+    elif risk_adjusted_passed:
+        reason = "risk_adjusted_challenger_gates_passed"
+    else:
+        reason = "one_or_more_challenger_gates_failed"
+    return {
+        **v1,
+        "version": CHALLENGER_ELIGIBILITY_V2,
+        "eligible": eligible,
+        "reason": reason,
+        "paths": {
+            "raw_benchmark": raw_benchmark_passed,
+            "risk_adjusted": risk_adjusted_passed,
+        },
+        "risk_adjusted_checks": risk_adjusted_checks,
+    }
+
+
+def _challenger_eligibility_v1(
     *,
     per_symbol: dict[str, dict[str, Any]],
     settings: Settings,
@@ -674,6 +834,84 @@ async def _load_candle_sets(
             )
         candle_sets[interval] = rows
     return candle_sets
+
+
+def _carried_over_per_symbol(
+    *,
+    candidate: dict[str, Any],
+    settings: Settings,
+    benchmark_interval: int,
+    current_symbols: list[str],
+) -> dict[str, dict[str, Any]]:
+    """Earlier per-symbol results this validation keeps for other symbols.
+
+    A symbol validated in an earlier run (e.g. BTC/USD alone, then ETH/USD
+    alone) is kept only when its checkpoint fingerprint is exactly the
+    fingerprint this candidate, genome and settings would produce for that
+    run's symbol list, i.e. the earlier run differs from this one only in
+    which symbols it covered. Anything else is dropped (fail closed).
+    """
+    previous = candidate.get("validation_summary")
+    if not isinstance(previous, dict):
+        return {}
+    previous_per_symbol = previous.get("per_symbol")
+    if not isinstance(previous_per_symbol, dict):
+        return {}
+    run_fingerprint = (previous.get("checkpointing") or {}).get("fingerprint")
+    run_symbols = (previous.get("checkpointing") or {}).get("symbols")
+    expected: dict[tuple[str, ...], str] = {}
+
+    def fingerprint_for(symbols: tuple[str, ...]) -> str:
+        if symbols not in expected:
+            expected[symbols] = validation_checkpoint_fingerprint(
+                candidate=candidate,
+                settings=settings.model_copy(
+                    update={"market_data_symbols": ",".join(symbols)}
+                ),
+                benchmark_interval=benchmark_interval,
+            )
+        return expected[symbols]
+
+    kept: dict[str, dict[str, Any]] = {}
+    for symbol, value in previous_per_symbol.items():
+        if symbol in current_symbols or not isinstance(value, dict):
+            continue
+        walk_forward = value.get("walk_forward")
+        if not (
+            isinstance(walk_forward, dict)
+            and int(walk_forward.get("window_count") or 0) > 0
+        ):
+            continue
+        fingerprint = value.get("checkpoint_fingerprint") or run_fingerprint
+        if not fingerprint:
+            continue
+        symbols = value.get("checkpoint_symbols") or run_symbols
+        if symbols:
+            orders = [tuple(symbols)]
+        else:
+            # Summaries from before checkpointing.symbols existed: the
+            # stored key order is not reliable (jsonb), so try every order.
+            from itertools import permutations
+
+            keys = tuple(previous_per_symbol)
+            orders = list(permutations(keys)) if len(keys) <= 3 else []
+        match = next(
+            (
+                order
+                for order in orders
+                if fingerprint_for(order) == fingerprint
+            ),
+            None,
+        )
+        if match is None:
+            continue
+        kept[symbol] = {
+            **value,
+            "checkpoint_fingerprint": fingerprint,
+            "checkpoint_symbols": list(match),
+            "carried_over": True,
+        }
+    return kept
 
 
 async def validate_strategy_candidate(
@@ -985,9 +1223,12 @@ async def validate_strategy_candidate(
     )
     checkpoint_rows: list[dict[str, Any]] = []
     if checkpoint_repository is not None:
+        # Only this run's symbols: another symbol's completed windows from
+        # an earlier run stay (see _carried_over_per_symbol).
         await checkpoint_repository.prune_validation_checkpoints(
             candidate_id=candidate_id,
             validation_fingerprint=checkpoint_fingerprint,
+            symbols=list(settings.market_data_symbol_list),
         )
         checkpoint_rows = (
             await checkpoint_repository.get_validation_checkpoints(
@@ -1509,14 +1750,27 @@ async def validate_strategy_candidate(
             window_status="completed",
         )
 
+    for value in per_symbol.values():
+        value["checkpoint_fingerprint"] = checkpoint_fingerprint
+        value["checkpoint_symbols"] = list(symbols)
+    carried_over = _carried_over_per_symbol(
+        candidate=candidate,
+        settings=settings,
+        benchmark_interval=benchmark_interval,
+        current_symbols=list(symbols),
+    )
+    per_symbol.update(carried_over)
+
     await emit_progress(
         phase="challenger_eligibility",
         fraction=1.0,
         symbol_total=symbol_total,
     )
+    eligibility_version = settings.research_challenger_eligibility_version
     eligibility = challenger_eligibility(
         per_symbol=per_symbol,
         settings=settings,
+        version=eligibility_version,
     )
     status = (
         "validated"
@@ -1526,12 +1780,15 @@ async def validate_strategy_candidate(
     return status, {
         **base_summary,
         "per_symbol": per_symbol,
+        "challenger_eligibility_version": eligibility_version,
         "challenger_eligibility": eligibility,
         **_challenger_rejection_details(eligibility),
         "checkpointing": {
             "enabled": checkpoint_repository is not None,
             "version": CHECKPOINT_VERSION,
             "fingerprint": checkpoint_fingerprint,
+            "symbols": list(symbols),
+            "carried_over_symbols": sorted(carried_over),
             "reused_preflights": reused_preflights,
             "reused_windows": reused_windows,
             "saved_preflights": saved_preflights,
