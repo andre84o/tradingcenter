@@ -1,0 +1,287 @@
+"""Short trend-following test: daily trend, 4h structure, ATR stop, trailing.
+
+The first candidate that uses the research-only exit and risk fields instead
+of a fixed percent stop and target:
+
+- entry: 1d close above EMA200 (EMA warm) and a bullish 4h structure, where
+  "bullish structure" is market_structure_shift_bullish OR higher_low on 240m
+  (one derived_expression feature, since the rule language has no OR between
+  rules);
+- stop: 2.0 x ATR(14) of the 1d snapshot at entry (research_entry_risk), no
+  fixed target;
+- exit: percent trailing (research_exit_policy, activation 2 %, trail 6 %),
+  the ATR stop or the swing maximum hold (72 h).
+
+This is a new hypothesis, not a seed-profile gate: no research profile in
+agent_strategy_research describes it. Risk sizing comes from the macro-swing
+seed (the swing lineage). Every subcommand reuses the step 5b implementation
+in run_breakout_trend_candidates.py unchanged (validate with PostgreSQL
+checkpoints, persist, diagnose, report); only the candidate spec differs.
+There is no baseline subcommand.
+
+Zero PAPER/LIVE authority.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, uuid5
+
+from app.services.knowledge_bank import canonical_fingerprint
+
+_BREAKOUT_PATH = Path(__file__).with_name("run_breakout_trend_candidates.py")
+_SPEC = importlib.util.spec_from_file_location(
+    "run_breakout_trend_candidates", _BREAKOUT_PATH
+)
+step5b = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(step5b)
+
+SPEC_VERSION = "trend-following-candidates-v1"
+RISK_LINEAGE = "macro-swing"
+STRATEGY_FAMILY = "trend_following"
+TREND_INTERVAL = 1440
+STRUCTURE_INTERVAL = 240
+STRUCTURE_FEATURE = "bullish_structure_240"
+# The seed's stop_loss_pct stays in the genome as the runtime fallback only;
+# research replay sizes and stops on the ATR plan. The seed take_profit_rr is
+# used by Risk Guard sizing in replay but no take-profit price is set.
+SPEC_VERSIONS: dict[str, dict[str, Any]] = {
+    "trend-following-candidates-v1": {
+        "research_entry_risk": {
+            "policy_version": "atr-entry-risk-v1",
+            "atr_timeframe_minutes": TREND_INTERVAL,
+            "atr_multiple": 2.0,
+            "take_profit_rr": None,
+        },
+        "research_exit_policy": {
+            "policy_version": "profit-protection-trailing-v1",
+            "activation_pct": 0.02,
+            "trail_pct": 0.06,
+        },
+    },
+}
+
+
+def structure_adapter() -> dict[str, Any]:
+    """bullish_structure_240 = market_structure_shift_bullish OR higher_low."""
+    return {
+        "feature_key": STRUCTURE_FEATURE,
+        "mode": "derived_expression",
+        "value_type": "boolean",
+        "expression": {
+            "op": "or",
+            "args": [
+                {
+                    "op": "eq",
+                    "args": [
+                        {"field": "market_structure_shift_bullish"},
+                        {"const": True},
+                    ],
+                },
+                {
+                    "op": "eq",
+                    "args": [{"field": "higher_low"}, {"const": True}],
+                },
+            ],
+        },
+        "primitive_features": [
+            "market_structure_shift_bullish",
+            "higher_low",
+        ],
+    }
+
+
+def entry_rules() -> list[dict[str, Any]]:
+    def rule(
+        interval: int, feature: str, operator: str, value: Any
+    ) -> dict[str, Any]:
+        return {
+            "timeframe_minutes": interval,
+            "feature": feature,
+            "operator": operator,
+            "value": value,
+        }
+
+    return [
+        rule(TREND_INTERVAL, "ema_200_warmup_complete", "eq", True),
+        rule(TREND_INTERVAL, "ema_200_distance_pct", "gt", 0),
+        rule(STRUCTURE_INTERVAL, STRUCTURE_FEATURE, "eq", True),
+    ]
+
+
+def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
+    spec_version = spec_version or SPEC_VERSION
+    spec = SPEC_VERSIONS[spec_version]
+    seed = step5b._seed_genome(RISK_LINEAGE)
+    risk = {
+        key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed
+    }
+    lineage = "trend-following-1d"
+    genome = {
+        "lineage": lineage,
+        "strategy_type": "research_rule_spec_v1",
+        "research_only": True,
+        "trading_style": "swing",
+        "research_history_candles": step5b.RESEARCH_HISTORY_CANDLES,
+        "research_entry_risk": dict(spec["research_entry_risk"]),
+        "research_exit_policy": dict(spec["research_exit_policy"]),
+        **risk,
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "long",
+            "trading_style": "swing",
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "entry_rules": entry_rules(),
+            "exit_rules": [],
+            "risk_rules": {},
+            "required_features": [],
+            "unresolved_rules": {"entry_rules": [], "exit_rules": []},
+            "feature_specs": [],
+            "feature_adapters": {STRUCTURE_FEATURE: structure_adapter()},
+        },
+    }
+    provenance = {
+        "origin": "system_hypothesis",
+        "spec_version": spec_version,
+        "strategy_family": STRATEGY_FAMILY,
+        "hypothesis_source": (
+            "operator proposal 2026-10-20 after BREAKOUT_TREND_NO_EDGE, "
+            "MEAN_REVERSION_NO_EDGE and LIQUIDITY_SWEEP_NO_TRADES: fewer, "
+            "larger trades on the daily trend with the exits that the "
+            "short tests lacked"
+        ),
+        "gate": None,
+        "known_simplifications": {
+            "stop_model": (
+                "2.0 x ATR(14) on 1d at entry, fixed for the trade "
+                "(research_entry_risk)"
+            ),
+            "target": "none; trailing 2 % activation / 6 % trail on price",
+            "trailing_distance": (
+                "percent of price, not ATR (chandelier not available)"
+            ),
+            "direction": "long only (research_rule_spec_v1)",
+            "max_hold": (
+                "4320 minutes (trading_style=swing) caps every trend trade"
+            ),
+            "base_interval": (
+                "240m is the smallest rule timeframe, so stop and trailing "
+                "are checked on closed 4h candles"
+            ),
+        },
+        "risk_source": f"seed genome {RISK_LINEAGE} (sizing only)",
+    }
+    fingerprint = canonical_fingerprint(
+        {
+            "spec_version": spec_version,
+            "genome": genome,
+            "provenance": provenance,
+        }
+    )
+    return [
+        {
+            "label": "A",
+            "id": uuid5(
+                NAMESPACE_URL,
+                "tradingcenter:trend-following-candidate:" + fingerprint,
+            ),
+            "fingerprint": fingerprint,
+            "title": (
+                "trend_following A: 1d close above EMA200 with bullish 4h "
+                "structure; 2 x ATR stop, 6 % trailing, no fixed target"
+            ),
+            "strategy_type": "research_rule_spec_v1",
+            "lineage": lineage,
+            "hypothesis": {
+                "statement": (
+                    "BTC returns come from a few long daily trends; buying "
+                    "only while the daily close is above EMA200 and the 4h "
+                    "structure is bullish, with an ATR stop and a trailing "
+                    "exit, keeps the winners that fixed targets cut short "
+                    "and makes the 0.30 % round trip small against the move"
+                ),
+                "direction": "long",
+                "trading_style": "swing",
+                "uncertainties": [
+                    "72 h maximum hold cuts trend trades",
+                    "percent trailing instead of ATR trailing",
+                    "few trades per 90-day window",
+                ],
+            },
+            "evidence": {
+                "origin": "system_hypothesis",
+                "provenance": provenance,
+                "manual_design_fingerprint": fingerprint,
+                "design_version": spec_version,
+            },
+            "genome": genome,
+        }
+    ]
+
+
+COMMANDS = {
+    name: step5b.COMMANDS[name]
+    for name in ("plan", "create", "validate", "persist", "diagnose", "report")
+}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Short trend-following test through the step 5b chain. "
+            "Research-only; zero PAPER/LIVE authority."
+        )
+    )
+    parser.add_argument("command", choices=sorted(COMMANDS))
+    parser.add_argument("--only", help="Candidate labels (only A exists).")
+    parser.add_argument("--candidate", help="diagnose: one candidate label.")
+    parser.add_argument("--symbol", help="diagnose: one symbol, e.g. BTC/USD.")
+    parser.add_argument("--previous-candidate-id")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--output-dir", default="/var/lib/tradingcenter/trend-following"
+    )
+    parser.add_argument("--output", help="Write the command result as JSON.")
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=30,
+        help=(
+            "diagnose: trailing days for per-rule pass rates (daily rules "
+            "need more than the 3-day default of the 15m tests)."
+        ),
+    )
+    parser.add_argument(
+        "--spec",
+        choices=sorted(name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS),
+        default=SPEC_VERSION.rsplit("-", 1)[-1],
+        help="Frozen candidate spec version (default: latest).",
+    )
+    args = parser.parse_args()
+    spec_version = f"trend-following-candidates-{args.spec}"
+
+    # The reused commands read these module globals for run summaries and
+    # experiment fingerprints.
+    step5b.SPEC_VERSION = spec_version
+    step5b.RUN_SUMMARY_KEY = "trend_following_run_v1"
+    candidates = step5b._selected(
+        build_candidates(spec_version), args.candidate or args.only
+    )
+    payload = asyncio.run(COMMANDS[args.command](args, candidates))
+    text = json.dumps(payload, indent=2, sort_keys=True, default=str)
+    if args.output:
+        Path(args.output).write_text(text + "\n", encoding="utf-8")
+        print(f"output={args.output}")
+    if args.command in {"plan", "report"}:
+        print(text)
+
+
+if __name__ == "__main__":
+    main()

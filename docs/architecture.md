@@ -1095,6 +1095,76 @@ den är gjord.
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
 
+#### `LIQUIDITY_SWEEP_NO_TRADES`
+
+**Status:** TESTED_NOT_SUPPORTED. Registrerad 2026-10-20.
+
+**Vad testades:** `liquidity_sweep_reversal` (`conservative-day`), kandidat A
+(15m) på BTC/USD, fönster 10–14, i två versioner: v1 lika med profilens gate
+(kandidat `6f7412a6-c333-5f69-baed-11b31ab94085`) och v2 med lättade trösklar
+för stöd och volym (kandidat `5b9927e7-f28c-59c6-9d79-6cc1eb0c2aea`; v2 på
+`2c03c4b`).
+
+**Resultat:** 0 trades i båda. `all_rules_pass_count = 0`: de sex villkoren
+var aldrig uppfyllda samtidigt, inte heller när stödstyrkan sänktes till 50,
+stödavståndet höjdes till 2 % och volymkravet sänktes till 0,8.
+
+**Varför:** `liquidity_sweep_reclaim` (senaste candlens low under senaste swing
+low och stängning över den) är i sig ovanlig och kräver att en sweep just
+hänt. Den sammanfaller sällan med `macd_histogram > 0`, eftersom histogrammet
+oftast är negativt direkt efter ett fall under en swing low. Villkoren
+motverkar varandra. Det är ett resonemang, inte uppmätt: `diagnose` mäter
+regelpassage över de senaste dagarna, inte över testperioden, och mäter inte
+samförekomst.
+
+**Vad som inte testades:** att släppa `macd_histogram > 0` eller ersätta det
+med en bekräftelse candlen efter sweepen; gren B (60m).
+
+**Nästa steg:** inga fler körningar med samma villkor. Vill man pröva
+sweep-idén igen är MACD-villkoret det som ska ändras först, och det är ett
+beslut, inte en tröskeljustering.
+
+**Knowledge Bank:** registreras som `TESTED_NOT_SUPPORTED` med
+`projector_name = operator-verdict`, som de tidigare avvisningarna, om
+experimentets poster finns. Verifieringen läggs in här när den är gjord.
+
+**Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
+`RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
+
+#### `trend_following` (1d trend, 4h struktur): kort test
+
+**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+
+**Syfte:** första kandidaten som använder de research-only exitfälten i
+stället för fast procentstopp och mål. De tre korta testerna visade att
+brutto låg nära noll och att 72–92 % av förlusttradesen låg på vinst innan de
+vände; testet prövar om ATR-stopp och trailing minskar den återlämnade vinsten
+och om färre, större trades bär kostnaden på 0,30 % tur och retur.
+
+**Kandidat:** `backend/scripts/run_trend_following_candidates.py` (spec
+`trend-following-candidates-v1`, lineage `trend-following-1d`, kandidat A).
+Ingen seed-profil beskriver hypotesen; den är operatörens förslag efter de tre
+avvisningarna. Risknycklar (positionsstorlek 7 % av kassan, cooldown 90 min)
+från `macro-swing`-seeden.
+- Entry: 1d `ema_200_warmup_complete`, 1d `ema_200_distance_pct > 0` och
+  240m `bullish_structure_240`, en härledd feature
+  `or(market_structure_shift_bullish, higher_low)`. Bara long.
+- Stopp: `research_entry_risk` med 2,0 × ATR(14) på 1d vid entry, inget fast
+  mål (`take_profit_rr: null`).
+- Exit: `research_exit_policy` `profit-protection-trailing-v1` med aktivering
+  2 % och trail 6 % (bråkdelar 0,02 / 0,06 i genomet), ATR-stoppet eller
+  maxhålltiden 72 h (`swing`).
+- 240 candles historik (EMA200 på 1d kräver 200 stängda dagar), beslut var
+  15:e minut (standard). Minsta regeltidsram är 240m, så stopp och trailing
+  kontrolleras på stängda 4h-candles.
+
+**Testupplägg:** BTC/USD, fönster 10–14 (2022-06-02 → 2023-09-27), från en
+separat klon. Kända begränsningar: 72 h maxhålltid klipper trendtrades (det
+finns inget research-fält för hålltid), trailingen mäts i procent av priset
+och inte i ATR, och antalet trades per 90-dagarsfönster blir lågt. 1d- och
+240m-candles måste finnas från cirka 2021-10 (240 dagar före första
+fönstret); saknas de stannar valideringen med `insufficient_history`.
+
 ### Strategitestning – sammanfattning (2026-10-20)
 
 Korta tester av seed-profilerna som `research_rule_spec_v1`-kandidater. Alla
@@ -1106,6 +1176,7 @@ avgift + 5 bps slippage per sida, 72 h maxhålltid.
 | `breakout-trend` | v3 (5m, SL 2,5 %, RR 1,5) | 261 | 38,3 % | −0,13 | −8,62 USD | 1 av 5 | REJECTED |
 | `mean_reversion` | v1 (15m, SL 2,0 %, RR 1,5) | 152 | 38,8 % | −0,16 | −4,06 USD | 0 av 5 | REJECTED (nära noll brutto) |
 | `mean_reversion` | v2 (15m, SL 2,0 %, RR 1,2, VWAP-exit) | 306 | 23,9 % | −0,14 | −7,20 USD | 0 av 5 | REJECTED |
+| `liquidity_sweep_reversal` | v1 (15m, gaten) och v2 (lättade trösklar) | 0 | – | – | – | – | TESTED_NOT_SUPPORTED (inga trades) |
 
 **Slutsats:** ingen av de testade strategierna har en edge efter kostnader.
 Brutto ligger alla nära noll (−0,88, −0,44 och +0,08 USD); det är kostnaderna
@@ -1127,12 +1198,13 @@ resultatet sämre.
   för att godkänna.
 
 **Strategifamiljer som återstår:**
-- `liquidity_sweep_reversal` (`conservative-day`) och
-  `market_structure_shift` (`macro-swing`): `research_testable` med befintliga
-  features (`liquidity_sweep_reclaim` och `market_structure_shift_bullish`
-  finns i `price_action.py`). Ingen ny primitiv behövs för ett kort test.
+- `market_structure_shift` (`macro-swing`): `research_testable` med
+  befintliga features. Trendföljningstestet ovan använder
+  `market_structure_shift_bullish` på 240m som en del av entryn.
 - `event_retracement` (`news-reactive-day`): blockerad
   (`blocked_historical_event_context`) tills det finns historisk event-data.
+- `liquidity_sweep_reversal`: testad, inga trades
+  (`LIQUIDITY_SWEEP_NO_TRADES`).
 
 **Möjliga nästa steg:**
 1. Testa `mean_reversion` v1 med bredare stopp (2,5 %), eller trailing stop
@@ -1144,8 +1216,8 @@ resultatet sämre.
 
 #### `liquidity_sweep_reversal` (conservative-day): kort test
 
-**Status:** v1 gav 0 trades; v2 med lättade trösklar körs (2026-10-20),
-resultatet registreras här.
+**Status:** avvisat. v1 och v2 gav båda 0 trades på BTC/USD, fönster 10–14
+(VPS 2026-10-20). Se `LIQUIDITY_SWEEP_NO_TRADES` nedan.
 
 **v1-resultat** (kandidat A, BTC/USD, fönster 10–14, VPS 2026-10-20): 0
 trades, `all_rules_pass_count = 0`. Regelpassage enligt `diagnose`:
