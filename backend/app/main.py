@@ -644,6 +644,7 @@ async def agent_replay_live(
     symbol: str | None = None,
     interval_minutes: int = 1,
     minutes: int = 240,
+    executions_only: bool = False,
 ):
     settings = get_settings()
     normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
@@ -677,27 +678,35 @@ async def agent_replay_live(
     )
     start = end - timedelta(minutes=minutes)
     try:
-        candles, decisions, positions, executions = await asyncio.gather(
-            repository.get_candles(
-                exchange=settings.market_data_provider.lower(),
-                symbol=normalized_symbol,
-                interval_minutes=interval_minutes,
-                start=start,
-                end=end,
-            ),
-            repository.get_recent_decisions(
-                symbol=normalized_symbol,
-                start=start,
-            ),
-            repository.get_open_positions(
-                symbol=normalized_symbol,
-            ),
-            repository.get_recent_executions(
-                symbol=normalized_symbol,
-                start=start,
-                end=end,
-            ),
+        candle_query = repository.get_candles(
+            exchange=settings.market_data_provider.lower(),
+            symbol=normalized_symbol,
+            interval_minutes=interval_minutes,
+            start=start,
+            end=end,
         )
+        execution_query = repository.get_recent_executions(
+            symbol=normalized_symbol,
+            start=start,
+            end=end,
+        )
+        if executions_only:
+            candles, executions = await asyncio.gather(
+                candle_query, execution_query
+            )
+            decisions, positions = [], []
+        else:
+            candles, executions, decisions, positions = await asyncio.gather(
+                candle_query,
+                execution_query,
+                repository.get_recent_decisions(
+                    symbol=normalized_symbol,
+                    start=start,
+                ),
+                repository.get_open_positions(
+                    symbol=normalized_symbol,
+                ),
+            )
     except AgentReplayRepositoryError as exc:
         raise HTTPException(
             status_code=503,
