@@ -15,6 +15,10 @@ from app.services.research_timeframe_synthesis import (
     is_synthetic_timeframe,
 )
 from app.services.backtest import REPLAY_SEMANTICS_LIVE_ALIGNED
+from app.services.backtest_analysis import (
+    _PRIOR_HIGH_REFERENCES,
+    PRIOR_HIGH_REFERENCE_VERSION,
+)
 from app.services.strategy_registry import (
     WEIGHTED_SIGNAL_V1,
     get_strategy_definition,
@@ -136,6 +140,18 @@ def validation_checkpoint_fingerprint(
         payload["execution"][
             "feature_engine_version"
         ] = FEATURE_ENGINE_VERSION
+
+    entry_risk = (
+        genome.get("research_entry_risk") if isinstance(genome, dict) else None
+    )
+    if (
+        isinstance(entry_risk, dict)
+        and entry_risk.get("reference") in _PRIOR_HIGH_REFERENCES
+    ):
+        # Windows replayed before the prior-high fix rejected every entry.
+        payload["execution"][
+            "prior_high_reference_version"
+        ] = PRIOR_HIGH_REFERENCE_VERSION
 
     encoded = json.dumps(
         payload,
