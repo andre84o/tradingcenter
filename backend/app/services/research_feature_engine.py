@@ -399,6 +399,9 @@ def verify_history_feature_spec(raw_spec: dict[str, Any]) -> dict[str, Any]:
         "lookback_bars": lookback,
         "required_history_bars": required_history_bars,
         "parameter_provenance": history_spec.get("parameter_provenance") or {},
+        # Preserve fingerprints of every existing source_evidence adapter.
+        # Explicit research-only hypotheses receive a distinct identity.
+        **({"research_only": True} if history_spec.get("research_only") is True else {}),
         "expression": expression if isinstance(expression, dict) else None,
         "sequence": sequence if isinstance(sequence, list) else None,
         "structural_valid": not errors,
