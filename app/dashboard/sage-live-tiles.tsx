@@ -3814,7 +3814,7 @@ function AgentModal({ onClose, children }: { onClose: () => void; children: Reac
       aria-modal="true"
     >
       <div
-        className="sage-scroll max-h-[85vh] w-full max-w-4xl overflow-y-auto rounded-2xl border p-5 shadow-2xl"
+        className="sage-scroll max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-5 shadow-2xl"
         style={{ background: SURFACE, borderColor: BORDER, color: "#1f2937" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -3834,81 +3834,169 @@ function ColonyAgentDetail({
   capability?: ColonyCapability;
   onClose: () => void;
 }) {
+  const equity = num(a.net_equity_usd) ?? 0;
+  const birth = num(a.birth_capital_usd) ?? 0;
+  const pnl = equity - birth;
+  const pnlPct = birth > 0 ? (pnl / birth) * 100 : null;
   const dd = num(a.current_drawdown_pct ?? null);
   const rm = num(a.risk_multiplier ?? null);
-  const r = (v: string | null | undefined) => {
-    const n = num(v ?? null);
-    return n !== null ? n.toFixed(2) : "—";
-  };
+  const e10 = num(a.expectancy_r_10 ?? null);
+  const e20 = num(a.expectancy_r_20 ?? null);
   const e40 = num(a.expectancy_r_40 ?? null);
+  const st = agentState(a);
   const capStyle = capability ? CAP_STYLE[capability.status] ?? { color: "#94a3b8", label: humanize(capability.status) } : null;
+  const fmtR = (v: number | null) => (v !== null ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}R` : "—");
+  const modelLabel = [a.provider, a.model].filter(Boolean).join("/");
+
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="text-lg font-semibold text-slate-800">{a.lineage}</span>
-          <Chip tone="accent">#{a.agent_number}</Chip>
-          <Chip>G{a.generation ?? 0}</Chip>
-          <Chip tone={agentState(a) === "active" ? "pos" : agentState(a) === "probation" ? "warn" : "neutral"}>{agentState(a)}</Chip>
-        </span>
-        <button onClick={onClose} className="rounded-md px-2 py-0.5 text-xs text-slate-500 hover:bg-black/[0.04]">
-          stäng ✕
+    <div className="space-y-3">
+      {/* header */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-lg font-semibold text-slate-900">{a.lineage}</span>
+            <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : isRetired(a) ? "neg" : "neutral"}>{st}</Chip>
+            {a.execution_halted && <Chip tone="neg">halted</Chip>}
+            {a.stalled && <Chip tone="warn">stalled</Chip>}
+          </div>
+          <p className="mt-0.5 text-xs tabular-nums text-slate-400">
+            #{a.agent_number} · G{a.generation ?? 0}
+            {a.trading_style ? ` · ${humanize(a.trading_style)}` : ""}
+            {a.born_at ? ` · born ${a.born_at.slice(0, 10)}` : ""}
+            {modelLabel ? ` · ${modelLabel}` : ""}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Stäng"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-black/[0.05]"
+        >
+          ✕
         </button>
       </div>
 
+      {/* capability */}
       {capability && (
-        <div className="mt-2 flex items-start gap-2 rounded-lg p-2" style={{ background: SURFACE_ALT }}>
+        <div className="flex items-start gap-2 rounded-xl border p-3" style={{ borderColor: capStyle?.color ?? BORDER, background: SURFACE }}>
           <Lamp color={capStyle?.color ?? LAMP.off} className="mt-1" />
-          <span className="min-w-0 text-xs">
-            <span className="font-semibold text-slate-700">{capStyle?.label}</span>
-            <span className="block text-slate-500">{capability.reason}</span>
+          <div className="min-w-0 text-xs">
+            <p className="font-semibold text-slate-800">{capStyle?.label}</p>
+            <p className="text-slate-600">{capability.reason}</p>
             {capability.current_state_max_score != null && capability.entry_threshold != null && (
-              <span className="block tabular-nums text-slate-500">
-                current max {capability.current_state_max_score.toFixed(2)} vs entry {capability.entry_threshold.toFixed(2)}
-              </span>
+              <p className="mt-0.5 tabular-nums text-slate-500">
+                max reachable score {capability.current_state_max_score.toFixed(2)} vs entry threshold {capability.entry_threshold.toFixed(2)}
+              </p>
             )}
-          </span>
-        </div>
-      )}
-
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
-        <Stat k="trading equity" v={usd(num(a.net_equity_usd) ?? 0, 2)} />
-        <Stat k="birth capital" v={usd(num(a.birth_capital_usd) ?? 0, 2)} />
-        <Stat k="peak equity" v={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0, 2) : "—"} />
-        <Stat k="AI cost (separate)" v={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} />
-        <Stat k="drawdown" v={dd !== null ? `${dd.toFixed(1)}%` : "—"} tone={NEG} />
-        <Stat k="risk ×" v={rm !== null ? rm.toFixed(2) : "—"} />
-        <Stat k="episodes" v={`${a.completed_episodes ?? 0} (${a.reliable_lifecycle_episodes ?? 0} rel.)`} />
-        <Stat k="exp R10 / R20 / R40" v={`${r(a.expectancy_r_10)} / ${r(a.expectancy_r_20)} / ${r(a.expectancy_r_40)}`} tone={e40 !== null ? toneColor(e40) : undefined} />
-        <Stat k="lifecycle policy" v={a.lifecycle_policy_version ?? "—"} />
-        <Stat k="risk policy" v={a.risk_policy_version ?? "—"} />
-        <Stat k="born" v={a.born_at ? a.born_at.slice(0, 10) : "—"} />
-        <Stat k="model" v={[a.provider, a.model].filter(Boolean).join("/") || "—"} />
-      </div>
-
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-500">
-        {a.latest_lifecycle_reason && <span>latest: {humanize(a.latest_lifecycle_reason)}</span>}
-        {a.execution_halt_reason && <span style={{ color: NEG }}>halt: {a.execution_halt_reason}</span>}
-        {a.death_reason && <span style={{ color: NEG }}>death: {a.death_reason}</span>}
-        {a.probation_started_at && <span style={{ color: AMBER }}>probation {a.probation_started_at.slice(0, 10)}</span>}
-        {a.reactivated_at && <span style={{ color: POS }}>reactivated {a.reactivated_at.slice(0, 10)}</span>}
-        {a.retired_at && <span>retired {a.retired_at.slice(0, 10)}</span>}
-      </div>
-
-      {(a.lifecycle_history ?? []).length > 0 && (
-        <div className="mt-3 rounded-lg p-2.5" style={{ background: SURFACE_ALT }}>
-          <Label>Lifecycle history</Label>
-          <div className="mt-2">
-            <LifecycleTimeline
-              rows={(a.lifecycle_history ?? []).slice(0, 12).map((h) => ({
-                label: `${h.from_state ?? "—"} → ${h.to_state}`,
-                reason: h.reason,
-                at: h.created_at,
-              }))}
-            />
           </div>
         </div>
       )}
+
+      {/* capital + risk side by side */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <DetailSection title="Capital">
+          <p className="text-2xl font-bold leading-none tracking-tight tabular-nums text-slate-900">{usd(equity, 2)}</p>
+          <p className="mt-1 text-xs tabular-nums" style={{ color: toneColor(pnl) }}>
+            {signUsd(pnl, 2)}
+            {pnlPct !== null ? ` (${pct(pnlPct, 1)})` : ""}
+            <span className="text-slate-400"> since birth</span>
+          </p>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <DetailFigure label="Birth" value={usd(birth, 2)} />
+            <DetailFigure label="Peak" value={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0, 2) : "—"} />
+            <DetailFigure label="AI cost" value={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} color="#64748b" />
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">AI cost is tracked separately and not deducted from equity.</p>
+        </DetailSection>
+
+        <DetailSection title="Risk & edge">
+          <div className="grid grid-cols-3 gap-2">
+            <DetailFigure label="Drawdown" value={dd !== null ? `${dd.toFixed(1)}%` : "—"} color={dd !== null && dd > 10 ? NEG : undefined} />
+            <DetailFigure label="Risk ×" value={rm !== null ? rm.toFixed(2) : "—"} />
+            <DetailFigure label="Episodes" value={`${a.completed_episodes ?? 0}`} />
+          </div>
+          {dd !== null && (
+            <div className="mt-2">
+              <Bar value={Math.min(100, dd * 4)} tone={dd > 10 ? NEG : dd > 5 ? AMBER : ACCENT} />
+            </div>
+          )}
+          <p className="mt-3 text-[10px] font-medium uppercase tracking-wider text-slate-400">Expectancy</p>
+          <div className="mt-0.5 grid grid-cols-3 gap-2">
+            <DetailFigure label="Last 10" value={fmtR(e10)} color={e10 !== null ? toneColor(e10) : undefined} />
+            <DetailFigure label="Last 20" value={fmtR(e20)} color={e20 !== null ? toneColor(e20) : undefined} />
+            <DetailFigure label="Last 40" value={fmtR(e40)} color={e40 !== null ? toneColor(e40) : undefined} />
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">
+            {a.reliable_lifecycle_episodes ?? 0} of {a.completed_episodes ?? 0} episodes count as reliable evidence.
+          </p>
+        </DetailSection>
+      </div>
+
+      {/* lifecycle */}
+      <DetailSection title="Lifecycle">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+          <DetailRow label="Lifecycle policy" value={a.lifecycle_policy_version ?? "legacy"} />
+          <DetailRow label="Risk policy" value={a.risk_policy_version ?? "legacy"} />
+          {a.last_trade_at && (
+            <DetailRow
+              label="Last trade"
+              value={`${a.last_trade_side ?? ""} ${a.last_trade_at.slice(0, 16).replace("T", " ")}`.trim()}
+              color={a.last_trade_side === "buy" ? POS : a.last_trade_side === "sell" ? NEG : undefined}
+            />
+          )}
+          {a.probation_started_at && <DetailRow label="Probation since" value={a.probation_started_at.slice(0, 10)} color={AMBER} />}
+          {a.reactivated_at && <DetailRow label="Reactivated" value={a.reactivated_at.slice(0, 10)} color={POS} />}
+          {a.retired_at && <DetailRow label="Retired" value={a.retired_at.slice(0, 10)} color={NEG} />}
+          {a.latest_lifecycle_reason && <DetailRow label="Latest reason" value={humanize(a.latest_lifecycle_reason)} />}
+          {a.execution_halt_reason && <DetailRow label="Halt reason" value={a.execution_halt_reason} color={NEG} />}
+          {a.death_reason && <DetailRow label="Death reason" value={a.death_reason} color={NEG} />}
+        </div>
+        {(a.lifecycle_history ?? []).length > 0 && (
+          <div className="mt-3 border-t pt-3" style={{ borderColor: BORDER }}>
+            <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">History</p>
+            <div className="mt-2">
+              <LifecycleTimeline
+                rows={(a.lifecycle_history ?? []).slice(0, 12).map((h) => ({
+                  label: `${h.from_state ?? "—"} → ${h.to_state}`,
+                  reason: h.reason,
+                  at: h.created_at,
+                }))}
+              />
+            </div>
+          </div>
+        )}
+      </DetailSection>
+    </div>
+  );
+}
+
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+      <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{title}</p>
+      <div className="mt-2">{children}</div>
+    </section>
+  );
+}
+
+function DetailFigure({ label, value, color }: { label: string; value: ReactNode; color?: string }) {
+  return (
+    <div>
+      <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{label}</p>
+      <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: color ?? "#0f172a" }}>
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function DetailRow({ label, value, color }: { label: string; value: ReactNode; color?: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <span className="text-slate-500">{label}</span>
+      <span className="text-right font-medium tabular-nums" style={{ color: color ?? "#1f2937" }}>
+        {value}
+      </span>
     </div>
   );
 }
