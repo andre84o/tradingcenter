@@ -2423,6 +2423,35 @@ ETH/USD
 
 The 2019-2026 archive now includes 1m/5m/15m/60m/4h/1d for BTC/USD and ETH/USD. The 1m series is Kraken-sparse rather than a synthetic every-minute grid and is used for short-horizon confirmation, protective-exit replay and path diagnostics. A consistency query confirmed that every stored 5m candle has at least one corresponding 1m candle within its five-minute interval.
 
+**XRP/USD and DOGE/USD archive support (2026-10-20, code only):**
+`import_kraken_full_history.py` now accepts these two additional symbols
+through the same parser, storage factory, PostgreSQL upsert, six native
+intervals (1/5/15/60/240/1440m), and the same 2019-01-01 to
+2026-07-01 UTC filter as BTC/ETH. Kraken pair identifiers are defined
+once in `app.services.market_data.kraken.KRAKEN_PAIRS` (`XRPUSD`,
+`XDGUSD`); archive import additionally accepts the `DOGEUSD` filename
+alias, rejecting ambiguous duplicates. The command validates SHA-256,
+all requested members, and optional `--dry-run` before constructing the
+repository or modifying the database. Writes are `exchange=kraken`,
+keyed by `(exchange,symbol,interval_minutes,open_time)`, and safe to
+retry as upserts. A missing archival candle is **not** synthesized.
+The dates specify the shared research window, not equal market listing
+dates or guaranteed data continuity.
+
+This is **not a production data coverage claim**: no XRP/DOGE rows,
+row counts, range audits, source consistency, or post-import backtest
+results have been verified on the VPS. Once the operator imports with
+existing PostgreSQL credentials, audit coverage per symbol/timeframe
+before relying on a test. The single-symbol historical backtest and
+walk-forward benchmark accept `--symbol XRP/USD` or `--symbol DOGE/USD`
+and store results using the existing repositories. Default research
+candidate validation still takes `MARKET_DATA_SYMBOLS` from runtime,
+which must **not** be expanded for this archival task. No runtime
+market-data collection, PAPER signal, Risk Guard, LIVE authority, worker
+deployment, schema migration or Vercel change is activated. See README
+"XRP/USD and DOGE/USD research archive" for the operator command.
+
+
 A separate `public.historical_market_structure` cache stores deterministic absolute support/resistance zones. The default precompute scope is 15m/60m/4h/1d with 120 closed candles of point-in-time context. The cache is resume-safe and versioned by algorithm/history length. It deliberately does not persist `distance_pct`; support/resistance side and distance are recalculated against the actual decision price.
 
 Kraken OHLCVT archives do not contain historical order books or VWAP. Historical research therefore:
