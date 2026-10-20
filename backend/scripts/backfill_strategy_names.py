@@ -2,10 +2,12 @@
 
 Same scheme as the agents (``backfill_agent_names.py``): every candidate of
 one lineage shares a last name (the family), a new lineage starts a new
-family that avoids the agents' and other strategies' last names while any
-are free, and first names keep the reuse gap of ``FIRST_NAME_REUSE_GAP``
-candidates in ``(created_at, id)`` order. Candidates that already have a
-name keep it. Only ``first_name``/``last_name`` are written (``full_name``
+family with the least used last name (agents included), first names keep
+the reuse gap of ``FIRST_NAME_REUSE_GAP`` candidates in ``(created_at, id)``
+order, and a full name is not repeated while the family has a free first
+name (see ``app.services.strategy_names``). Candidates that already have a
+name keep it; with ``--rename-duplicates`` a candidate whose full name an
+earlier candidate carries gets a new first name (the oldest keeps it). Only ``first_name``/``last_name`` are written (``full_name``
 is generated); id, lineage, genome, status, validation and every
 Challenger/PAPER column are untouched.
 
@@ -29,7 +31,9 @@ from app.services.strategy_names import (
 )
 
 
-async def run(*, database_url: str, apply: bool) -> dict[str, Any]:
+async def run(
+    *, database_url: str, apply: bool, rename_duplicates: bool = False
+) -> dict[str, Any]:
     conn = await AsyncConnection.connect(database_url, row_factory=dict_row)
     try:
         async with conn.cursor() as cur:
@@ -55,7 +59,9 @@ async def run(*, database_url: str, apply: bool) -> dict[str, Any]:
             )
             agent_families = [row["last_name"] for row in await cur.fetchall()]
             plans = plan_strategy_names(
-                candidates, reserved_last_names=agent_families
+                candidates,
+                reserved_last_names=agent_families,
+                rename_duplicates=rename_duplicates,
             )
             if apply:
                 for plan in plans:
@@ -79,8 +85,14 @@ async def run(*, database_url: str, apply: bool) -> dict[str, Any]:
         await conn.close()
 
     by_id = {str(row["id"]): row for row in candidates}
+    def previous(row: dict[str, Any]) -> str | None:
+        if row.get("first_name") and row.get("last_name"):
+            return f"{row['first_name']} {row['last_name']}"
+        return None
+
     return {
         "mode": "apply" if apply else "dry_run",
+        "rename_duplicates": rename_duplicates,
         "candidates": len(candidates),
         "named": len(plans),
         "plan": [
@@ -89,6 +101,7 @@ async def run(*, database_url: str, apply: bool) -> dict[str, Any]:
                 "lineage": by_id[plan.agent_id]["lineage"],
                 "status": by_id[plan.agent_id]["status"],
                 "title": by_id[plan.agent_id]["title"],
+                "previous_full_name": previous(by_id[plan.agent_id]),
                 "full_name": plan.full_name,
             }
             for plan in plans
@@ -103,9 +116,21 @@ def main() -> None:
         action="store_true",
         help="Write the names (default: dry run, nothing is written).",
     )
+    parser.add_argument(
+        "--rename-duplicates",
+        action="store_true",
+        help=(
+            "Also give a new first name to every candidate whose full name "
+            "an earlier candidate already carries (the oldest keeps it)."
+        ),
+    )
     args = parser.parse_args()
     result = asyncio.run(
-        run(database_url=get_settings().database_url, apply=args.apply)
+        run(
+            database_url=get_settings().database_url,
+            apply=args.apply,
+            rename_duplicates=args.rename_duplicates,
+        )
     )
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 

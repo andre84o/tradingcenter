@@ -23,7 +23,7 @@ import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sa
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
-import { strategyDisplayName, strategyLineageLabel } from "./strategy-identity";
+import { strategyDisplayName, strategyLineageLabel, strategyNumberLabel } from "./strategy-identity";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -393,6 +393,8 @@ type ResearchExperiment = {
   lineage: string;
   strategy_type: string;
   strategy_full_name?: string | null;
+  strategy_number?: number | null;
+  experiment_number?: number | null;
   summary: {
     strategy?: SummaryMetric;
     buy_and_hold?: SummaryMetric;
@@ -855,9 +857,14 @@ export function ResearchTiles({
                       <span className="min-w-0">
                         <span className="text-sm font-semibold text-slate-800" title={s.name}>
                           {strategyDisplayName(s)}
+                          {strategyNumberLabel(s) && (
+                            <span className="ml-1.5 font-normal tabular-nums text-slate-400">{strategyNumberLabel(s)}</span>
+                          )}
                         </span>
                         <span className="block text-xs text-slate-500">
-                          {strategyLineageLabel(s)} · {humanize(s.strategy_type)} · {s.status}
+                          {strategyLineageLabel(s)}
+                          {s.experiment_number ? ` · ${fill(t.lab.strategy.run, { n: s.experiment_number })}` : ""}
+                          {" · "}{humanize(s.strategy_type)} · {s.status}
                         </span>
                       </span>
                     </>

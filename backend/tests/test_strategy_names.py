@@ -6,7 +6,11 @@ from uuid import uuid4
 import pytest
 
 from app.services.agent_names import FIRST_NAME_REUSE_GAP, FIRST_NAMES, LAST_NAMES
-from app.services.strategy_names import plan_strategy_names
+from app.services.strategy_names import (
+    FULL_NAME_REUSE_GAP,
+    choose_family_name,
+    plan_strategy_names,
+)
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -83,6 +87,60 @@ def test_first_names_do_not_repeat_within_twenty_strategies() -> None:
     assert len({plan.last_name for plan in plans}) == 7
     # Deterministic per candidate id: the dry run shows what --apply writes.
     assert plans == plan_strategy_names(candidates)
+
+
+def test_full_names_are_unique_when_last_names_run_out() -> None:
+    # More families than last names: families must share last names, but
+    # no two strategies may carry the same full name.
+    candidates = [
+        {"id": f"c{index}", "lineage": f"research-video-{index}"}
+        for index in range(400)
+    ]
+    plans = plan_strategy_names(candidates, reserved_last_names=LAST_NAMES[:5])
+    full_names = [plan.full_name for plan in plans]
+    assert len(set(full_names)) == len(full_names)
+    _assert_reuse_gap([plan.first_name for plan in plans])
+    # Least used first: 400 families over 55 last names, 7 or 8 each
+    # (the five agent families count too).
+    counts: dict[str, int] = {name: 1 for name in LAST_NAMES[:5]}
+    for plan in plans:
+        counts[plan.last_name] = counts.get(plan.last_name, 0) + 1
+    assert set(counts) == set(LAST_NAMES)
+    assert max(counts.values()) - min(counts.values()) <= 1
+
+
+def test_family_name_is_unused_else_least_used() -> None:
+    families = {name: 2 for name in LAST_NAMES}
+    families[LAST_NAMES[3]] = 1
+    assert choose_family_name(families=families, seed="x") == LAST_NAMES[3]
+    assert choose_family_name(families={}, seed="x") in LAST_NAMES
+
+
+def test_exhausted_family_repeats_a_full_name_only_outside_thirty() -> None:
+    # One lineage with more candidates than first names.
+    candidates = [{"id": f"c{index}", "lineage": "one"} for index in range(260)]
+    plans = plan_strategy_names(candidates)
+    full_names = [plan.full_name for plan in plans]
+    assert len(set(full_names[: len(FIRST_NAMES)])) == len(FIRST_NAMES)
+    last_seen: dict[str, int] = {}
+    for index, name in enumerate(full_names):
+        if name in last_seen:
+            assert index - last_seen[name] > FULL_NAME_REUSE_GAP, name
+        last_seen[name] = index
+
+
+def test_rename_duplicates_keeps_the_oldest_and_the_family() -> None:
+    rows = [
+        {"id": "a", "lineage": "x", "first_name": "Selma", "last_name": "Holm"},
+        {"id": "b", "lineage": "y", "first_name": "Selma", "last_name": "Holm"},
+        {"id": "c", "lineage": "z", "first_name": "Selma", "last_name": "Holm"},
+        {"id": "d", "lineage": "w", "first_name": "Nils", "last_name": "Berg"},
+    ]
+    assert plan_strategy_names(rows) == []
+    plans = {p.agent_id: p for p in plan_strategy_names(rows, rename_duplicates=True)}
+    assert set(plans) == {"b", "c"}
+    assert {p.last_name for p in plans.values()} == {"Holm"}
+    assert len({"Selma Holm", *(p.full_name for p in plans.values())}) == 3
 
 
 def test_migration_only_adds_name_columns() -> None:
@@ -168,6 +226,31 @@ async def _exercise_creation() -> None:
         assert row["first_name"] in FIRST_NAMES
         assert row["full_name"] == f"{row['first_name']} {rows[0]['last_name']}"
     assert len({row["first_name"] for row in rows}) == 3
+
+    # More families than last names: no full name is given twice.
+    for index in range(60):
+        await repo.create_post_trade_candidate(
+            candidate_id=uuid4(),
+            source_analysis_run_id=uuid4(),
+            title=f"family {index}",
+            strategy_type="weighted_signal_v1",
+            lineage=f"{lineage}-family-{index}",
+            hypothesis={},
+            evidence={},
+        )
+    from psycopg import AsyncConnection
+
+    async with await AsyncConnection.connect(DATABASE_URL) as conn:
+        cursor = await conn.execute(
+            """
+            select full_name, count(*)
+              from public.strategy_candidates
+             where full_name is not null
+             group by full_name
+            having count(*) > 1
+            """
+        )
+        assert await cursor.fetchall() == []
 
     other, _ = await repo.create_post_trade_candidate(
         candidate_id=uuid4(),

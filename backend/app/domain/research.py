@@ -43,6 +43,10 @@ class ResearchExperimentListItem(BaseModel):
     # listings only; presentation metadata, lineage stays the identity.
     strategy_full_name: str | None = None
     strategy_last_name: str | None = None
+    # Run numbers shown in Strategy Lab (migration 091); id stays the
+    # technical identity. strategy_number is set on listings only.
+    experiment_number: int | None = None
+    strategy_number: int | None = None
 
 
 class ResearchExperimentListResponse(BaseModel):
