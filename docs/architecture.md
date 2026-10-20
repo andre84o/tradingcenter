@@ -1333,7 +1333,9 @@ experiments, Knowledge Bank).
   The listing returns `experiment_number` and the candidate's
   `strategy_number`; Strategy Lab shows "Isak Jonsson #12" with
   "… · körning 7" (`t.lab.strategy.run`) on the sub-line. `id` stays the
-  technical identity.
+  technical identity. **Verified on the VPS 2026-10-20:** 091 applied
+  (89 strategies numbered 1–89, 45 experiments 1–45, counters at 89 and
+  45), API on `133854e`.
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 
