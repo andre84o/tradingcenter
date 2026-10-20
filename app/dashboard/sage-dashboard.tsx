@@ -26,7 +26,6 @@ import {
   Expandable,
   Stat,
   Empty,
-  TradeBlotterTile,
   ResearchTiles,
   LearningTiles,
   CalibrationTable,
@@ -130,7 +129,6 @@ const H = {
   regime: 300,
   fleet: 300,
   positions: 285,
-  blotter: 399,
   colony: 440,
   advisor: 760,
   intel: 278,
@@ -235,7 +233,6 @@ function TimeAgo({ value }: { value: string }) {
 const SECTIONS = [
   { id: "sg-portfolio", label: "Portfolio" },
   { id: "sg-positions", label: "Open positions" },
-  { id: "sg-blotter", label: "Trade blotter" },
   { id: "sg-colony", label: "Agent colony" },
   { id: "sg-advisor", label: "Strategy advisor" },
   { id: "sg-intel", label: "Market intelligence" },
@@ -585,11 +582,9 @@ export function SageDashboard({
               <CorrelatedExposurePanel apiUrl={apiUrl} />
             </Tile>
 
-            {/* 3. TRADE BLOTTER — realized round trips */}
-            <TradeBlotterTile apiUrl={apiUrl} maxH={H.blotter} />
-
             {/* AGENT COLONY — one card per agent, grows with the colony (scrolls inside) */}
             <ColonyTile
+              apiUrl={apiUrl}
               agents={agents}
               capabilities={monitoring?.genome_capability_statuses ?? []}
               maxH={H.colony}

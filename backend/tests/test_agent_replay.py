@@ -315,3 +315,54 @@ def test_live_chart_contains_only_actual_fills() -> None:
     assert result["executions"][0]["price_usd"] == "98.50000000"
     assert result["executions"][0]["realized_pnl_usd"] == "-0.30000000"
     assert len(result["decisions"]) == 1
+
+
+def test_closed_trade_list_filters_exact_agent_id_without_affecting_default() -> None:
+    import asyncio
+    from contextlib import asynccontextmanager
+    from uuid import UUID
+
+    from app.services.agent_replay_repository import (
+        PostgresAgentReplayRepository,
+    )
+
+    issued: list[tuple[str, tuple]] = []
+
+    class Cursor:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def execute(self, sql, params):
+            issued.append((sql, params))
+
+        async def fetchall(self):
+            return []
+
+    class Connection:
+        def cursor(self):
+            return Cursor()
+
+    @asynccontextmanager
+    async def connection():
+        yield Connection()
+
+    repo = PostgresAgentReplayRepository(
+        database_url="postgresql://test.invalid/tradingcenter"
+    )
+    repo._connection = connection
+
+    agent_id = UUID("22222222-2222-4222-8222-222222222222")
+    assert asyncio.run(
+        repo.list_closed_episodes(agent_id=agent_id, limit=25)
+    ) == []
+    query, params = issued[-1]
+    assert "t.agent_id = %s" in query
+    assert params == (agent_id, 25)
+
+    assert asyncio.run(repo.list_closed_episodes(limit=25)) == []
+    query, params = issued[-1]
+    assert "t.agent_id = %s" not in query
+    assert params == (25,)

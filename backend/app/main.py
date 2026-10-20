@@ -529,6 +529,7 @@ async def portfolio_period_pnl(start: date, end: date):
 async def agent_replay_trades(
     lineage: str | None = None,
     symbol: str | None = None,
+    agent_id: UUID | None = None,
     limit: int = 25,
 ):
     if not 1 <= limit <= 100:
@@ -561,6 +562,7 @@ async def agent_replay_trades(
                 else None
             ),
             symbol=normalized_symbol,
+            agent_id=agent_id,
             limit=limit,
         )
     except AgentReplayRepositoryError as exc:

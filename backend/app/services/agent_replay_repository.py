@@ -34,11 +34,15 @@ class PostgresAgentReplayRepository:
         self,
         *,
         lineage: str | None = None,
+        agent_id: UUID | None = None,
         symbol: str | None = None,
         limit: int = 25,
     ) -> list[dict[str, Any]]:
         clauses = ["1 = 1"]
         params: list[Any] = []
+        if agent_id is not None:
+            clauses.append("t.agent_id = %s")
+            params.append(agent_id)
         if lineage:
             clauses.append("a.lineage = %s")
             params.append(lineage)
