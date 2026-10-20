@@ -523,9 +523,10 @@ that is what a verdict is built from.
 
 ### Research Hub (dashboard)
 
-**Status:** implemented 2026-10-20, built and tested in CI, **not yet
-deployed or verified on the VPS**. Read-only view plus one AI endpoint;
-zero PAPER/LIVE authority.
+**Status:** implemented 2026-10-20 (#364); chosen cards and stored
+explanations added the same day (migration 092). Built and tested in CI,
+**not yet deployed or verified on the VPS**. Presentation and explanation
+only; zero PAPER/LIVE authority.
 
 The dashboard section **Research Hub** (`app/dashboard/research-hub.tsx`,
 nav id `sg-research-hub`, texts in `app/i18n/dashboard/research.ts`) is a
@@ -536,11 +537,19 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
   **disabled** "Starta test" button with the tooltip "Kön är inte
   tillgänglig än. Använd skripten tills vidare." The Test-Robot queue
   (above) is a JSON file on the VPS without an API, so tests still start
-  from `run_research_orchestrator.py`. Strategy and symbol already filter the
-  cards.
-- **Cards:** one per row of `GET /v1/research/experiments?experiment_type=walk_forward&limit=20`
-  (the existing endpoint, refreshed every 30 seconds): strategy name,
-  lineage, symbol, trade count and a status chip with a colour dot: yellow
+  from `run_research_orchestrator.py`.
+- **Cards are only the ones the operator added.** The hub starts empty.
+  "Lägg till kort" opens a list of existing walk-forward tests
+  (`GET /v1/research/experiments?experiment_type=walk_forward&limit=200`,
+  filtered by the form's strategy and symbol, without tests that already are
+  cards); "Lägg till" stores the choice with `POST /v1/research/hub/cards`
+  (`{"experiment_id": …}`, idempotent, 404 for an unknown experiment) and the
+  × on a card removes it with `DELETE /v1/research/hub/cards/{id}` (the
+  experiment and its explanations stay). The cards are read from
+  `GET /v1/research/hub/cards` every 30 seconds and are shared by every
+  browser, because they live in the database (`research_hub_cards`).
+- **Card content:** strategy name, lineage, symbol, trade count and a
+  status chip with a colour dot: yellow
   *Körs* (`status = running`), red *Avvisad* (`summary.evidence_level`
   `REJECTED`/`TESTED_NOT_SUPPORTED`) or *Misslyckad* (`status = failed`),
   green *Klar* otherwise. The mapping is pure code in
@@ -559,23 +568,44 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
   är resultatet av ett strategitest: [DATA]. Förklara på enkel svenska (som
   om du pratade med en utvecklare) vad problemet är och vad som behöver
   lösas. Var kortfattad och konkret." and returns `explanation`, `provider`,
-  `model`, `estimated_cost_usd` and `cached`
+  `model`, `estimated_cost_usd`, `created_at` and `cached`
   (`backend/app/services/research_explain.py`).
+- **Stored answers.** An experiment's answer is stored in
+  `research_experiment_explanations` per experiment version
+  (`research_experiments.updated_at`) and prompt version
+  (`research-explain-v1`). `POST /v1/research/explain` returns a stored
+  answer for the current version without a new call (`cached: true`), and
+  `GET /v1/research/hub/cards` attaches each card's latest answer, so the
+  popup shows it as soon as it opens. An answer written for an older version
+  is shown with a note and a "Förklara igen" button (`current: false`); a
+  current one shows no button. A supplied `summary` is explained but not
+  stored.
 
 **Cost and gating.** `research_explain` is DeepSeek Flash with thinking off
 and at most 900 output tokens (`backend/app/ai/catalog.py`), one call per
 click, through `AIProviderClient` and its budget guard (429 when blocked).
 Each call is recorded in `ai_usage` with purpose `research:explain`, so it
-counts against the AI budgets, and the answer is cached in the API process
-per experiment id and `updated_at` (up to 50), so a repeated click costs
-nothing until the experiment changes or the API restarts. Kill switch
-`RESEARCH_EXPLAIN_AI_ENABLED` (default `true`; `false` returns 409).
+counts against the AI budgets. The stored answer replaces the earlier
+in-process cache: an experiment version costs one call, across restarts.
+Kill switch `RESEARCH_EXPLAIN_AI_ENABLED` (default `true`; `false` returns
+409).
+
+**Migration 092 (`092_research_hub.sql`):** `research_hub_cards`
+(`experiment_id` primary key referencing `research_experiments` with
+`on delete cascade`, `added_by`, `added_at`) and
+`research_experiment_explanations` (one row per experiment version and
+prompt version, with text, provider, model, tokens and estimated cost,
+`on delete cascade`). The API's new hub endpoints and the explanation store
+need it, so apply it before moving the API.
 
 **Tests.** `backend/tests/test_research_explain.py` (endpoint, prompt,
-cost recording, cache, gating) and
+cost recording, stored answer, gating, card endpoints),
+`backend/tests/test_research_hub_repository.py` (migration 092 and the
+repository against PostgreSQL) and
 `backend/tests/test_research_hub_dashboard_contract.py` (section wiring,
-disabled start button, modal, explain call, both languages). The card,
-modal and AI-request logic is covered by
+only added cards, add and remove, disabled start button, modal with the
+stored answer, explain call, both languages). The card, add/remove and
+AI-request logic is covered by
 `app/dashboard/research-hub-model.test.ts` with Node's built-in runner
 (`npm test`, no extra dependencies); the pytest contract test runs it when
 `node` is installed, so CI exercises it. `tsconfig.json` sets

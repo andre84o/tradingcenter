@@ -30,18 +30,39 @@ def test_research_hub_is_its_own_dashboard_section():
     assert "advisor" not in hub.lower()
 
 
-def test_cards_read_existing_experiments_and_open_the_modal():
+def test_cards_are_only_the_added_ones_and_open_the_modal():
     hub = _read("app/dashboard/research-hub.tsx")
     model = _read("app/dashboard/research-hub-model.ts")
-    assert (
-        'HUB_EXPERIMENTS_PATH =\n  "/v1/research/experiments?experiment_type=walk_forward&limit=20"'
-        in model
-    )
-    assert "apiGet<{ experiments: ListedExperiment[] }>(apiUrl, HUB_EXPERIMENTS_PATH" in hub
+    main = _read("backend/app/main.py")
+    assert 'HUB_CARDS_PATH = "/v1/research/hub/cards"' in model
+    assert "apiGet<{ cards: HubCard[] }>(apiUrl, HUB_CARDS_PATH" in hub
+    # The full experiment list only feeds the "Lägg till kort" picker.
+    assert hub.count("HUB_EXPERIMENTS_PATH, await getToken()") == 1
+    picker = hub.split("function ResearchHubPicker", 1)[1].split(
+        "function ResearchHubDetail", 1
+    )[0]
+    assert "HUB_EXPERIMENTS_PATH" in picker
+    assert "addCardRequest(id, await requireAccessToken(supabase))" in picker
+    assert "removeCardRequest(await requireAccessToken(supabase))" in hub
     assert 'data-testid="research-hub-card"' in hub
-    assert "onClick={() => setOpen(e)}" in hub
-    assert "{open && <ResearchHubDetail" in hub
+    assert 'data-testid="research-hub-card-remove"' in hub
+    assert "onClick={() => setOpenId(e.id)}" in hub
+    assert "{open && (\n        <ResearchHubDetail" in hub
     assert "<AgentModal onClose={onClose}>" in hub
+    for route in (
+        '@protected_api.get("/research/hub/cards")',
+        '@protected_api.post("/research/hub/cards")',
+        '@protected_api.delete("/research/hub/cards/{experiment_id}")',
+    ):
+        assert route in main
+
+
+def test_stored_explanation_is_shown_when_the_popup_opens():
+    hub = _read("app/dashboard/research-hub.tsx")
+    detail = hub.split("function ResearchHubDetail", 1)[1]
+    assert "const shown = fresh ?? e.explanation;" in detail
+    assert 'data-testid="research-hub-explanation"' in detail
+    assert "{(!shown || outdated) && (" in detail
 
 
 def test_ai_button_posts_to_the_explain_endpoint():
@@ -53,8 +74,9 @@ def test_ai_button_posts_to_the_explain_endpoint():
     assert "explainRequest(e.id, await requireAccessToken(supabase))" in hub
     assert "onClick={explain}" in hub
     assert '@protected_api.post("/research/explain")' in main
-    # The explain call is the only write the view makes.
+    # All writes go through one helper: explain, add card, remove card.
     assert hub.count("fetch(") == 1
+    assert hub.count("await send(") == 3
 
 
 def test_start_button_is_disabled_with_a_tooltip():

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.dependencies.auth import require_authenticated_user
+from app.services.clock import utc_now
 from app.domain.models import (
     AuthSession,
     BacktestMode,
@@ -42,6 +43,7 @@ from app.domain.research import (
     ResearchExperimentDetail,
     ResearchExperimentListResponse,
     ResearchExplainRequest,
+    ResearchHubCardRequest,
     ResearchExperimentStatus,
     ResearchExperimentType,
     ResearchExperimentWindowsResponse,
@@ -62,10 +64,18 @@ from app.services.agent_advisor_repository import (
 )
 from app.ai.budget import AIBudgetBlockedError
 from app.services.research_explain import (
+    PROMPT_VERSION as EXPLAIN_PROMPT_VERSION,
     ResearchExplainError,
     experiment_payload,
     explain_research_result,
+    explanation_response,
+    research_hub_card,
     summary_payload,
+)
+from app.services.research_hub_repository import (
+    PostgresResearchHubRepository,
+    ResearchHubExperimentNotFound,
+    ResearchHubRepositoryError,
 )
 from app.ai.providers import AIProviderClient, ProviderCallError
 from app.services.closed_learning_evolution_repository import (
@@ -1881,8 +1891,9 @@ async def research_explain(request: ResearchExplainRequest):
     """Research Hub: explain one strategy test in plain Swedish with AI.
 
     Operator-triggered, one research_explain (DeepSeek Flash) call, budget
-    guarded, recorded in ai_usage and cached per experiment version. No
-    authority over candidates, strategies, PAPER or LIVE.
+    guarded and recorded in ai_usage. An experiment's answer is stored per
+    experiment version and prompt version and served from there next time.
+    No authority over candidates, strategies, PAPER or LIVE.
     """
 
     if request.experiment_id is None and request.summary is None:
@@ -1896,9 +1907,11 @@ async def research_explain(request: ResearchExplainRequest):
             status_code=409,
             detail="RESEARCH_EXPLAIN_AI_ENABLED is false",
         )
-    cache_key = None
+    hub = None
+    experiment_version = None
     if request.experiment_id is not None:
         repository = _require_research_results_repository()
+        hub = _research_hub_repository(settings)
         try:
             experiment = await repository.get_experiment(
                 experiment_id=request.experiment_id
@@ -1908,21 +1921,28 @@ async def research_explain(request: ResearchExplainRequest):
                     status_code=404,
                     detail="Research experiment not found",
                 )
+            experiment_version = str(experiment.get("updated_at") or "")
+            stored = await hub.get_explanation(
+                experiment_id=request.experiment_id,
+                experiment_version=experiment_version,
+                prompt_version=EXPLAIN_PROMPT_VERSION,
+            )
+            if stored is not None:
+                return {
+                    "experiment_id": str(request.experiment_id),
+                    **explanation_response(stored, cached=True),
+                }
             windows = await repository.get_experiment_windows(
                 experiment_id=request.experiment_id
             )
         except HTTPException:
             raise
-        except ResearchResultsRepositoryError as exc:
+        except (ResearchResultsRepositoryError, ResearchHubRepositoryError) as exc:
             raise HTTPException(
                 status_code=503,
                 detail="Research experiment unavailable",
             ) from exc
         payload = experiment_payload(dict(experiment), [dict(w) for w in windows])
-        cache_key = (
-            str(request.experiment_id),
-            str(experiment.get("updated_at") or ""),
-        )
     else:
         try:
             payload = summary_payload(request.summary or {})
@@ -1937,18 +1957,90 @@ async def research_explain(request: ResearchExplainRequest):
                 if settings.database_backend.strip().lower() == "postgres"
                 else None
             ),
-            cache_key=cache_key,
         )
     except AIBudgetBlockedError as exc:
         raise HTTPException(status_code=429, detail=f"AI budget blocked: {exc}") from exc
     except (ProviderCallError, ResearchExplainError) as exc:
         raise HTTPException(status_code=502, detail=f"AI explanation failed: {exc}") from exc
+    if hub is None:
+        return {
+            "experiment_id": None,
+            **explanation_response(
+                {**explained, "created_at": utc_now()}, cached=False
+            ),
+        }
+    try:
+        row = await hub.save_explanation(
+            experiment_id=request.experiment_id,
+            experiment_version=experiment_version,
+            prompt_version=EXPLAIN_PROMPT_VERSION,
+            **explained,
+        )
+    except ResearchHubRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research explanation could not be stored",
+        ) from exc
     return {
-        "experiment_id": (
-            str(request.experiment_id) if request.experiment_id else None
-        ),
-        **explained,
+        "experiment_id": str(request.experiment_id),
+        **explanation_response(row, cached=False),
     }
+
+
+@protected_api.get("/research/hub/cards")
+async def research_hub_cards():
+    """The research tests the operator added to the Research Hub."""
+    _require_research_results_repository()
+    hub = _research_hub_repository(get_settings())
+    try:
+        rows = await hub.list_cards()
+    except ResearchHubRepositoryError as exc:
+        raise HTTPException(
+            status_code=503, detail="Research Hub unavailable"
+        ) from exc
+    return {"cards": [research_hub_card(row) for row in rows]}
+
+
+@protected_api.post("/research/hub/cards")
+async def research_hub_add_card(
+    request: ResearchHubCardRequest,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Add one existing research experiment as a card (idempotent)."""
+    _require_research_results_repository()
+    hub = _research_hub_repository(get_settings())
+    try:
+        added = await hub.add_card(
+            experiment_id=request.experiment_id,
+            added_by=str(user.get("id")) if user.get("id") else None,
+        )
+    except ResearchHubExperimentNotFound as exc:
+        raise HTTPException(
+            status_code=404, detail="Research experiment not found"
+        ) from exc
+    except ResearchHubRepositoryError as exc:
+        raise HTTPException(
+            status_code=503, detail="Research Hub unavailable"
+        ) from exc
+    return {"experiment_id": str(request.experiment_id), "added": added}
+
+
+@protected_api.delete("/research/hub/cards/{experiment_id}")
+async def research_hub_remove_card(experiment_id: UUID):
+    """Remove a card; the experiment and its stored explanations stay."""
+    _require_research_results_repository()
+    hub = _research_hub_repository(get_settings())
+    try:
+        removed = await hub.remove_card(experiment_id=experiment_id)
+    except ResearchHubRepositoryError as exc:
+        raise HTTPException(
+            status_code=503, detail="Research Hub unavailable"
+        ) from exc
+    return {"experiment_id": str(experiment_id), "removed": removed}
+
+
+def _research_hub_repository(settings):
+    return PostgresResearchHubRepository(database_url=settings.database_url)
 
 
 def _research_explain_ai_client(settings):
