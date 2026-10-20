@@ -1257,11 +1257,31 @@ bekräftelse av mekanismen, inte ett oberoende bevis.
 - Absolut avkastning beror på risknivån (1 % per trade); att höja den skalar
   både vinst och drawdown och är ett separat beslut.
 
-**Nästa steg (beslut):** kanten har hållit på BTC och ETH. Det som återstår
-före något PAPER-beslut är att se vad challenger-kraven faller på (båda
-körningarna blev `rejected`), och sedan eventuella förbättringar
-(EMA50-filter, delexits, risknivå) mot samma 24 fönster. Ingen
-PAPER-aktivering utan ett separat, uttryckligt beslut.
+**Challenger-kraven** (`research_validation`, ETH-körningens sparade
+`validation_summary`; valideringen sparar bara den senaste körningen på
+kandidaten):
+
+| Krav | Resultat | Klarar |
+|---|---|---|
+| `minimum_windows` (≥ 4) | 24 | ja |
+| `minimum_trades` (≥ 10) | 63 | ja |
+| `positive_mean_return` (> 0) | +0,88 % | ja |
+| `drawdown_limit` (≤ 20 %) | 2,22 % | ja |
+| `beats_buy_and_hold_mean` (> 0) | −18,30 procentenheter | **nej** |
+| `beats_sma_trend_mean` (> 0) | −10,82 procentenheter | **nej** |
+
+Alla kvalitetskrav klaras. De två som fäller kandidaten jämför rå
+snittavkastning mot benchmarks som är fullt investerade (buy & hold hela
+tiden, SMA-trend med hela kassan när den är lång), medan v3 har cirka 10 %
+av kassan i en position. En riskskalad strategi med låg exponering kan inte
+klara en rå jämförelse mot full exponering i tjurfönster, oavsett kvalitet.
+
+**Nästa steg (beslut):** antingen lämna kraven (då kan ingen riskskalad
+strategi med låg exponering bli Challenger), lägga till ett versionerat
+riskjusterat jämförelsekrav (exponeringsjusterad avkastning eller Sharpe mot
+benchmarkens Sharpe), eller höja risken per trade i kandidaten. Därefter
+eventuella förbättringar (EMA50-filter, delexits) mot samma 24 fönster.
+Ingen PAPER-aktivering utan ett separat, uttryckligt beslut.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 
