@@ -55,10 +55,12 @@ def _run(genome: dict, mode=BacktestMode.RESEARCH) -> dict:
 
 def test_replay_uses_the_research_max_hold():
     # Always-true entry, wide stop, far target: only the hold limit exits.
+    # risk 5 % / stop 50 % sizes 10 USD, above the 5 USD minimum notional.
     base = _genome(
         trading_style="swing",
         stop_loss_pct=0.5,
         take_profit_rr=10,
+        risk_per_trade_pct=0.05,
         cooldown_minutes=0,
     )
     default = _run(base)
@@ -73,8 +75,20 @@ def test_replay_uses_the_research_max_hold():
 
 
 def test_field_is_rejected_outside_research_mode():
-    genome = _genome(research_max_hold_minutes=43200)
-    with pytest.raises(ValueError, match="research mode"):
+    # A weighted genome: research_rule_spec_v1 is refused in FAITHFUL mode
+    # before the hold field is read.
+    genome = {
+        "lineage": "weighted-max-hold-test",
+        "trading_style": "day",
+        "timeframe_weights": {"15": 1.0},
+        "weights": {"quant": 1.0, "news": 0.0, "macro": 0.0, "chief": 0.0},
+        "entry_threshold": 0.35,
+        "exit_threshold": 0.30,
+        "stop_loss_pct": 0.02,
+        "take_profit_rr": 2.0,
+        "research_max_hold_minutes": 43200,
+    }
+    with pytest.raises(ValueError, match="research_max_hold_minutes"):
         _run(genome, mode=BacktestMode.FAITHFUL)
 
 
