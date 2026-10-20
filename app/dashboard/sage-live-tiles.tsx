@@ -86,10 +86,19 @@ export function Chip({ children, tone = "neutral" }: { children: ReactNode; tone
   );
 }
 
-export function Bar({ value, tone = ACCENT }: { value: number; tone?: string }) {
+export function Bar({
+  value,
+  tone = ACCENT,
+  track = SURFACE_ALT,
+}: {
+  value: number;
+  tone?: string;
+  /** Track colour; pass a darker one when the bar sits on a SURFACE_ALT box. */
+  track?: string;
+}) {
   const w = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: SURFACE_ALT }}>
+    <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: track }}>
       <div className="h-full rounded-full" style={{ width: `${w}%`, background: tone }} />
     </div>
   );

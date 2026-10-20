@@ -259,6 +259,10 @@ const n = (v: string | null | undefined): number | null => {
   return Number.isFinite(x) ? x : null;
 };
 
+// The stat boxes use SURFACE_ALT, the Bar's default track colour, so the
+// empty part of a bar would be invisible on them.
+const BAR_TRACK = "#d9e5db";
+
 function Suffix({ period }: { period: Period }) {
   return <span className="normal-case tracking-normal text-slate-400"> · {periodRangeLabel(period)}</span>;
 }
@@ -351,7 +355,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
             {live.exposureLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.exposureLimit, 0)}</span>}
           </p>
           <div className="mt-2">
-            <Bar value={live.exposureUtil ?? 0} tone={SAGE.ACCENT} />
+            <Bar value={live.exposureUtil ?? 0} tone={SAGE.ACCENT} track={BAR_TRACK} />
           </div>
           <p className="mt-1 text-xs tabular-nums text-slate-500">
             {live.exposureUtil !== null ? `${live.exposureUtil.toFixed(1)}% of limit` : "—"}
@@ -366,7 +370,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
             {live.dailyLossLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.dailyLossLimit, 0)}</span>}
           </p>
           <div className="mt-2">
-            <Bar value={live.dailyLossUtil ?? 0} tone={SAGE.NEG} />
+            <Bar value={live.dailyLossUtil ?? 0} tone={SAGE.NEG} track={BAR_TRACK} />
           </div>
           <p className="mt-1 text-xs tabular-nums text-slate-500">
             {live.dailyLossUtil !== null ? `${live.dailyLossUtil.toFixed(1)}% of cap` : "—"}
@@ -418,7 +422,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
           dash(exposure && !exposure.available ? exposure.reason : errTitle)
         )}
         <div className="mt-2">
-          <Bar value={peakUtil ?? 0} tone={SAGE.ACCENT} />
+          <Bar value={peakUtil ?? 0} tone={SAGE.ACCENT} track={BAR_TRACK} />
         </div>
         <p className="mt-1 text-xs tabular-nums text-slate-500">
           {peakUtil !== null ? `${peakUtil.toFixed(1)}% of current limit` : exposure?.available ? "at entry cost" : "—"}
@@ -444,7 +448,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
           dash(loss && !loss.available ? loss.reason : errTitle)
         )}
         <div className="mt-2">
-          <Bar value={worstUtil ?? 0} tone={SAGE.NEG} />
+          <Bar value={worstUtil ?? 0} tone={SAGE.NEG} track={BAR_TRACK} />
         </div>
         <p className="mt-1 text-xs tabular-nums text-slate-500">
           {worst ? `${fmtDay(worst.date)}${worstUtil !== null ? ` · ${worstUtil.toFixed(1)}% of cap` : ""}` : "—"}
