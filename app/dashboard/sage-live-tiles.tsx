@@ -2937,7 +2937,13 @@ export type ColonyCapability = {
 
 type ColonyFilter = "all" | "active" | "probation" | "retired";
 
-const agentState = (a: ColonyAgent) => (a.lifecycle_state ?? a.status ?? "unknown").toLowerCase();
+// An operator pause (status "paused") keeps a v1 agent's lifecycle_state, e.g.
+// ACTIVE; show the pause. A RETIRED agent is also "paused" and stays retired.
+const agentState = (a: ColonyAgent) =>
+  (a.status === "paused" && (a.lifecycle_state ?? "").toUpperCase() !== "RETIRED"
+    ? "paused"
+    : a.lifecycle_state ?? a.status ?? "unknown"
+  ).toLowerCase();
 const isRetired = (a: ColonyAgent) => ["dead", "retired", "terminal"].includes(agentState(a)) || a.status === "dead";
 
 /** Capability lamps use clear traffic-light colours (not the muted text tones). */
