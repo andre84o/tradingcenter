@@ -2253,7 +2253,7 @@ Detaljer:
 - Varje beslut loggar `score_normalization_policy`, `runtime_score_normalization` (`requested`/`applied`/`reason`), `score_denominator` och `score_denominator_components` i `agent_decisions.strategy_snapshot`.
 - Reachability-auditen (UI-lamporna, dashboardens monitoring och Strategy Advisors reachability-del, som alla anropar `build_component_reachability_audit`) använder samma regel och `PAPER_SCORE_NORMALIZATION_POLICY`, så lamporna visar samma nämnare som PAPER. Strukturellt max blir då samma som `active-contributors-v2`.
 - Tester: `backend/tests/test_paper_score_normalization.py` (balanced-day når tröskeln med neutral Macro och News 0, replay oförändrad, genomet kan inte välja v3, gaten blockerar vid otillgänglig Macro, Shadow lika som PAPER, agenten oberoende av andra agenters förluster med koloni-spärrarna på 0).
-- Driftsättning kräver ny release för colony, paper-shadow och API (monitoring). Ej verifierad på VPS ännu.
+- Driftsättning kräver ny release för colony, paper-shadow och API (monitoring). **Verifierad på VPS 2026-10-20, release `7e30217`:** colony, paper-shadow och API flyttade, inga fel i journalen. Från cykeln 19:23:40 CEST har balanced-day och macro-swing `score_normalization_policy=paper-nonzero-contributors-v3`, `reason=applied`, nämnare 1,0 (balanced-day, tidigare 2,6) och 0,6 (macro-swing, tidigare 1,9). balanced-day gav BUY på ETH/USD i första v3-cykeln; föregående legacy-cykler gav HOLD.
 
 ## PAPER agent diagnostics v1
 
@@ -2325,6 +2325,7 @@ Detaljer (`backend/app/services/knowledge_strategy_recommendations.py`, version 
 - Observationellt: blocket läggs till *efter* beslutet och bär `authority.decision_effect=none_observational_v1` och alla mutationsflaggor `false`. Ingen rekommendation tillämpas automatiskt; att använda en kräver ett separat genombeslut.
 - Fel vid läsning loggas (`[colony] knowledge recommendations unavailable …`) och sparas som `status=unavailable`, `reason=read_failed:<typ>`; cykeln fortsätter.
 - Läs i efterhand: `select strategy_snapshot->'knowledge_recommendations' from agent_decisions where agent_id = … order by created_at desc limit 1;`
+- **Verifierad på VPS 2026-10-20, release `7e30217`:** första cykeln (19:23:40 CEST) gav `status=available` med 2 rekommendationer för både balanced-day och macro-swing på BTC/USD och ETH/USD.
 - Tester: `backend/tests/test_knowledge_strategy_recommendations.py` (urval, uteslutningar, fail-safe, DB-läsning mot projicerad historisk validering) och `backend/tests/test_colony_runtime_decision_cycle.py` (en läsning per cykel, beslutet oförändrat).
 
 ## Feature Effectiveness v1
