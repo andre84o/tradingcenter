@@ -2453,6 +2453,47 @@ The deterministic Risk Guard verifies:
 
 Risk-reducing exits can bypass entry restrictions that should not prevent a position from being closed.
 
+### Per-agent risk (2026-10-20)
+
+**Ändring:** De globala koloni-spärrarna (`colony_max_daily_loss_pct` och `colony_max_total_exposure_pct`) är avstängda i produktion. Varje agent har sin egen kassa, egen `max_drawdown_pct` och egen `max_position_pct`.
+
+**Varför:** En agents förlust ska inte stoppa andra agenter. Med självständiga agenter ska varje agent hantera sin egen risk.
+
+**Påverkar inte:** v3, forskning, Risk Guard (per agent).
+
+Detaljer. Avstängt betyder värdet `0` för båda (`config.py:142-143`,
+standard i koden); då hoppar colonyn över koloni-snapshoten helt
+(`colony.py:1208-1210`, `_colony_risk_snapshot` returnerar
+`NOT_EVALUATED`), så `colony_daily_loss_guard` (`risk.py:340-365`) och
+`colony_total_exposure_guard` (`risk.py:631-654`) kan inte slå till.
+`COLONY_MAX_TOTAL_EXPOSURE_PCT=1.0` valdes inte: den håller snapshoten
+igång och avvisar fortfarande köp när kolonins summerade equity är ≤ 0.
+`deploy/setup-colony-risk.sh` har `0` som standard, så en omkörning slår
+inte på spärrarna igen. Produktionsvärdet ligger i
+`/etc/tradingcenter/.env` (tidigare 0,10 och 0,60 enligt colony-loggen
+2026-10-20) och läses av colony (riskbeslut) och API:t
+(dashboardens riskrapport, `monitoring.py`), som båda måste startas om.
+
+Vad som är per agent (oförändrat): kassa (`paper_accounts`), position,
+equity (uppdateras i varje agents egen cykel, `colony.py:1345`, oberoende
+av koloni-inställningarna), cooldown, `max_position_pct` och
+`risk_per_trade_pct` i storleken (`risk.py:438-519`). Obs: för agenter med
+`risk-guard-recovery-v1` (alla fyra seed-agenter, verifierat 2026-10-20)
+används genomets `max_drawdown_pct` inte; `max_drawdown_guard` gäller bara
+legacy (`risk.py:387-394`). Drawdown skalar i stället storleken
+(`drawdown_cap`: < 10 % → 1, < 15 % → 0,75, < 25 % → 0,5, annars 0,25,
+`risk.py:107-114`), och livscykeln sätter PROBATION/DEAD
+(`lifecycle_v2.py`, död vid net equity ≤ 25 % av startkapitalet).
+
+Delade indata som finns kvar (inte förluster eller positioner hos andra
+agenter): samma Intelligence-körning (Macro, News, kritikerns
+`block_entry`, `ai_budget_paused` för alla), samma news-`event_risk`,
+AI-kostnaden per körning delad lika mellan aktiva agenter
+(`colony.py:1300-1306`), och den globala `paper_entry_pause`
+(operatörsspärr, `docs/paper-entry-pause.md`). Portfolio heat och
+korrelerad exponering beräknas bara när en koloni-spärr är på och har
+aldrig blockerat något (`risk_guard_effect: False`).
+
 Maximum holding time is deterministic:
 
 ~~~text

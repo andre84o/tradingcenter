@@ -5,8 +5,10 @@ APP_DIR="${APP_DIR:-/opt/tradingcenter/app}"
 BACKEND_DIR="$APP_DIR/backend"
 ENV_FILE="${ENV_FILE:-/etc/tradingcenter/.env}"
 SERVICE="${SERVICE:-tradingcenter-colony.service}"
-DAILY_LOSS_PCT="${COLONY_MAX_DAILY_LOSS_PCT:-0.10}"
-TOTAL_EXPOSURE_PCT="${COLONY_MAX_TOTAL_EXPOSURE_PCT:-0.50}"
+# Off by default since 2026-10-20 (per-agent risk, docs/architecture.md
+# "Per-agent risk"): 0 disables each colony-wide guard, as in config.py.
+DAILY_LOSS_PCT="${COLONY_MAX_DAILY_LOSS_PCT:-0}"
+TOTAL_EXPOSURE_PCT="${COLONY_MAX_TOTAL_EXPOSURE_PCT:-0}"
 
 if [[ ! -d "$APP_DIR/.git" ]]; then
   echo "[colony-risk] missing git checkout: $APP_DIR" >&2
