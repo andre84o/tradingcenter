@@ -40,6 +40,7 @@ from app.services.strategy_registry import (
     get_strategy_definition,
     normalize_research_exit_policy,
     required_timeframes_for_genome,
+    research_max_hold_minutes_for_genome,
 )
 
 ZERO = Decimal("0")
@@ -1935,30 +1936,21 @@ def run_multitimeframe_backtest(
 
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     exit_threshold = _d(genome.get("exit_threshold"), "0.30")
-    max_hold_minutes = (
+    style_max_hold_minutes = (
         4320
         if str(genome.get("trading_style") or "day") == "swing"
         else 1080
     )
-    # Research-only override (e.g. 1h candidates need more than the 72 h
-    # swing hold). Read only for a research-only strategy in research mode;
-    # PAPER keeps agents.max_holding_minutes and every other replay is
-    # unchanged. Fails closed on a non-positive or non-integer value.
-    research_max_hold = genome.get("research_max_hold_minutes")
     if (
-        research_max_hold is not None
-        and definition.research_only
-        and mode == BacktestMode.RESEARCH
+        genome.get("research_max_hold_minutes") is not None
+        and mode != BacktestMode.RESEARCH
     ):
-        if (
-            isinstance(research_max_hold, bool)
-            or not isinstance(research_max_hold, int)
-            or research_max_hold <= 0
-        ):
-            raise ValueError(
-                "research_max_hold_minutes must be a positive integer"
-            )
-        max_hold_minutes = research_max_hold
+        raise ValueError(
+            "research_max_hold_minutes is allowed only in research mode"
+        )
+    max_hold_minutes = research_max_hold_minutes_for_genome(
+        genome, default=style_max_hold_minutes
+    )
 
     history_requirements = history_requirements_for_genome(
         genome
@@ -3423,6 +3415,7 @@ def run_multitimeframe_backtest(
         "entry_risk_plan_rejections": (
             entry_risk_plan_rejections
         ),
+        "max_hold_minutes": max_hold_minutes,
         "evaluation_window_started_at": (
             prepared.evaluation_start.isoformat()
             if prepared.evaluation_start
