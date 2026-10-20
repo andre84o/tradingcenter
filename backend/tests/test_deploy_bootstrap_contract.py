@@ -128,6 +128,7 @@ def test_deploy_shell_scripts_parse_with_bash() -> None:
     for relative in (
         "deploy/apply-postgres-migrations.sh",
         "deploy/bootstrap-vps.sh",
+        "deploy/tradingcenter-deploy",
     ):
         subprocess.run(
             ["bash", "-n", str(ROOT / relative)],

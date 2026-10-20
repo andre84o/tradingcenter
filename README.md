@@ -759,6 +759,9 @@ Use the root README for system orientation and current boundaries. Detailed cont
 
 - `docs/architecture.md` — architecture, current status and broader roadmap.
 - `docs/agent-lifecycle-policy-v1.md` — lifecycle and Risk Guard policy.
+- `docs/staged-backend-release.md` — how every service runs from a pinned release directory.
+- `docs/worker-release-operations.md` — manual per-service release switch and rollback.
+- `docs/api-release-operations.md` — API-only release manager.
 - `docs/paper-feature-history-runtime-contract-v1.md` — stateful/history PAPER runtime contract.
 - `docs/ai-contamination-probe.md` — contamination probe design and interpretation.
 - `AGENTS.md` — operational rules for automated coding/research work.

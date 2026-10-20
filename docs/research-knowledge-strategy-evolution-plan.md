@@ -1,5 +1,11 @@
 # Research Knowledge & Strategy Evolution Plan
 
+Status (2026-10-20): planen är en karta, inte lägesrapport. Stegstatusarna
+nedan uppdaterades senast 2026-10-08 och saknar Strategy Advisor fas 3–4,
+loss-only-forskningen, Autonomous Strategy Evolution v1 och Lifecycle v1 i
+produktion. Aktuellt läge per komponent finns i README:s senaste
+"Operational checkpoint" och i `docs/architecture.md` under "Current status".
+
 ## Syfte
 
 TradingCenter ska utvecklas från ett system som främst kan:

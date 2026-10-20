@@ -1,6 +1,16 @@
 # Agent Lifecycle and Risk Guard Policy v1
 
-Status: **SPECIFICATION FROZEN — IMPLEMENTATION AVAILABLE AS OPT-IN, NOT ACTIVATED**
+Status: **SPECIFICATION FROZEN — IMPLEMENTED; ACTIVE FOR SELECTED PAPER AGENTS**
+
+Update 2026-10-20: `lifecycle-policy-v1` is assigned to at least the
+`momentum-day` agent in production (assigned on the VPS; there is no
+repository script for the assignment). That agent went ACTIVE → PROBATION on
+2026-10-09 (`NEGATIVE_EDGE_EVIDENCE`) and PROBATION → RETIRED on 2026-10-20
+(`PERSISTENT_NEGATIVE_EDGE`, 40-episode expectancy −0.49 R), exactly as
+section 2 specifies. Because RETIRED sets `status = 'paused'` and the seed
+logic only reseeds a lineage whose agent is `dead`, a retired seed lineage
+stays silent until a Champion activation targets it. Other agents remain on
+`legacy-lifecycle-v0` unless explicitly migrated.
 
 Policy identifiers: `lifecycle-policy-v1` · `risk-guard-recovery-v1`
 

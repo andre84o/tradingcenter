@@ -17,19 +17,32 @@ RESEARCH_ISOLATED_RUNNER_ENABLED=true
 service ownership is split deliberately:
 
 - `tradingcenter-research.service` owns the normal Research Learning pipeline: ingestion, transcription, media/vision analysis, rule extraction, Feature Builder/re-extraction work, orchestration and other non-isolated research stages.
-- `tradingcenter-research-runner.service` owns heavy candidate validation through the `candidate-validation` task. When that queue is idle, the same isolated runner may claim one persisted `closed_learning_evolution_runs` job and execute the bounded D4 → E1–E4 research-only chain. Candidate validation always has priority.
+- `tradingcenter-research-review.service` owns the separate `research_rules_critic` review of extracted rules.
+- `tradingcenter-research-runner.service` owns heavy candidate validation through the `candidate-validation` task. When that queue is idle, the same isolated runner may claim one persisted `closed_learning_evolution_runs` job: the bounded D4 → E1–E4 research-only rule chain, and with `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED=true` also `parameter_genome` runs; with `RESEARCH_AUTO_CHALLENGER_ENABLED=true` it bridges fully gated SUCCESS into the Challenger Registry when idle. Candidate validation always has priority.
 
 When isolation is enabled, the normal research worker MUST NOT claim candidate-validation jobs or heavy closed-learning evolution jobs. Do not move validation/evolution back into the normal research worker and do not start a second manual process for the same job.
 
 ## Runtime PAPER learning ownership
 
-`tradingcenter-learning.service` owns runtime PAPER outcome production and the
-default-off automatic descriptive PAPER Learning Analyzer path. Do not move
-automatic PAPER analysis into `tradingcenter-research.service` or
-`tradingcenter-research-runner.service`. Automatic PAPER analysis may persist
-Learning Analyzer runs/findings when the dataset fingerprint changes, but it
-must not create post-trade candidates, start historical validation, mutate
-Risk Guard/PAPER behavior, promote a Champion or grant LIVE authority.
+`tradingcenter-learning.service` owns runtime PAPER outcome production and
+every automatic learning track, each behind its own default-off flag:
+descriptive PAPER Learning Analysis (`LEARNING_AUTO_PAPER_ANALYSIS_ENABLED`),
+its hand-off to Autonomous Strategy Evolution
+(`LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED`), loss-only research
+(`LEARNING_AUTO_LOSS_RESEARCH_ENABLED`), historical hypothesis discovery
+(`LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED`) and Strategy Advisor autonomy
+(`ADVISOR_AUTO_HYPOTHESIS_ENABLED`, `ADVISOR_FOLLOWUP_ENABLED`). Do not move
+any of them into `tradingcenter-research.service` or
+`tradingcenter-research-runner.service`.
+
+With the analysis flag alone, automatic PAPER analysis only persists Learning
+Analyzer runs/findings when the dataset fingerprint changes. With the
+evolution flag it may create at most one `post_trade` candidate per analysis
+run and queue one `parameter_genome` run for the isolated runner; the other
+tracks queue research under persisted 24-hour admission budgets. None of
+them executes a backtest in the learning worker, mutates Risk Guard/PAPER
+behavior, promotes a Champion or grants LIVE authority. Do not relax the
+admission budgets or evidence floors to make a track produce output.
 
 ## Walk-forward execution
 
@@ -88,3 +101,36 @@ Any PAPER/LIVE/Risk Guard behavior change requires a separate explicit decision.
 - Verify current `main` before editing because this repository changes frequently.
 - Prefer the existing shared validation, feature-history, checkpoint, and walk-forward infrastructure over parallel implementations.
 - Preserve fail-closed behavior when required evidence, history, provenance, or execution context is missing.
+- Production runs `DATABASE_BACKEND=postgres`. A repository method added to the Supabase repository class alone will 500 in production; add it to the Postgres class too (`backend/app/services/postgres_repositories.py`).
+
+## Documentation is part of the change
+
+Update the documentation in the same commit as the change. Do not leave it
+for a later pass and do not wait to be asked. A change is not done until the
+documents that describe the affected area say what is now true. Concretely:
+
+- A new or changed flag, service, endpoint, table, script or operator
+  procedure updates the matching document in `docs/` and the relevant README
+  section in the same commit.
+- A status line in a document (`Status:`, "not implemented", "not activated",
+  "today all services …") is a claim. When the claim stops being true, change
+  it in the commit that makes it untrue.
+- When a new area appears, add a row to the table below so the next agent
+  finds the document.
+- Anything that was verified on the VPS is recorded with the date and the
+  release SHA it was verified on, so later readers can tell evidence from
+  intention.
+
+## Where to look before touching these areas
+
+| Area | Read first |
+| --- | --- |
+| Any deploy or restart on the VPS | `docs/staged-backend-release.md`, then `docs/api-release-operations.md` (API) or `docs/worker-release-operations.md` (workers). Every service runs from a pinned release directory; `git pull` + `systemctl restart` deploys nothing. |
+| Database migrations | `docs/migration-ledger-legacy.md` and `docs/migration-evidence-audit.md`. Only `--apply-explicit … --acknowledge-legacy-ledger` on the VPS, never `--apply`. The ledger is never filled by inference. |
+| Pausing PAPER entries | `docs/paper-entry-pause.md`. Database-level, operator only, never automated. |
+| Agent lifecycle, PROBATION, RETIRED | `docs/agent-lifecycle-policy-v1.md`. v1 is live for selected agents; RETIRED is terminal, sets `status = 'paused'`, and a retired seed lineage is not reseeded. |
+| Strategy Advisor and autonomous learning flags | `docs/advisor-autonomous-activation.md`. |
+| OKX market data, AI cost separation | `docs/okx-cutover-and-ai-trading-pnl.md`. `MARKET_DATA_PROVIDER=okx` fails closed in the current USD PAPER ledger by design. |
+| Feature history for stateful Champions | `docs/paper-feature-history-runtime-contract-v1.md`. |
+| AI roles and models | `backend/app/ai/catalog.py`. Macro runs on DeepSeek Flash with thinking disabled; Critic and Advisor on Anthropic. Changing a role's provider is a cost and behavior decision, compare with `backend/scripts/compare_macro_models.py` first. |
+| Running backend tests | From `backend/`: `pytest -q`. Integration tests need `TEST_DATABASE_URL`; CI applies all migrations to a fresh PostgreSQL first. |

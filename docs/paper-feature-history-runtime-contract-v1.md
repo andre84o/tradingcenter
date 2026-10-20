@@ -1,6 +1,15 @@
 # PAPER Feature History Runtime Contract v1
 
-Status: **frozen contract; runtime provider not implemented by this change**
+Status: **frozen contract; runtime provider implemented**
+
+Update 2026-10-20: the provider now exists as
+`build_paper_feature_history` in `backend/app/services/paper_feature_history.py`
+and reports `PAPER_FEATURE_HISTORY_RUNTIME_CONTRACT_VERSION`. PAPER
+`feature_history` support for `research_rule_spec_v1` Champions and the
+Stateful Champion PAPER end-to-end test are implemented and tested (see the
+README). The contract text below is unchanged and remains the boundary the
+provider must satisfy; the original "not implemented" status referred to the
+change that introduced this document.
 
 This contract defines the boundary that the future PAPER `feature_history`
 provider must satisfy before a history/stateful `research_rule_spec_v1`

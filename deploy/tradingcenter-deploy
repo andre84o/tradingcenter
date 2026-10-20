@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# VPS entrypoint for the manual GitHub "Deploy VPS" workflow.
+#
+# Installed on the VPS as /usr/local/sbin/tradingcenter-deploy (root-owned)
+# and run through `sudo -n` by the deploy user. The workflow passes exactly
+# two arguments: MODE (verify | deploy-api) and the full 40-hex main SHA it
+# was dispatched for.
+#
+#   verify      read-only: repo clean, on main, origin/main == SHA
+#   deploy-api  stage the release directory for SHA (idempotent) and switch
+#               tradingcenter-api.service to it through
+#               deploy/api_release_switch.py, which verifies /health 200 and
+#               an unauthenticated 401, pins api-verified and keeps a
+#               rollback pointer. Workers, migrations, .env and PAPER/LIVE
+#               state are not touched.
+#
+# Every service runs from /opt/tradingcenter/releases/<sha>/backend via a
+# systemd drop-in, so "git pull + systemctl restart" would relaunch the old
+# pinned release. That older behaviour is why this script exists.
+set -euo pipefail
+
+APP=/opt/tradingcenter/app
+RELEASES=/opt/tradingcenter/releases
+STATE=/var/lib/tradingcenter-release
+DEPLOY_USER=andre
+
+if [[ $# -ne 2 ]]; then
+  echo "Usage: tradingcenter-deploy verify|deploy-api SHA" >&2
+  exit 2
+fi
+
+MODE="$1"
+SHA="$2"
+
+case "$MODE" in
+  verify|deploy-api) ;;
+  *) echo "Invalid mode: $MODE" >&2; exit 2 ;;
+esac
+
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected full lowercase SHA" >&2; exit 2; }
+[[ "$(id -u)" == 0 ]] || { echo "Must run as root (sudo -n)" >&2; exit 2; }
+
+as_user() {
+  sudo -u "$DEPLOY_USER" -H "$@"
+}
+
+git_as_user() {
+  as_user git -C "$APP" "$@"
+}
+
+# ---------------------------------------------------------------- verify
+[[ "$(git_as_user branch --show-current)" == main ]] || { echo "App checkout is not on main" >&2; exit 1; }
+[[ -z "$(git_as_user status --porcelain --untracked-files=no)" ]] || { echo "App checkout has local changes" >&2; exit 1; }
+
+git_as_user fetch origin main
+
+[[ "$(git_as_user rev-parse origin/main)" == "$SHA" ]] || {
+  echo "GitHub main SHA mismatch: origin/main=$(git_as_user rev-parse origin/main) requested=$SHA" >&2
+  exit 1
+}
+
+if [[ "$MODE" == verify ]]; then
+  echo "VERIFY_OK $SHA"
+  echo "api-verified=$(cat "$STATE/api-verified" 2>/dev/null || echo none)"
+  exit 0
+fi
+
+# ---------------------------------------------------------------- deploy-api
+git_as_user pull --ff-only origin main
+[[ "$(git_as_user rev-parse HEAD)" == "$SHA" ]] || { echo "App checkout did not land on $SHA" >&2; exit 1; }
+
+as_user bash "$APP/deploy/bootstrap-vps.sh" --verify-only
+
+REL="$RELEASES/$SHA"
+BACKEND="$REL/backend"
+PY="$BACKEND/.venv/bin/python"
+
+if [[ -x "$PY" && -x "$BACKEND/.venv/bin/uvicorn" && -f "$BACKEND/app/main.py" ]]; then
+  echo "RELEASE_ALREADY_STAGED $REL"
+else
+  echo "STAGING_RELEASE $REL"
+  if [[ -d "$REL" ]]; then
+    # A half-staged directory from an interrupted run: rebuild the venv only.
+    [[ -f "$BACKEND/app/main.py" ]] || { echo "Release dir exists without backend/app/main.py; remove it and retry" >&2; exit 1; }
+  else
+    git_as_user worktree prune
+    git_as_user worktree add --detach "$REL" "$SHA"
+  fi
+  [[ "$(as_user git -C "$REL" rev-parse HEAD)" == "$SHA" ]] || { echo "Staged worktree is not at $SHA" >&2; exit 1; }
+  as_user python3 -m venv "$BACKEND/.venv"
+  as_user "$PY" -m pip install --quiet --upgrade pip
+  as_user "$PY" -m pip install --quiet "$BACKEND"
+  as_user "$PY" -m compileall -q "$BACKEND/app"
+  [[ -x "$BACKEND/.venv/bin/uvicorn" ]] || { echo "uvicorn launcher missing after staging" >&2; exit 1; }
+  echo "RELEASE_STAGED $REL"
+fi
+
+SWITCH="$APP/deploy/api_release_switch.py"
+python3 "$SWITCH" plan --sha "$SHA"
+python3 "$SWITCH" activate --sha "$SHA" --apply
+
+[[ "$(cat "$STATE/api-verified")" == "$SHA" ]] || { echo "api-verified does not equal $SHA after activation" >&2; exit 1; }
+systemctl is-active --quiet tradingcenter-api.service
+curl -fsS --retry 10 --retry-delay 2 --retry-connrefused http://127.0.0.1:8100/health >/dev/null
+
+echo "DEPLOY_API_OK $SHA"
+echo "rollback=$(cat "$STATE/api-rollback-sha" 2>/dev/null || echo none)"
+echo "workers unchanged; see docs/worker-release-operations.md"

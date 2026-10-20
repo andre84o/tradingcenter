@@ -1,36 +1,62 @@
 # Staged backend release architecture
 
-Read-only release planning utility: `deploy/backend_release_plan.py`.
+Status (2026-10-20): **in use for every service.** All ten TradingCenter
+systemd services run from immutable per-commit release directories under
+`/opt/tradingcenter/releases/<40-hex-sha>/backend`, each with its own
+`.venv`. Nothing runs from `/opt/tradingcenter/app` any more; that checkout
+is the staging source and the place `git pull` lands, not the running code.
 
-```bash
-python3 deploy/backend_release_plan.py --sha "$(git rev-parse HEAD)"
-```
+Verified on the VPS on 2026-10-20:
 
-Today all TradingCenter systemd services use
-`/opt/tradingcenter/app/backend` and the shared `.venv`.
-The plan reserves immutable per-commit release directories at
-`/opt/tradingcenter/releases/<40-hex-sha>`, each with its own backend
-virtual environment. **It does not create these directories yet.**
+| Service | Release |
+| --- | --- |
+| tradingcenter-intelligence | `3333d82` (Macro on DeepSeek Flash) |
+| colony, quant, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `7def6fc` |
+| tradingcenter-api | `72b4520` (pinned in `/var/lib/tradingcenter-release/api-verified`) |
 
-## Prerequisites before activation
+## Mechanism
 
-1. Generate and commit a fully resolved lock including transitive Python
-   dependencies and hashes, for supported Python 3.12 and target architecture.
-   No ad hoc `pip install --upgrade` on the active venv.
-2. Build releases from exact verified main SHA into an isolated, non-active
-   directory, with locked dependencies and offline/sandboxed import tests.
-3. Define explicit systemd release paths and per-service cutover with shared
-   workers coordinated safely. Do not infer safe restarts from filename alone.
-4. Test PAPER in-flight order handling and the workers' restart lifecycle.
-   No duplicate orders, no lost execution events.
-5. Test rollback for the entire affected service group and define health
-   gates beyond an HTTP /health response; database migrations are not rolled
-   back automatically.
-6. Grant tightly scoped deployment authority only after these controls pass,
-   and add a separate manual GitHub workflow (not push-triggered).
+Each service has a systemd drop-in,
+`/etc/systemd/system/tradingcenter-<service>.service.d/90-tradingcenter-release.conf`,
+that overrides `WorkingDirectory` and `ExecStart` to the release directory and
+its venv launcher. The base unit files in `deploy/systemd/` still point at
+`/opt/tradingcenter/app`; the drop-in wins. `systemctl show <unit> -p
+WorkingDirectory` tells you which release a service actually runs.
 
-## Safety
+Consequences:
 
-No database migration, service reload, service restart, live trading enable,
-dependency install, source checkout or filesystem mutation is performed by
-the initial planner. Existing GitHub Actions are unchanged.
+- `git pull` in `/opt/tradingcenter/app` followed by `systemctl restart` does
+  **not** change what runs. The restart relaunches the pinned release.
+- A release must be staged (worktree + venv + compileall) before any drop-in
+  may point at it. See `docs/worker-release-operations.md`.
+- Services may legitimately sit on different SHAs for a while (Intelligence is
+  one commit ahead today), but a full rollout should move every service.
+
+## Tooling
+
+- `deploy/api_release_switch.py` — the only apply tool. API-only: stages
+  nothing, switches the API drop-in, verifies health and 401, pins
+  `api-verified` and keeps a rollback pointer. See
+  `docs/api-release-operations.md`.
+- `deploy/tradingcenter-deploy` — the VPS entrypoint for the GitHub
+  "Deploy VPS" workflow. `deploy-api` stages the release directory for the
+  SHA if needed and then calls the switch tool. It must be installed to
+  `/usr/local/sbin` by hand; see `docs/manual-vps-deploy.md`.
+- `deploy/backend_release_plan.py` and `deploy/backend_release_cutover.py` —
+  read-only planners. They print the intended per-service layout and never
+  create directories or write drop-ins.
+- Worker drop-ins are written by hand today. There is no repository tool that
+  stages a release and switches a worker; the manual procedure and its
+  rollback are documented in `docs/worker-release-operations.md`.
+
+## Still open
+
+1. A locked dependency set with hashes for the release venvs. Today each
+   release venv is built with `pip install <release>/backend`, which resolves
+   dependencies at build time.
+2. A reviewed apply tool for worker cutover with the same guarantees the API
+   tool has: locking, pinned rollback, health gates beyond "unit is active".
+3. In-flight PAPER order handling across worker restarts remains untested as a
+   release step; restarts have so far been done between cycles.
+4. Database migrations are not part of any release tool and stay on the
+   `--apply-explicit` ledger procedure in `docs/migration-ledger-legacy.md`.
