@@ -13,7 +13,13 @@ The architecture is intentionally split:
 
 ### Research history extensions and isolated hypothesis stops
 
-Additional research-only history nodes reuse Quant's indicator series:
+Additional research-only history nodes reuse Quant's indicator series.
+A current closed-candle numeric feature is `{"feature":"adx_14"}`, so
+`{"op":"gt","args":[{"feature":"adx_14"},{"lag":{"feature":"adx_14","bars":1}}]}`
+checks rising ADX. Strictly rising EMA50 over three closed 240m candles
+can be expressed by AND-combining `EMA50_now > EMA50_lag1` and
+`EMA50_lag1 > EMA50_lag2`, rather than relying on a positive regression
+slope alone.
 `{"lag":{"feature":"adx_14","bars":1}}` and
 `{"slope":{"feature":"ema_50","lookback":3,"offset":0}}`.
 Quant exposes `ema_50` (50 completed candles) on all native timeframes,
