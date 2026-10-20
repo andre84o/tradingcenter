@@ -1237,7 +1237,9 @@ Regular user). Slippage är oförändrad 5 bps. Värdet lades till i `.env`
 (variablerna var inte satta där tidigare, så fallbacken 40/5 gällde).
 Tjänsterna `api`, `colony`, `realtime-execution`, `learning`, `research` och
 `research-runner` startades om, och värdet verifierades i varje körande
-process (`/proc/<pid>/environ`).
+process (`/proc/<pid>/environ`). Konfigurationen kontrollerades före omstarten
+med koden i release `7def6fcd`; vilken release de omstartade tjänsterna körde
+registrerades inte.
 
 Följder:
 
@@ -1267,7 +1269,7 @@ standardvärdena ändras. Den tidigare profilen (`okx-eea-spot-regular-2026-09-2
 angav taker 20 och maker 10; värdena lades till i `.env` eftersom nycklarna
 inte var satta där, så standardvärdena gällde tidigare. Bara `learning` läser
 profilen och startades om; värdena verifierades i processen
-(`/proc/<pid>/environ`). Tidigare shadow-mätningar behåller den gamla
+(`/proc/<pid>/environ`) på release `adf716d`, där `learning` körde. Tidigare shadow-mätningar behåller den gamla
 profilversionen och blandas inte med nya. PAPER-handeln, forskningen och
 checkpoint-identiteten påverkas inte, eftersom `PAPER_FEE_BPS` är oförändrat.
 
