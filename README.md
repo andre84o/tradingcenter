@@ -267,7 +267,7 @@ Known cohorts differ from the seed by legacy `entry_cash_pct` sizing semantics. 
 | Market Intelligence Snapshots | Operator-gated background ingestion of immutable news/event + point-in-time FRED context; current VPS PAPER rollout is enabled and end-to-end verified. Each consuming Intelligence run is FK-bound to the exact persisted snapshot used; optional consensus economic-calendar releases add actual/forecast/previous and deterministic surprise magnitude without inventing market direction |
 | Challenger registry | Immutable strategy versions and challenger eligibility |
 | PAPER Shadow | Champion-vs-Challenger comparison with no execution authority |
-| Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision |
+| Promotion Gate v2 | Frozen evidence snapshot and PROMOTED / REJECTED / DEFERRED / INVALIDATED lifecycle decision; since `promotion-gate-v2` (2026-10-20) the historical benchmark check is raw benchmarks OR the risk-adjusted path of `challenger-eligibility-v2` (see `docs/architecture.md`) |
 | Champion PAPER Activation v1 | Immutable PENDING activation, append-only authority state and exact promotion provenance |
 | Research diagnostics | Research Candidate Failure Diagnosis v1, Exit/Entry Failure Analyzers, rule behavior/threshold attribution, feature-loss associations, regime/symbol analysis, diagnosis confidence, counterfactual recommendations/review, staged-entry/scale-in and profit-protection research |
 | AI contamination diagnostics | Masked historical probe infrastructure with no promotion authority |

@@ -19,6 +19,24 @@ MIN_OBSERVATIONS = 192
 MIN_ACTIONABLE_SIGNALS = 24
 MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT = Decimal("50")
 
+# promotion-gate-v1: the historical benchmark comparison must pass in raw
+# mean return (buy & hold and SMA trend). promotion-gate-v2 accepts the
+# risk-adjusted path of challenger-eligibility-v2 as an alternative. Stored
+# policy snapshots without ``promotion_gate_version`` are v1.
+PROMOTION_GATE_VERSION_V1 = "promotion-gate-v1"
+PROMOTION_GATE_VERSION_V2 = "promotion-gate-v2"
+PROMOTION_GATE_VERSION = PROMOTION_GATE_VERSION_V2
+RISK_ADJUSTED_ELIGIBILITY_VERSION = "challenger-eligibility-v2"
+RISK_ADJUSTED_MIN_WINDOW_SHARPE = Decimal("0.5")
+RISK_ADJUSTED_MAX_DRAWDOWN_PCT = Decimal("20")
+RISK_ADJUSTED_REQUIRED_CHECKS = (
+    "minimum_windows",
+    "minimum_trades",
+    "positive_mean_return",
+    "drawdown_limit",
+    "minimum_window_sharpe",
+)
+
 
 class PromotionGateError(RuntimeError):
     pass
@@ -64,7 +82,18 @@ def _fingerprint(value: Any) -> str:
 def promotion_policy_snapshot() -> dict[str, Any]:
     return {
         "policy_version": PROMOTION_POLICY_VERSION,
+        "promotion_gate_version": PROMOTION_GATE_VERSION,
         "evidence_snapshot_version": PROMOTION_EVIDENCE_SNAPSHOT_VERSION,
+        "risk_adjusted_benchmark_path": {
+            "challenger_eligibility_version": (
+                RISK_ADJUSTED_ELIGIBILITY_VERSION
+            ),
+            "min_window_sharpe_per_symbol": str(
+                RISK_ADJUSTED_MIN_WINDOW_SHARPE
+            ),
+            "max_drawdown_pct": str(RISK_ADJUSTED_MAX_DRAWDOWN_PCT),
+            "required_checks": list(RISK_ADJUSTED_REQUIRED_CHECKS),
+        },
         "min_observations": MIN_OBSERVATIONS,
         "min_actionable_signals_per_side": MIN_ACTIONABLE_SIGNALS,
         "min_challenger_positive_action_rate_pct": str(
@@ -297,6 +326,73 @@ def _historical_evidence(
     }
 
 
+def risk_adjusted_benchmark_path(
+    eligibility: dict[str, Any],
+) -> dict[str, Any]:
+    """Whether the historical evidence passed the risk-adjusted path.
+
+    Accepted only from a challenger-eligibility-v2 summary that is eligible
+    through its risk-adjusted path with all five risk-adjusted checks
+    passed. The Sharpe floor and drawdown limit are re-checked against this
+    gate's own constants, so a lower research setting cannot widen
+    promotion. Anything missing fails closed.
+    """
+    failures: list[str] = []
+    risk_checks = eligibility.get("risk_adjusted_checks")
+    if not isinstance(risk_checks, dict):
+        risk_checks = {}
+    if eligibility.get("version") != RISK_ADJUSTED_ELIGIBILITY_VERSION:
+        failures.append("challenger_eligibility_version")
+    if eligibility.get("eligible") is not True:
+        failures.append("challenger_eligibility_not_eligible")
+    if (eligibility.get("paths") or {}).get("risk_adjusted") is not True:
+        failures.append("risk_adjusted_path_not_passed")
+    for key in RISK_ADJUSTED_REQUIRED_CHECKS:
+        check = risk_checks.get(key)
+        if not isinstance(check, dict) or check.get("passed") is not True:
+            failures.append(key)
+
+    sharpe_check = risk_checks.get("minimum_window_sharpe")
+    per_symbol = (
+        sharpe_check.get("per_symbol")
+        if isinstance(sharpe_check, dict)
+        and isinstance(sharpe_check.get("per_symbol"), dict)
+        else {}
+    )
+    sharpe_by_symbol = {
+        str(symbol): _decimal(value) for symbol, value in per_symbol.items()
+    }
+    if not sharpe_by_symbol or any(
+        value is None or value < RISK_ADJUSTED_MIN_WINDOW_SHARPE
+        for value in sharpe_by_symbol.values()
+    ):
+        failures.append("min_window_sharpe_per_symbol")
+
+    drawdown_check = risk_checks.get("drawdown_limit")
+    drawdown = (
+        _decimal(drawdown_check.get("actual_pct"))
+        if isinstance(drawdown_check, dict)
+        else None
+    )
+    if drawdown is None or drawdown > RISK_ADJUSTED_MAX_DRAWDOWN_PCT:
+        failures.append("max_drawdown_pct")
+
+    failures = list(dict.fromkeys(failures))
+    return {
+        "passed": not failures,
+        "failed": failures,
+        "window_sharpe_per_symbol": {
+            symbol: None if value is None else str(value)
+            for symbol, value in sharpe_by_symbol.items()
+        },
+        "min_window_sharpe_per_symbol": str(
+            RISK_ADJUSTED_MIN_WINDOW_SHARPE
+        ),
+        "max_drawdown_pct": str(RISK_ADJUSTED_MAX_DRAWDOWN_PCT),
+        "actual_drawdown_pct": None if drawdown is None else str(drawdown),
+    }
+
+
 def _next_conditions(reason_codes: list[str]) -> dict[str, Any]:
     conditions: list[dict[str, Any]] = []
     reason_set = set(reason_codes)
@@ -424,6 +520,7 @@ def evaluate_promotion_policy(
                 }
             },
             "checks": checks,
+            "promotion_gate_version": PROMOTION_GATE_VERSION,
             "next_evaluation_condition": {
                 "mode": "all",
                 "conditions": [
@@ -486,7 +583,21 @@ def evaluate_promotion_policy(
                         "beats_sma_trend_mean",
                     )
                 ):
-                    rejected.append("benchmark_underperformance")
+                    # promotion-gate-v2: the raw benchmark comparison or
+                    # the risk-adjusted path (OR).
+                    risk_adjusted = risk_adjusted_benchmark_path(
+                        eligibility
+                    )
+                    if risk_adjusted["passed"]:
+                        reason_details["benchmark_path"] = {
+                            "path": "risk_adjusted",
+                            **risk_adjusted,
+                        }
+                    else:
+                        rejected.append("benchmark_underperformance")
+                        reason_details["benchmark_underperformance"] = {
+                            "risk_adjusted_path": risk_adjusted,
+                        }
                 drawdown_check = eligibility_checks.get(
                     "drawdown_limit"
                 )
@@ -643,6 +754,7 @@ def evaluate_promotion_policy(
             "reason_codes": reason_codes,
             "reason_details": reason_details,
             "checks": checks,
+            "promotion_gate_version": PROMOTION_GATE_VERSION,
             "next_evaluation_condition": {},
         }
 
@@ -654,6 +766,7 @@ def evaluate_promotion_policy(
             "reason_codes": deferred,
             "reason_details": reason_details,
             "checks": checks,
+            "promotion_gate_version": PROMOTION_GATE_VERSION,
             "next_evaluation_condition": _next_conditions(deferred),
         }
 
@@ -662,8 +775,9 @@ def evaluate_promotion_policy(
         "primary_reason_code": "promotion_gate_passed",
         "reason_code": "promotion_gate_passed",
         "reason_codes": ["promotion_gate_passed"],
-        "reason_details": {},
+        "reason_details": reason_details,
         "checks": checks,
+        "promotion_gate_version": PROMOTION_GATE_VERSION,
         "next_evaluation_condition": {},
     }
 
