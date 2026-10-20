@@ -1132,6 +1132,22 @@ experiments, Knowledge Bank).
   (`app/dashboard/strategy-identity.ts`); an unnamed strategy falls back to
   the experiment name. `GET /v1/research/experiments/{id}` and the Knowledge
   Bank projection read the experiment unchanged.
+- **Run numbers** (migration `091_strategy_and_experiment_numbers.sql`, the
+  same pattern as `agents.agent_number` in 056). A strategy's name belongs
+  to the strategy, so every run (experiment) of it carries the same name:
+  trend-following v3 appears three times in Strategy Lab (ETH/USD, BTC/USD
+  and an older BTC/USD run with another validation fingerprint). To tell
+  rows apart without showing UUIDs, `strategy_candidates.strategy_number`
+  and `research_experiments.experiment_number` number every row: existing
+  rows in `(created_at, id)` order, new rows from a counter table
+  (`strategy_number_counter`, `experiment_number_counter`) in a `BEFORE
+  INSERT` trigger, so every insert path and every worker release is covered
+  without code changes. Numbers are unique and never reused; an insert that
+  rolls back or ends in `ON CONFLICT` (research-source drafts) leaves a gap.
+  The listing returns `experiment_number` and the candidate's
+  `strategy_number`; Strategy Lab shows "Isak Jonsson #12" with
+  "… · körning 7" (`t.lab.strategy.run`) on the sub-line. `id` stays the
+  technical identity.
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 
