@@ -1092,30 +1092,20 @@ export function StrategyAdvisorView({
               {aiState.busy ? t.aiRunning : t.aiExplain}
             </button>
           )}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={refreshing}
-            aria-busy={refreshing}
-            title={t.refresh}
-            aria-label={t.refresh}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border text-slate-600 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+          <span
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs tabular-nums text-slate-500"
             style={{ borderColor: SAGE.BORDER }}
+            title={report ? `${t.updated} ${new Date(report.generated_at).toLocaleString(lang === "sv" ? "sv-SE" : "en-GB")}` : undefined}
           >
-            <svg
-              viewBox="0 0 16 16"
-              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.6}
-              strokeLinecap="round"
-              strokeLinejoin="round"
+            <span
+              className={`inline-block h-1.5 w-1.5 rounded-full ${loading || refreshing ? "animate-pulse" : ""}`}
+              style={{ background: loading || refreshing ? SAGE.AMBER : SAGE.ACCENT }}
               aria-hidden
-            >
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
-              <path d="M13.5 2.5v3h-3" />
-            </svg>
-          </button>
+            />
+            {report
+              ? `${t.updated} ${new Date(report.generated_at).toLocaleTimeString(lang === "sv" ? "sv-SE" : "en-GB", { hour: "2-digit", minute: "2-digit" })}`
+              : "…"}
+          </span>
         </div>
       </div>
       <p className="text-xs text-slate-500">{t.subtitle}</p>
@@ -1130,8 +1120,7 @@ export function StrategyAdvisorView({
       {report && (
         <>
           <p className="mt-1 text-xs tabular-nums text-slate-400">
-            {t.updated} {new Date(report.generated_at).toLocaleString(lang === "sv" ? "sv-SE" : "en-GB")} · {t.window}{" "}
-            {report.window.decision_hours} {t.hours} · {t.outcomesWindow} {report.window.outcome_days} {t.days}
+            {t.window} {report.window.decision_hours} {t.hours} · {t.outcomesWindow} {report.window.outcome_days} {t.days}
           </p>
 
           <p className="mt-3 text-sm font-medium text-slate-800">{report.headline[lang]}</p>
