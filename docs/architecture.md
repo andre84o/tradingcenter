@@ -713,6 +713,61 @@ saknar oberoende, icke-överlappande fönster.
 - Backfill av steg 5b-experimentens `summary.evidence_level` till den valda
   skalan.
 
+#### `BREAKOUT_TREND_NO_EDGE`
+
+**Status:** REJECTED. Registrerad 2026-10-20.
+
+**Vad testades:** `breakout-trend`, gren A (5m Bollinger-breakout,
+`breakout-trend-5m-bollinger`, spec `breakout-trend-candidates-v3`, kandidat
+`890f768b-6826-5d69-9491-42681b2f85e5`) på BTC/USD. 10 bps avgift + 5 bps
+slippage per sida, beslut var 5:e minut, 72 h maxhålltid, stopp 2,5 %,
+`take_profit_rr` 1,5 (mål +3,75 %). Walk-forward-fönster 10–14 (testperioder
+2022-06-02 → 2023-09-27), research experiment
+`e5098bfb-a505-4f83-92fe-f30173f3a9ff`.
+
+**Resultat** (från `report.json` och `diagnose_A.json` på VPS:en): 261 trades,
+38,3 % win rate, −0,13 R per trade, −8,62 USD netto, 1 av 5 fönster positivt.
+92,5 % av förlust-trades låg på vinst innan de vände (78,3 % skulle ha varit
+lönsamma efter kostnader om de stängts på toppen).
+
+**Varför det inte fungerar:** signalen hittar rörelser, men exit-strategin ger
+tillbaka vinsten. Med 10 + 5 bps per sida ger målet cirka +3,45 % och stoppet
+cirka −2,80 % netto, så break-even ligger på cirka 45 % vinnande trades. 38,3 %
+är cirka 6,5 procentenheter under. Brutto var resultatet nära noll
+(−0,88 USD); avgifter och slippage (7,74 USD) står för cirka 90 % av
+nettoförlusten.
+
+**Omfattning:** beslutet bygger på gren A och en symbol. B, C och D är inte
+körda med v3. Tidigare körningar stöder samma bild men är inte jämförbara:
+v1 (40 bps, A–D, arkiverad som felkonfigurerad) och v2 (stopp 1,8 %, RR 2,0,
+A på BTC/USD, avbruten efter 9 fönster). Parametrarna i v3 valdes efter att
+v2 setts, och testet kördes därför på fönster som inte ingick i diagnosen.
+
+**Vad som inte testades:**
+- EMA200 på 240m. Trendvillkoret ligger på samma tidsram som signalen (5m).
+- ATR-stopp (saknas i genomet, se `MISSING_ATR_STOP_IN_GENOME`).
+- Regimfilter. Alla entries klassas som `transition`, men det är en artefakt:
+  kandidaten har bara 5m-snapshots, och utan högre tidsram sätter
+  `market_regime.py` `transition` så fort 5m-trenden inte är neutral. Ett
+  filter skulle ha blockerat alla entries.
+
+**Nästa steg:** gå vidare till `mean_reversion`. `breakout-trend` ska inte
+köras igen utan nya primitiver (ATR-stopp, EMA200 på 240m) eller ny data.
+
+**Knowledge Bank:** experimentets fem poster från historical-validation-
+projektorn (`evidence_state = OBSERVED`) ligger kvar oförändrade, eftersom
+`knowledge_items` och `knowledge_relations` är append-only. Avvisningen
+registreras som en ny post med `evidence_state = TESTED_NOT_SUPPORTED` (det
+finns inget värde `REJECTED`), `projector_name = operator-verdict`, och samma
+subject och scope som experimentets `STRATEGY_HISTORICAL_VALIDATION`-post. De
+fem observationerna kopplas till den med relationen `SUPPORTS`, inte
+`SUPERSEDES`: en ersatt post döljs i sökning och listning
+(`knowledge_repository.py`), och då skulle själva resultaten försvinna ur
+kunskapsbanken.
+
+**Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
+`RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
+
 ### Differentiated seed-agent research profiles v1
 
 The five seed lineages now also have frozen research-only strategy hypotheses.
