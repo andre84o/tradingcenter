@@ -156,7 +156,12 @@ The Quant Engine calculates:
 - a normalized score from -1 to 1.
 
 Research history enhancement (2026-10-20, code review only; no VPS
-release verification): the engine also allows `lag.feature` and
+release verification): the engine allows current `{"feature":"adx_14"}`
+numeric nodes and `lag.feature` / `slope.feature`, making strict
+previous-close comparisons expressible (ADX now > ADX lag1 and EMA50
+now > EMA50 lag1 > EMA50 lag2) without relying on a positive linear
+regression slope as a substitute for monotonic increases. It also
+allows `lag.feature` and
 `slope.feature` using the same bounded, point-in-time Quant-derived
 history as `rolling.feature`. `ema_50` is an exposed numeric
 Quant snapshot feature, with a 50-candle warm-up on 1/5/15/60/240/1440m;
