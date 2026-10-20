@@ -143,6 +143,6 @@ documents that describe the affected area say what is now true. Concretely:
 | OKX market data, AI cost separation | `docs/okx-cutover-and-ai-trading-pnl.md`. `MARKET_DATA_PROVIDER=okx` fails closed in the current USD PAPER ledger by design. |
 | Feature history for stateful Champions | `docs/paper-feature-history-runtime-contract-v1.md`. |
 | AI roles and models | `backend/app/ai/catalog.py`. Macro runs on DeepSeek Flash with thinking disabled; Critic and Advisor on Anthropic. Changing a role's provider is a cost and behavior decision, compare with `backend/scripts/compare_macro_models.py` first. |
-| Agent names (first/last/full_name) | `docs/architecture.md`, "Human agent names". Presentation only; `lineage` stays the technical identity. Names are drawn in `backend/app/services/agent_names.py`; existing agents via `backend/scripts/backfill_agent_names.py`. |
+| Agent names (first/last/full_name) | `docs/architecture.md`, "Human agent names". Presentation only; `lineage` stays the technical identity. Names are drawn in `backend/app/services/agent_names.py`; existing agents via `backend/scripts/backfill_agent_names.py` (run with `PYTHONPATH=$PWD` from the release's `backend/`). |
 | Dashboard texts and languages | `docs/dashboard-i18n.md`. Every visible UI text goes through `app/i18n` (Swedish and English, same keys); trading terms stay English in both. |
 | Running backend tests | From `backend/`: `pytest -q`. Integration tests need `TEST_DATABASE_URL`; CI applies all migrations to a fresh PostgreSQL first. |

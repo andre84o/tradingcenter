@@ -14,7 +14,20 @@ operator path for manual candidates): every service runs release `d09157f`.
 | --- | --- |
 | api, colony, quant, intelligence, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `d09157f` |
 
-Order and evidence:
+Later on 2026-10-20 (after PR #358, human agent names) migration
+`089_agent_human_names.sql` was applied with `--apply-explicit` and its
+columns verified first; then the API was switched to `b4e7a8c`
+(`API_RELEASE_VERIFIED b4e7a8c37b63…`) and colony was moved by hand from
+`7e30217` to `b4e7a8c` (`active`, `NRestarts=0`, no journal errors). Colony
+was therefore on `7e30217`, not `d09157f`, before this move. No other worker
+was moved; they were not re-checked in this rollout. Backfill ran from the
+release with `PYTHONPATH=$PWD`: `scripts/<name>.py` puts `scripts/`, not
+`backend/`, on `sys.path`, so without it `app` resolved to a copy without the
+new module. Services are unaffected: colony runs `python -m
+app.workers.colony` and the API `uvicorn app.main:app` from the release's
+`backend/` working directory, which imports the release source.
+
+Order and evidence (`d09157f` rollout):
 - Workers were first moved to `9cd6aee` (#348) and the API to `9cd6aee`
   (`API_RELEASE_VERIFIED`), but migration 088 had not run: the migration
   script has no execute bit in the checkout, so `deploy/apply-postgres-migrations.sh`

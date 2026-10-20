@@ -919,9 +919,12 @@ unchanged, and `lineage` stays the technical identity used by
   birth. A child whose parent is still unnamed (backfill not yet run) is left
   unnamed rather than starting a false family. The Supabase repository does
   not name agents (its schema stops before 089).
-- **Existing agents.** `backend/scripts/backfill_agent_names.py` (dry run by
+- **Existing agents.** `backend/scripts/backfill_agent_names.py`, run from a
+  release's `backend/` as `PYTHONPATH=$PWD .venv/bin/python scripts/…` (dry run by
   default, `--apply` writes) names every agent without a name in
   `agent_number` order with the same rules; existing names are kept.
+  Applied on the VPS on 2026-10-20 on release `b4e7a8c` (5/5 agents named;
+  API and colony on `b4e7a8c`).
 - **Dashboard.** The overview and colony cards show `full_name` as the
   headline and `lineage · G<generation>` as a grey sub-line
   (`app/dashboard/agent-identity.ts`); an unnamed agent falls back to its
