@@ -141,6 +141,7 @@ def _adx_14_series(
 QUANT_RESEARCH_FEATURE_WARMUPS = {
     "bollinger_bandwidth_pct": 20,
     "ema_50_distance_pct": 50,
+    "ema_50": 50,
     "adx_14": 28,
 }
 
@@ -163,9 +164,13 @@ def quant_research_feature_series(
     if feature == "bollinger_bandwidth_pct":
         middle, upper, lower = _bollinger_bands(close)
         result = (upper - lower) / middle.where(middle > 0) * 100.0
-    elif feature == "ema_50_distance_pct":
+    elif feature in {"ema_50", "ema_50_distance_pct"}:
         ema = close.ewm(span=50, adjust=False).mean()
-        result = (close - ema) / ema.where(ema > 0) * 100.0
+        result = (
+            ema
+            if feature == "ema_50"
+            else (close - ema) / ema.where(ema > 0) * 100.0
+        )
     else:
         high = pd.to_numeric(
             pd.Series([row.get("high") for row in candles]), errors="coerce"
@@ -517,6 +522,11 @@ def _compute_quant_snapshot_from_frame(
         "close_price": close_price,
         **values,
         # Research-only snapshot fields: these do not enter Quant score.
+        "ema_50": (
+            float(ema_50_series.iloc[-1])
+            if len(frame) >= 50 and float(ema_50_series.iloc[-1]) > 0
+            else None
+        ),
         "ema_50_distance_pct": (
             float((close_price - float(ema_50_series.iloc[-1]))
                   / float(ema_50_series.iloc[-1]) * 100.0)

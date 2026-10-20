@@ -11,6 +11,57 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
+### Research history extensions and isolated hypothesis stops
+
+Additional research-only history nodes reuse Quant's indicator series.
+A current closed-candle numeric feature is `{"feature":"adx_14"}`, so
+`{"op":"gt","args":[{"feature":"adx_14"},{"lag":{"feature":"adx_14","bars":1}}]}`
+checks rising ADX. Strictly rising EMA50 over three closed 240m candles
+can be expressed by AND-combining `EMA50_now > EMA50_lag1` and
+`EMA50_lag1 > EMA50_lag2`, rather than relying on a positive regression
+slope alone.
+`{"lag":{"feature":"adx_14","bars":1}}` and
+`{"slope":{"feature":"ema_50","lookback":3,"offset":0}}`.
+Quant exposes `ema_50` (50 completed candles) on all native timeframes,
+including 240m. Slope means the least-squares slope of **EMA50 values**,
+not slope of the price-to-EMA50 distance. Missing warm-up, nonnumeric
+features or absent closed-candle history fail closed.
+
+A **new 20-bar low within the past six closed candles**, distinct from
+a flat minimum of minima, is supported as a bounded event:
+`{"recent_low":{"feature":"bollinger_bandwidth_pct","reference_lookback":20,"within":6,"op":"lt"}}`.
+It tests each of the last six closed points against its **previous** 20
+BBW observations. This requires 45 completed candles (BBW 20-bar warm-up
++ 20 comparison bars + 5 preceding event candles). `op:"lte"`
+permits ties; `op:"lt"` requires a strictly new low. Future bars
+are never consulted.
+
+Historical adapters can also explicitly identify an **unvalidated
+system hypothesis**, with `history_spec.research_only=true` and
+`parameter_provenance={"source":"system_hypothesis","hypothesis_id": "...",
+"rationale":"...","execution_authority":false}`. This is *not*
+`source_evidence`. Research validation accepts such specifications;
+PAPER activation rejects them. Existing manual/system research candidate
+paths may persist the provenance in evidence; this does not add a new
+`origin_type` database value or automatically enqueue previously manual
+candidates in the research runner.
+
+Research entry-risk now also accepts
+`structure-20-atr-research-v1` through the **existing** `EntryRiskPlan`
+infrastructure. Fields: `atr_timeframe_minutes`, `reference`
+(`high_20` or `low_20`), `buffer_atr_multiple`,
+`min_distance_atr`, `max_distance_atr`, `take_profit_rr`.
+It uses the Quant 20-bar high/low and ATR from the same completed
+timeframe and rejects missing references, stops above the long entry,
+or stop distances outside the requested ATR range. The proposed
+`high_20 - 0.5*ATR` together with a **minimum 1*ATR**
+stop distance is mathematically incompatible with a long entry
+at or below that 20-bar high; such entries are rejected, not silently
+rewritten. `low_20 - 0.5*ATR` is a viable alternative only when the
+actual ATR distance passes the gate. This new version is **research-only**:
+PAPER activation and PAPER entry-risk execution both reject it;
+the existing `atr-entry-risk-v1` is unchanged. No LIVE authority.
+
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 
 The existing Quant Engine exposes two research-only numeric snapshot

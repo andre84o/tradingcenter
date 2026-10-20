@@ -182,6 +182,17 @@ def paper_runtime_compatibility(
             )
             else {}
         )
+        # Hypotheses are research artifacts, never PAPER activation evidence.
+        if any(
+            isinstance(spec, dict)
+            and isinstance(spec.get("history_spec"), dict)
+            and isinstance(spec["history_spec"].get("parameter_provenance"), dict)
+            and spec["history_spec"]["parameter_provenance"].get("source")
+            == "system_hypothesis"
+            for spec in adapters.values()
+        ):
+            reasons.append("system_hypothesis_not_paper_supported")
+
         uses_history_mode = False
         for side in ("entry_rules", "exit_rules"):
             for rule in rule_spec.get(side) or []:
@@ -227,7 +238,9 @@ def paper_runtime_compatibility(
             reasons.append("research_entry_risk_not_paper_supported")
         else:
             try:
-                research_entry_risk_for_genome(genome)
+                risk = research_entry_risk_for_genome(genome)
+                if risk["policy_version"] != "atr-entry-risk-v1":
+                    reasons.append("research_structure_stop_not_paper_supported")
             except ValueError:
                 reasons.append("invalid_research_entry_risk")
     if genome.get("research_max_hold_minutes") is not None:
