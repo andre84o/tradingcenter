@@ -386,6 +386,13 @@ export function SageDashboard({
   const regimeDirection = Object.entries(dirCounts).sort((x, y) => y[1] - x[1])[0]?.[0] ?? "neutral";
   const trendAgreement = regimeRows.length > 0 ? (dirCounts[regimeDirection] ?? 0) / regimeRows.length : 0;
 
+  /* --- Open positions: owning agent, by id from the colony roster --- */
+  const agentById = new Map(agents.map((a) => [a.id, a]));
+  const agentName = (id: string) => {
+    const a = agentById.get(id);
+    return a ? `${a.lineage}${a.agent_number ? ` #${a.agent_number}` : ""}` : id.slice(0, 8);
+  };
+
   /* --- Open positions: mark = latest close on the shortest timeframe --- */
   const markOf = (sym: string) => {
     const rows = quantRows.filter((q) => q.symbol === sym).sort((x, y) => x.interval_minutes - y.interval_minutes);
@@ -519,7 +526,7 @@ export function SageDashboard({
             </Tile>
 
             {/* 2. OPEN POSITIONS — wide live-risk table */}
-            <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12" maxH={H.positions}>
+            <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12">
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
                 <TileTitle>{d.positions.title}</TileTitle>
                 <Chip tone={positions.length > 0 ? "neg" : "neutral"}>
@@ -529,11 +536,13 @@ export function SageDashboard({
               {positions.length === 0 ? (
                 <Empty>{d.positions.empty}</Empty>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="sage-scroll max-h-[168px] overflow-auto pr-3">
                   <table className="w-full border-collapse text-sm">
-                    <thead>
+                    {/* Column names stay pinned while the rows scroll in this box. */}
+                    <thead className="sticky top-0 z-[1]" style={{ background: SURFACE }}>
                       <tr className="text-xs uppercase tracking-wide text-slate-500">
                         <th className="py-2 pr-3 text-left font-medium">{d.positions.cols.symbol}</th>
+                        <th className="px-3 py-2 text-left font-medium">{d.positions.cols.agent}</th>
                         <th className="px-3 py-2 text-left font-medium">{d.positions.cols.side}</th>
                         <th className="px-3 py-2 text-right font-medium">{d.positions.cols.qty}</th>
                         <th className="px-3 py-2 text-right font-medium">{d.positions.cols.entry}</th>
@@ -562,6 +571,9 @@ export function SageDashboard({
                         return (
                           <tr key={`${p.agent_id}-${p.symbol}`} className="border-t" style={{ borderColor: BORDER }}>
                             <td className="py-2.5 pr-3 font-semibold text-slate-800">{p.symbol}</td>
+                            <td className="px-3 py-2.5 text-slate-700">
+                              {agentName(p.agent_id)}
+                            </td>
                             <td className="px-3 py-2.5">
                               <Chip tone="pos">{d.positions.long}</Chip>
                             </td>
