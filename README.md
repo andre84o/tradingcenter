@@ -67,10 +67,27 @@ minute-by-minute market coverage. At the final verification the VPS had
 reverified: this is a database and research-checkout verification, not
 an API/worker deployment or PAPER trading check.
 
-No migration, new service, live/PAPER symbol change, automated research job,
-Vercel deploy, or historical strategy validation was performed as part of
-this import. **A persisted XRP/DOGE backtest still requires a separate
-small-scope validation.**
+No migration, new service, live/PAPER symbol change, automated research job
+or Vercel deploy was performed as part of this import.
+
+**Historical backtest and persistence verified on the VPS, 2026-10-20
+(16:03 CEST):** Using `~/tc-research/backend` with the production
+PostgreSQL connection, the existing deterministic
+`scripts/run_historical_backtest.py` completed separately for
+`XRP/USD` and `DOGE/USD`: `--lineage momentum-day --days 1 --modes
+research --structure-cache-mode off --ai-cost 0`. Both printed
+`backtest_id` and were subsequently queried from `public.backtest_runs`:
+
+| Symbol | Backtest ID | Trades | Wins | Losses | Return (%) | Max drawdown (%) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| XRP/USD | `3e973171-b529-4127-9a58-cf540b7d2ba0` | 2 | 0 | 2 | -0.17731015 | 0.17731015 |
+| DOGE/USD | `16c5bf2b-bb93-429b-af7b-b61296be8003` | 2 | 1 | 1 | -0.01615679 | 0.11403012 |
+
+These are **one-day research plumbing smoke tests**, not strategy
+validation or evidence of future returns. AI-provider calls and PAPER
+orders were not part of the script. No current VPS runtime release SHA
+or worker status was re-audited in this test; archival research does
+not authorize expanding `MARKET_DATA_SYMBOLS`.
 Keep `MARKET_DATA_SYMBOLS` on its approved PAPER assets. The existing
 single-symbol backtest and walk-forward scripts can select XRP/DOGE explicitly;
 normal Research candidate validation still follows runtime-configured
