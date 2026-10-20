@@ -8,6 +8,7 @@ import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
 import { useLang } from "@/app/i18n/context";
 import type { GenomeCapabilityStatus, PaperMonitoring } from "./paper-monitoring-section";
+import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
   SAGE,
   Tile,
@@ -47,6 +48,9 @@ type Agent = {
   parent_id: string | null;
   generation: number;
   lineage: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  full_name?: string | null;
   provider?: string | null;
   model?: string | null;
   net_equity_usd: string;
@@ -472,7 +476,10 @@ export function OverviewContent({
     agents.map((agent) => [agent.id, agent.agent_number]),
   );
   const agentLabelById = new Map(
-    agents.map((agent) => [agent.id, `${agent.lineage} #${agent.agent_number}`]),
+    agents.map((agent) => [agent.id, `${agentDisplayName(agent)} #${agent.agent_number}`]),
+  );
+  const agentFullLabelById = new Map(
+    agents.map((agent) => [agent.id, agentFullLabel(agent)]),
   );
   const capabilityByLineage = new Map(
     (monitoring?.genome_capability_statuses ?? []).map(
@@ -748,18 +755,21 @@ export function OverviewContent({
                   ) : (
                     <Chip tone={stateTone}>{stateLabel}</Chip>
                   )}
-                  <span className="text-xs tabular-nums text-slate-500">#{agent.agent_number} · G{agent.generation}</span>
+                  <span className="text-xs tabular-nums text-slate-500">#{agent.agent_number}</span>
                 </div>
 
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <p className="truncate text-sm font-semibold text-slate-800">{agent.lineage}</p>
+                    <p className="truncate text-sm font-semibold text-slate-800" title={agentFullLabel(agent)}>
+                      {agentDisplayName(agent)}
+                    </p>
                     {agent.execution_halted && <Chip tone="neg">HALT</Chip>}
                     {agent.stalled && <Chip tone="warn">STALLED</Chip>}
                   </div>
+                  <p className="truncate text-[11px] text-slate-400">{agentLineageLabel(agent)}</p>
                   {agent.parent_id && (
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {t.overview.childOf} #{agentNumberById.get(agent.parent_id) ?? "?"}
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {t.overview.childOf} {agentFullLabelById.get(agent.parent_id) ?? `#${agentNumberById.get(agent.parent_id) ?? "?"}`}
                     </p>
                   )}
                   <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: toneColor(ret) }}>
@@ -867,13 +877,13 @@ export function OverviewContent({
                               size="lg"
                             />
                           )}
-                          <h3 className="text-lg font-bold tracking-tight text-slate-800">{selectedAgent.lineage}</h3>
+                          <h3 className="text-lg font-bold tracking-tight text-slate-800">{agentDisplayName(selectedAgent)}</h3>
                           <Chip tone="accent">#{selectedAgent.agent_number}</Chip>
-                          <Chip tone="neutral">G{selectedAgent.generation}</Chip>
                           <Chip tone={stateTone}>{stateLabel}</Chip>
                           {selectedAgent.execution_halted && <Chip tone="neg">HALT</Chip>}
                           {selectedAgent.stalled && <Chip tone="warn">STALLED</Chip>}
                         </div>
+                        <p className="mt-0.5 text-xs text-slate-400">{agentLineageLabel(selectedAgent)}</p>
                         {selectedAgent.latest_lifecycle_reason && (
                           <p className="mt-1.5 text-xs text-slate-500">{selectedAgent.latest_lifecycle_reason}</p>
                         )}
@@ -882,7 +892,7 @@ export function OverviewContent({
                           <span>{t.overview.birthDate} {birthDate(selectedAgent.born_at)}</span>
                           <span>
                             {selectedAgent.parent_id
-                              ? `${t.overview.childOf} #${agentNumberById.get(selectedAgent.parent_id) ?? "?"}`
+                              ? `${t.overview.childOf} ${agentFullLabelById.get(selectedAgent.parent_id) ?? `#${agentNumberById.get(selectedAgent.parent_id) ?? "?"}`}`
                               : t.overview.seedAgent}
                           </span>
                           <span>

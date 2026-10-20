@@ -80,3 +80,4 @@
 086_trading_only_lifecycle_r.sql
 087_paper_entry_pause.sql
 088_paper_research_atr_trail.sql
+089_agent_human_names.sql

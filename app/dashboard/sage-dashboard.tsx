@@ -47,6 +47,7 @@ import {
   usePortfolioPeriodData,
 } from "./portfolio-period";
 import type { PaperMonitoring } from "./paper-monitoring-section";
+import { agentDisplayName, agentLineageLabel } from "./agent-identity";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor } from "@/app/i18n/labels";
 import type { MarketIntelligenceSnapshot } from "./market-intelligence-card";
@@ -390,7 +391,7 @@ export function SageDashboard({
   const agentById = new Map(agents.map((a) => [a.id, a]));
   const agentName = (id: string) => {
     const a = agentById.get(id);
-    return a ? `${a.lineage}${a.agent_number ? ` #${a.agent_number}` : ""}` : id.slice(0, 8);
+    return a ? `${agentDisplayName(a)}${a.agent_number ? ` #${a.agent_number}` : ""}` : id.slice(0, 8);
   };
 
   /* --- Open positions: mark = latest close on the shortest timeframe --- */
@@ -846,8 +847,9 @@ export function SageDashboard({
                           title={
                             <>
                               <span className="text-sm font-medium text-slate-800">
-                                {a.lineage} #{a.agent_number}
+                                {agentDisplayName(a)} #{a.agent_number}
                               </span>
+                              <span className="text-xs text-slate-400">{agentLineageLabel(a)}</span>
                               <Chip tone={stateTone}>{labelFor(t.common.enums.lifecycle, state)}</Chip>
                             </>
                           }

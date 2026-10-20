@@ -40,6 +40,8 @@ on the dashboard; the choice is stored per browser in `localStorage`
   Drawdown, Expectancy, Champion, Challenger, PAPER, PAPER Shadow, Promotion
   Gate, Strategy Lab, Risk Guard, MFE/MAE, PnL/P&L, R, Quant, Macro, Critic,
   symbols and lineage names. Ordinary UI text gets real Swedish.
+- Agent names (`full_name`) are data, not UI text: they are shown as stored
+  in both languages and never go through `app/i18n`.
 - A label that is also a logic key keeps a stable key in code; only the
   displayed label is translated (examples: Agent colony filters, research
   source types, return-attribution rows, A/B experiment rows).

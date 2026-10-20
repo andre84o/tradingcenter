@@ -892,6 +892,42 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
+### Human agent names (presentation only)
+
+Migration `089_agent_human_names.sql` adds `agents.first_name`,
+`agents.last_name` and the generated `agents.full_name`
+(`first_name || ' ' || last_name`, NULL until both are set; indexed for
+search). The names are metadata for the dashboard only: `id`, `lineage`,
+`generation`, genome, strategy, Risk Guard and PAPER behaviour are
+unchanged, and `lineage` stays the technical identity used by
+`SEED_AGENT_GENOMES` and `knowledge_items`.
+
+- **Lists** live in `backend/app/services/agent_names.py` (110 Swedish first
+  names, 55 Swedish last names).
+- **Last name = family.** A child inherits `parent.last_name` (also across
+  generations); an agent without a parent (a generation-0 seed, including a
+  reseeded lineage) starts a new family and prefers a last name nobody
+  carries yet.
+- **First name reuse gap.** A first name may not be drawn while it is held by
+  any of the `FIRST_NAME_REUSE_GAP = 20` agents immediately before or after
+  the new agent in `agent_number` order, so at least 20 other agents separate
+  two uses. The draw is seeded by the agent id (reproducible dry runs).
+- **At birth.** `PostgresColonyRepository.ensure_seed_agents` and
+  `clone_agent` name the new agent in the same transaction, under the
+  advisory lock `tradingcenter:agent_human_names`, inside a savepoint: a
+  naming failure is logged and leaves the agent unnamed, it never blocks a
+  birth. A child whose parent is still unnamed (backfill not yet run) is left
+  unnamed rather than starting a false family. The Supabase repository does
+  not name agents (its schema stops before 089).
+- **Existing agents.** `backend/scripts/backfill_agent_names.py` (dry run by
+  default, `--apply` writes) names every agent without a name in
+  `agent_number` order with the same rules; existing names are kept.
+- **Dashboard.** The overview and colony cards show `full_name` as the
+  headline and `lineage · G<generation>` as a grey sub-line
+  (`app/dashboard/agent-identity.ts`); an unnamed agent falls back to its
+  lineage. Parent references read "child of Lars Svensson · balanced-day ·
+  G1".
+
 ### Primär tidsram, 1m och News som filter (steg 5)
 
 **Status:** i drift. Verifierat på VPS:en 2026-10-20 på release `2e42860`
