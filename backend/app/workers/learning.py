@@ -984,7 +984,11 @@ async def run_forever() -> None:
                     "advisor_auto_hypotheses_blocked="
                     f"{result['advisor_auto_hypotheses_blocked']} "
                     "advisor_auto_errors="
-                    f"{result['advisor_auto_errors']}",
+                    f"{result['advisor_auto_errors']} "
+                    "advisor_auto_synthesis_calls="
+                    f"{result.get('advisor_auto_synthesis_calls', 0)} "
+                    "advisor_auto_synthesis_errors="
+                    f"{result.get('advisor_auto_synthesis_errors', 0)}",
                     flush=True,
                 )
         except LearningRepositoryError as exc:
