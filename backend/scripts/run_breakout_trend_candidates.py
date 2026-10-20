@@ -1116,6 +1116,16 @@ async def _trade_diagnosis_for(
     }
 
 
+def no_history_diagnosis(symbol: str, history: dict) -> dict[str, Any]:
+    return {
+        "symbol": symbol,
+        "status": "no_history",
+        "reason": str(history.get("status") or "insufficient_history"),
+        "windows": 0,
+        "trades": 0,
+    }
+
+
 async def cmd_diagnose(args, candidates) -> dict[str, Any]:
     from app.services.research_validation import _load_candle_sets
     from app.services.walk_forward_runner import parse_utc_datetime
@@ -1133,8 +1143,28 @@ async def cmd_diagnose(args, candidates) -> dict[str, Any]:
         }
         if not histories:
             raise SystemExit(f"No validated history for {args.symbol}")
+    # A symbol validation found no candles for (``insufficient_history``)
+    # has no history range: report it and diagnose only the others.
+    no_history = []
+    for symbol, history in sorted(histories.items()):
+        if history.get("history_start") and history.get("history_end"):
+            continue
+        item = no_history_diagnosis(symbol, history)
+        no_history.append(item)
+        print(json.dumps(item, default=str), flush=True)
+    histories = {
+        symbol: history
+        for symbol, history in histories.items()
+        if history.get("history_start") and history.get("history_end")
+    }
     diagnosis = []
     trades = []
+    if not histories:
+        return {
+            "trade_diagnosis": trades,
+            "rule_pass_rates": diagnosis,
+            "no_history": no_history,
+        }
     for spec in candidates:
         rules = spec["genome"]["rule_spec"]["entry_rules"]
         interval = rules[0]["timeframe_minutes"]
@@ -1244,7 +1274,11 @@ async def cmd_diagnose(args, candidates) -> dict[str, Any]:
             }
             diagnosis.append(item)
             print(json.dumps(item, default=str), flush=True)
-    return {"trade_diagnosis": trades, "rule_pass_rates": diagnosis}
+    return {
+        "trade_diagnosis": trades,
+        "rule_pass_rates": diagnosis,
+        "no_history": no_history,
+    }
 
 
 def _comparison_rows(candidate: dict, baseline: dict) -> list[dict]:

@@ -405,15 +405,36 @@ def challenger_eligibility(
     ``research_challenger_min_sharpe``. v2's ``checks`` are v1's checks
     unchanged, so readers of individual checks (Promotion Gate) see the
     same values; the risk-adjusted checks are reported separately.
+
+    Every version fails closed when a requested symbol has no history
+    (``status == "insufficient_history"``): the other symbols cannot
+    validate a symbol that was never tested. Symbols carried over from an
+    earlier run always have walk-forward results, so they never count as
+    missing.
     """
     if version not in CHALLENGER_ELIGIBILITY_VERSIONS:
         raise ValueError(f"Unsupported challenger eligibility {version}")
     v1 = _challenger_eligibility_v1(per_symbol=per_symbol, settings=settings)
     if version == CHALLENGER_ELIGIBILITY_V1:
-        return v1
-    return _challenger_eligibility_v2(
-        v1=v1, per_symbol=per_symbol, settings=settings
+        result = v1
+    else:
+        result = _challenger_eligibility_v2(
+            v1=v1, per_symbol=per_symbol, settings=settings
+        )
+    missing = sorted(
+        symbol
+        for symbol, value in per_symbol.items()
+        if isinstance(value, dict)
+        and value.get("status") == "insufficient_history"
     )
+    if not missing:
+        return result
+    return {
+        **result,
+        "eligible": False,
+        "reason": "missing_history_for_symbol",
+        "missing_history_symbols": missing,
+    }
 
 
 def window_sharpe_annualized(
