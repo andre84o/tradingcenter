@@ -3204,8 +3204,10 @@ function AgentModal({ onClose, children }: { onClose: () => void; children: Reac
       role="dialog"
       aria-modal="true"
     >
+      {/* The modal is portaled to <body>, outside .sage-dashboard; the class is
+          repeated here so the scoped Sage scrollbar styling applies inside. */}
       <div
-        className="sage-scroll max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-5 shadow-2xl"
+        className="sage-dashboard flex h-[min(85vh,760px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border p-5 shadow-2xl"
         style={{ background: SURFACE, borderColor: BORDER, color: "#1f2937" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -3243,9 +3245,9 @@ function ColonyAgentDetail({
   const modelLabel = [a.provider, a.model].filter(Boolean).join("/");
 
   return (
-    <div className="space-y-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
       {/* header */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex shrink-0 items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-semibold text-slate-900">{a.lineage}</span>
@@ -3271,7 +3273,7 @@ function ColonyAgentDetail({
       </div>
 
       {/* Same popup, two views. Existing agent metrics remain unchanged. */}
-      <div className="flex gap-1 rounded-lg p-1" style={{ background: SURFACE_ALT }} role="tablist" aria-label="Agentinformation">
+      <div className="flex shrink-0 gap-1 rounded-lg p-1" style={{ background: SURFACE_ALT }} role="tablist" aria-label="Agentinformation">
         {([
           { key: "overview", label: "Översikt" },
           { key: "trades", label: "Handelshistorik" },
@@ -3296,7 +3298,12 @@ function ColonyAgentDetail({
         ))}
       </div>
 
-      <div id="agent-tab-content" role="tabpanel" aria-labelledby={`agent-tab-${tab}`}>
+      <div
+        id="agent-tab-content"
+        role="tabpanel"
+        aria-labelledby={`agent-tab-${tab}`}
+        className="sage-scroll -mr-3 min-h-0 flex-1 overflow-y-auto pr-3"
+      >
         {tab === "trades" ? (
           <ColonyAgentHistory apiUrl={apiUrl} agentId={a.id} />
         ) : (
