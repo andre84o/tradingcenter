@@ -12,6 +12,28 @@ logic only reseeds a lineage whose agent is `dead`, a retired seed lineage
 stays silent until a Champion activation targets it. Other agents remain on
 `legacy-lifecycle-v0` unless explicitly migrated.
 
+Update 2026-10-20, operator pause (not a lifecycle transition):
+`conservative-day` (`5ce75ba8-0b9b-48de-9d39-0261f6d24311`) and
+`news-reactive-day` (`866be346-61c3-4a13-959b-d5479fa4cb9b`), both generation 0
+on `legacy-lifecycle-v0`, no children, no open positions and not Champion,
+were set to `status = 'paused'` by the operator between 18:16 and 18:17 CEST.
+Reason: by construction they cannot BUY under the current inputs. With Macro
+`neutral` (0) and News 0 the highest weighted score is 0.241 for
+`news-reactive-day` (threshold 0.31) and requires Quant ≥ 0.96 plus a bullish
+240m filter for `conservative-day` (threshold 0.48), which also needs News to
+be available (`docs/architecture.md`, legacy-retained-v1 denominator).
+RETIRED was not used: v1 sets it only from post-probation evidence, and a
+legacy agent cannot carry a `lifecycle_state`. `paused` has the same runtime
+effect as RETIRED (the colony processes only `status = 'active'`, and seed
+sync re-creates only `dead` lineages; `ensure_seed_agents` does not change
+`status`). Verified on the VPS (release `d09157f`): the colony went from
+`agents=4` to `agents=2` at 18:17:19 CEST with no errors. The update was
+guarded to skip any agent with an open position, because protective exits
+handle only active agents. Undo:
+`update public.agents set status='active', updated_at=now() where lineage in ('conservative-day','news-reactive-day') and status='paused';`.
+The paused agents' equity still counts in the colony daily-loss sum, and each
+Intelligence run's AI cost is now split over two agents instead of four.
+
 Policy identifiers: `lifecycle-policy-v1` · `risk-guard-recovery-v1`
 
 Repository status: **implemented; operational migration remains opt-in.** Existing production PAPER agents are not changed merely by deploying this policy code.
