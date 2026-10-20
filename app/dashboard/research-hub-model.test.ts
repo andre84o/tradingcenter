@@ -3,13 +3,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  HUB_CARDS_PATH,
   HUB_EXPERIMENTS_PATH,
+  addCardRequest,
   cardState,
   cardTone,
   detailMetrics,
   exitReasons,
   explainRequest,
-  filterExperiments,
+  pickableExperiments,
+  removeCardPath,
+  removeCardRequest,
   tradeCount,
   windowSharpe,
   type HubExperiment,
@@ -87,13 +91,25 @@ test("window Sharpe matches the report formula", () => {
   assert.equal(windowSharpe(windows.slice(0, 1)), null);
 });
 
-test("form filters cards by strategy family and symbol", () => {
+test("the add list matches the form and skips tests that already are cards", () => {
   const eth = { ...base, id: "e2", symbol: "ETH/USD" };
   const trend = { ...base, id: "e3", lineage: "trend-following-1d" };
   const rows = [base, eth, trend];
-  assert.deepEqual(filterExperiments(rows, "", "").map((e) => e.id), ["e1", "e2", "e3"]);
-  assert.deepEqual(filterExperiments(rows, "breakout-trend-v2", "").map((e) => e.id), ["e1", "e2"]);
-  assert.deepEqual(filterExperiments(rows, "", "ETH/USD").map((e) => e.id), ["e2"]);
+  assert.deepEqual(pickableExperiments(rows, "", "").map((e) => e.id), ["e1", "e2", "e3"]);
+  assert.deepEqual(pickableExperiments(rows, "breakout-trend-v2", "").map((e) => e.id), ["e1", "e2"]);
+  assert.deepEqual(pickableExperiments(rows, "", "ETH/USD").map((e) => e.id), ["e2"]);
+  assert.deepEqual(pickableExperiments(rows, "", "", ["e1", "e3"]).map((e) => e.id), ["e2"]);
+});
+
+test("adding and removing a card call the hub endpoints", () => {
+  const add = addCardRequest("e1", "tok");
+  assert.equal(add.method, "POST");
+  assert.deepEqual(JSON.parse(String(add.body)), { experiment_id: "e1" });
+  assert.equal(HUB_CARDS_PATH, "/v1/research/hub/cards");
+  assert.equal(removeCardPath("e1"), "/v1/research/hub/cards/e1");
+  const remove = removeCardRequest("tok");
+  assert.equal(remove.method, "DELETE");
+  assert.equal(remove.body, undefined);
 });
 
 test("the AI call posts the experiment id to the explain endpoint", () => {
@@ -101,5 +117,5 @@ test("the AI call posts the experiment id to the explain endpoint", () => {
   assert.equal(init.method, "POST");
   assert.deepEqual(JSON.parse(String(init.body)), { experiment_id: "e1" });
   assert.equal((init.headers as Record<string, string>).Authorization, "Bearer tok");
-  assert.equal(HUB_EXPERIMENTS_PATH, "/v1/research/experiments?experiment_type=walk_forward&limit=20");
+  assert.equal(HUB_EXPERIMENTS_PATH, "/v1/research/experiments?experiment_type=walk_forward&limit=200");
 });

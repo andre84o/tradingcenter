@@ -109,3 +109,9 @@ class ResearchExplainRequest(BaseModel):
 
     experiment_id: UUID | None = None
     summary: dict[str, Any] | None = None
+
+
+class ResearchHubCardRequest(BaseModel):
+    """Research Hub: add one existing research experiment as a card."""
+
+    experiment_id: UUID

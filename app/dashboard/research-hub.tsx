@@ -1,9 +1,10 @@
 "use client";
 
-// Research Hub: one card per persisted walk-forward research test, a detail
-// popup and an operator-triggered AI explanation (POST /v1/research/explain,
-// DeepSeek). Read only: the start form is shown but disabled until the
-// Test-Robot queue has an API (today it runs from scripts on the VPS).
+// Research Hub: the research tests the operator added as cards (stored in
+// research_hub_cards, migration 092), a detail popup and an AI explanation
+// (POST /v1/research/explain, DeepSeek) that is stored and shown again.
+// The start form stays disabled until the Test-Robot queue has an API
+// (today it runs from scripts on the VPS).
 
 import { useMemo, useState } from "react";
 
@@ -15,36 +16,43 @@ import { SAGE, num, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, Label, Status, Tile, TileTitle, apiGet, useLoad } from "./sage-live-tiles";
 import { strategyDisplayName, strategyLineageLabel } from "./strategy-identity";
 import {
+  HUB_CARDS_PATH,
   HUB_EXPERIMENTS_PATH,
   HUB_EXPLAIN_PATH,
   HUB_PERIODS,
   HUB_STRATEGIES,
   HUB_SYMBOLS,
   HUB_TIMEFRAMES,
+  addCardRequest,
   cardState,
   cardTone,
   detailMetrics,
   exitReasons,
   explainRequest,
-  filterExperiments,
+  pickableExperiments,
+  removeCardPath,
+  removeCardRequest,
   tradeCount,
   windowSharpe,
   type CardTone,
+  type HubCard,
   type HubExperiment,
   type HubWindow,
+  type StoredExplanation,
 } from "./research-hub-model";
 
 type ListedExperiment = HubExperiment & { evaluation_start: string; evaluation_end: string };
 
 const DOT: Record<CardTone, string> = { warn: SAGE.AMBER, pos: SAGE.POS, neg: SAGE.NEG };
 
-type Explanation = {
-  explanation: string;
-  provider: string;
-  model: string;
-  estimated_cost_usd: string;
-  cached: boolean;
-};
+async function send(url: string, init: RequestInit): Promise<unknown> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail ? String(body.detail) : `HTTP ${res.status}`);
+  }
+  return res.json();
+}
 
 function Select({
   label,
@@ -79,22 +87,38 @@ function Select({
 export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const tr = t.researchHub;
+  const supabase = useMemo(() => createClient(), []);
   const [strategy, setStrategy] = useState("");
   const [timeframe, setTimeframe] = useState<string>(HUB_TIMEFRAMES[0]);
   const [period, setPeriod] = useState<string>(HUB_PERIODS[0]);
   const [symbol, setSymbol] = useState("");
-  const [open, setOpen] = useState<ListedExperiment | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
-  const experiments = useLoad(
+  // Only the cards the operator added; empty until something is added.
+  const cards = useLoad(
     [apiUrl],
     async (getToken, force) => {
-      const res = await apiGet<{ experiments: ListedExperiment[] }>(apiUrl, HUB_EXPERIMENTS_PATH, await getToken(), force);
-      return res.experiments ?? [];
+      const res = await apiGet<{ cards: HubCard[] }>(apiUrl, HUB_CARDS_PATH, await getToken(), force);
+      return res.cards ?? [];
     },
     30_000,
   );
-  const rows = filterExperiments(experiments.data ?? [], strategy, symbol);
+  const rows = cards.data ?? [];
+  const open = rows.find((c) => c.id === openId) ?? null;
   const all = { value: "", label: tr.form.all };
+
+  const remove = async (id: string) => {
+    setRemoveError(null);
+    try {
+      await send(`${apiUrl}${removeCardPath(id)}`, removeCardRequest(await requireAccessToken(supabase)));
+      if (openId === id) setOpenId(null);
+      cards.reload();
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   return (
     <Tile id="sg-research-hub" className="md:col-span-6 xl:col-span-12">
@@ -103,10 +127,10 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
         <p className="mt-0.5 text-xs text-slate-500">{tr.subtitle}</p>
       </div>
 
-      {/* Start form. The queue has no API yet, so the button stays disabled;
-          strategy and symbol already filter the cards. */}
+      {/* Start form. The queue has no API yet, so "Starta test" stays
+          disabled; strategy and symbol filter the "Lägg till kort" list. */}
       <form
-        className="grid grid-cols-2 items-end gap-3 rounded-xl p-3 sm:grid-cols-5"
+        className="grid grid-cols-2 items-end gap-3 rounded-xl p-3 sm:grid-cols-6"
         style={{ background: SAGE.SURFACE_ALT }}
         onSubmit={(e) => e.preventDefault()}
       >
@@ -134,8 +158,16 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           onChange={setSymbol}
           options={[all, ...HUB_SYMBOLS.map((s) => ({ value: s, label: s }))]}
         />
+        <button
+          type="button"
+          onClick={() => setPicking(true)}
+          className="rounded-lg border px-3 py-1.5 text-sm font-medium"
+          style={{ borderColor: SAGE.ACCENT, color: SAGE.ACCENT, background: SAGE.SURFACE }}
+        >
+          {tr.form.add}
+        </button>
         {/* A disabled button gets no pointer events, so the tooltip sits on a wrapper. */}
-        <span title={tr.form.startDisabled} className="col-span-2 sm:col-span-1">
+        <span title={tr.form.startDisabled}>
           <button
             type="submit"
             disabled
@@ -147,15 +179,21 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
             {tr.form.start}
           </button>
         </span>
-        <p id="research-hub-start-hint" className="col-span-2 text-xs text-slate-500 sm:col-span-5">
+        <p id="research-hub-start-hint" className="col-span-2 text-xs text-slate-500 sm:col-span-6">
           {tr.form.startDisabled} {tr.form.filterHint}
         </p>
       </form>
 
+      {removeError && (
+        <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
+          {fill(tr.picker.removeError, { error: removeError })}
+        </p>
+      )}
+
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {rows.length === 0 ? (
           <div className="col-span-full">
-            <Status s={experiments} empty={tr.empty} />
+            <Status s={cards} empty={tr.empty} />
           </div>
         ) : (
           rows.map((e) => {
@@ -164,45 +202,179 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
             const trades = tradeCount(e);
             const name = strategyDisplayName(e);
             return (
-              <button
+              <div
                 key={e.id}
-                type="button"
-                data-testid="research-hub-card"
-                onClick={() => setOpen(e)}
-                aria-label={fill(tr.card.open, { name })}
-                className="flex flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors hover:bg-black/[0.03]"
+                className="relative rounded-xl border transition-colors hover:bg-black/[0.03]"
                 style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
               >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-slate-800" title={e.name}>
-                    {name}
+                <button
+                  type="button"
+                  data-testid="research-hub-card"
+                  onClick={() => setOpenId(e.id)}
+                  aria-label={fill(tr.card.open, { name })}
+                  className="flex w-full flex-col gap-1.5 p-3 pr-8 text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
+                    <span className="truncate text-sm font-semibold text-slate-800" title={e.name}>
+                      {name}
+                    </span>
                   </span>
-                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
-                </span>
-                <span className="truncate text-xs text-slate-500">{strategyLineageLabel(e)}</span>
-                <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-slate-500">
-                  <Chip tone={tone}>{tr.status[state]}</Chip>
-                  <span>{e.symbol}</span>
-                  <span>{trades !== null ? fill(tr.card.trades, { n: trades }) : tr.card.noTrades}</span>
-                </span>
-              </button>
+                  <span className="truncate text-xs text-slate-500">{strategyLineageLabel(e)}</span>
+                  <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-slate-500">
+                    <Chip tone={tone}>{tr.status[state]}</Chip>
+                    <span>{e.symbol}</span>
+                    <span>{trades !== null ? fill(tr.card.trades, { n: trades }) : tr.card.noTrades}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="research-hub-card-remove"
+                  onClick={() => remove(e.id)}
+                  aria-label={fill(tr.card.remove, { name })}
+                  title={fill(tr.card.remove, { name })}
+                  className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-black/[0.05] hover:text-slate-600"
+                >
+                  ×
+                </button>
+              </div>
             );
           })
         )}
       </div>
 
-      {open && <ResearchHubDetail apiUrl={apiUrl} experiment={open} onClose={() => setOpen(null)} />}
+      {picking && (
+        <ResearchHubPicker
+          apiUrl={apiUrl}
+          strategy={strategy}
+          symbol={symbol}
+          cardIds={rows.map((c) => c.id)}
+          onAdded={cards.reload}
+          onClose={() => setPicking(false)}
+        />
+      )}
+      {open && (
+        <ResearchHubDetail
+          apiUrl={apiUrl}
+          experiment={open}
+          onExplained={cards.reload}
+          onClose={() => setOpenId(null)}
+        />
+      )}
     </Tile>
+  );
+}
+
+function ResearchHubPicker({
+  apiUrl,
+  strategy,
+  symbol,
+  cardIds,
+  onAdded,
+  onClose,
+}: {
+  apiUrl: string;
+  strategy: string;
+  symbol: string;
+  cardIds: string[];
+  onAdded: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const tr = t.researchHub;
+  const locale = useDateLocale();
+  const supabase = useMemo(() => createClient(), []);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [added, setAdded] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const experiments = useLoad([apiUrl], async (getToken, force) => {
+    const res = await apiGet<{ experiments: ListedExperiment[] }>(apiUrl, HUB_EXPERIMENTS_PATH, await getToken(), force);
+    return res.experiments ?? [];
+  });
+  const rows = pickableExperiments(experiments.data ?? [], strategy, symbol, [...cardIds, ...added]);
+  const date = (v: string) => new Date(v).toLocaleDateString(locale);
+
+  const add = async (id: string) => {
+    setAdding(id);
+    setError(null);
+    try {
+      await send(`${apiUrl}${HUB_CARDS_PATH}`, addCardRequest(id, await requireAccessToken(supabase)));
+      setAdded((prev) => [...prev, id]);
+      onAdded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAdding(null);
+    }
+  };
+
+  return (
+    <AgentModal onClose={onClose}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold text-slate-800">{tr.picker.title}</h3>
+          <p className="text-xs text-slate-500">{tr.picker.hint}</p>
+        </div>
+        <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-black/[0.05]">
+          {tr.modal.close}
+        </button>
+      </div>
+      {error && (
+        <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
+          {fill(tr.picker.error, { error })}
+        </p>
+      )}
+      <div className="sage-scroll mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
+        {rows.length === 0 ? (
+          <Status s={experiments} empty={tr.picker.empty} />
+        ) : (
+          rows.map((e) => {
+            const state = cardState(e);
+            const trades = tradeCount(e);
+            return (
+              <div
+                key={e.id}
+                data-testid="research-hub-pick"
+                className="flex items-center justify-between gap-3 rounded-lg p-2.5"
+                style={{ background: SAGE.SURFACE_ALT }}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-slate-800" title={e.name}>
+                    {strategyDisplayName(e)}
+                  </span>
+                  <span className="block truncate text-xs text-slate-500">
+                    {e.lineage} · {e.symbol} · {date(e.evaluation_start)}–{date(e.evaluation_end)} ·{" "}
+                    {trades !== null ? fill(tr.card.trades, { n: trades }) : tr.card.noTrades} · {tr.status[state]}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => add(e.id)}
+                  disabled={adding !== null}
+                  className="shrink-0 rounded-lg px-3 py-1 text-sm font-medium text-white disabled:opacity-60"
+                  style={{ background: SAGE.ACCENT }}
+                >
+                  {adding === e.id ? tr.picker.adding : tr.picker.add}
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </AgentModal>
   );
 }
 
 function ResearchHubDetail({
   apiUrl,
   experiment: e,
+  onExplained,
   onClose,
 }: {
   apiUrl: string;
-  experiment: ListedExperiment;
+  experiment: HubCard;
+  onExplained: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -210,8 +382,11 @@ function ResearchHubDetail({
   const locale = useDateLocale();
   const supabase = useMemo(() => createClient(), []);
   const [explaining, setExplaining] = useState(false);
-  const [explained, setExplained] = useState<Explanation | null>(null);
+  // A new answer from this session; otherwise the stored one on the card.
+  const [fresh, setFresh] = useState<StoredExplanation | null>(null);
   const [explainError, setExplainError] = useState<string | null>(null);
+  const shown = fresh ?? e.explanation;
+  const outdated = fresh === null && e.explanation !== null && e.explanation.current === false;
 
   const windows = useLoad([apiUrl, e.id], async (getToken, force) => {
     const res = await apiGet<{ windows: HubWindow[] }>(
@@ -229,15 +404,12 @@ function ResearchHubDetail({
     setExplaining(true);
     setExplainError(null);
     try {
-      const res = await fetch(
+      const answer = (await send(
         `${apiUrl}${HUB_EXPLAIN_PATH}`,
         explainRequest(e.id, await requireAccessToken(supabase)),
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(body?.detail ? String(body.detail) : `HTTP ${res.status}`);
-      }
-      setExplained((await res.json()) as Explanation);
+      )) as StoredExplanation;
+      setFresh(answer);
+      onExplained();
     } catch (err) {
       setExplainError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -320,31 +492,42 @@ function ResearchHubDetail({
         <div className="rounded-xl p-3" style={{ background: SAGE.SURFACE_ALT }}>
           <div className="flex items-center justify-between gap-2">
             <Label>{tr.modal.aiTitle}</Label>
-            <button
-              type="button"
-              onClick={explain}
-              disabled={explaining}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-              style={{ background: SAGE.ACCENT }}
-            >
-              {explaining ? tr.modal.explaining : tr.modal.explain}
-            </button>
+            {/* A current stored answer needs no new call; an outdated one can be redone. */}
+            {(!shown || outdated) && (
+              <button
+                type="button"
+                onClick={explain}
+                disabled={explaining}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {explaining ? tr.modal.explaining : shown ? tr.modal.explainAgain : tr.modal.explain}
+              </button>
+            )}
           </div>
           {explainError && (
             <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
               {fill(tr.modal.aiError, { error: explainError })}
             </p>
           )}
-          {explained && (
+          {shown && (
             <div className="mt-2">
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{explained.explanation}</p>
+              {outdated && (
+                <p className="mb-1 text-xs" style={{ color: SAGE.AMBER }}>
+                  {tr.modal.aiOutdated}
+                </p>
+              )}
+              <p data-testid="research-hub-explanation" className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
+                {shown.explanation}
+              </p>
               <p className="mt-1 text-xs text-slate-400">
+                {fill(tr.modal.aiSaved, { date: new Date(shown.created_at).toLocaleString(locale) })}
+                {" · "}
                 {fill(tr.modal.aiCost, {
-                  provider: explained.provider,
-                  model: explained.model,
-                  cost: (num(explained.estimated_cost_usd) ?? 0).toFixed(4),
+                  provider: shown.provider,
+                  model: shown.model,
+                  cost: (num(shown.estimated_cost_usd) ?? 0).toFixed(4),
                 })}
-                {explained.cached ? ` · ${tr.modal.aiCached}` : ""}
               </p>
             </div>
           )}
