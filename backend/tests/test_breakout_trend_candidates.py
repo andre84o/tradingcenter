@@ -197,3 +197,33 @@ def test_trade_diagnostics_counts_losers_that_were_in_profit():
     assert result["profit_before_loss"]["gross_in_profit_before_loss"] == 1
     assert result["profit_before_loss"]["net_in_profit_before_loss"] == 1
     assert result["window_regimes"]["bear"]["windows"] == 1
+
+
+def test_spec_versions_keep_v2_reproducible_and_v3_risk():
+    v2 = {
+        item["label"]: item
+        for item in module.build_candidates("breakout-trend-candidates-v2")
+    }
+    v3 = {
+        item["label"]: item
+        for item in module.build_candidates("breakout-trend-candidates-v3")
+    }
+
+    # Ids persisted on the VPS for the v2 run must stay reproducible.
+    assert str(v2["A"]["id"]) == "d4eef08e-6264-58a1-9bc3-ced579ff6fe6"
+    assert str(v2["B"]["id"]) == "5b60a468-2fdd-526b-9bdf-fe6f3eea1717"
+    assert v2["A"]["genome"]["stop_loss_pct"] == 0.018
+    assert v2["A"]["genome"]["take_profit_rr"] == 2.0
+    assert "risk_overrides" not in v2["A"]["evidence"]["provenance"]
+
+    assert v3["A"]["genome"]["stop_loss_pct"] == 0.025
+    assert v3["A"]["genome"]["take_profit_rr"] == 1.5
+    assert v3["A"]["evidence"]["provenance"]["risk_overrides"] == {
+        "stop_loss_pct": 0.025,
+        "take_profit_rr": 1.5,
+    }
+    assert v3["A"]["id"] != v2["A"]["id"]
+    # Only risk changes; entry rules and cadence are identical.
+    for key in ("rule_spec", "research_evaluation_interval_minutes",
+                "research_history_candles", "trading_style"):
+        assert v3["A"]["genome"][key] == v2["A"]["genome"][key]

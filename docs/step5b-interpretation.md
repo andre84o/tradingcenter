@@ -9,6 +9,30 @@ Reglerna nedan är förslag som användaren kan justera. Justeringar ska då gö
 och committas **innan** `report.json` läses, annars är de inte längre
 förhandsbeslut.
 
+## Testkörning v3 (bara A, BTC/USD, fönster 10–14)
+
+Efter diagnosen av v2 (A på BTC/USD, de 9 första fönstren) ändrades riskparametrarna
+i spec `breakout-trend-candidates-v3`. Inget annat ändrades:
+
+| | v2 | v3 |
+|---|---|---|
+| `stop_loss_pct` | 1,8 % | 2,5 % |
+| `take_profit_rr` | 2,0 (mål +3,6 %) | 1,5 (mål +3,75 %, eftersom målet = stopp × RR) |
+| Entry-regler, 5-minutersbeslut, 240 candles, `swing` | oförändrat | oförändrat |
+
+- **Regimfiltret mot `transition` infördes inte.** Kandidaten har bara 5m-snapshots,
+  och utan högre tidsram klassar `market_regime.py` varje entry med positiv 5m-trend
+  som `transition`. Ett filter skulle ge 0 trades per definition. Att alla entries var
+  `transition` är alltså en artefakt av klassificeringen, inte en egenskap hos marknaden.
+- **Parametrarna valdes efter att v2-resultatet setts.** v3 är därför inte ett
+  förhandsregistrerat test. För att inte testa på samma data som ändringarna valdes
+  utifrån körs v3 på fönster 10–14 (testperioder 2022-06-02 → 2023-09-27), som inte
+  ingick i diagnosen. Det görs med `RESEARCH_VALIDATION_START_DATE=2021-06-01` och
+  `RESEARCH_VALIDATION_END_DATE=2023-10-04` för skriptprocessen.
+- **Jämförelsen mot v2 är svag.** v2 har fönster 1–9 och v3 fönster 10–14, alltså
+  olika marknadsperioder. Ett utfall på fem fönster är som bäst ett utforskande
+  underlag (`EXPLORATORY_SIGNAL`) för om en full körning är värd att göra.
+
 ## Testkörning v2 (A och B, bara BTC/USD)
 
 Före en full omkörning testas om de åtgärdade bristerna ändrar resultatet.
