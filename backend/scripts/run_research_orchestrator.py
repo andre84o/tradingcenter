@@ -22,11 +22,12 @@ manual commands, with these environment overrides:
 - ``RESEARCH_VALIDATION_START_DATE`` / ``RESEARCH_VALIDATION_END_DATE``:
   the entry's ``test_period``;
 - ``MARKET_DATA_SYMBOLS``: the entry's ``symbols``;
-- ``INTELLIGENCE_POLL_SECONDS``: the entry's ``intelligence_poll_seconds``,
-  else the genome's ``research_evaluation_interval_minutes`` x 60, never
-  below the runtime default (3600 for a 1h strategy, 900 for 5m/15m as in
-  the manual runs); ``NEWS_CACHE_TTL_SECONDS`` is raised to at least that
-  value because settings require it;
+- ``INTELLIGENCE_POLL_SECONDS``: the entry's ``intelligence_poll_seconds``;
+  else the runtime default 900 for a genome with
+  ``research_evaluation_interval_minutes`` (it may only lower that cadence);
+  else the signal timeframe (first entry rule) x 60, never below 900, so
+  3600 for a 1h strategy. ``NEWS_CACHE_TTL_SECONDS`` is raised to at least
+  that value because settings require it;
 - ``PYTHONPATH``: this checkout's ``backend/``.
 
 Everything else comes from the caller's environment
@@ -262,6 +263,7 @@ def resolve_runner(strategy_family: str, spec_version: str) -> dict[str, Any]:
             + ", ".join(f"{s} {c['label']}" for s, _, c in matches)
         )
     script, full, candidate = matches[0]
+    rules = candidate["genome"].get("rule_spec", {}).get("entry_rules") or []
     return {
         "script": script,
         "spec_version": full,
@@ -271,6 +273,10 @@ def resolve_runner(strategy_family: str, spec_version: str) -> dict[str, Any]:
         "fingerprint": candidate["fingerprint"],
         "evaluation_interval_minutes": candidate["genome"].get(
             "research_evaluation_interval_minutes"
+        ),
+        # The step 5b runners put the signal timeframe first.
+        "signal_interval_minutes": (
+            int(rules[0]["timeframe_minutes"]) if rules else None
         ),
     }
 
@@ -284,26 +290,29 @@ def _runtime_default(field: str) -> int:
 def poll_seconds_for(entry: dict[str, Any], runner: dict[str, Any]) -> int:
     """INTELLIGENCE_POLL_SECONDS for the entry's validation subprocesses.
 
-    Candidate validation rejects a genome whose research cadence is longer
-    than the runtime poll (``invalid_research_evaluation_interval``), so a
-    1h genome needs at least 3600.
+    A genome with ``research_evaluation_interval_minutes`` (which may only
+    lower the runtime cadence; validation rejects a longer one as
+    ``invalid_research_evaluation_interval``) keeps the runtime default.
+    Without it the replay decides every poll // 60 minutes, so the poll is
+    the signal timeframe: 3600 for a 1h strategy, decided on every closed
+    1h candle. Never below the runtime default.
     """
-    interval = runner.get("evaluation_interval_minutes")
+    field = runner.get("evaluation_interval_minutes")
     explicit = entry.get("intelligence_poll_seconds")
     if explicit is not None:
-        if interval and explicit < int(interval) * 60:
+        if field and explicit < int(field) * 60:
             raise QueueError(
                 f"entry {entry['id']}: intelligence_poll_seconds {explicit} "
-                f"is below the genome's {interval}-minute research cadence"
+                f"is below the genome's {field}-minute research cadence"
             )
         return int(explicit)
-    if not interval:
+    cadence = field or runner.get("signal_interval_minutes")
+    if not cadence:
         raise QueueError(
-            f"entry {entry['id']}: the genome has no "
-            "research_evaluation_interval_minutes; set "
-            "intelligence_poll_seconds explicitly"
+            f"entry {entry['id']}: no research cadence or entry rule "
+            "timeframe; set intelligence_poll_seconds explicitly"
         )
-    return max(int(interval) * 60, _runtime_default("intelligence_poll_seconds"))
+    return max(int(cadence) * 60, _runtime_default("intelligence_poll_seconds"))
 
 
 def entry_environment(
@@ -470,8 +479,8 @@ def outcome_from_outputs(
         "candidate_id": runner["candidate_id"],
         "experiment_ids": [e["experiment_id"] for e in experiments],
         "timeframe": (
-            f"{runner['evaluation_interval_minutes']}m"
-            if runner.get("evaluation_interval_minutes")
+            f"{runner['signal_interval_minutes']}m"
+            if runner.get("signal_interval_minutes")
             else None
         ),
         "costs": costs,

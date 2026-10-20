@@ -432,12 +432,18 @@ top of the caller's (`set -a; source /etc/tradingcenter/.env; set +a`):
 
 - `RESEARCH_VALIDATION_START_DATE` / `RESEARCH_VALIDATION_END_DATE` from
   `test_period`, `MARKET_DATA_SYMBOLS` from `symbols`;
-- `INTELLIGENCE_POLL_SECONDS`: `intelligence_poll_seconds`, else the
-  genome's `research_evaluation_interval_minutes` × 60, never below the
-  runtime default 900 (so 3600 for a 1h strategy and 900 for 5m/15m, as in
-  the manual runs). Validation rejects a research cadence longer than the
-  poll (`invalid_research_evaluation_interval`), and an explicit value below
-  the genome's cadence is refused before anything runs.
+- `INTELLIGENCE_POLL_SECONDS`: `intelligence_poll_seconds` if set. Else a
+  genome with `research_evaluation_interval_minutes` (5m/15m breakout,
+  mean_reversion, liquidity_sweep) keeps the runtime default 900, because
+  that field may only lower the cadence. Else the replay decides every
+  poll ÷ 60 minutes, so the poll is the signal timeframe (the first entry
+  rule) × 60, never below 900: 3600 for `breakout-trend-v2` (1h), so it
+  decides on every closed 1h candle instead of every 15 minutes, and 86400
+  for `trend-following-1d`. The cadence is part of the checkpoint
+  fingerprint, so this replays windows that earlier manual runs at 900
+  checkpointed; set `intelligence_poll_seconds: 900` on the entry to
+  reproduce such a run. An explicit value below the genome's research
+  cadence is refused before anything runs.
   `NEWS_CACHE_TTL_SECONDS` is raised to at least the poll, which settings
   require;
 - `PYTHONPATH` = this checkout's `backend/` (see above); the robot itself

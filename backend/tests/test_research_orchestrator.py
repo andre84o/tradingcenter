@@ -30,7 +30,7 @@ orchestrator = _load("run_research_orchestrator")
 apply_verdict = _load("apply_research_verdict")
 step5b = _load("run_breakout_trend_candidates")
 
-BT2_A = "593cdaf8-6cd0-5ec7-9542-9d9d8f629d92"
+BT2_A = "6fce62c9-ee5f-5e3d-8d2e-d82b553aaf19"
 
 
 def _entry(**changes):
@@ -117,9 +117,18 @@ def test_poll_seconds_keep_runtime_default_for_short_cadence_and_reject_too_low(
     runner = orchestrator.resolve_runner("mean-reversion-15m", "v1")
     assert runner["evaluation_interval_minutes"] == 15
     assert orchestrator.poll_seconds_for(_entry(), runner) == 900
-    bt2 = orchestrator.resolve_runner("breakout-trend-v2-1h", "v2")
+    # A 60m signal with a 15-minute research cadence field keeps 900.
+    v6 = orchestrator.resolve_runner("mean-reversion-60m", "v6")
+    assert orchestrator.poll_seconds_for(_entry(), v6) == 900
     with pytest.raises(orchestrator.QueueError, match="below"):
-        orchestrator.poll_seconds_for(_entry(intelligence_poll_seconds=900), bt2)
+        orchestrator.poll_seconds_for(_entry(intelligence_poll_seconds=600), v6)
+    bt2 = orchestrator.resolve_runner("breakout-trend-v2-1h", "v2")
+    assert bt2["evaluation_interval_minutes"] is None
+    assert bt2["signal_interval_minutes"] == 60
+    # Without the field an explicit 900 reproduces the 15-minute manual runs.
+    assert orchestrator.poll_seconds_for(
+        _entry(intelligence_poll_seconds=900), bt2
+    ) == 900
     env = orchestrator.entry_environment(
         _entry(intelligence_poll_seconds=14400), bt2,
         base={"NEWS_CACHE_TTL_SECONDS": "3600"},
