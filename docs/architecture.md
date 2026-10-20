@@ -196,7 +196,13 @@ long entry and `min_distance_atr <= (entry-stop)/ATR <= max_distance_atr`.
 No missing/invalid references are repaired. The suggested high20
 minus half ATR cannot meet a minimum 1 ATR stop distance for a long
 entry at or below high20, hence fails closed. Low20 may be tested
-separately if the strategy definition allows it. Both PAPER
+separately if the strategy definition allows it. A third reference,
+`prior_high_20` (added for `breakout-trend-v2`, 2026-10-20), is the highest
+high of the 20 closed candles *before* the latest closed candle, read from
+the replay's feature history (`gate_context["feature_history"]`, which ends
+on the snapshot's source candle); this is the level a breakout candle broke,
+so a breakout entry can meet the ATR distance bounds. Missing, short or
+misaligned history fails closed with `missing_structure_atr_reference`. Both PAPER
 activation compatibility and PAPER entry-risk planning explicitly
 reject this policy; existing `atr-entry-risk-v1` and all active
 PAPER/LIVE code settings remain unchanged. Evidence outcomes still
@@ -1276,6 +1282,59 @@ avvisningen `b20fd8c8-8bab-417f-8b77-42545ad3959d` på experiment
 
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
+
+#### `breakout-trend-v2` (1h, kompression, 4h-trend, strukturstopp)
+
+**Status:** kandidat byggd 2026-10-20, **inte körd än**. Ny hypotes
+(operatörsförslag från ChatGPT/Grok), inte bevisad. Körs på VPS:en från en
+klon (se "Running research scripts from a clone").
+
+**Kandidater** (`backend/scripts/run_breakout_trend_v2_candidates.py`, spec
+`breakout-trend-v2-candidates-v1`, BTC/USD och ETH/USD, alla 24 fönster):
+A utan ADX (`breakout-trend-v2-1h`, `56474299-3418-5038-b431-1531c9a4903f`)
+och B med ADX (`breakout-trend-v2-1h-adx`). Beslut på varje stängt 1h-ljus.
+
+| Regel | Tidsram | Uttryck |
+|---|---|---|
+| Kompression | 1h | BBW(20, 2,0) gjorde ett nytt 20-bar-lågt (`lte`) minst en gång inom de 6 senaste stängda ljusen (history `recent_low`) |
+| Trend | 4h | EMA200 varm, `ema_200_distance_pct > 0`, EMA50 stigande: EMA50 nu > lag 1 > lag 2 (history på `ema_50`) |
+| Breakout | 1h | close > högsta high i de 20 stängda ljusen före (history `rolling max`, offset 1) |
+| Volym | 1h | `volume_ratio_20 >= 1,3` |
+| Endast B | 1h | `adx_14 > 20` och ADX nu > ADX förra ljuset |
+
+Exit: stopp `structure-20-atr-research-v1` med referens `prior_high_20`
+(breakout-nivån − 0,5 × ATR(14) 1h), entry hoppas över om stoppet inte är
+1,0–2,5 ATR under entry. Trail `research-exit-policy-v2` 3 × ATR(14) 1h från
+högsta pris, aktiv från +1R. Inget fast mål, ingen delexit, ingen
+regel-exit, 30 dagars maxhålltid. Storlek som trendföljning v3 (1 % risk per
+trade, kassa- och positionstak 50 %), så resultaten kan jämföras per
+riskenhet.
+
+**Avvikelser från specifikationen (alla dokumenterade i kandidatens
+provenance):**
+- "close > föregående 20 highs + 0,1 × ATR" är ingen egen regel: ett stopp
+  minst 1,0 ATR bort kräver att close ligger minst 0,5 ATR över nivån, så
+  villkoret är alltid uppfyllt för en godkänd entry. History-motorn har
+  ingen ATR.
+- Kompressionen använder `recent_low` (nytt 20-bar-lågt inom 6 ljus), inte
+  `rolling_min(bbw, 30)`; det senare är ett annat villkor.
+- "EMA50 stigande" använder EMA50-värdet (`ema_50`), inte
+  `ema_50_distance_pct`, som mäter priset mot EMA50.
+- Ingen maxhålltid angavs; 30 dagar är satt som tak, annars skulle swing-
+  standarden 72 h stänga trenderna.
+
+**Ny primitiv:** referensen `prior_high_20` (se Research history enhancement
+ovan). `high_20` i Quant-snapshoten inkluderar breakout-ljuset självt, så
+stoppet hamnar över entry och varje breakout skulle underkännas.
+
+**Ingen PAPER-behörighet:** PAPER-aktivering avvisar både
+`system_hypothesis`-adaptrarna och strukturstoppet
+(`research_structure_stop_not_paper_supported`). Inga ändringar i PAPER,
+Risk Guard, v3 eller seed-agenterna.
+
+**Jämförelse:** trendföljning v3 (BTC fönster-Sharpe 0,65, ETH 1,09) och
+`BREAKOUT_TREND_NO_EDGE` (5m, −0,13 R per trade). Resultaten läggs in här
+efter körningen.
 
 #### `mean_reversion` (balanced-day): kort test
 

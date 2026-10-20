@@ -296,6 +296,11 @@ RESEARCH_EXIT_POLICY_TRAILING_V1 = "profit-protection-trailing-v1"
 RESEARCH_EXIT_POLICY_V2 = "research-exit-policy-v2"
 RESEARCH_ENTRY_RISK_ATR_V1 = "atr-entry-risk-v1"
 RESEARCH_ENTRY_RISK_STRUCTURE_V1 = "structure-20-atr-research-v1"
+# high_20/low_20 are the Quant snapshot's 20-bar range, which includes the
+# latest closed candle. prior_high_20 is the highest high of the 20 closed
+# candles before it (the level a breakout candle broke), read from the
+# genome's feature history; research replay only.
+RESEARCH_STRUCTURE_REFERENCES = frozenset({"high_20", "low_20", "prior_high_20"})
 _EXIT_POLICY_KEYS = frozenset(
     {"policy_version", "activation_pct", "trail_pct"}
 )
@@ -568,8 +573,11 @@ def normalize_research_entry_risk(
         if isinstance(timeframe, bool) or not isinstance(timeframe, int) or timeframe <= 0:
             raise ValueError("research_entry_risk.atr_timeframe_minutes invalid")
         reference = spec.get("reference")
-        if reference not in {"high_20", "low_20"}:
-            raise ValueError("research_entry_risk.reference must be high_20 or low_20")
+        if reference not in RESEARCH_STRUCTURE_REFERENCES:
+            raise ValueError(
+                "research_entry_risk.reference must be one of "
+                + ",".join(sorted(RESEARCH_STRUCTURE_REFERENCES))
+            )
         buffer = _finite_decimal(spec.get("buffer_atr_multiple"), "buffer_atr_multiple")
         lower = _finite_decimal(spec.get("min_distance_atr"), "min_distance_atr")
         upper = _finite_decimal(spec.get("max_distance_atr"), "max_distance_atr")
