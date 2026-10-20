@@ -36,7 +36,65 @@ from app.services.promotion_gate import (
     PostgresPromotionGateRepository,
     PromotionGateError,
 )
-from app.services.repository_factory import create_intelligence_repository
+from app.services.market_data.adapter import create_market_data_adapter
+from app.services.repository_factory import (
+    create_intelligence_repository,
+    create_market_data_repository,
+    create_quant_repository,
+)
+from app.services.research_history_runtime import (
+    research_history_requirement,
+    research_history_snapshots,
+)
+
+
+async def _research_history_run(
+    *,
+    genome: dict[str, Any],
+    symbol: str,
+    exchange: str,
+    intelligence_run: dict[str, Any],
+    settings: Any,
+    sources: dict[str, Any],
+    cache: dict[tuple[Any, ...], Any],
+) -> dict[str, Any]:
+    """The run a genome is evaluated on: its research history, as in PAPER.
+
+    A rule-spec genome with research_history_candles sees its timeframes
+    recomputed on that window as of the Intelligence run, exactly as the
+    colony does for the same genome; everyone else sees the shared run.
+    """
+    try:
+        requirement = research_history_requirement(
+            genome,
+            runtime_history_candles=settings.quant_history_candles,
+        )
+    except ValueError:
+        return intelligence_run
+    if requirement is None:
+        return intelligence_run
+    if not sources:
+        sources.update(
+            quant_repository=create_quant_repository(settings),
+            market_data=create_market_data_adapter(settings),
+            market_repository=create_market_data_repository(settings),
+        )
+    quant_context = dict(intelligence_run.get("quant_context") or {})
+    quant_context[symbol], audit = await research_history_snapshots(
+        requirement=requirement,
+        symbol=symbol,
+        exchange=exchange,
+        runtime_snapshots=quant_context.get(symbol) or {},
+        min_candles=settings.quant_min_candles,
+        as_of=intelligence_run["completed_at"],
+        cache=cache,
+        **sources,
+    )
+    return {
+        **intelligence_run,
+        "quant_context": quant_context,
+        "research_history": {symbol: audit},
+    }
 
 
 async def run_paper_shadow_cycle() -> dict[str, Any]:
@@ -84,6 +142,8 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
     )
 
     observations = 0
+    history_sources: dict[str, Any] = {}
+    history_cache: dict[tuple[Any, ...], Any] = {}
     active_runs = await repository.list_active_runs()
     if intelligence_run is not None:
         available_symbols = {
@@ -153,13 +213,29 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                 champion_decision = evaluate_shadow_signal(
                     genome=run["champion_config"],
                     symbol=symbol,
-                    intelligence_run=intelligence_run,
+                    intelligence_run=await _research_history_run(
+                        genome=run["champion_config"],
+                        symbol=symbol,
+                        exchange=exchange,
+                        intelligence_run=intelligence_run,
+                        settings=settings,
+                        sources=history_sources,
+                        cache=history_cache,
+                    ),
                     feature_history_result=champion_history,
                 )
                 challenger_decision = evaluate_shadow_signal(
                     genome=run["challenger_config"],
                     symbol=symbol,
-                    intelligence_run=intelligence_run,
+                    intelligence_run=await _research_history_run(
+                        genome=run["challenger_config"],
+                        symbol=symbol,
+                        exchange=exchange,
+                        intelligence_run=intelligence_run,
+                        settings=settings,
+                        sources=history_sources,
+                        cache=history_cache,
+                    ),
                     feature_history_result=challenger_history,
                 )
                 market_regime = classify_point_in_time_regime(
