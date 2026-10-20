@@ -778,7 +778,7 @@ kunskapsbanken.
 
 #### `mean_reversion` (balanced-day): kort test
 
-**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+**Status:** klart 2026-10-20. Avvisat, se `MEAN_REVERSION_NO_EDGE` nedan.
 
 **Kandidat:** `backend/scripts/run_mean_reversion_candidates.py` (spec
 `mean-reversion-candidates-v1`, lineage `mean-reversion-15m`). Profilens gate
@@ -804,6 +804,36 @@ marknad. Skriptet återanvänder breakout-skriptets kommandon oförändrade. Det
 har ingen baslinje: `balanced-day`-seeden kräver Macro, som saknar historik,
 så dess FAITHFUL-replay kan aldrig köpa. Skriptet körs från en separat klon,
 aldrig från deploy-checkouten `/opt/tradingcenter/app`.
+
+#### `MEAN_REVERSION_NO_EDGE`
+
+**Status:** REJECTED. Registrerad 2026-10-20.
+
+**Vad testades:** `mean_reversion` (15m, BTC/USD, kandidat
+`28df8de0-19d7-5b75-a3ca-1817c7d1c207`, spec `mean-reversion-candidates-v1`)
+med 10 bps fee + 5 bps slippage, 15-minutersbeslut, 72h maxhålltid, SL 2,0%,
+TP RR 1,5. Walk-forward-fönster 10–14 (testperioder 2022-06-02 → 2023-09-27),
+samma som `BREAKOUT_TREND_NO_EDGE`. Kört på VPS:en 2026-10-20 från en separat
+klon på `d259e59`; valideringen gav `status=rejected`
+(`one_or_more_challenger_gates_failed`), `saved_windows=5`.
+
+**Resultat:** 152 trades, 38,8% win rate, −0,16 R per trade, −4,06 USD netto.
+0 av 5 fönster positiva. 72% av förlorande trades var nettolönsamma innan de
+vände.
+
+**Varför det inte fungerar:** Win rate 38,8% är under break-even (46% vid
+10 bps). Brutto var resultatet nära noll (−0,44 USD); avgifter + slippage
+(3,62 USD) står för nästan hela nettoförlusten. Exit-strategin ger tillbaka
+vinsten.
+
+**Vad som inte testades:** VWAP-exit (lades aldrig till), `liquidity_sweep`-
+primitiv (saknas).
+
+**Nästa steg:** Antingen bygg `liquidity_sweep`-primitiven, eller acceptera att
+ingen av de tre strategifamiljerna fungerar med nuvarande data och primitiver.
+
+**Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
+`RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
 
 ### Differentiated seed-agent research profiles v1
 
