@@ -12,7 +12,7 @@ The architecture is intentionally split:
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
 
-### XRP/USD and DOGE/USD research archive (code support, no automatic import)
+### XRP/USD and DOGE/USD historical research archive (VPS import verified 2026-10-20)
 
 The existing Kraken OHLCVT importer and `public.historical_candles` PostgreSQL
 table now accept `XRP/USD` and `DOGE/USD`, alongside BTC/ETH. Use the same
@@ -41,9 +41,53 @@ python scripts/import_kraken_full_history.py \
 ```
 
 Review the preflight; remove `--dry-run` to actually persist candles.
-**Import has not been executed or verified on the production database.**
-No migration, new service, live/PAPER symbol change, automated research job,
-Vercel deploy, or historical strategy validation is part of this change.
+
+**VPS research database verified 2026-10-20:** The checked-out research code at
+`~/tc-research` was `f88f9d1a`. The SHA-256-verified Kraken full-2026Q2
+archive was imported using the existing PostgreSQL repository and checked with
+`COUNT(*)`, `MIN(open_time)`, `MAX(open_time)` against
+`public.historical_candles` for all twelve symbol/interval combinations:
+
+| Native interval | XRP/USD candles | DOGE/USD candles |
+| --- | ---: | ---: |
+| 1m | 2,718,558 | 2,074,708 |
+| 5m | 747,843 | 579,716 |
+| 15m | 261,546 | 206,163 |
+| 60m | 65,676 | 54,576 |
+| 240m | 16,425 | 14,190 |
+| 1440m | 2,738 | 2,386 |
+| **Total** | **3,812,786** | **2,931,739** |
+
+**Combined 6,744,525 persisted candles.** XRP/USD coverage starts at
+2019-01-01 (1m starts 00:01 UTC); DOGE/USD starts 2019-12-19 (the first
+1m/5m candle is 18:20 UTC). Both end on 2026-06-30 UTC.
+Kraken OHLCVT is *trade-sparse*: these counts do not prove uninterrupted
+minute-by-minute market coverage. At the final verification the VPS had
+36 GB of free disk space. The active service/release SHA was **not**
+reverified: this is a database and research-checkout verification, not
+an API/worker deployment or PAPER trading check.
+
+No migration, new service, live/PAPER symbol change, automated research job
+or Vercel deploy was performed as part of this import.
+
+**Historical backtest and persistence verified on the VPS, 2026-10-20
+(16:03 CEST):** Using `~/tc-research/backend` with the production
+PostgreSQL connection, the existing deterministic
+`scripts/run_historical_backtest.py` completed separately for
+`XRP/USD` and `DOGE/USD`: `--lineage momentum-day --days 1 --modes
+research --structure-cache-mode off --ai-cost 0`. Both printed
+`backtest_id` and were subsequently queried from `public.backtest_runs`:
+
+| Symbol | Backtest ID | Trades | Wins | Losses | Return (%) | Max drawdown (%) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| XRP/USD | `3e973171-b529-4127-9a58-cf540b7d2ba0` | 2 | 0 | 2 | -0.17731015 | 0.17731015 |
+| DOGE/USD | `16c5bf2b-bb93-429b-af7b-b61296be8003` | 2 | 1 | 1 | -0.01615679 | 0.11403012 |
+
+These are **one-day research plumbing smoke tests**, not strategy
+validation or evidence of future returns. AI-provider calls and PAPER
+orders were not part of the script. No current VPS runtime release SHA
+or worker status was re-audited in this test; archival research does
+not authorize expanding `MARKET_DATA_SYMBOLS`.
 Keep `MARKET_DATA_SYMBOLS` on its approved PAPER assets. The existing
 single-symbol backtest and walk-forward scripts can select XRP/DOGE explicitly;
 normal Research candidate validation still follows runtime-configured
