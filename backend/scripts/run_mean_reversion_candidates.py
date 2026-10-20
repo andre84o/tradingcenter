@@ -36,7 +36,7 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "mean-reversion-candidates-v3"
+SPEC_VERSION = "mean-reversion-candidates-v4"
 PROFILE_LINEAGE = "balanced-day"
 PROFILE_FAMILY = "mean_reversion"
 INTERVAL = 15
@@ -45,7 +45,9 @@ VWAP_EXIT_FEATURE = "close_above_vwap_20"
 # Seed stop is already 2.0%; the seed's take_profit_rr 2.1 is lowered for the
 # short tests. v1: target +3.0%, stop/target/max hold only. v2: target +2.4%
 # and a VWAP exit. v3: target +2.0% (RR 1.0), stop/target/max hold only like
-# v1. Frozen: v1 must keep producing candidate 28df8de0.
+# v1. v4: v1 entries and stop with research-exit-policy-v2 (scale-out,
+# breakeven, ATR trail) and an unreachable target. Frozen: v1 must keep
+# producing candidate 28df8de0; v1-v3 ids must not change.
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "mean-reversion-candidates-v1": {
         "risk_overrides": {"take_profit_rr": 1.5},
@@ -58,6 +60,20 @@ SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "mean-reversion-candidates-v3": {
         "risk_overrides": {"take_profit_rr": 1.0},
         "vwap_exit": False,
+    },
+    # The genome's take_profit_rr feeds Risk Guard in replay and cannot be
+    # null with a percent stop, so RR 10 (+20 % within the 72 h hold) stands
+    # in for "no fixed target". The ATR trail uses 60m because 2 x ATR(15m)
+    # is well under the 2 % stop and would replace it from the first candle.
+    "mean-reversion-candidates-v4": {
+        "risk_overrides": {"take_profit_rr": 10.0},
+        "vwap_exit": False,
+        "exit_policy": {
+            "policy_version": "research-exit-policy-v2",
+            "partial_exit": {"trigger_r": 1.0, "fraction": 0.5},
+            "breakeven": {"trigger_r": 1.5, "offset_r": 0.1},
+            "atr_trail": {"atr_multiple": 2.0, "atr_timeframe": 60},
+        },
     },
 }
 
@@ -135,6 +151,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed
     }
     risk.update(risk_overrides)
+    exit_policy = spec.get("exit_policy")
     lineage = f"mean-reversion-{INTERVAL}m"
     entry_rules = balanced_gate_rules()
     feature_adapters = {VWAP_FEATURE: vwap_adapter()}
@@ -163,6 +180,9 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "feature_adapters": feature_adapters,
         },
     }
+    if exit_policy is not None:
+        # Only v4+ carry the field, so v1-v3 genomes and ids are unchanged.
+        genome["research_exit_policy"] = dict(exit_policy)
     provenance = {
         "origin": "system_hypothesis",
         "spec_version": spec_version,
@@ -189,6 +209,12 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         "risk_source": f"seed genome {PROFILE_LINEAGE}",
         "risk_overrides": dict(risk_overrides),
     }
+    if exit_policy is not None:
+        provenance["known_simplifications"]["exit"] = (
+            "stop_loss_pct 2 %, research-exit-policy-v2: sell 50 % at +1R, "
+            "stop to +0.1R at +1.5R, trail 2 x ATR(60m) from the high; "
+            "take_profit_rr 10 stands in for no fixed target"
+        )
     fingerprint = canonical_fingerprint(
         {
             "spec_version": spec_version,

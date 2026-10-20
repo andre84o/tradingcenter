@@ -947,6 +947,40 @@ $PY scripts/run_mean_reversion_candidates.py report --only A --output-dir $OUT -
 $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --symbol BTC/USD --output $OUT/diagnose_mr_v3.json
 ```
 
+#### `mean_reversion` v4: exit policy v2
+
+**Status:** förberedd 2026-10-20, ej körd.
+
+**Syfte:** testa Groks fullständiga exit på den signal som v1–v3 visade
+hittar rörelser men tappar dem (67–72 % av förlust-trades var nettopositiva
+innan de vände). Samma entry-regler och stopp 2,0 % som v1, 72 h maxhålltid,
+BTC/USD, fönster 10–14. Spec `mean-reversion-candidates-v4` (nu standard),
+kandidat `1a865b81-2238-57b6-8fe9-8def79d5ae95`. v1–v3 behåller sina id.
+
+**Exit** (`research-exit-policy-v2`): sälj 50 % vid +1R (+2,0 %), flytta
+stoppet till +0,1R (+0,2 %) vid +1,5R (+3,0 %), trail resten med
+2 × ATR(14) på 60m från högsta pris sedan entry. Två avsteg att känna till:
+- Genomets `take_profit_rr` läses av Risk Guard i replay och kan inte vara
+  null med procentstopp. RR 10 (+20 % inom 72 h) står för "inget fast mål";
+  rapporten ska visa noll `take_profit_exit`.
+- ATR-trailen har ingen aktivering och gäller från första candle. 2 × ATR på
+  15m är långt under 2 % och skulle ersätta stoppet direkt, därför 60m, där
+  2 × ATR ligger nära 2 %.
+
+**Bedömning:** vinsterna varierar i storlek, så win rate räcker inte. R per
+trade och netto efter avgifter avgör. Positivt netto och minst 3 av 5
+positiva fönster motiverar fler fönster; annars är `mean_reversion` avvisad
+även med fullständig exit.
+
+**Körning** (research-klonen på main, inte `/opt/tradingcenter/app`):
+
+```bash
+$PY scripts/run_mean_reversion_candidates.py create --only A --spec v4 --apply
+$PY scripts/run_mean_reversion_candidates.py validate --only A --spec v4 --output $OUT/validate_mr_v4.json
+$PY scripts/run_mean_reversion_candidates.py report --only A --spec v4 --output-dir $OUT --output $OUT/report_mr_v4.json > /dev/null
+$PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v4 --symbol BTC/USD --output $OUT/diagnose_mr_v4.json
+```
+
 #### `MEAN_REVERSION_NO_EDGE`
 
 **Status:** REJECTED. Registrerad 2026-10-20.

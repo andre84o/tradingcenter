@@ -26,6 +26,7 @@ SPEC.loader.exec_module(module)
 V1 = "mean-reversion-candidates-v1"
 V2 = "mean-reversion-candidates-v2"
 V3 = "mean-reversion-candidates-v3"
+V4 = "mean-reversion-candidates-v4"
 
 
 def test_v1_is_frozen_to_the_validated_candidate():
@@ -74,7 +75,7 @@ def test_single_deterministic_candidate_with_seed_risk():
     assert genome["research_history_candles"] == 240
     assert genome["research_evaluation_interval_minutes"] == 15
     assert genome["stop_loss_pct"] == 0.02
-    assert genome["take_profit_rr"] == 1.0
+    assert genome["take_profit_rr"] == 10.0
     assert genome["rule_spec"]["required_features"] == []
     assert candidate["evidence"]["origin"] == "system_hypothesis"
     assert candidate["evidence"]["provenance"]["strategy_family"] == (
@@ -136,7 +137,6 @@ def test_v3_is_v1_with_rr_1_only():
     (v1,) = module.build_candidates(V1)
     (v2,) = module.build_candidates(V2)
     (v3,) = module.build_candidates(V3)
-    assert module.SPEC_VERSION == V3
     assert v3["id"] not in {v1["id"], v2["id"]}
     assert v3["genome"]["take_profit_rr"] == 1.0
     assert v3["genome"]["stop_loss_pct"] == 0.02
@@ -149,6 +149,47 @@ def test_v3_is_v1_with_rr_1_only():
     assert {
         key: value for key, value in v3["genome"].items()
         if key not in {"take_profit_rr", "rule_spec"}
+    } == {
+        key: value for key, value in v1["genome"].items()
+        if key not in {"take_profit_rr", "rule_spec"}
+    }
+
+
+def test_frozen_ids_of_v1_to_v3():
+    ids = {v: str(module.build_candidates(v)[0]["id"]) for v in (V1, V2, V3)}
+    assert ids == {
+        V1: "28df8de0-19d7-5b75-a3ca-1817c7d1c207",
+        V2: "bc5a1f10-97f9-575e-a82d-d0c3e0a15644",
+        V3: "744aa050-335b-5a8f-b60a-9fffad1b9ffc",
+    }
+    for version in (V1, V2, V3):
+        assert "research_exit_policy" not in module.build_candidates(version)[0]["genome"]
+
+
+def test_v4_is_v1_entries_and_stop_with_exit_policy_v2():
+    from app.services.strategy_registry import (
+        required_timeframes_for_genome,
+        research_exit_policy_for_genome,
+    )
+
+    (v1,) = module.build_candidates(V1)
+    (v4,) = module.build_candidates(V4)
+    assert module.SPEC_VERSION == V4
+    genome = v4["genome"]
+    assert genome["stop_loss_pct"] == 0.02
+    assert genome["take_profit_rr"] == 10.0
+    assert genome["rule_spec"]["entry_rules"] == v1["genome"]["rule_spec"]["entry_rules"]
+    assert genome["rule_spec"]["exit_rules"] == []
+    assert research_exit_policy_for_genome(genome) == {
+        "policy_version": "research-exit-policy-v2",
+        "partial_exit": {"trigger_r": "1.0", "fraction": "0.5"},
+        "breakeven": {"trigger_r": "1.5", "offset_r": "0.1"},
+        "atr_trail": {"atr_multiple": "2.0", "atr_timeframe": 60},
+    }
+    assert 60 in required_timeframes_for_genome(genome)
+    assert {
+        key: value for key, value in genome.items()
+        if key not in {"take_profit_rr", "rule_spec", "research_exit_policy"}
     } == {
         key: value for key, value in v1["genome"].items()
         if key not in {"take_profit_rr", "rule_spec"}
