@@ -835,6 +835,35 @@ ingen av de tre strategifamiljerna fungerar med nuvarande data och primitiver.
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
 
+#### `mean_reversion` v2: VWAP-exit och lägre mål
+
+**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+
+**Syfte:** se om exit-ändringar förbättrar win rate och avkastning i
+`MEAN_REVERSION_NO_EDGE`, där 72 % av förlust-trades låg på nettovinst innan de
+vände. Samma entry-regler, stopp 2,0 %, 72 h maxhålltid, BTC/USD, fönster
+10–14. Kör med `run_mean_reversion_candidates.py` (spec
+`mean-reversion-candidates-v2`, standard; v1 återskapas med `--spec v1` och ger
+fortfarande kandidat `28df8de0-19d7-5b75-a3ca-1817c7d1c207`).
+
+**Två ändringar:**
+- `take_profit_rr` 1,5 → 1,2 (mål +2,4 %).
+- VWAP-exit: exit-regeln `close_above_vwap_20` på 15m, en härledd feature
+  `gt(close_price, vwap_20)`. `research_rule_spec_v1` kör exit-regler i
+  replay: en träffad regel ger SELL, som stänger hela positionen med
+  exit-orsaken `signal_exit`. Breakout-testerna gav aldrig SELL bara för att
+  deras `exit_rules` var tomma. Villkoret är strikt större än, inte `>=`: en
+  exit-signal går före entry i `research_rule_spec_v1`, så `>=` skulle också
+  blockera entries när stängningen ligger exakt på `vwap_20` och därmed ändra
+  entry-reglerna.
+
+**Break-even:** med 10 + 5 bps per sida ger målet cirka +2,10 % och stoppet
+cirka −2,30 % netto, så trades som bara stängs på mål eller stopp behöver
+cirka 52 % vinnande (mot cirka 46 % med RR 1,5). Det lägre målet höjer alltså
+break-even. VWAP-exits stänger oftast med mindre vinst eller förlust än målet
+och stoppet, så den faktiska break-even beror på fördelningen av
+exit-orsaker; avkastning och R per trade är det som avgör.
+
 ### Differentiated seed-agent research profiles v1
 
 The five seed lineages now also have frozen research-only strategy hypotheses.

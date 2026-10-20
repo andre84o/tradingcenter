@@ -6,8 +6,10 @@ Its one cross-feature comparison (close <= vwap_20) is a verified
 derived_expression feature adapter. Every subcommand reuses the step 5b
 implementation in run_breakout_trend_candidates.py unchanged (validate with
 PostgreSQL checkpoints, persist, diagnose, report); only the candidate spec
-differs. There is no baseline subcommand: the balanced-day seed requires Macro,
-which has no point-in-time history, so its FAITHFUL replay cannot BUY.
+differs. Spec v2 adds a VWAP exit and lowers the take-profit; v1 stays
+reproducible with --spec v1. There is no baseline subcommand: the balanced-day
+seed requires Macro, which has no point-in-time history, so its FAITHFUL replay
+cannot BUY.
 
 Zero PAPER/LIVE authority.
 """
@@ -34,14 +36,25 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "mean-reversion-candidates-v1"
+SPEC_VERSION = "mean-reversion-candidates-v2"
 PROFILE_LINEAGE = "balanced-day"
 PROFILE_FAMILY = "mean_reversion"
 INTERVAL = 15
 VWAP_FEATURE = "close_at_or_below_vwap_20"
-# Seed stop is already 2.0%; the seed's take_profit_rr 2.1 is lowered to 1.5
-# (target +3.0%) for the short test.
-RISK_OVERRIDES = {"take_profit_rr": 1.5}
+VWAP_EXIT_FEATURE = "close_above_vwap_20"
+# Seed stop is already 2.0%; the seed's take_profit_rr 2.1 is lowered for the
+# short tests. v1: target +3.0%, stop/target/max hold only. v2: target +2.4%
+# and a VWAP exit. Frozen: v1 must keep producing candidate 28df8de0.
+SPEC_VERSIONS: dict[str, dict[str, Any]] = {
+    "mean-reversion-candidates-v1": {
+        "risk_overrides": {"take_profit_rr": 1.5},
+        "vwap_exit": False,
+    },
+    "mean-reversion-candidates-v2": {
+        "risk_overrides": {"take_profit_rr": 1.2},
+        "vwap_exit": True,
+    },
+}
 
 
 def balanced_gate_rules() -> list[dict[str, Any]]:
@@ -65,19 +78,45 @@ def balanced_gate_rules() -> list[dict[str, Any]]:
 
 
 def vwap_adapter() -> dict[str, Any]:
+    return _vwap_comparison(VWAP_FEATURE, "lte")
+
+
+def vwap_exit_adapter() -> dict[str, Any]:
+    # Strictly above, not >=: an exit signal outranks entry in
+    # research_rule_spec_v1, so >= would also veto entries at close == vwap_20
+    # and change the entry rules.
+    return _vwap_comparison(VWAP_EXIT_FEATURE, "gt")
+
+
+def vwap_exit_rules() -> list[dict[str, Any]]:
+    return [
+        {
+            "timeframe_minutes": INTERVAL,
+            "feature": VWAP_EXIT_FEATURE,
+            "operator": "eq",
+            "value": True,
+        }
+    ]
+
+
+def _vwap_comparison(feature_key: str, operator: str) -> dict[str, Any]:
     return {
-        "feature_key": VWAP_FEATURE,
+        "feature_key": feature_key,
         "mode": "derived_expression",
         "value_type": "boolean",
         "expression": {
-            "op": "lte",
+            "op": operator,
             "args": [{"field": "close_price"}, {"field": "vwap_20"}],
         },
         "primitive_features": ["close_price", "vwap_20"],
     }
 
 
-def build_candidates() -> list[dict[str, Any]]:
+def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
+    spec_version = spec_version or SPEC_VERSION
+    spec = SPEC_VERSIONS[spec_version]
+    risk_overrides = spec["risk_overrides"]
+    vwap_exit = spec["vwap_exit"]
     profile = get_agent_strategy_research_profile(PROFILE_LINEAGE)
     if profile.get("strategy_family") != PROFILE_FAMILY:
         raise SystemExit("balanced-day profile is not mean_reversion")
@@ -90,9 +129,12 @@ def build_candidates() -> list[dict[str, Any]]:
     risk = {
         key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed
     }
-    risk.update(RISK_OVERRIDES)
+    risk.update(risk_overrides)
     lineage = f"mean-reversion-{INTERVAL}m"
     entry_rules = balanced_gate_rules()
+    feature_adapters = {VWAP_FEATURE: vwap_adapter()}
+    if vwap_exit:
+        feature_adapters[VWAP_EXIT_FEATURE] = vwap_exit_adapter()
     genome = {
         "lineage": lineage,
         "strategy_type": "research_rule_spec_v1",
@@ -108,17 +150,17 @@ def build_candidates() -> list[dict[str, Any]]:
             "entry_logic": "all",
             "exit_logic": "any",
             "entry_rules": entry_rules,
-            "exit_rules": [],
+            "exit_rules": vwap_exit_rules() if vwap_exit else [],
             "risk_rules": {},
             "required_features": [],
             "unresolved_rules": {"entry_rules": [], "exit_rules": []},
             "feature_specs": [],
-            "feature_adapters": {VWAP_FEATURE: vwap_adapter()},
+            "feature_adapters": feature_adapters,
         },
     }
     provenance = {
         "origin": "system_hypothesis",
-        "spec_version": SPEC_VERSION,
+        "spec_version": spec_version,
         "profile_module": "app.services.agent_strategy_research",
         "profile_lineage": PROFILE_LINEAGE,
         "strategy_family": PROFILE_FAMILY,
@@ -132,15 +174,19 @@ def build_candidates() -> list[dict[str, Any]]:
                 "(MISSING_ATR_STOP_IN_GENOME)"
             ),
             "direction": "long only (research_rule_spec_v1)",
-            "exit": "stop_loss_pct/take_profit_rr only; no VWAP exit",
+            "exit": (
+                "stop_loss_pct/take_profit_rr, or close > vwap_20"
+                if vwap_exit
+                else "stop_loss_pct/take_profit_rr only; no VWAP exit"
+            ),
             "max_hold": "4320 minutes (trading_style=swing)",
         },
         "risk_source": f"seed genome {PROFILE_LINEAGE}",
-        "risk_overrides": dict(RISK_OVERRIDES),
+        "risk_overrides": dict(risk_overrides),
     }
     fingerprint = canonical_fingerprint(
         {
-            "spec_version": SPEC_VERSION,
+            "spec_version": spec_version,
             "genome": genome,
             "provenance": provenance,
         }
@@ -165,14 +211,18 @@ def build_candidates() -> list[dict[str, Any]]:
                 "trading_style": "swing",
                 "uncertainties": [
                     "MISSING_ATR_STOP_IN_GENOME",
-                    "no VWAP exit; fixed take-profit",
+                    (
+                        "VWAP exit on 15m closes"
+                        if vwap_exit
+                        else "no VWAP exit; fixed take-profit"
+                    ),
                 ],
             },
             "evidence": {
                 "origin": "system_hypothesis",
                 "provenance": provenance,
                 "manual_design_fingerprint": fingerprint,
-                "design_version": SPEC_VERSION,
+                "design_version": spec_version,
             },
             "genome": genome,
         }
@@ -210,14 +260,21 @@ def main() -> None:
         default=3,
         help="diagnose: trailing days for per-rule pass rates.",
     )
+    parser.add_argument(
+        "--spec",
+        choices=sorted(name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS),
+        default=SPEC_VERSION.rsplit("-", 1)[-1],
+        help="Frozen candidate spec version (default: latest).",
+    )
     args = parser.parse_args()
+    spec_version = f"mean-reversion-candidates-{args.spec}"
 
     # The reused commands read these module globals for run summaries and
     # experiment fingerprints.
-    step5b.SPEC_VERSION = SPEC_VERSION
+    step5b.SPEC_VERSION = spec_version
     step5b.RUN_SUMMARY_KEY = "mean_reversion_run_v1"
     candidates = step5b._selected(
-        build_candidates(), args.candidate or args.only
+        build_candidates(spec_version), args.candidate or args.only
     )
     payload = asyncio.run(COMMANDS[args.command](args, candidates))
     text = json.dumps(payload, indent=2, sort_keys=True, default=str)

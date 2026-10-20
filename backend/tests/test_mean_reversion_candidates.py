@@ -2,6 +2,8 @@ import importlib.util
 import random
 from pathlib import Path
 
+import pytest
+
 from app.domain.models import TradeAction
 from app.services.agent_strategy_research_gates import (
     build_agent_strategy_research_entry_gate,
@@ -21,6 +23,43 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 
 
+V1 = "mean-reversion-candidates-v1"
+V2 = "mean-reversion-candidates-v2"
+
+
+def test_v1_is_frozen_to_the_validated_candidate():
+    (candidate,) = module.build_candidates(V1)
+
+    assert str(candidate["id"]) == "28df8de0-19d7-5b75-a3ca-1817c7d1c207"
+    assert candidate["genome"]["take_profit_rr"] == 1.5
+    assert candidate["genome"]["rule_spec"]["exit_rules"] == []
+
+
+def test_v2_adds_vwap_exit_and_lower_take_profit_only():
+    (v1,) = module.build_candidates(V1)
+    (v2,) = module.build_candidates(V2)
+    spec_v1 = v1["genome"]["rule_spec"]
+    spec_v2 = v2["genome"]["rule_spec"]
+
+    assert v2["id"] != v1["id"]
+    assert v2["genome"]["take_profit_rr"] == 1.2
+    assert spec_v2["entry_rules"] == spec_v1["entry_rules"]
+    assert spec_v2["exit_rules"] == module.vwap_exit_rules()
+    assert {
+        key: value
+        for key, value in v2["genome"].items()
+        if key not in {"take_profit_rr", "rule_spec"}
+    } == {
+        key: value
+        for key, value in v1["genome"].items()
+        if key not in {"take_profit_rr", "rule_spec"}
+    }
+    assert spec_v2["feature_adapters"] == {
+        **spec_v1["feature_adapters"],
+        module.VWAP_EXIT_FEATURE: module.vwap_exit_adapter(),
+    }
+
+
 def test_single_deterministic_candidate_with_seed_risk():
     first = module.build_candidates()
     second = module.build_candidates()
@@ -34,7 +73,7 @@ def test_single_deterministic_candidate_with_seed_risk():
     assert genome["research_history_candles"] == 240
     assert genome["research_evaluation_interval_minutes"] == 15
     assert genome["stop_loss_pct"] == 0.02
-    assert genome["take_profit_rr"] == 1.5
+    assert genome["take_profit_rr"] == 1.2
     assert genome["rule_spec"]["required_features"] == []
     assert candidate["evidence"]["origin"] == "system_hypothesis"
     assert candidate["evidence"]["provenance"]["strategy_family"] == (
@@ -42,10 +81,11 @@ def test_single_deterministic_candidate_with_seed_risk():
     )
 
 
-def test_vwap_adapter_is_auto_implementable():
-    verification = verify_feature_spec(module.vwap_adapter())[
-        "verification"
-    ]
+@pytest.mark.parametrize(
+    "adapter", [module.vwap_adapter(), module.vwap_exit_adapter()]
+)
+def test_vwap_adapters_are_auto_implementable(adapter):
+    verification = verify_feature_spec(adapter)["verification"]
 
     assert verification["auto_implementable"] is True
     assert verification["errors"] == []
@@ -62,9 +102,10 @@ def _snapshot(rng: random.Random) -> dict:
     }
 
 
-def test_candidate_equals_the_balanced_gate():
+@pytest.mark.parametrize("spec_version", [V1, V2])
+def test_candidate_entry_equals_the_balanced_gate(spec_version):
     gate = build_agent_strategy_research_entry_gate("balanced-day")
-    (candidate,) = module.build_candidates()
+    (candidate,) = module.build_candidates(spec_version)
     rng = random.Random(7)
     hits = 0
     for _ in range(3000):
@@ -76,3 +117,15 @@ def test_candidate_equals_the_balanced_gate():
         hits += int(expected)
         assert (signal.action == TradeAction.BUY) is expected
     assert hits > 0
+
+
+def test_v2_signals_exit_only_when_close_is_above_vwap():
+    (candidate,) = module.build_candidates(V2)
+    rng = random.Random(11)
+    for _ in range(1000):
+        snapshot = _snapshot(rng)
+        signal = evaluate_registered_strategy(
+            genome=candidate["genome"], snapshots={15: snapshot}
+        )
+        above = snapshot["close_price"] > snapshot["vwap_20"]
+        assert (signal.action == TradeAction.SELL) is above
