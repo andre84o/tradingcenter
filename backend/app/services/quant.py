@@ -138,6 +138,13 @@ def _adx_14_series(
     return result
 
 
+QUANT_RESEARCH_FEATURE_WARMUPS = {
+    "bollinger_bandwidth_pct": 20,
+    "ema_50_distance_pct": 50,
+    "adx_14": 28,
+}
+
+
 def quant_research_feature_series(
     candles: list[dict[str, Any]],
     feature: str,
@@ -147,11 +154,7 @@ def quant_research_feature_series(
     Use the same indicator implementations as Quant snapshots. Unsupported
     contextual features are not manufactured from OHLC data.
     """
-    warmup = {
-        "bollinger_bandwidth_pct": 20,
-        "ema_50_distance_pct": 50,
-        "adx_14": 28,
-    }.get(feature)
+    warmup = QUANT_RESEARCH_FEATURE_WARMUPS.get(feature)
     if warmup is None:
         return None
     close = pd.to_numeric(
