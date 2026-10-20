@@ -21,6 +21,7 @@ from app.services.research_validation_checkpoint import (
 )
 from app.services.strategy_registry import (
     required_timeframes_for_genome,
+    research_evaluation_interval_for_genome,
     research_history_candles_for_genome,
 )
 from app.services.research_timeframe_synthesis import (
@@ -728,6 +729,18 @@ async def validate_strategy_candidate(
     except ValueError:
         history_candles = settings.quant_history_candles
         hard_blockers.append("invalid_research_history_candles")
+    default_evaluation_interval = max(
+        1,
+        settings.intelligence_poll_seconds // 60,
+    )
+    try:
+        evaluation_interval = research_evaluation_interval_for_genome(
+            genome,
+            default=default_evaluation_interval,
+        )
+    except ValueError:
+        evaluation_interval = default_evaluation_interval
+        hard_blockers.append("invalid_research_evaluation_interval")
 
     evidence = (
         candidate.get("evidence")
@@ -1138,10 +1151,7 @@ async def validate_strategy_candidate(
                     "fee_bps": settings.paper_fee_bps,
                     "slippage_bps": settings.paper_slippage_bps,
                     "mode": BacktestMode.RESEARCH,
-                    "evaluation_interval_minutes": max(
-                        1,
-                        settings.intelligence_poll_seconds // 60,
-                    ),
+                    "evaluation_interval_minutes": evaluation_interval,
                     "history_candles": history_candles,
                     "min_candles": settings.quant_min_candles,
                     "evaluation_start": preflight_start,
@@ -1398,11 +1408,7 @@ async def validate_strategy_candidate(
                     fee_bps=settings.paper_fee_bps,
                     slippage_bps=settings.paper_slippage_bps,
                     mode=BacktestMode.RESEARCH,
-                    evaluation_interval_minutes=max(
-                        1,
-                        settings.intelligence_poll_seconds
-                        // 60,
-                    ),
+                    evaluation_interval_minutes=evaluation_interval,
                     history_candles=history_candles,
                     min_candles=(
                         settings.quant_min_candles

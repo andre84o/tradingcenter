@@ -9,6 +9,30 @@ Reglerna nedan är förslag som användaren kan justera. Justeringar ska då gö
 och committas **innan** `report.json` läses, annars är de inte längre
 förhandsbeslut.
 
+## Testkörning v2 (A och B, bara BTC/USD)
+
+Före en full omkörning testas om de åtgärdade bristerna ändrar resultatet.
+Spec `breakout-trend-candidates-v2` ger nya kandidat-id:n och ändrar bara:
+
+| | v1 (arkiverad) | v2 |
+|---|---|---|
+| Kostnad | 40 + 5 bps | 10 + 5 bps (`/etc/tradingcenter/.env`) |
+| Maxhålltid | 1 080 min (`trading_style=day`) | 4 320 min (`trading_style=swing`) |
+| Beslutsintervall för 5m-kandidater | 15 min | 5 min (`research_evaluation_interval_minutes`) |
+| Kandidater och symboler | A–D, BTC/USD + ETH/USD | A och B, BTC/USD |
+
+Allt annat är oförändrat: entry-reglerna, `stop_loss_pct` 1,8 %,
+`take_profit_rr` 2,0, EMA200 på samma tidsram och inget ATR-stopp. Baslinjen
+(`momentum-day` FAITHFUL) körs på samma kostnadsmodell (10 + 5 bps) men med
+runtime-intervallet 15 min och 120 candles, eftersom den är agenten som den
+handlar i dag.
+
+**Hur reglerna gäller för v2:** med en symbol går regeln om skillnad mellan
+BTC och ETH inte att pröva, och "gå vidare" kräver båda symbolerna. v2 kan
+därför som bäst ge underlag för att köra om alla fyra kandidaterna på båda
+symbolerna, aldrig ett "gå vidare" i sig. Det som redan setts från v1 (loggen
+för A–C, negativa i alla regimer) är känt när v2 tolkas.
+
 ## Status 2026-10-20: körningen avbruten och arkiverad
 
 Den första körningen (40 bps, upplägg enligt `run_breakout_trend_candidates.py`
