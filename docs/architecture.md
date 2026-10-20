@@ -1218,6 +1218,63 @@ A child is funded from the parent's available paper capital. Reproduction does n
 
 Child genomes inherit the parent strategy with bounded deterministic mutation.
 
+### PAPER-kostnadsantagande (avgift och slippage)
+
+`PAPER_FEE_BPS` och `PAPER_SLIPPAGE_BPS` gäller per sida och är **en enda
+inställning för både PAPER och forskning**. De läses av kolonin, realtids-
+exekveringen och skyddsorder, API:t, Learning/Advisor, Research candidate
+validation och walk-forward-protokollen. Risk Guards storleksberäkning tar
+också med avgiften (`risk.py`). Någon separat forskningsavgift finns inte.
+
+| Var | Värde | Roll |
+|---|---|---|
+| `backend/app/config.py` (`paper_fee_bps`, `paper_slippage_bps`) | 40 / 5 bps | Fallback när miljön inte sätter något. Ska inte ändras. |
+| `/etc/tradingcenter/.env` på VPS:en | 10 / 5 bps sedan 2026-10-20 | Auktoritativt. Alla tjänster läser filen via `EnvironmentFile=`. |
+| `OKX_SHADOW_MAKER_FEE_BPS` / `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` / `OKX_SHADOW_PROFILE_VERSION` | `config.py`: 10 / 20 / 5, `okx-eea-spot-regular-2026-09-25-v1` (fallback). `.env` sedan 2026-10-20: 8 / 10 / 5, `okx-eea-spot-regular-2026-10-20-v1` | OKX-shadow-profilen, läses av `learning` när `PAPER_VENUE_SHADOW_ENABLED=true`. I OKX PAPER-läge kräver `config.py` att PAPER-värdena är lika med taker och slippage här. |
+
+**Ändring 2026-10-20:** avgiften sänktes från 40 till 10 bps (OKX spot taker,
+Regular user). Slippage är oförändrad 5 bps. Värdet lades till i `.env`
+(variablerna var inte satta där tidigare, så fallbacken 40/5 gällde).
+Tjänsterna `api`, `colony`, `realtime-execution`, `learning`, `research` och
+`research-runner` startades om, och värdet verifierades i varje körande
+process (`/proc/<pid>/environ`).
+
+Följder:
+
+- **PAPER-historiken har två kostnadsmodeller.** Trades före ändringen har
+  40 bps, trades efter har 10 bps. Positioner som var öppna vid ändringen
+  öppnades med 40 bps och stängs med 10 bps.
+- **Forskningsresultat är bara jämförbara inom samma kostnadsmodell.**
+  Avgiften ingår i checkpoint-identiteten och i det frysta
+  walk-forward-protokollet. Valideringar som startar efter ändringen
+  återanvänder därför inga checkpoints från före ändringen.
+- **Steg 5b (`breakout_trend` A–D) är räknat med 40 bps** och är inte
+  jämförbart med körningar på 10 bps.
+- **Marknadsdata kommer fortfarande från Kraken (BTC/USD).** 10 bps är
+  OKX-avgiften. Fram till OKX-bytet simulerar PAPER alltså OKX-avgift på
+  Kraken-priser.
+- **OKX PAPER-lägets kostnadskrav är uppfyllt.** Sedan shadow-profilen
+  uppdaterades (nedan) är `PAPER_FEE_BPS` = `OKX_SHADOW_TAKER_FEE_BPS` = 10 och
+  `PAPER_SLIPPAGE_BPS` = `OKX_SHADOW_SLIPPAGE_BPS` = 5. Ändras det ena av
+  värdena senare utan det andra stoppar konfigurationskontrollen alla
+  tjänster vid start i OKX-läget.
+
+**Ändring 2026-10-20, OKX-shadow-profilen:** shadow-värdena sattes till de
+OKX spot-avgifter användaren verifierat för Regular user (EEA): maker 8 bps,
+taker 10 bps, slippage oförändrad 5 bps. Profilversionen bumpades till
+`okx-eea-spot-regular-2026-10-20-v1`, vilket `config.py` kräver när de frysta
+standardvärdena ändras. Den tidigare profilen (`okx-eea-spot-regular-2026-09-25-v1`)
+angav taker 20 och maker 10; värdena lades till i `.env` eftersom nycklarna
+inte var satta där, så standardvärdena gällde tidigare. Bara `learning` läser
+profilen och startades om; värdena verifierades i processen
+(`/proc/<pid>/environ`). Tidigare shadow-mätningar behåller den gamla
+profilversionen och blandas inte med nya. PAPER-handeln, forskningen och
+checkpoint-identiteten påverkas inte, eftersom `PAPER_FEE_BPS` är oförändrat.
+
+Med `stop_loss_pct` 1,8 % och `take_profit_rr` 2,0 krävs ungefär 50 %
+vinnande trades för att gå jämnt ut vid 40 + 5 bps, och ungefär 39 % vid
+10 + 5 bps.
+
 ## Backtesting architecture
 
 Backtesting uses the same deterministic Quant, Risk Guard and paper execution logic as the PAPER colony wherever historical inputs exist.

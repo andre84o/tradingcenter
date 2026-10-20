@@ -58,8 +58,20 @@ The follow-up code adds a disabled-by-default, PAPER-only
 `OKX_PAPER_CUTOVER_ENABLED` flag. Enabling requires the explicit
 `MARKET_DATA_PROVIDER=okx`, `MARKET_DATA_SYMBOLS=BTC/USDC,ETH/USDC`,
 `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`,
-`LIVE_TRADING_ENABLED=false`, `DATABASE_BACKEND=postgres`,
-`PAPER_FEE_BPS=20`, and `PAPER_SLIPPAGE_BPS=5`.
+`LIVE_TRADING_ENABLED=false`, `DATABASE_BACKEND=postgres`, and
+`PAPER_FEE_BPS` / `PAPER_SLIPPAGE_BPS` equal to `OKX_SHADOW_TAKER_FEE_BPS` /
+`OKX_SHADOW_SLIPPAGE_BPS`. The original requirement was `PAPER_FEE_BPS=20` and
+`PAPER_SLIPPAGE_BPS=5`, matching the frozen 2026-09-25 shadow profile.
+
+**Update 2026-10-20:** the OKX shadow profile now matches the OKX spot fees the
+user verified for a Regular user (EEA): maker 8 bps, taker 10 bps, slippage
+5 bps, with `OKX_SHADOW_PROFILE_VERSION=okx-eea-spot-regular-2026-10-20-v1`
+(the previous profile `okx-eea-spot-regular-2026-09-25-v1` used taker 20 and
+maker 10). The VPS `/etc/tradingcenter/.env` sets these values together with
+`PAPER_FEE_BPS=10` and `PAPER_SLIPPAGE_BPS=5`, so the cutover cost requirement
+is already satisfied. Nothing else changed: `MARKET_DATA_PROVIDER` is still
+`kraken` and `OKX_PAPER_CUTOVER_ENABLED` is still `false`. See
+"PAPER-kostnadsantagande" in `docs/architecture.md`.
 
 **Never switch these settings before the read-only preflight and a
 separately approved release.** The current VPS runs Kraken until changed.
