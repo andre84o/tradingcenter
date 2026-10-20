@@ -241,14 +241,12 @@ export function SystemSidebar({
   const [open, setOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [portalTarget, setPortalTarget] = useState<Element | null>(null);
-  const [tauriHeaderTarget, setTauriHeaderTarget] = useState<Element | null>(null);
   const [isTauri, setIsTauri] = useState(false);
   const t = useT();
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
   useEffect(() => {
     setPortalTarget(document.getElementById("mobile-menu-trigger"));
-    setTauriHeaderTarget(document.getElementById("tauri-header-indicators"));
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       setIsTauri(true);
     }
@@ -413,34 +411,17 @@ export function SystemSidebar({
     />
   );
 
-  const tauriHeaderStrip = (
-    <button
-      onClick={() => setMobileOpen((v) => !v)}
-      title={t.sidebar.systemPanel}
-      className="pointer-events-auto flex items-center gap-10 rounded-xl border border-slate-200 bg-slate-50 px-16 py-3.5 transition-all hover:bg-slate-100 hover:border-slate-300"
-    >
-      {indicators.filter((ind) => ind.dot !== "slate").map((ind) => (
-        <span
-          key={ind.key}
-          title={`${ind.label} — ${ind.detail}`}
-          className={`h-2 w-2 shrink-0 rounded-full ${dotColor[ind.dot]}`}
-        />
-      ))}
-    </button>
-  );
-
   return (
     <>
-      {portalTarget && !isTauri && createPortal(mobileTrigger, portalTarget)}
-      {isTauri && tauriHeaderTarget && createPortal(tauriHeaderStrip, tauriHeaderTarget)}
+      {portalTarget && createPortal(mobileTrigger, portalTarget)}
 
-      {/* MOBILE main menu + Tauri drawer */}
+      {/* MOBILE main menu (narrow windows on web and in the desktop app) */}
       <MobileDrawer
         open={mobileOpen}
         onClose={closeMobile}
         side="right"
-        title={isTauri ? t.sidebar.systemPanel : t.sidebar.menu}
-        className={isTauri ? "" : "md:hidden"}
+        title={t.sidebar.menu}
+        className="md:hidden"
         footer={
           isTauri ? undefined : (
             <div className="space-y-2">
@@ -463,7 +444,7 @@ export function SystemSidebar({
           )
         }
       >
-        {!isTauri && (
+        {(
           <div className="mx-2 mt-1 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
             <span className="text-sm font-medium text-slate-700">TradingCenter</span>
             <span className="status-pill !border-emerald-200 !bg-emerald-50 !text-emerald-700">
@@ -475,9 +456,9 @@ export function SystemSidebar({
         {expandedContent}
       </MobileDrawer>
 
-      {/* DESKTOP aside — hidden in Tauri (indicator pill in header takes over) */}
+      {/* DESKTOP aside — same collapsible panel on the web and in the desktop app */}
       <aside
-        className={`shrink-0 border-l border-slate-200 transition-all duration-200 ${isTauri ? "hidden" : `hidden md:sticky md:top-0 md:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}`}
+        className={`hidden shrink-0 border-l border-slate-200 transition-all duration-200 md:sticky md:top-0 md:flex ${open ? "w-52 2xl:w-60" : "w-10"}`}
         style={{ background: SAGE.SURFACE }}
       >
         {/* icon strip */}

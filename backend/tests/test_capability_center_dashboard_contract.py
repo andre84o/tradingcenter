@@ -46,10 +46,15 @@ def test_capability_center_uses_plain_language_not_raw_status_codes() -> None:
     assert "n.feature_name_sv || n.feature_name" in tiles
 
 
-def test_tauri_menu_exposes_capability_center() -> None:
+def test_tauri_menu_is_file_only() -> None:
+    """The desktop app keeps only the Fil menu; navigation and the language
+    switch live in the dashboard itself (the capability center is a tile)."""
     source = (
         _repo_root() / "src-tauri/src/lib.rs"
     ).read_text(encoding="utf-8")
 
-    assert '"research:capabilities"' in source
-    assert '"System Needs"' in source
+    assert "Menu::with_items(app, &[&fil])" in source
+    for removed in ('"Research"', '"Analys"', '"Monitoring"', '"Language"', '"research:capabilities"', "menu-navigate", "menu-view", "menu-language"):
+        assert removed not in source, removed
+    for kept in ('"minimize"', '"fullscreen"', '"logout"', "menu-logout"):
+        assert kept in source, kept

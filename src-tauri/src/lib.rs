@@ -21,57 +21,9 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
     &close,
   ])?;
 
-  // Build "Research" menu
-  let walk_forward = MenuItem::with_id(app, "research:walk-forward", "Walk-forward Runs", true, None::<&str>)?;
-  let experiments  = MenuItem::with_id(app, "research:experiments",  "Strategy Experiments", true, None::<&str>)?;
-  let challengers  = MenuItem::with_id(app, "research:challengers",  "Challenger History", true, None::<&str>)?;
-  let analysis     = MenuItem::with_id(app, "research:analysis",     "Learning Analysis", true, None::<&str>)?;
-  let learning     = MenuItem::with_id(app, "research:learning",     "Learning Sources", true, None::<&str>)?;
-
-  let capabilities = MenuItem::with_id(app, "research:capabilities", "System Needs", true, None::<&str>)?;
-
-  let research = Submenu::with_items(app, "Research", true, &[
-    &walk_forward,
-    &experiments,
-    &challengers,
-    &analysis,
-    &learning,
-    &capabilities,
-  ])?;
-
-  // Build "Analys" menu
-  let accuracy  = MenuItem::with_id(app, "view:accuracy",  "Accuracy",  true, None::<&str>)?;
-  let quant     = MenuItem::with_id(app, "view:quant",     "Quant",     true, None::<&str>)?;
-  let decisions = MenuItem::with_id(app, "view:decisions", "Decisions", true, None::<&str>)?;
-
-  let analys = Submenu::with_items(app, "Analys", true, &[
-    &accuracy,
-    &quant,
-    &decisions,
-  ])?;
-
-  // Overview — direct menu bar item (no submenu)
-  let overview = MenuItem::with_id(app, "view:overview", "Dashboard", true, None::<&str>)?;
-
-  // Build "Monitoring" menu
-  let mon_agents = MenuItem::with_id(app, "monitoring:agents", "Agents",        true, None::<&str>)?;
-  let mon_chart  = MenuItem::with_id(app, "monitoring:chart",  "Trading Chart", true, None::<&str>)?;
-
-  let monitoring = Submenu::with_items(app, "Monitoring", true, &[
-    &mon_agents,
-    &mon_chart,
-  ])?;
-
-  // Build "Language" menu
-  let lang_sv = MenuItem::with_id(app, "lang:sv", "Svenska", true, None::<&str>)?;
-  let lang_en = MenuItem::with_id(app, "lang:en", "English", true, None::<&str>)?;
-
-  let language = Submenu::with_items(app, "Language", true, &[
-    &lang_sv,
-    &lang_en,
-  ])?;
-
-  let menu = Menu::with_items(app, &[&fil, &overview, &research, &analys, &monitoring, &language])?;
+  // Only "Fil" remains: navigation lives in the dashboard itself and the
+  // language switch is in the dashboard header.
+  let menu = Menu::with_items(app, &[&fil])?;
 
   let window = tauri::WebviewWindowBuilder::new(
     app,
@@ -91,20 +43,6 @@ fn build_window(app: &tauri::App, url: &str) -> tauri::Result<tauri::WebviewWind
       "minimize"   => { let _ = win.minimize(); }
       "fullscreen" => { let _ = win.set_fullscreen(!win.is_fullscreen().unwrap_or(false)); }
       "logout"     => { let _ = win.emit("menu-logout", ()); }
-      "research:walk-forward" => { let _ = win.emit("menu-navigate", "research:walk-forward"); }
-      "research:experiments"  => { let _ = win.emit("menu-navigate", "research:experiments"); }
-      "research:challengers"  => { let _ = win.emit("menu-navigate", "research:challengers"); }
-      "research:analysis"     => { let _ = win.emit("menu-navigate", "research:analysis"); }
-      "research:learning"     => { let _ = win.emit("menu-navigate", "research:learning"); }
-      "research:capabilities" => { let _ = win.emit("menu-navigate", "research:capabilities"); }
-      "view:accuracy"         => { let _ = win.emit("menu-view", "accuracy"); }
-      "view:quant"            => { let _ = win.emit("menu-view", "quant"); }
-      "view:decisions"        => { let _ = win.emit("menu-view", "decisions"); }
-      "view:overview"     => { let _ = win.emit("menu-view", "overview"); }
-      "monitoring:agents" => { let _ = win.emit("menu-view", "agents"); }
-      "monitoring:chart"  => { let _ = win.emit("menu-view", "chart"); }
-      "lang:sv"               => { let _ = win.emit("menu-language", "sv"); }
-      "lang:en"               => { let _ = win.emit("menu-language", "en"); }
       _ => {}
     }
   });
