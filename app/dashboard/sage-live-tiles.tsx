@@ -2988,7 +2988,7 @@ export function ColonyTile({
   capabilities: ColonyCapability[];
   maxH?: number;
 }) {
-  const [filter, setFilter] = useState<ColonyFilter>("all");
+  const [filter, setFilter] = useState<ColonyFilter>("active");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Soft refresh: re-fetch server data (overview) without reloading the page or losing UI state.
   const router = useRouter();
