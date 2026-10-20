@@ -3,6 +3,8 @@
 // Research Hub: the research tests the operator added as cards (stored in
 // research_hub_cards, migration 092), a detail popup and an AI explanation
 // (POST /v1/research/explain, DeepSeek) that is stored and shown again.
+// A rejected or no-trade test shows the Test-Robot's AI proposal; "Godkänn
+// förslag och kör igen" approves it and the nightly robot run queues it.
 // The start form stays disabled until the Test-Robot queue has an API
 // (today it runs from scripts on the VPS).
 
@@ -31,6 +33,9 @@ import {
   HUB_SYMBOLS,
   HUB_TIMEFRAMES,
   addCardRequest,
+  approvePath,
+  approveRequest,
+  canApprove,
   cardState,
   cardTone,
   detailMetrics,
@@ -184,6 +189,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const [picking, setPicking] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   // Only the cards the operator added; empty until something is added.
   const cards = useLoad(
@@ -279,6 +285,16 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           {fill(tr.picker.removeError, { error: removeError })}
         </p>
       )}
+      {toast && (
+        <p
+          role="status"
+          data-testid="research-hub-toast"
+          className="mt-2 rounded-lg px-3 py-2 text-sm"
+          style={{ background: "#e4f0ea", color: SAGE.POS }}
+        >
+          {toast}
+        </p>
+      )}
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {rows.length === 0 ? (
@@ -348,6 +364,11 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           apiUrl={apiUrl}
           experiment={open}
           onExplained={cards.reload}
+          onApproved={() => {
+            setOpenId(null);
+            setToast(tr.modal.queuedToast);
+            cards.reload();
+          }}
           onClose={() => setOpenId(null)}
         />
       )}
@@ -460,11 +481,13 @@ function ResearchHubDetail({
   apiUrl,
   experiment: e,
   onExplained,
+  onApproved,
   onClose,
 }: {
   apiUrl: string;
   experiment: HubCard;
   onExplained: () => void;
+  onApproved: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -475,6 +498,9 @@ function ResearchHubDetail({
   // A new answer from this session; otherwise the stored one on the card.
   const [fresh, setFresh] = useState<StoredExplanation | null>(null);
   const [explainError, setExplainError] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
+  const proposal = e.ai_proposal ?? null;
   const shown = fresh ?? e.explanation;
   const outdated = fresh === null && e.explanation !== null && e.explanation.current === false;
 
@@ -504,6 +530,20 @@ function ResearchHubDetail({
       setExplainError(err instanceof Error ? err.message : String(err));
     } finally {
       setExplaining(false);
+    }
+  };
+
+  // Marks the proposal approved; the nightly robot run queues the rerun.
+  const approve = async () => {
+    if (!proposal) return;
+    setApproving(true);
+    setApproveError(null);
+    try {
+      await send(`${apiUrl}${approvePath(proposal.id)}`, approveRequest(await requireAccessToken(supabase)));
+      onApproved();
+    } catch (err) {
+      setApproveError(err instanceof Error ? err.message : String(err));
+      setApproving(false);
     }
   };
 
@@ -578,6 +618,47 @@ function ResearchHubDetail({
             </div>
           )}
         </div>
+
+        {proposal && (
+          <div data-testid="research-hub-proposal" className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER }}>
+            <Label>{tr.modal.proposalTitle}</Label>
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{proposal.explanation}</p>
+            {proposal.parameter && proposal.proposed_value !== null && (
+              <p className="mt-1 text-sm font-medium text-slate-800">
+                {fill(tr.modal.proposalChange, {
+                  parameter: proposal.parameter,
+                  from: proposal.current_value ?? "—",
+                  to: proposal.proposed_value,
+                })}
+              </p>
+            )}
+            {proposal.status === "invalid" && (
+              <p className="mt-1 text-xs" style={{ color: SAGE.AMBER }}>{tr.modal.proposalInvalid}</p>
+            )}
+            {proposal.status === "approved" && (
+              <p className="mt-1 text-xs text-slate-500">{tr.modal.proposalApproved}</p>
+            )}
+            {proposal.status === "queued" && proposal.rerun_entry_id && (
+              <p className="mt-1 text-xs text-slate-500">{fill(tr.modal.proposalQueued, { entry: proposal.rerun_entry_id })}</p>
+            )}
+            {canApprove(proposal) && (
+              <button
+                type="button"
+                onClick={approve}
+                disabled={approving}
+                className="mt-2 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {approving ? tr.modal.approving : tr.modal.approve}
+              </button>
+            )}
+            {approveError && (
+              <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
+                {fill(tr.modal.approveError, { error: approveError })}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="rounded-xl p-3" style={{ background: SAGE.SURFACE_ALT }}>
           <div className="flex items-center justify-between gap-2">

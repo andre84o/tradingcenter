@@ -61,7 +61,15 @@ class PostgresResearchHubRepository:
                           x.estimated_cost_usd as explanation_cost_usd,
                           x.created_at as explanation_created_at,
                           x.experiment_version as explanation_experiment_version,
-                          x.prompt_version as explanation_prompt_version
+                          x.prompt_version as explanation_prompt_version,
+                          p.id as proposal_id,
+                          p.status as proposal_status,
+                          p.explanation as proposal_explanation,
+                          p.parameter as proposal_parameter,
+                          p.current_value as proposal_current_value,
+                          p.proposed_value as proposal_proposed_value,
+                          p.created_at as proposal_created_at,
+                          p.rerun_entry_id as proposal_rerun_entry_id
                         from public.research_hub_cards h
                         join public.research_experiments e
                           on e.id = h.experiment_id
@@ -79,6 +87,13 @@ class PostgresResearchHubRepository:
                           order by rx.created_at desc, rx.id desc
                           limit 1
                         ) x on true
+                        left join lateral (
+                          select *
+                          from public.research_ai_proposals rp
+                          where e.id = any(rp.experiment_ids)
+                          order by rp.created_at desc, rp.id desc
+                          limit 1
+                        ) p on true
                         order by h.added_at desc
                         """
                     )

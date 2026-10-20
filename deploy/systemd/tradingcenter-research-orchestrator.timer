@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the TradingCenter Research Test-Robot nightly
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 Europe/Stockholm
+Persistent=true
+Unit=tradingcenter-research-orchestrator.service
+
+[Install]
+WantedBy=timers.target

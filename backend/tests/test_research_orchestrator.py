@@ -33,6 +33,21 @@ step5b = _load("run_breakout_trend_candidates")
 BT2_A = "6fce62c9-ee5f-5e3d-8d2e-d82b553aaf19"
 
 
+@pytest.fixture(autouse=True)
+def _no_real_ai_calls(monkeypatch):
+    """A rejected entry asks for an AI proposal; tests never reach a provider."""
+    import app.ai.providers as providers
+
+    class _NoProvider:
+        def __init__(self, settings):
+            pass
+
+        async def call(self, **kwargs):
+            raise providers.ProviderCallError("no AI provider in tests")
+
+    monkeypatch.setattr(providers, "AIProviderClient", _NoProvider)
+
+
 def _entry(**changes):
     entry = {
         "id": "bt2-a-2020-2021",
@@ -458,3 +473,106 @@ def test_declined_verdict_writes_nothing(tmp_path, monkeypatch):
     queue = _queue(tmp_path, entry)
     with pytest.raises(SystemExit):
         asyncio.run(apply_verdict.run(_apply_args(queue)))
+
+
+# --- AI proposals and approved reruns (Research Hub) -----------------------
+
+
+def test_entry_overrides_are_validated_and_passed_to_the_runner():
+    entry = _entry(parameter_overrides={"stop_min_distance_atr": 0.6})
+    orchestrator.validate_entry(entry)
+    with pytest.raises(orchestrator.QueueError):
+        orchestrator.validate_entry(_entry(parameter_overrides={"risk_per_trade_pct": 0.1}))
+    frozen = orchestrator.resolve_runner("breakout-trend-v2-1h", "v2")
+    derived = orchestrator.resolve_runner(
+        "breakout-trend-v2-1h", "v2", entry["parameter_overrides"]
+    )
+    assert derived["candidate_id"] != frozen["candidate_id"] == BT2_A
+    assert derived["parameter_overrides"] == {"stop_min_distance_atr": 0.6}
+    env = orchestrator.entry_environment(entry, derived, base={"RESEARCH_PARAMETER_OVERRIDES": "{}"})
+    assert json.loads(env["RESEARCH_PARAMETER_OVERRIDES"]) == {"stop_min_distance_atr": 0.6}
+    # An entry without overrides never inherits them from the caller.
+    plain = orchestrator.entry_environment(_entry(), frozen, base={"RESEARCH_PARAMETER_OVERRIDES": '{"x": 1}'})
+    assert "RESEARCH_PARAMETER_OVERRIDES" not in plain
+
+
+def test_rejected_run_stores_an_ai_proposal_but_queues_nothing(tmp_path, monkeypatch):
+    _fake_subprocess(monkeypatch)
+    seen = {}
+
+    def fake_proposal(entry, runner, changes, run_dir):
+        seen["status"] = changes["status"]
+        return {"status": "proposed", "parameter": "stop_min_distance_atr",
+                "proposed_value": "0.6", "explanation": "Stoppet ligger för nära.",
+                "proposal_id": "p-1"}
+
+    monkeypatch.setattr(orchestrator, "ai_proposal_for", fake_proposal)
+    monkeypatch.setattr(orchestrator, "import_approved_proposals", lambda queue: [])
+    queue = _queue(tmp_path, _entry())
+    orchestrator.cmd_run(Namespace(queue=str(queue.path), output_dir=str(tmp_path / "runs"),
+                                   limit=None, entry=None))
+    entries = queue.load()["entries"]
+    assert seen == {"status": "rejected"}
+    assert len(entries) == 1
+    assert entries[0]["status"] == "rejected"
+    assert entries[0]["ai_proposal"]["parameter"] == "stop_min_distance_atr"
+
+
+def test_ai_proposal_is_skipped_for_trading_tests_and_recorded_when_unavailable(tmp_path):
+    runner = orchestrator.resolve_runner("breakout-trend-v2-1h", "v2")
+    traded = {"status": "completed", "result": {"per_symbol": {"BTC/USD": {"trade_count": 9}}}}
+    assert orchestrator.ai_proposal_for(_entry(), runner, traded, tmp_path) is None
+    _write_outputs(tmp_path)
+    changes = orchestrator.outcome_from_outputs(_entry(), runner, tmp_path)
+    # Without a provider key or budget database the proposal is unavailable,
+    # never raised: the entry keeps its outcome.
+    proposal = orchestrator.ai_proposal_for(_entry(), runner, changes, tmp_path)
+    assert proposal["status"] == "unavailable"
+    assert "ProviderCallError" in proposal["reason"]
+
+
+class _FakeProposals:
+    def __init__(self, approved):
+        self._approved = approved
+        self.queued = []
+
+    async def approved(self):
+        return [p for p in self._approved if p["id"] not in {q for q, _ in self.queued}]
+
+    async def mark_queued(self, *, proposal_id, rerun_entry_id):
+        self.queued.append((proposal_id, rerun_entry_id))
+
+
+def test_approved_proposal_becomes_one_pending_entry(tmp_path, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+    from uuid import uuid4
+
+    import app.config as config
+    import app.services.research_ai_proposals as proposals_module
+
+    proposal = {
+        "id": uuid4(), "queue_entry_id": "bt2-a-2020-2021", "strategy_family": "breakout-trend-v2-1h",
+        "spec_version": "v2", "symbols": ["BTC/USD"],
+        "test_period_start": date(2020, 1, 1), "test_period_end": date(2021, 12, 31),
+        "base_parameter_overrides": {}, "parameter": "stop_min_distance_atr",
+        "proposed_value": Decimal("0.6"),
+    }
+    fake = _FakeProposals([proposal])
+    monkeypatch.setattr(proposals_module, "PostgresResearchProposalRepository", lambda database_url: fake)
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(
+        database_backend="postgres", database_url="postgresql://x/y"))
+    queue = _queue(tmp_path, _entry(status="rejected"))
+    added = orchestrator.import_approved_proposals(queue, today=date(2026, 10, 21))
+    assert added == ["bt2-a-2020-2021-ai1"]
+    # A second run does not queue it again.
+    assert orchestrator.import_approved_proposals(queue, today=date(2026, 10, 21)) == []
+    entries = {e["id"]: e for e in queue.load()["entries"]}
+    rerun = entries["bt2-a-2020-2021-ai1"]
+    assert rerun["status"] == "pending"
+    assert rerun["parameter_overrides"] == {"stop_min_distance_atr": "0.6"}
+    # Same length (730 days, 2020 is a leap year), starting after the old end.
+    assert rerun["test_period"] == {"start": "2022-01-01", "end": "2024-01-01"}
+    assert rerun["parent_id"] == "bt2-a-2020-2021"
+    assert entries["bt2-a-2020-2021"]["status"] == "rejected"
+    assert fake.queued == [(proposal["id"], "bt2-a-2020-2021-ai1")]

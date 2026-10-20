@@ -389,8 +389,11 @@ only differs when the two checkouts differ.
 ### Research orchestrator
 
 **Status:** implemented 2026-10-20, tested only in CI, **not yet run on the
-VPS**. Research-only, zero PAPER/LIVE authority, no service: an operator
-starts it from the research clone (for example in `tmux` in the evening).
+VPS**. Research-only, zero PAPER/LIVE authority. An operator can start it
+from the research clone; since the AI-proposal change (migration 093) it
+can also run nightly from `tradingcenter-research-orchestrator.timer`
+(02:00 Europe/Stockholm, installed but not yet enabled on the VPS; see
+"Nightly run, AI proposals and approved reruns" below).
 
 The Test-Robot `backend/scripts/run_research_orchestrator.py` runs a queue of
 frozen research strategies through the same commands an operator ran by hand
@@ -521,6 +524,82 @@ Validation of one candidate on a new period replaces that candidate's
 the manual runs; the persisted experiment of each earlier entry stays, and
 that is what a verdict is built from.
 
+### Nightly run, AI proposals and approved reruns
+
+**Status:** implemented 2026-10-20, tested in CI, **not yet installed or
+run on the VPS**. Research only; no PAPER, Risk Guard, v3 or Champion state.
+
+**Nightly run.** `deploy/systemd/tradingcenter-research-orchestrator.service`
+(oneshot, user `andre`, `PYTHONPATH` = its own checkout, no start timeout)
+runs `run_research_orchestrator.py run` from
+`tradingcenter-research-orchestrator.timer` every night at 02:00
+Europe/Stockholm (`Persistent=true`). `sudo bash
+deploy/setup-research-orchestrator.sh <release-sha>` installs both units,
+pins the service to a staged release with a `90-tradingcenter-release.conf`
+drop-in (`WorkingDirectory`, `PYTHONPATH` and `ExecStart` on the release)
+and enables the timer; `bootstrap-vps.sh` enables it with
+`RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED=true`. The run works through every
+`pending` entry exactly as a manual `run` (a second run refuses to start
+while one holds the run lock) and never reruns a rejected entry by itself.
+
+**AI proposal after a failed test.** When an entry ends `rejected`, or
+`completed` without a single trade, the robot calls the
+`research_proposal` AI role (DeepSeek Flash, thinking off, 700 output
+tokens, JSON mode; kill switch `RESEARCH_AI_PROPOSAL_ENABLED`, default
+`true`) once, with the prompt "Du är en trading-expert. Här är resultatet av
+ett strategitest: [DATA]. Förklara på enkel svenska vad problemet är och
+föreslå en konkret åtgärd (t.ex. 'sänk stop-loss till 0,5 ATR'). Svara kort
+och konkret." plus the rule that the action must be exactly one change of a
+parameter in `tillatna_parametrar`. `[DATA]` is the entry, the outcome
+(candidate status, rejection reason, evidence level, per-symbol metrics,
+rule pass rates) and the allow-listed parameters the strategy has, with
+their current values and bounds
+(`backend/app/services/research_ai_proposals.py`). The cost is recorded in
+`ai_usage` (`research:proposal`). The answer is stored in the entry as
+`ai_proposal` and in `research_ai_proposals` (migration 093) with the
+entry's experiment ids: `status = proposed` for one valid change, `invalid`
+(explanation kept, not approvable) for anything outside the allow-list or
+its bounds. A missing key, a blocked budget or a provider error is recorded
+as `ai_proposal.status = unavailable` and never changes the entry's
+outcome.
+
+**Allow-list** (`backend/app/services/research_parameter_overrides.py`,
+`research-parameter-overrides-v1`): `stop_min_distance_atr` (0.3–3),
+`stop_max_distance_atr` (0.5–6), `stop_buffer_atr` (0–2) for
+`structure-20-atr-research-v1`; `atr_stop_multiple` (0.5–6) for
+`atr-entry-risk-v1`; `trail_atr_multiple` (0.5–8) and `trail_activation_r`
+(0–5) for an ATR trail; `max_hold_days` (1–120); `volume_ratio_min`
+(0.5–3) when the strategy has one `volume_ratio_20` entry rule. A parameter
+the strategy does not use, or a minimum stop distance above the maximum,
+fails closed.
+
+**Approval and rerun.** The Research Hub shows a card's latest proposal;
+"Godkänn förslag och kör igen" calls
+`POST /v1/research/proposals/{id}/approve`, which only marks a `proposed`
+proposal `approved` (409 otherwise) and starts nothing. At the start of the
+next `run` the robot turns every approved proposal into one new `pending`
+entry (`<parent>-ai<n>`) with `parameter_overrides` (the parent's overrides
+plus the approved change), `parent_id` and `proposal_id`, on **the next
+unused period of the same length** (starting the day after the parent's
+end); only when that period would not be complete before today is the
+parent's period reused, recorded as `period_reused: true`. The proposal is
+then `queued` with the new entry id, so it is queued once. The entry passes
+`RESEARCH_PARAMETER_OVERRIDES` to the runner, whose candidate selection
+(`run_breakout_trend_candidates._selected`, shared by all five runners)
+builds a **derived candidate**: the frozen candidate with the change, its
+own fingerprint and id and the overrides in its provenance. The frozen spec,
+its candidate, checkpoints and experiments are unchanged; the derived
+candidate is validated, reported and persisted like any other. Without the
+variable the runners build exactly the frozen candidates as before.
+
+**Migration 093 (`093_research_ai_proposals.sql`):** `research_ai_proposals`
+(queue entry id unique, family, spec, symbols, period, earlier overrides,
+experiment ids, status `proposed`/`invalid`/`approved`/`queued`,
+explanation, parameter, current and proposed value, provider, model,
+tokens, cost, approval and queue timestamps, rerun entry id). The API's
+approve endpoint and the Research Hub cards read it, and the robot writes
+it, so apply it before moving the API or enabling the timer.
+
 ### Research Hub (dashboard)
 
 **Status:** implemented 2026-10-20 (#364); chosen cards and stored
@@ -569,11 +648,23 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
   om du pratade med en utvecklare) vad problemet är och vad som behöver
   lösas. Var kortfattad och konkret." and returns `explanation`, `provider`,
   `model`, `estimated_cost_usd`, `created_at` and `cached`
-  (`backend/app/services/research_explain.py`).
+  (`backend/app/services/research_explain.py`). DeepSeek is called in JSON
+  mode (`response_format: json_object` for every DeepSeek role in
+  `app/ai/providers.py`), so the system prompt asks for
+  `{"forklaring": "..."}` and the text is read from that field;
+  `research-explain-v1` (#364/#365) asked for plain text, which JSON mode
+  does not allow, and was replaced by `research-explain-v2` before any
+  explanation was verified on the VPS.
+- **AI proposal and rerun:** a card whose test was rejected or made no
+  trades shows the Test-Robot's latest proposal (explanation and "Föreslagen
+  ändring: parameter från x till y"). For a `proposed` one the button
+  "Godkänn förslag och kör igen" approves it; the popup closes and the hub
+  shows "Nytt test köat. Det körs i natt kl. 02:00 på nästa oanvända
+  period." See "Nightly run, AI proposals and approved reruns".
 - **Stored answers.** An experiment's answer is stored in
   `research_experiment_explanations` per experiment version
   (`research_experiments.updated_at`) and prompt version
-  (`research-explain-v1`). `POST /v1/research/explain` returns a stored
+  (`research-explain-v2`). `POST /v1/research/explain` returns a stored
   answer for the current version without a new call (`cached: true`), and
   `GET /v1/research/hub/cards` attaches each card's latest answer, so the
   popup shows it as soon as it opens. An answer written for an older version

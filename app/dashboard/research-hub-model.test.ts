@@ -6,6 +6,9 @@ import {
   HUB_CARDS_PATH,
   HUB_EXPERIMENTS_PATH,
   addCardRequest,
+  approvePath,
+  approveRequest,
+  canApprove,
   cardState,
   cardTone,
   detailMetrics,
@@ -118,4 +121,24 @@ test("the AI call posts the experiment id to the explain endpoint", () => {
   assert.deepEqual(JSON.parse(String(init.body)), { experiment_id: "e1" });
   assert.equal((init.headers as Record<string, string>).Authorization, "Bearer tok");
   assert.equal(HUB_EXPERIMENTS_PATH, "/v1/research/experiments?experiment_type=walk_forward&limit=200");
+});
+
+test("only a proposed AI proposal can be approved, through the approve endpoint", () => {
+  const proposal = {
+    id: "p1",
+    status: "proposed" as const,
+    explanation: "Stoppet ligger för nära.",
+    parameter: "stop_min_distance_atr",
+    current_value: "1",
+    proposed_value: "0.6",
+    created_at: "2026-10-21T00:00:00Z",
+    rerun_entry_id: null,
+  };
+  assert.equal(canApprove(proposal), true);
+  assert.equal(canApprove({ ...proposal, status: "invalid", parameter: null, proposed_value: null }), false);
+  assert.equal(canApprove({ ...proposal, status: "approved" }), false);
+  assert.equal(canApprove({ ...proposal, status: "queued", rerun_entry_id: "x-ai1" }), false);
+  assert.equal(canApprove(null), false);
+  assert.equal(approvePath("p1"), "/v1/research/proposals/p1/approve");
+  assert.equal(approveRequest("tok").method, "POST");
 });

@@ -72,6 +72,7 @@ from app.services.research_explain import (
     research_hub_card,
     summary_payload,
 )
+from app.services.research_ai_proposals import PostgresResearchProposalRepository
 from app.services.research_hub_repository import (
     PostgresResearchHubRepository,
     ResearchHubExperimentNotFound,
@@ -2041,6 +2042,50 @@ async def research_hub_remove_card(experiment_id: UUID):
 
 def _research_hub_repository(settings):
     return PostgresResearchHubRepository(database_url=settings.database_url)
+
+
+@protected_api.post("/research/proposals/{proposal_id}/approve")
+async def research_proposal_approve(
+    proposal_id: UUID,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Approve one Test-Robot AI proposal ("Godkänn förslag och kör igen").
+
+    Marks it approved; the next research orchestrator run (nightly timer)
+    queues the rerun with the proposed allow-listed change on the next
+    unused period. Nothing runs from the API, and nothing changes a frozen
+    spec, PAPER or LIVE.
+    """
+    _require_research_results_repository()
+    repository = _research_proposal_repository(get_settings())
+    try:
+        approved = await repository.approve(
+            proposal_id=proposal_id,
+            approved_by=str(user.get("id")) if user.get("id") else None,
+        )
+        if approved is None:
+            existing = await repository.get(proposal_id=proposal_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Research proposals unavailable"
+        ) from exc
+    if approved is None:
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Proposal not found")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Proposal is {existing['status']}, not proposed",
+        )
+    return {
+        "id": str(approved["id"]),
+        "status": approved["status"],
+        "approved_at": approved["approved_at"].isoformat(),
+        "queued_by": "next research orchestrator run (nightly)",
+    }
+
+
+def _research_proposal_repository(settings):
+    return PostgresResearchProposalRepository(database_url=settings.database_url)
 
 
 def _research_explain_ai_client(settings):

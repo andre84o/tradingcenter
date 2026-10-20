@@ -75,6 +75,16 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         None,
         deepseek_thinking="disabled",
     ),
+    # Test-Robot: one structured parameter proposal per rejected (or
+    # no-trade) research test, from the nightly orchestrator run only.
+    "research_proposal": ModelSpec(
+        "research_proposal",
+        "deepseek",
+        "deepseek-flash",
+        700,
+        None,
+        deepseek_thinking="disabled",
+    ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
     # Output tokens include adaptive thinking. The bilingual answer for five

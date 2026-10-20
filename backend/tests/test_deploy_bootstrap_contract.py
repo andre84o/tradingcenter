@@ -68,6 +68,8 @@ def test_versioned_systemd_manifest_contains_core_and_optional_runtime() -> None
         "tradingcenter-knowledge-daily.timer",
         "tradingcenter-knowledge-weekly.service",
         "tradingcenter-knowledge-weekly.timer",
+        "tradingcenter-research-orchestrator.service",
+        "tradingcenter-research-orchestrator.timer",
         "tradingcenter-worker-watchdog.service",
         "tradingcenter-worker-watchdog.timer",
     }
@@ -136,3 +138,25 @@ def test_deploy_shell_scripts_parse_with_bash() -> None:
             capture_output=True,
             text=True,
         )
+
+
+def test_research_orchestrator_runs_nightly_from_its_own_checkout() -> None:
+    service = (SYSTEMD / "tradingcenter-research-orchestrator.service").read_text(
+        encoding="utf-8"
+    )
+    timer = (SYSTEMD / "tradingcenter-research-orchestrator.timer").read_text(
+        encoding="utf-8"
+    )
+    bootstrap = (ROOT / "deploy" / "bootstrap-vps.sh").read_text(encoding="utf-8")
+    setup = (ROOT / "deploy" / "setup-research-orchestrator.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "Type=oneshot" in service
+    assert "Environment=PYTHONPATH=/opt/tradingcenter/app/backend" in service
+    assert "scripts/run_research_orchestrator.py run" in service
+    assert "OnCalendar=*-*-* 02:00:00 Europe/Stockholm" in timer
+    assert "Persistent=true" in timer
+    assert "RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED" in bootstrap
+    # The setup pins the timer to a staged release, never to a branch.
+    assert "/opt/tradingcenter/releases/$SHA/backend" in setup
+    assert "Environment=PYTHONPATH=$RELEASE" in setup

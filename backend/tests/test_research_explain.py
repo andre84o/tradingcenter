@@ -19,7 +19,8 @@ USER_ID = "22222222-2222-4222-8222-222222222222"
 
 
 class FakeProviders:
-    def __init__(self, text="Strategin handlade aldrig: stoppet avvisade alla entries."):
+    # DeepSeek answers in JSON mode (app/ai/providers.py).
+    def __init__(self, text='{"forklaring": "Strategin handlade aldrig: stoppet avvisade alla entries."}'):
         self.text = text
         self.calls = []
 
@@ -170,6 +171,8 @@ def test_explanation_is_stored_and_served_without_a_second_call(monkeypatch):
             "Du är en trading-expert. Här är resultatet av ett strategitest: "
         )
         assert call["prompt"].endswith("Var kortfattad och konkret.")
+        # JSON mode needs the word JSON in the prompt.
+        assert "JSON" in call["system"]
         assert '"evidence_level": "REJECTED"' in call["prompt"]
         # The per-window list in the summary is not sent; windows are compact.
         assert "huge" not in call["prompt"]
@@ -190,7 +193,7 @@ def test_explanation_is_stored_and_served_without_a_second_call(monkeypatch):
 
 
 def test_explains_a_supplied_summary_without_storing(monkeypatch):
-    providers, recorded, hub = FakeProviders("Kort svar."), [], FakeHub()
+    providers, recorded, hub = FakeProviders('{"forklaring": "Kort svar."}'), [], FakeHub()
     try:
         client = _client(monkeypatch, _settings(), providers, recorded, hub)
         response = client.post(
@@ -280,3 +283,72 @@ def test_stored_explanation_of_an_older_version_is_not_current():
     })
     assert card["explanation"]["current"] is False
     assert not any(key.startswith("explanation_") for key in card)
+
+
+def test_answer_text_reads_json_mode_and_tolerates_plain_text():
+    assert research_explain.answer_text('{"forklaring": " Hej. "}', "forklaring") == "Hej."
+    assert research_explain.answer_text('```json\n{"forklaring": "Hej."}\n```', "forklaring") == "Hej."
+    assert research_explain.answer_text("Bara text.", "forklaring") == "Bara text."
+    assert research_explain.answer_text('{"annat": "x"}', "forklaring") == ""
+
+
+class FakeProposalRepository:
+    def __init__(self):
+        self.rows = {}
+
+    async def approve(self, *, proposal_id, approved_by):
+        row = self.rows.get(proposal_id)
+        if row is None or row["status"] != "proposed":
+            return None
+        row.update(status="approved", approved_at=datetime(2026, 10, 21, tzinfo=timezone.utc), approved_by=approved_by)
+        return dict(row)
+
+    async def get(self, *, proposal_id):
+        return self.rows.get(proposal_id)
+
+
+def test_approve_marks_the_proposal_and_runs_nothing(monkeypatch):
+    providers, recorded, hub = FakeProviders(), [], FakeHub()
+    repository = FakeProposalRepository()
+    proposal_id = uuid4()
+    repository.rows[proposal_id] = {"id": proposal_id, "status": "proposed"}
+    try:
+        client = _client(monkeypatch, _settings(), providers, recorded, hub)
+        monkeypatch.setattr(main_module, "_research_proposal_repository", lambda s: repository)
+        response = client.post(f"/v1/research/proposals/{proposal_id}/approve")
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "approved"
+        assert repository.rows[proposal_id]["approved_by"] == USER_ID
+        # Approving twice or an unknown proposal fails; no AI call, no run.
+        assert client.post(f"/v1/research/proposals/{proposal_id}/approve").status_code == 409
+        assert client.post(f"/v1/research/proposals/{uuid4()}/approve").status_code == 404
+        assert providers.calls == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_card_carries_the_latest_ai_proposal():
+    proposal_id = uuid4()
+    card = research_explain.research_hub_card({
+        **EXPERIMENT,
+        "proposal_id": proposal_id,
+        "proposal_status": "proposed",
+        "proposal_explanation": "Stoppet ligger för nära.",
+        "proposal_parameter": "stop_min_distance_atr",
+        "proposal_current_value": Decimal("1.00000000"),
+        "proposal_proposed_value": Decimal("0.60000000"),
+        "proposal_created_at": datetime(2026, 10, 21, tzinfo=timezone.utc),
+        "proposal_rerun_entry_id": None,
+    })
+    assert card["ai_proposal"] == {
+        "id": str(proposal_id),
+        "status": "proposed",
+        "explanation": "Stoppet ligger för nära.",
+        "parameter": "stop_min_distance_atr",
+        "current_value": "1",
+        "proposed_value": "0.6",
+        "created_at": "2026-10-21T00:00:00+00:00",
+        "rerun_entry_id": None,
+    }
+    assert not any(key.startswith("proposal_") for key in card)
+    assert research_explain.research_hub_card(dict(EXPERIMENT))["ai_proposal"] is None

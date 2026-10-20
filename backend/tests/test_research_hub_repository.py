@@ -88,6 +88,31 @@ async def _exercise() -> None:
     assert card["explanation_text"] == "Första."
     assert card["explanation_experiment_version"] == "v1"
 
+    from app.services.research_ai_proposals import PostgresResearchProposalRepository
+
+    proposals = PostgresResearchProposalRepository(database_url=DATABASE_URL)
+    saved = await proposals.save(
+        entry={
+            "id": f"ci-hub-{experiment_id}",
+            "strategy_family": "breakout-trend-v2-1h",
+            "spec_version": "v2",
+            "symbols": ["BTC/USD"],
+            "test_period": {"start": "2021-06-01", "end": "2023-10-04"},
+        },
+        proposal={
+            "status": "proposed", "explanation": "Stoppet ligger för nära.",
+            "parameter": "stop_min_distance_atr", "current_value": "1",
+            "proposed_value": "0.6", "provider": "deepseek",
+            "model": "deepseek-flash", "input_tokens": 1, "output_tokens": 1,
+            "estimated_cost_usd": "0.0003",
+        },
+        experiment_ids=[str(experiment_id)],
+    )
+    card = next(c for c in await hub.list_cards() if c["id"] == experiment_id)
+    assert card["proposal_id"] == saved["id"]
+    assert card["proposal_parameter"] == "stop_min_distance_atr"
+    assert card["proposal_status"] == "proposed"
+
     assert await hub.remove_card(experiment_id=experiment_id) is True
     assert await hub.remove_card(experiment_id=experiment_id) is False
     assert not [c for c in await hub.list_cards() if c["id"] == experiment_id]
