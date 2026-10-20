@@ -49,7 +49,17 @@ from app.services.knowledge_bank import canonical_fingerprint
 from app.services.strategy_registry import evaluate_registered_strategy
 from app.services.walk_forward import summarize_walk_forward
 
-SPEC_VERSION = "breakout-trend-candidates-v2"
+# Risk overrides on top of the momentum-day seed per frozen spec version.
+# v2 keeps the seed risk; v3 tests a wider stop and lower reward multiple
+# (target = stop_loss_pct * take_profit_rr = +3.75%).
+SPEC_VERSIONS: dict[str, dict[str, Any]] = {
+    "breakout-trend-candidates-v2": {},
+    "breakout-trend-candidates-v3": {
+        "stop_loss_pct": 0.025,
+        "take_profit_rr": 1.5,
+    },
+}
+SPEC_VERSION = "breakout-trend-candidates-v3"
 EVIDENCE_LABEL_VERSION = "breakout-trend-evidence-label-v1"
 PROFILE_LINEAGE = "momentum-day"
 PROFILE_FAMILY = "breakout_trend"
@@ -116,7 +126,11 @@ def momentum_gate_rules(
     ]
 
 
-def build_candidates() -> list[dict[str, Any]]:
+def build_candidates(
+    spec_version: str | None = None,
+) -> list[dict[str, Any]]:
+    spec_version = spec_version or SPEC_VERSION
+    risk_overrides = SPEC_VERSIONS[spec_version]
     profile = get_agent_strategy_research_profile(PROFILE_LINEAGE)
     if profile.get("strategy_family") != PROFILE_FAMILY:
         raise SystemExit("momentum-day profile is not breakout_trend")
@@ -127,6 +141,7 @@ def build_candidates() -> list[dict[str, Any]]:
 
     seed = _seed_genome(PROFILE_LINEAGE)
     risk = {key: seed[key] for key in SEED_RISK_KEYS if key in seed}
+    risk.update(risk_overrides)
     profile_fingerprint = canonical_fingerprint(profile)
 
     candidates = []
@@ -168,7 +183,7 @@ def build_candidates() -> list[dict[str, Any]]:
         }
         provenance = {
             "origin": "system_hypothesis",
-            "spec_version": SPEC_VERSION,
+            "spec_version": spec_version,
             "profile_module": "app.services.agent_strategy_research",
             "profile_lineage": PROFILE_LINEAGE,
             "strategy_family": PROFILE_FAMILY,
@@ -193,9 +208,11 @@ def build_candidates() -> list[dict[str, Any]]:
             },
             "risk_source": f"seed genome {PROFILE_LINEAGE}",
         }
+        if risk_overrides:
+            provenance["risk_overrides"] = dict(risk_overrides)
         fingerprint = canonical_fingerprint(
             {
-                "spec_version": SPEC_VERSION,
+                "spec_version": spec_version,
                 "genome": genome,
                 "provenance": provenance,
             }
@@ -230,7 +247,7 @@ def build_candidates() -> list[dict[str, Any]]:
                     "origin": "system_hypothesis",
                     "provenance": provenance,
                     "manual_design_fingerprint": fingerprint,
-                    "design_version": SPEC_VERSION,
+                    "design_version": spec_version,
                 },
                 "genome": genome,
             }
@@ -1298,6 +1315,7 @@ COMMANDS = {
 
 
 def main() -> None:
+    global SPEC_VERSION
     parser = argparse.ArgumentParser(
         description=(
             "Step 5b: run breakout_trend as four research_rule_spec_v1 "
@@ -1339,8 +1357,17 @@ def main() -> None:
             "checkpointed trades for comparison."
         ),
     )
+    parser.add_argument(
+        "--spec",
+        choices=sorted(
+            name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS
+        ),
+        default=SPEC_VERSION.rsplit("-", 1)[-1],
+        help="Frozen candidate spec version (default: latest).",
+    )
     args = parser.parse_args()
 
+    SPEC_VERSION = f"breakout-trend-candidates-{args.spec}"
     candidates = _selected(build_candidates(), args.candidate or args.only)
     payload = asyncio.run(COMMANDS[args.command](args, candidates))
     text = json.dumps(payload, indent=2, sort_keys=True, default=str)

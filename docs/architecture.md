@@ -606,7 +606,8 @@ kandidat.
 
 **Workaround i steg 5b:** `backend/scripts/run_breakout_trend_candidates.py`
 (spec `breakout-trend-candidates-v2` sedan 2026-10-20: `trading_style=swing`
-och `research_evaluation_interval_minutes` lika med kandidatens tidsram)
+och `research_evaluation_interval_minutes` lika med kandidatens tidsram; v3
+lägger till `stop_loss_pct` 2,5 % och `take_profit_rr` 1,5; välj med `--spec`)
 fryser en kandidat per gren (A 5m/Bollinger, B 5m/retest, C 15m/Bollinger,
 D 15m/retest). Varje kandidat kräver alla sju villkoren på sin tidsram.
 `tests/test_breakout_trend_candidates.py` visar att de fyra tillsammans ger
