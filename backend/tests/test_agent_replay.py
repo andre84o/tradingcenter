@@ -271,3 +271,47 @@ def test_legacy_fill_is_not_mislabeled_as_bid_ask_execution() -> None:
 
     assert row["execution_reference_price_usd"] == "100.00000000"
     assert row["execution_reference_side"] == "market"
+
+
+def test_live_chart_contains_only_actual_fills() -> None:
+    result = build_live_replay(
+        symbol="BTC/USD",
+        interval_minutes=15,
+        candles=_candles(),
+        decisions=[{
+            **_decisions()[0],
+            "action": "hold",
+            "executed_trade_id": None,
+        }],
+        positions=[],
+        executions=[
+            {
+                "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "agent_id": "22222222-2222-4222-8222-222222222222",
+                "lineage": "momentum-day",
+                "generation": 0,
+                "side": "sell",
+                "opened_at": datetime(
+                    2026, 10, 1, 11, 0, tzinfo=timezone.utc
+                ),
+                "average_price": "98.5",
+                "quantity": "0.25",
+                "exchange_fee_usd": "0.1",
+                "slippage_cost_usd": "0.05",
+                "realized_pnl_usd": "-0.3",
+            },
+            {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "agent_id": "22222222-2222-4222-8222-222222222222",
+                "side": "hold",
+            },
+        ],
+    )
+    assert result["candles"][0]["open"] == "100.00000000"
+    assert result["candles"][0]["high"] == "101.00000000"
+    assert result["candles"][0]["low"] == "99.00000000"
+    assert len(result["executions"]) == 1
+    assert result["executions"][0]["side"] == "sell"
+    assert result["executions"][0]["price_usd"] == "98.50000000"
+    assert result["executions"][0]["realized_pnl_usd"] == "-0.30000000"
+    assert len(result["decisions"]) == 1
