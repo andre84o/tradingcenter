@@ -1074,8 +1074,12 @@ unchanged, and `lineage` stays the technical identity used by
 
 ### Human strategy names (presentation only)
 
-**Status:** implemented 2026-10-20, migration 090 **not yet applied on the
-VPS**.
+**Status:** live in the API. **Verified on the VPS 2026-10-20:** migration
+090 applied with `--apply-explicit` (columns verified), API on release
+`b3f88b2` (`api-verified=b3f88b21…`), backfill applied from that release:
+89 of 89 candidates named. The research, learning and research-runner
+workers were not moved, so candidates they create stay unnamed until they
+run a release with this code or `backfill_strategy_names.py` is run again.
 
 Migration `090_strategy_human_names.sql` adds
 `strategy_candidates.first_name`, `strategy_candidates.last_name` and the
