@@ -21,6 +21,7 @@ on the dashboard; the choice is stored per browser in `localStorage`
   | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, Learning, cost-drag/return attribution, confidence calibration, Regime |
   | `t.colony` | `colony.ts` | Champion health, correlated exposure, decision detail, Agent colony, agent popup and trade history |
   | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Fleet, Open positions, Market intelligence, Edge & calibration, Utilization and roster, Workers, AI agents, Data freshness, Strategy Advisor leftovers |
+  | `t.researchHub` | `research.ts` | Research Hub: start form (disabled), research test cards, detail popup and AI explanation |
   | `t.portfolio` | `portfolio.ts` | period pills and calendar, P&L stat and period boxes, AI budgets, Market & executed trades chart |
   | `t.system` | `system.ts` | system panel indicators, module names, language switch label, sign-in page (`t.system.login`) |
 

@@ -875,6 +875,7 @@ Current architecture:
 - **Gemini** — optional news/event classification and Research vision processing where configured.
 - **OpenAI Research Critic** — Research Learning evidence review through the `research_rules_critic` role; provider selection comes from the model catalog and no legacy Kimi API key is required.
 - **OpenAI** — optional synthesis/explanation, excluded from the deterministic trading score.
+- **DeepSeek Research explain** — the `research_explain` role behind the Research Hub's "Förklara med AI" (`POST /v1/research/explain`): one budget-guarded DeepSeek Flash call per click, recorded in `ai_usage` as `research:explain`, cached per experiment version, kill switch `RESEARCH_EXPLAIN_AI_ENABLED`. See `docs/architecture.md`, "Research Hub (dashboard)".
 - **Python** — final deterministic Chief Trader and execution-policy authority.
 
 Provider use is budget-controlled and shared across the colony rather than repeated independently for every agent.

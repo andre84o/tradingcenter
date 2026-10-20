@@ -35,6 +35,7 @@ import {
   type ColonyAgent,
   useCapabilities,
 } from "./sage-live-tiles";
+import { ResearchHub } from "./research-hub";
 import { ExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
@@ -246,6 +247,7 @@ const SECTIONS = [
   { id: "sg-latest", key: "latest" },
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-challengers", key: "challengers" },
+  { id: "sg-research-hub", key: "researchHub" },
   { id: "sg-learning", key: "learning" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
@@ -843,6 +845,9 @@ export function SageDashboard({
 
             {/* 6. STRATEGY LAB + CHAMPION & SHADOWS + CHALLENGERS */}
             <ResearchTiles apiUrl={apiUrl} maxH={{ strategy: H.strategy, champion: H.champion, challengers: H.challengers }} />
+
+            {/* 6b. RESEARCH HUB — research test cards, detail popup and AI explanation */}
+            <ResearchHub apiUrl={apiUrl} />
 
             {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles
