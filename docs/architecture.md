@@ -778,7 +778,7 @@ kunskapsbanken.
 
 #### `mean_reversion` (balanced-day): kort test
 
-**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+**Status:** klart 2026-10-20. Avvisat, se `MEAN_REVERSION_NO_EDGE` nedan.
 
 **Kandidat:** `backend/scripts/run_mean_reversion_candidates.py` (spec
 `mean-reversion-candidates-v1`, lineage `mean-reversion-15m`). Profilens gate
@@ -804,6 +804,137 @@ marknad. Skriptet återanvänder breakout-skriptets kommandon oförändrade. Det
 har ingen baslinje: `balanced-day`-seeden kräver Macro, som saknar historik,
 så dess FAITHFUL-replay kan aldrig köpa. Skriptet körs från en separat klon,
 aldrig från deploy-checkouten `/opt/tradingcenter/app`.
+
+#### `mean_reversion` v2: VWAP-exit och lägre mål
+
+**Status:** klart 2026-10-20. Avvisat, se `MEAN_REVERSION_NO_EDGE` nedan.
+
+**Syfte:** se om exit-ändringar förbättrar v1, där 72 % av förlust-trades låg
+på nettovinst innan de vände. Samma entry-regler, stopp 2,0 %, 72 h
+maxhålltid, BTC/USD, fönster 10–14. Spec `mean-reversion-candidates-v2`
+(standard i `run_mean_reversion_candidates.py`), kandidat
+`bc5a1f10-97f9-575e-a82d-d0c3e0a15644`. v1 återskapas med `--spec v1` och ger
+fortfarande kandidat `28df8de0-19d7-5b75-a3ca-1817c7d1c207`.
+
+**Två ändringar:**
+- `take_profit_rr` 1,5 → 1,2 (mål +2,4 %).
+- VWAP-exit: exit-regeln `close_above_vwap_20` på 15m, en härledd feature
+  `gt(close_price, vwap_20)`. `research_rule_spec_v1` kör exit-regler i
+  replay: en träffad regel ger SELL, som stänger hela positionen med
+  exit-orsaken `signal_exit`. Breakout-testerna gav aldrig SELL bara för att
+  deras `exit_rules` var tomma. Villkoret är strikt större än, inte `>=`: en
+  exit-signal går före entry i `research_rule_spec_v1`, så `>=` skulle också
+  blockera entries när stängningen ligger exakt på `vwap_20` och därmed ändra
+  entry-reglerna.
+
+**Break-even:** med 10 + 5 bps per sida ger målet cirka +2,10 % och stoppet
+cirka −2,30 % netto, så trades som bara stängs på mål eller stopp behöver
+cirka 52 % vinnande (mot cirka 46 % med RR 1,5). Det lägre målet höjer alltså
+break-even. VWAP-exits stänger med mindre belopp än både mål och stopp, så
+win rate går inte att jämföra med v1; avkastning och R per trade avgör.
+
+#### `MEAN_REVERSION_NO_EDGE`
+
+**Status:** REJECTED. Registrerad 2026-10-20.
+
+**Vad testades:** `mean_reversion` (`balanced-day`-profilen, 15m, BTC/USD) i
+två versioner, båda med 10 bps avgift + 5 bps slippage per sida, beslut var
+15:e minut, 72 h maxhålltid och walk-forward-fönster 10–14 (testperioder
+2022-06-02 → 2023-09-27, samma som `BREAKOUT_TREND_NO_EDGE`):
+- v1 (kandidat `28df8de0-19d7-5b75-a3ca-1817c7d1c207`): SL 2,0 %, TP RR 1,5,
+  bara stopp, mål och maxhålltid.
+- v2 (kandidat `bc5a1f10-97f9-575e-a82d-d0c3e0a15644`): SL 2,0 %, TP RR 1,2,
+  plus VWAP-exit (`close > vwap_20`).
+
+Båda kördes på VPS:en 2026-10-20 från en separat klon (v1 på `d259e59`, v2 på
+`a0169a7`, som efter rebase på main är `e4299fb` med samma innehåll). Valideringen gav `status=rejected`
+(`one_or_more_challenger_gates_failed`) med `saved_windows=5` för båda.
+
+**Resultat** (från `report` och `diagnose` på VPS:en):
+- v1: 152 trades, 38,8 % win rate, −0,16 R per trade, −4,06 USD netto,
+  0 av 5 fönster positiva. Brutto −0,44 USD, avgifter och slippage
+  3,62 USD. 72 % av förlust-trades låg på nettovinst innan de vände.
+- v2: 306 trades, 23,9 % win rate, −0,14 R per trade, −7,20 USD netto,
+  0 av 5 fönster positiva. VWAP-exit stängde 288 av 306 trades, medianhålltid
+  75 minuter. Brutto +0,08 USD, avgifter och slippage 7,28 USD.
+
+**Varför det inte fungerar:** v1 var nära noll brutto men under break-even
+(cirka 46 % vid 10 + 5 bps). v2 visade att VWAP-exit stänger för tidigt:
+priset når VWAP inom någon timme, långt innan målet, så vinsterna blir för små
+för att bära kostnaderna. Brutto var v2 i stort sett noll, men dubbelt så många
+trades gav dubbelt så höga kostnader. Signalen ger ingen rörelse som är större
+än kostnaden för en tur och retur (cirka 0,30 %).
+
+**Vad som inte testades:**
+- Bredare stopp (2,5 %).
+- Stopp under stödet. Profilens stoppmodell går inte att uttrycka i genomet
+  (`MISSING_ATR_STOP_IN_GENOME`).
+- Trailing stop. Backtestmotorn har en research-trailing
+  (`profit-protection-trailing-v1`), men kandidatvalideringen skickar inte
+  in den, så det kräver en kodändring.
+- Tidsbaserad exit utöver maxhålltiden.
+
+**Nästa steg:** antingen testa v1 med bredare stopp eller trailing stop, eller
+gå vidare till de strategifamiljer som återstår (se
+"Strategitestning – sammanfattning" nedan). `mean_reversion` ska inte köras
+igen med samma entry och samma exits.
+
+**Knowledge Bank:** registreras som för `BREAKOUT_TREND_NO_EDGE`: en ny post
+med `evidence_state = TESTED_NOT_SUPPORTED` och `projector_name =
+operator-verdict` för v2:s experiment (det experiment i `research_experiments`
+som har `candidate_id = bc5a1f10-…`), kopplad med `SUPPORTS` från
+experimentets fem `OBSERVED`-poster. Verifieringen på VPS:en läggs in här när
+den är gjord.
+
+**Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
+`RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
+
+### Strategitestning – sammanfattning (2026-10-20)
+
+Korta tester av seed-profilerna som `research_rule_spec_v1`-kandidater. Alla
+på BTC/USD, walk-forward-fönster 10–14 (2022-06-02 → 2023-09-27), 10 bps
+avgift + 5 bps slippage per sida, 72 h maxhålltid.
+
+| Strategi | Version | Trades | Win rate | Genomsnittlig R | Netto | Positiva fönster | Status |
+|---|---|---|---|---|---|---|---|
+| `breakout-trend` | v3 (5m, SL 2,5 %, RR 1,5) | 261 | 38,3 % | −0,13 | −8,62 USD | 1 av 5 | REJECTED |
+| `mean_reversion` | v1 (15m, SL 2,0 %, RR 1,5) | 152 | 38,8 % | −0,16 | −4,06 USD | 0 av 5 | REJECTED (nära noll brutto) |
+| `mean_reversion` | v2 (15m, SL 2,0 %, RR 1,2, VWAP-exit) | 306 | 23,9 % | −0,14 | −7,20 USD | 0 av 5 | REJECTED |
+
+**Slutsats:** ingen av de testade strategierna har en edge efter kostnader.
+Brutto ligger alla nära noll (−0,88, −0,44 och +0,08 USD); det är kostnaderna
+som gör resultatet negativt. `mean_reversion` v1 kom närmast. VWAP-exit gjorde
+resultatet sämre.
+
+**Vad testerna lärde oss:**
+- Kostnaderna avgör. Med 0,30 % tur och retur måste en strategi fånga
+  rörelser som är tydligt större än så. Fler och kortare trades gör det
+  sämre, inte bättre.
+- Förlust-trades låg ofta på vinst innan de vände (92,5 % i breakout v3, 72 %
+  i mean_reversion v1). Det betyder inte att ett tidigare exit räcker: v2
+  stängde tidigt och tjänade ändå inget brutto.
+- `research_rule_spec_v1` kör exit-regler i replay; breakout-testerna saknade
+  dem bara.
+- Ett lägre mål höjer break-even (RR 1,2 kräver cirka 52 % vinnande mot
+  cirka 46 % för RR 1,5).
+- Testen bygger på en symbol och fem fönster. De räcker för att avvisa, inte
+  för att godkänna.
+
+**Strategifamiljer som återstår:**
+- `liquidity_sweep_reversal` (`conservative-day`) och
+  `market_structure_shift` (`macro-swing`): `research_testable` med befintliga
+  features (`liquidity_sweep_reclaim` och `market_structure_shift_bullish`
+  finns i `price_action.py`). Ingen ny primitiv behövs för ett kort test.
+- `event_retracement` (`news-reactive-day`): blockerad
+  (`blocked_historical_event_context`) tills det finns historisk event-data.
+
+**Möjliga nästa steg:**
+1. Testa `mean_reversion` v1 med bredare stopp (2,5 %), eller trailing stop
+   efter en kodändring.
+2. Kort test av `liquidity_sweep_reversal` eller `market_structure_shift` med
+   samma metod.
+3. Förbättra primitiverna (ATR-stopp i genomet, EMA200 på 240m, orderbok)
+   innan fler strategier testas.
 
 ### Differentiated seed-agent research profiles v1
 
