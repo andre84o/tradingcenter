@@ -142,6 +142,8 @@ function ExecutionChart({
       }, 1);
       indicator.createPriceLine({ price: 70, color: "#cd4954", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "70" });
       indicator.createPriceLine({ price: 30, color: "#18885a", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "30" });
+      chart.panes()[0].setHeight(340);
+      chart.panes()[1].setHeight(140);
       const markerPlugin = lib.createSeriesMarkers(price, []);
       chart.subscribeCrosshairMove((param) => {
         const candle = param.seriesData.get(price);
@@ -201,7 +203,15 @@ function ExecutionChart({
       }));
     markersRef.current?.setMarkers(markers);
     if (context !== previousContext.current) {
-      chartRef.current.timeScale().fitContent();
+      // Start with readable recent candles; older history is available by panning.
+      if (bars.length > 130) {
+        chartRef.current.timeScale().setVisibleLogicalRange({
+          from: bars.length - 120,
+          to: bars.length + 5,
+        });
+      } else {
+        chartRef.current.timeScale().fitContent();
+      }
       previousContext.current = context;
     }
   }, [ready, bars, rsi, fills, intervalMinutes, context]);
