@@ -1218,6 +1218,49 @@ A child is funded from the parent's available paper capital. Reproduction does n
 
 Child genomes inherit the parent strategy with bounded deterministic mutation.
 
+### PAPER-kostnadsantagande (avgift och slippage)
+
+`PAPER_FEE_BPS` och `PAPER_SLIPPAGE_BPS` gäller per sida och är **en enda
+inställning för både PAPER och forskning**. De läses av kolonin, realtids-
+exekveringen och skyddsorder, API:t, Learning/Advisor, Research candidate
+validation och walk-forward-protokollen. Risk Guards storleksberäkning tar
+också med avgiften (`risk.py`). Någon separat forskningsavgift finns inte.
+
+| Var | Värde | Roll |
+|---|---|---|
+| `backend/app/config.py` (`paper_fee_bps`, `paper_slippage_bps`) | 40 / 5 bps | Fallback när miljön inte sätter något. Ska inte ändras. |
+| `/etc/tradingcenter/.env` på VPS:en | 10 / 5 bps sedan 2026-10-20 | Auktoritativt. Alla tjänster läser filen via `EnvironmentFile=`. |
+| `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` | 20 / 5 bps (standard) | OKX-shadow-profilen. I OKX PAPER-läge kräver `config.py` att PAPER-värdena är lika med dessa. |
+
+**Ändring 2026-10-20:** avgiften sänktes från 40 till 10 bps (OKX spot taker,
+Regular user). Slippage är oförändrad 5 bps. Värdet lades till i `.env`
+(variablerna var inte satta där tidigare, så fallbacken 40/5 gällde).
+Tjänsterna `api`, `colony`, `realtime-execution`, `learning`, `research` och
+`research-runner` startades om, och värdet verifierades i varje körande
+process (`/proc/<pid>/environ`).
+
+Följder:
+
+- **PAPER-historiken har två kostnadsmodeller.** Trades före ändringen har
+  40 bps, trades efter har 10 bps. Positioner som var öppna vid ändringen
+  öppnades med 40 bps och stängs med 10 bps.
+- **Forskningsresultat är bara jämförbara inom samma kostnadsmodell.**
+  Avgiften ingår i checkpoint-identiteten och i det frysta
+  walk-forward-protokollet. Valideringar som startar efter ändringen
+  återanvänder därför inga checkpoints från före ändringen.
+- **Steg 5b (`breakout_trend` A–D) är räknat med 40 bps** och är inte
+  jämförbart med körningar på 10 bps.
+- **Marknadsdata kommer fortfarande från Kraken (BTC/USD).** 10 bps är
+  OKX-avgiften. Fram till OKX-bytet simulerar PAPER alltså OKX-avgift på
+  Kraken-priser.
+- **Om OKX PAPER-läget slås på** måste `OKX_SHADOW_TAKER_FEE_BPS` också sättas
+  till 10 (eller `PAPER_FEE_BPS` tillbaka till 20). Annars stoppar
+  konfigurationskontrollen alla tjänster vid start.
+
+Med `stop_loss_pct` 1,8 % och `take_profit_rr` 2,0 krävs ungefär 50 %
+vinnande trades för att gå jämnt ut vid 40 + 5 bps, och ungefär 39 % vid
+10 + 5 bps.
+
 ## Backtesting architecture
 
 Backtesting uses the same deterministic Quant, Risk Guard and paper execution logic as the PAPER colony wherever historical inputs exist.

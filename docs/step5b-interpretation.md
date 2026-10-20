@@ -30,6 +30,13 @@ förhandsbeslut.
   - **B:** 5m + breakout-retest
   - **C:** 15m + Bollinger-breakout
   - **D:** 15m + breakout-retest
+- **Kostnadsmodell:** 40 bps avgift + 5 bps slippage per sida för alla fyra
+  kandidaterna. Det var fallbackvärdet i `config.py` när valideringen
+  startade. VPS:en ändrades till 10 bps den 2026-10-20, medan körningen
+  pågick, men den körande processen behöll 40 bps till slutet. En baslinje
+  som körs efter ändringen räknas med 10 bps och är då inte jämförbar med
+  kandidaterna; se "PAPER-kostnadsantagande" i `docs/architecture.md`.
+  (Faktatillägg 2026-10-20 om kostnadsmodellen. Inga beslutsregler är ändrade.)
 - **Baslinje:** `momentum-day` FAITHFUL walk-forward över samma fönster och med
   samma kostnader. Baslinjen är det nuvarande agentbeslutet (viktad Quant-score,
   120 candles), inte samma entry med andra parametrar. Den svarar på frågan: är
