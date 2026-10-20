@@ -17,6 +17,7 @@ from app.services.strategy_registry import (
     evaluate_registered_strategy,
     get_strategy_definition,
     reference_price_from_snapshots,
+    required_timeframes_for_genome,
 )
 
 
@@ -24,6 +25,65 @@ ZERO = Decimal("0")
 HUNDRED = Decimal("100")
 SHADOW_POLICY_VERSION = "paper-shadow-v1"
 SHADOW_EVALUATOR_VERSION = "paper-shadow-signal-quality-v1"
+
+# Decision 2026-10-20: a daily strategy is shadowed on daily decisions.
+# A challenger whose every required timeframe is daily or longer gets one
+# observation per symbol per UTC day (the first Intelligence run at least
+# DAILY_SHADOW_OFFSET_MINUTES after midnight, once the daily candle has
+# closed and been stored), scored on the 24-hour forward return, with its
+# own floors. Frozen into the run's config_snapshot; Promotion Gate reads
+# the floors from there.
+DAILY_SHADOW_POLICY_VERSION = "paper-shadow-daily-v1"
+DAILY_SHADOW_MIN_TIMEFRAME_MINUTES = 1440
+DAILY_SHADOW_OBSERVATION_INTERVAL_MINUTES = 1440
+DAILY_SHADOW_OFFSET_MINUTES = 60
+DAILY_SHADOW_FORWARD_HORIZON_MINUTES = 1440
+DAILY_SHADOW_MIN_OBSERVATIONS = 60
+DAILY_SHADOW_MIN_ACTIONABLE_SIGNALS = 10
+
+
+def daily_shadow_profile(genome: dict[str, Any]) -> dict[str, Any] | None:
+    """The daily Shadow profile for a daily challenger genome, or None."""
+    if not isinstance(genome, dict):
+        return None
+    try:
+        timeframes = required_timeframes_for_genome(genome)
+    except ValueError:
+        return None
+    if not timeframes or min(timeframes) < DAILY_SHADOW_MIN_TIMEFRAME_MINUTES:
+        return None
+    return {
+        "shadow_policy_version": DAILY_SHADOW_POLICY_VERSION,
+        "observation_interval_minutes": (
+            DAILY_SHADOW_OBSERVATION_INTERVAL_MINUTES
+        ),
+        "observation_offset_minutes": DAILY_SHADOW_OFFSET_MINUTES,
+        "forward_horizon_minutes": DAILY_SHADOW_FORWARD_HORIZON_MINUTES,
+        "min_observations": DAILY_SHADOW_MIN_OBSERVATIONS,
+        "min_actionable_signals_per_side": (
+            DAILY_SHADOW_MIN_ACTIONABLE_SIGNALS
+        ),
+        "challenger_timeframes": sorted(timeframes),
+    }
+
+
+def observation_bucket(
+    config: dict[str, Any],
+    observed_at: datetime,
+) -> tuple[datetime, datetime] | None:
+    """The [start, end) bucket that may hold one observation, or None.
+
+    None for the default Shadow (every Intelligence run is observed).
+    """
+    interval = int(config.get("observation_interval_minutes") or 0)
+    if interval <= 0:
+        return None
+    offset = timedelta(minutes=int(config.get("observation_offset_minutes") or 0))
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    shifted = observed_at - offset - epoch
+    step = timedelta(minutes=interval)
+    start = epoch + offset + step * (shifted // step)
+    return start, start + step
 
 
 class PaperShadowError(RuntimeError):
@@ -634,16 +694,24 @@ class PostgresPaperShadowRepository:
                         )
                         else {}
                     )
-                    effective_min_observations = min_observations
+                    daily = daily_shadow_profile(
+                        candidate.get("challenger_config") or {}
+                    )
+                    base_min_observations = (
+                        daily["min_observations"]
+                        if daily is not None
+                        else min_observations
+                    )
+                    effective_min_observations = base_min_observations
                     retry_kind: str | None = None
                     if previous_decision == "DEFERRED":
                         previous_min = int(
                             previous_config.get("min_observations")
-                            or min_observations
+                            or base_min_observations
                         )
                         effective_min_observations = max(
-                            min_observations,
-                            previous_min + min_observations,
+                            base_min_observations,
+                            previous_min + base_min_observations,
                         )
                         retry_kind = "deferred_more_shadow_evidence"
                     elif previous_decision == "INVALIDATED":
@@ -657,10 +725,18 @@ class PostgresPaperShadowRepository:
                             forward_horizon_minutes
                         ),
                         "min_observations": effective_min_observations,
-                        "base_min_observations": min_observations,
+                        "base_min_observations": base_min_observations,
                         "retry_kind": retry_kind,
                         "result_semantics": "signal_quality_descriptive_only",
                     }
+                    if daily is not None:
+                        config_snapshot.update(
+                            {
+                                key: value
+                                for key, value in daily.items()
+                                if key != "min_observations"
+                            }
+                        )
                     provenance = {
                         "execution_authority": False,
                         "additional_ai_provider_calls": 0,
@@ -721,7 +797,9 @@ class PostgresPaperShadowRepository:
                             Jsonb(
                                 {
                                     "shadow_policy_version": (
-                                        SHADOW_POLICY_VERSION
+                                        config_snapshot[
+                                            "shadow_policy_version"
+                                        ]
                                     ),
                                     "execution_authority": False,
                                     "retry_kind": retry_kind,
@@ -826,10 +904,41 @@ class PostgresPaperShadowRepository:
         challenger_decision: dict[str, Any],
         cost_snapshot: dict[str, Any],
         provenance: dict[str, Any],
+        bucket: tuple[datetime, datetime] | None = None,
     ) -> bool:
+        """Append an observation unless one exists for this run and input.
+
+        With ``bucket`` (daily Shadow) at most one observation per run and
+        symbol falls in ``[start, end)``; the check and the insert share one
+        transaction under a per-run advisory lock.
+        """
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
+                    if bucket is not None:
+                        await cur.execute(
+                            "select pg_advisory_xact_lock(hashtext(%s))",
+                            (f"paper-shadow-bucket:{paper_shadow_run_id}",),
+                        )
+                        await cur.execute(
+                            """
+                            select 1
+                            from public.paper_shadow_observations
+                            where paper_shadow_run_id = %s
+                              and symbol = %s
+                              and observed_at >= %s
+                              and observed_at < %s
+                            limit 1
+                            """,
+                            (
+                                paper_shadow_run_id,
+                                symbol,
+                                bucket[0],
+                                bucket[1],
+                            ),
+                        )
+                        if await cur.fetchone() is not None:
+                            return False
                     await cur.execute(
                         """
                         insert into public.paper_shadow_observations (
