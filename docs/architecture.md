@@ -1019,7 +1019,26 @@ resultatet sämre.
 
 #### `liquidity_sweep_reversal` (conservative-day): kort test
 
-**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+**Status:** v1 gav 0 trades; v2 med lättade trösklar körs (2026-10-20),
+resultatet registreras här.
+
+**v1-resultat** (kandidat A, BTC/USD, fönster 10–14, VPS 2026-10-20): 0
+trades, `all_rules_pass_count = 0`. Regelpassage enligt `diagnose`:
+`liquidity_sweep_reclaim` 4,5 %, `volume_ratio_20 >= 1` 29,9 %,
+`macd_histogram > 0` 47,9 %, `nearest_support_strength >= 70` 35,1 %,
+`nearest_support_distance_pct <= 1` 93,1 %. Alla villkor var aldrig uppfyllda
+samtidigt.
+
+**v2** (spec `liquidity-sweep-candidates-v2`, standard i skriptet; v1 återskapas
+med `--spec v1` och ger fortfarande samma kandidat-id): tre trösklar lättade,
+övrigt oförändrat. `volume_ratio_20 >= 0,8` (var 1), `nearest_support_strength
+>= 50` (var 70) och `nearest_support_distance_pct <= 2` (var 1).
+`liquidity_sweep_reclaim`, `macd_histogram > 0`, EMA200, stopp 2,0 %, RR 1,5
+och 72 h maxhålltid är oförändrade. Kandidater: A
+`5b9927e7-f28c-59c6-9d79-6cc1eb0c2aea` (15m), B
+`4ef21121-dc5b-5a5c-a3c7-4fe049c3ff5b` (60m). v2 ger inte längre samma beslut
+som `_conservative_gate`; det är avsiktligt och står i kandidatens provenance
+(`threshold_overrides`, `gate_thresholds`).
 
 **Kandidater:** `backend/scripts/run_liquidity_sweep_candidates.py` (spec
 `liquidity-sweep-candidates-v1`). Profilens gate (`_conservative_gate`) har två

@@ -20,6 +20,38 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 
 
+V1 = "liquidity-sweep-candidates-v1"
+V2 = "liquidity-sweep-candidates-v2"
+
+
+def _rules(candidate) -> dict:
+    return {
+        rule["feature"]: (rule["operator"], rule["value"])
+        for rule in candidate["genome"]["rule_spec"]["entry_rules"]
+    }
+
+
+def test_v1_is_frozen_to_the_validated_candidates():
+    assert [str(c["id"]) for c in module.build_candidates(V1)] == [
+        "6f7412a6-c333-5f69-baed-11b31ab94085",
+        "87dae641-fba7-52f1-8cd0-ba06ced96a24",
+    ]
+
+
+def test_v2_relaxes_only_the_three_thresholds():
+    for v1, v2 in zip(module.build_candidates(V1), module.build_candidates(V2)):
+        assert v2["id"] != v1["id"]
+        assert _rules(v2) == {
+            **_rules(v1),
+            "volume_ratio_20": ("gte", 0.8),
+            "nearest_support_strength": ("gte", 50),
+            "nearest_support_distance_pct": ("lte", 2),
+        }
+        assert {k: v for k, v in v2["genome"].items() if k != "rule_spec"} == {
+            k: v for k, v in v1["genome"].items() if k != "rule_spec"
+        }
+
+
 def test_one_deterministic_candidate_per_gate_branch():
     first = module.build_candidates()
     second = module.build_candidates()
@@ -57,9 +89,9 @@ def _snapshot(rng: random.Random) -> dict:
     }
 
 
-def test_candidates_together_equal_the_conservative_gate():
+def test_v1_candidates_together_equal_the_conservative_gate():
     gate = build_agent_strategy_research_entry_gate("conservative-day")
-    candidates = module.build_candidates()
+    candidates = module.build_candidates(V1)
     rng = random.Random(7)
     hits = {"A": 0, "B": 0}
     for _ in range(3000):
