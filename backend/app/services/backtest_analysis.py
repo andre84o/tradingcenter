@@ -1816,18 +1816,22 @@ def build_atr_entry_risk_plan(
     return plan
 
 
-def _prior_high_20(
+_PRIOR_HIGH_REFERENCES = {"prior_high_20": 20, "prior_high_10": 10}
+
+
+def _prior_high(
     context: dict[str, Any],
     timeframe_minutes: int,
     snapshot: dict[str, Any],
+    bars: int = 20,
 ) -> Decimal | None:
-    """Highest high of the 20 closed candles before the latest closed one.
+    """Highest high of the ``bars`` closed candles before the latest one.
 
     The history must end on the snapshot's source candle, so the reference
     never mixes two different "latest" candles; anything else is None.
     """
     history = (context.get("feature_history") or {}).get(timeframe_minutes)
-    if not isinstance(history, (list, tuple)) or len(history) < 21:
+    if not isinstance(history, (list, tuple)) or len(history) < bars + 1:
         return None
     def _iso(value: Any) -> str:
         return value.isoformat() if hasattr(value, "isoformat") else str(value)
@@ -1837,7 +1841,7 @@ def _prior_high_20(
         snapshot.get("source_candle_open_time")
     ):
         return None
-    highs = [_optional_decimal(row.get("high")) for row in history[-21:-1]]
+    highs = [_optional_decimal(row.get("high")) for row in history[-(bars + 1):-1]]
     if any(value is None or not value.is_finite() for value in highs):
         return None
     return max(value for value in highs if value is not None)
@@ -1855,12 +1859,12 @@ def build_structure_20_atr_entry_risk_plan(
     """Research-only structure stop, on a closed 20-bar range.
 
     ``high_20``/``low_20`` read the Quant snapshot's range (which includes
-    the latest closed candle). ``prior_high_20`` is the highest high of the
-    20 closed candles before the latest one, from the replay's feature
-    history (the breakout level). Missing references, invalid long stops or
-    out-of-range ATR distances reject the entry.
+    the latest closed candle). ``prior_high_20`` / ``prior_high_10`` are the
+    highest high of the 20 / 10 closed candles before the latest one, from
+    the replay's feature history (the breakout level). Missing references,
+    invalid long stops or out-of-range ATR distances reject the entry.
     """
-    if reference not in {"high_20", "low_20", "prior_high_20"}:
+    if reference not in {"high_20", "low_20", *_PRIOR_HIGH_REFERENCES}:
         raise ValueError("invalid structure reference")
     if timeframe_minutes <= 0 or buffer_atr_multiple < ZERO:
         raise ValueError("invalid structure parameters")
@@ -1871,8 +1875,13 @@ def build_structure_20_atr_entry_risk_plan(
         price = _optional_decimal(context.get("price"))
         snapshot = _market_structure_snapshot(context, timeframe_minutes)
         atr = _optional_decimal(snapshot.get("atr_14"))
-        if reference == "prior_high_20":
-            boundary = _prior_high_20(context, timeframe_minutes, snapshot)
+        if reference in _PRIOR_HIGH_REFERENCES:
+            boundary = _prior_high(
+                context,
+                timeframe_minutes,
+                snapshot,
+                _PRIOR_HIGH_REFERENCES[reference],
+            )
         else:
             boundary = _optional_decimal(
                 snapshot.get(

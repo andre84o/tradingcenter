@@ -297,10 +297,12 @@ RESEARCH_EXIT_POLICY_V2 = "research-exit-policy-v2"
 RESEARCH_ENTRY_RISK_ATR_V1 = "atr-entry-risk-v1"
 RESEARCH_ENTRY_RISK_STRUCTURE_V1 = "structure-20-atr-research-v1"
 # high_20/low_20 are the Quant snapshot's 20-bar range, which includes the
-# latest closed candle. prior_high_20 is the highest high of the 20 closed
-# candles before it (the level a breakout candle broke), read from the
-# genome's feature history; research replay only.
-RESEARCH_STRUCTURE_REFERENCES = frozenset({"high_20", "low_20", "prior_high_20"})
+# latest closed candle. prior_high_20 / prior_high_10 are the highest high of
+# the 20 / 10 closed candles before it (the level a breakout candle broke),
+# read from the genome's feature history; research replay only.
+RESEARCH_STRUCTURE_REFERENCES = frozenset(
+    {"high_20", "low_20", "prior_high_20", "prior_high_10"}
+)
 _EXIT_POLICY_KEYS = frozenset(
     {"policy_version", "activation_pct", "trail_pct"}
 )

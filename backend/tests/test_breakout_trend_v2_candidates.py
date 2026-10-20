@@ -35,12 +35,16 @@ SPEC.loader.exec_module(module)
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
 
-def _candidates():
-    return {item["label"]: item for item in module.build_candidates()}
+V1 = "breakout-trend-v2-candidates-v1"
+V2 = "breakout-trend-v2-candidates-v2"
+
+
+def _candidates(spec=V1):
+    return {item["label"]: item for item in module.build_candidates(spec)}
 
 
 def test_two_deterministic_candidates_differ_only_by_adx_filter():
-    first, second = module.build_candidates(), module.build_candidates()
+    first, second = module.build_candidates(V1), module.build_candidates(V1)
     assert [c["id"] for c in first] == [c["id"] for c in second]
     a, b = _candidates()["A"]["genome"], _candidates()["B"]["genome"]
     a_rules = a["rule_spec"]["entry_rules"]
@@ -294,3 +298,75 @@ def test_adx_variant_requires_adx_to_rise_on_the_breakout():
     assert adx[-1] > 20 and not adx[-1] > adx[-2]
     assert _replay(_candidates()["A"]["genome"], hourly, four_hour)["trade_count"] == 1
     assert _replay(_candidates()["B"]["genome"], hourly, four_hour)["trade_count"] == 0
+
+
+def test_v1_candidate_ids_are_frozen():
+    ids = {c["label"]: str(c["id"]) for c in module.build_candidates(V1)}
+    assert ids == {
+        "A": "56474299-3418-5038-b431-1531c9a4903f",
+        "B": "f2274c35-a112-508b-b707-c37cac835a50",
+    }
+    assert module.SPEC_VERSION == V2
+
+
+def test_v2_loosens_only_breakout_volume_and_stop_bounds():
+    v1 = _candidates(V1)["A"]["genome"]
+    v2 = _candidates(V2)["A"]["genome"]
+    rules = {
+        (r["timeframe_minutes"], r["feature"]): (r["operator"], r["value"])
+        for r in v2["rule_spec"]["entry_rules"]
+    }
+    assert rules == {
+        (60, "close_above_prior_10_high_60"): ("eq", True),
+        (60, module.COMPRESSION_FEATURE): ("eq", True),
+        (60, "volume_ratio_20"): ("gte", 1.0),
+        (240, "ema_200_warmup_complete"): ("eq", True),
+        (240, "ema_200_distance_pct"): ("gt", 0),
+        (240, module.EMA50_FEATURE): ("eq", True),
+    }
+    assert normalize_research_entry_risk(v2["research_entry_risk"]) == {
+        "policy_version": "structure-20-atr-research-v1",
+        "atr_timeframe_minutes": 60,
+        "reference": "prior_high_10",
+        "buffer_atr_multiple": "0.5",
+        "min_distance_atr": "1.0",
+        "max_distance_atr": "3.5",
+        "take_profit_rr": None,
+    }
+    adapters = v2["rule_spec"]["feature_adapters"]
+    breakout = adapters["close_above_prior_10_high_60"]
+    rolling = breakout["history_spec"]["expression"]["args"][1]["rolling"]
+    assert rolling == {"op": "max", "field": "high", "lookback": 10, "offset": 1}
+    assert verify_feature_spec(breakout)["verification"]["auto_implementable"] is True
+    # Everything else is the same as v1.
+    for key in ("research_exit_policy", "research_max_hold_minutes",
+                "risk_per_trade_pct", "trading_style", "research_history_candles"):
+        assert v2[key] == v1[key]
+    assert adapters[module.COMPRESSION_FEATURE] == (
+        v1["rule_spec"]["feature_adapters"][module.COMPRESSION_FEATURE]
+    )
+    assert adapters[module.EMA50_FEATURE] == (
+        v1["rule_spec"]["feature_adapters"][module.EMA50_FEATURE]
+    )
+
+
+def test_prior_high_10_uses_the_ten_candles_before_the_breakout():
+    last = START + timedelta(hours=40)
+    # 10 prior highs peak at 103; the 20-bar level would be 110.
+    history = _history([110] + [100] * 9 + list(range(94, 104)) + [109], last_open=last)
+    snapshot = {"atr_14": "2", "source_candle_open_time": last.isoformat()}
+    context = {"price": Decimal("106"), "snapshots": {60: snapshot},
+               "feature_history": {60: history}}
+    ten = _plan(reference="prior_high_10", max_distance_atr=3.5)(context)
+    assert ten["approved"] is True
+    assert ten["structure_reference_price_usd"] == Decimal("103")
+    assert ten["stop_loss_price_usd"] == Decimal("102")
+    assert ten["structure_stop_distance_atr"] == Decimal("2")
+    # The 20-bar reference sits above this entry, so it cannot accept it.
+    twenty = _plan(reference="prior_high_20", max_distance_atr=3.5)(context)
+    assert twenty == {"approved": False, "reason": "invalid_long_structure_stop"}
+    short = _history([100] * 10, last_open=last)
+    assert _plan(reference="prior_high_10")(
+        {"price": Decimal("106"), "snapshots": {60: snapshot},
+         "feature_history": {60: short}}
+    ) == {"approved": False, "reason": "missing_structure_atr_reference"}

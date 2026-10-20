@@ -198,7 +198,8 @@ minus half ATR cannot meet a minimum 1 ATR stop distance for a long
 entry at or below high20, hence fails closed. Low20 may be tested
 separately if the strategy definition allows it. A third reference,
 `prior_high_20` (added for `breakout-trend-v2`, 2026-10-20), is the highest
-high of the 20 closed candles *before* the latest closed candle, read from
+high of the 20 closed candles *before* the latest closed candle (`prior_high_10`,
+added the same day for breakout-trend-v2 spec v2, uses the 10 before it), read from
 the replay's feature history (`gate_context["feature_history"]`, which ends
 on the snapshot's source candle); this is the level a breakout candle broke,
 so a breakout entry can meet the ATR distance bounds. Missing, short or
@@ -1285,9 +1286,10 @@ avvisningen `b20fd8c8-8bab-417f-8b77-42545ad3959d` på experiment
 
 #### `breakout-trend-v2` (1h, kompression, 4h-trend, strukturstopp)
 
-**Status:** kandidat byggd 2026-10-20, **inte körd än**. Ny hypotes
-(operatörsförslag från ChatGPT/Grok), inte bevisad. Körs på VPS:en från en
-klon (se "Running research scripts from a clone").
+**Status:** v1 körd 2026-10-20 på BTC/USD, fönster 10–14: 0 trades
+(`REJECTED`). v2 med lägre trösklar byggd samma dag, **inte körd än**. Ny
+hypotes (operatörsförslag från ChatGPT/Grok), inte bevisad. Körs på VPS:en
+från en klon (se "Running research scripts from a clone").
 
 **Kandidater** (`backend/scripts/run_breakout_trend_v2_candidates.py`, spec
 `breakout-trend-v2-candidates-v1`, BTC/USD och ETH/USD, alla 24 fönster):
@@ -1335,6 +1337,55 @@ Risk Guard, v3 eller seed-agenterna.
 **Jämförelse:** trendföljning v3 (BTC fönster-Sharpe 0,65, ETH 1,09) och
 `BREAKOUT_TREND_NO_EDGE` (5m, −0,13 R per trade). Resultaten läggs in här
 efter körningen.
+
+**v1-resultat** (operatörens körning 2026-10-20, kandidat A, BTC/USD,
+fönster 10–14; siffrorna från operatören, `diagnose` över de senaste 60
+dagarna): 0 trades, experimentet sparat som `REJECTED`. `all_rules_pass_count
+= 2`: alla regler var uppfyllda två gånger, men ingen entry godkändes.
+Regelpassage: `close_above_prior_20_high` 3,6 %, `bbw_new_20_low_within_6`
+32,7 %, `volume_ratio_20 >= 1,3` 25,4 %, `ema_200_distance_pct > 0` 19,2 %,
+`ema50_rising_3_closed` 37,0 %.
+
+**v2** (spec `breakout-trend-v2-candidates-v2`, standard i skriptet sedan
+2026-10-20; v1 återskapas med `--spec v1` och behåller sina id). Kandidat A
+`593cdaf8-6cd0-5ec7-9542-9d9d8f629d92`, B
+`440f3eb8-f8e6-59b1-acbb-87d271617413`. Samma entry-principer, tre trösklar
+sänkta, allt annat oförändrat (kompression, 4h-trend, ATR-trail, maxhålltid,
+storlek):
+
+| Regel | v1 | v2 |
+|---|---|---|
+| Breakout | close > högsta high i de 20 ljusen före | close > högsta high i de 10 ljusen före (`close_above_prior_10_high_60`) |
+| Volym | `volume_ratio_20 >= 1,3` | `volume_ratio_20 >= 1,0` |
+| Strukturstopp | `prior_high_20` − 0,5 × ATR, 1,0–2,5 ATR | `prior_high_10` − 0,5 × ATR, 1,0–3,5 ATR |
+
+Stoppet räknas från samma 10-bar-nivå som breakouten. Med `prior_high_20`
+skulle en close över 10-bar-högsta men under 20-bar-högsta få ett stopp över
+entry (`invalid_long_structure_stop`), så de nya signalerna skulle avvisas
+av stoppet i stället för att testas. Den nya referensen `prior_high_10` är
+research-only och ändrar inte `prior_high_20`; PAPER avvisar fortfarande hela
+strukturstoppet.
+
+Oprövat: troligen avvisades v1:s två passeringar av **nedre** gränsen, inte
+den övre. Med buffert 0,5 ATR kräver 1,0 ATR minsta avstånd att close ligger
+minst 0,5 ATR över nivån; en close strax över nivån ger 0,5–1,0 ATR och
+avvisas (`structure_stop_outside_atr_bounds`). Nedre gränsen och bufferten
+är oförändrade i v2.
+
+**Körning** (research-klonen, fönster 10–14, bara BTC/USD, kandidat A):
+
+```bash
+cd ~/tc-research/backend
+set -a; source /etc/tradingcenter/.env; set +a
+export PYTHONPATH=$PWD RESEARCH_VALIDATION_START_DATE=2021-06-01 RESEARCH_VALIDATION_END_DATE=2023-10-04 MARKET_DATA_SYMBOLS=BTC/USD
+PY=/opt/tradingcenter/app/backend/.venv/bin/python
+OUT=/var/lib/tradingcenter/breakout-trend-v2
+$PY scripts/run_breakout_trend_v2_candidates.py create --only A --apply
+$PY scripts/run_breakout_trend_v2_candidates.py validate --only A --output $OUT/validate_v2.json > $OUT/validate_v2.log 2>&1
+$PY scripts/run_breakout_trend_v2_candidates.py report --only A --output-dir $OUT --output $OUT/report_v2.json > /dev/null
+$PY scripts/run_breakout_trend_v2_candidates.py diagnose --candidate A --symbol BTC/USD --output $OUT/diagnose_v2.json
+$PY scripts/run_breakout_trend_v2_candidates.py persist --only A --apply
+```
 
 #### `mean_reversion` (balanced-day): kort test
 

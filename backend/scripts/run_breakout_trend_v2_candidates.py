@@ -33,6 +33,13 @@ run_breakout_trend_candidates.py (validate with PostgreSQL checkpoints,
 persist, report) unchanged; ``diagnose`` adds per-rule pass rates on the
 full multi-timeframe, history-aware replay state.
 
+Spec v2 (``--spec v2``, the default since 2026-10-20) loosens three
+thresholds after v1 gave 0 trades on BTC/USD windows 10-14, with the same
+entry principles: the breakout is above the prior 10-bar high (was 20),
+``volume_ratio_20 >= 1.0`` (was 1.3), and the structure stop references the
+same prior 10-bar high (``prior_high_10``) with at most 3.5 ATR (was 2.5).
+v1 is rebuilt with ``--spec v1`` and keeps its candidate ids.
+
 Zero PAPER/LIVE authority: PAPER activation rejects the system_hypothesis
 history adapters and the structure stop.
 """
@@ -59,14 +66,34 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "breakout-trend-v2-candidates-v1"
+# Frozen per-version thresholds. v1 must keep producing byte-identical
+# genomes (its candidate ids are recorded in docs/architecture.md).
+SPEC_VERSIONS: dict[str, dict[str, Any]] = {
+    "breakout-trend-v2-candidates-v1": {
+        "breakout_lookback": 20,
+        "volume_ratio_min": 1.3,
+        "stop_reference": "prior_high_20",
+        "max_distance_atr": 2.5,
+    },
+    "breakout-trend-v2-candidates-v2": {
+        "breakout_lookback": 10,
+        "volume_ratio_min": 1.0,
+        "stop_reference": "prior_high_10",
+        "max_distance_atr": 3.5,
+    },
+}
+SPEC_VERSION = "breakout-trend-v2-candidates-v2"
 STRATEGY_FAMILY = "breakout_trend"
 RISK_LINEAGE = "macro-swing"
 SIGNAL_INTERVAL = 60
 TREND_INTERVAL = 240
 HYPOTHESIS_ID = "breakout-trend-v2-2026-10-20"
 COMPRESSION_FEATURE = "bbw_new_20_low_within_6_60"
-BREAKOUT_FEATURE = "close_above_prior_20_high_60"
+BREAKOUT_FEATURE = "close_above_prior_20_high_60"  # v1
+
+
+def breakout_feature(lookback: int) -> str:
+    return f"close_above_prior_{lookback}_high_60"
 EMA50_FEATURE = "ema50_rising_3_closed_240"
 ADX_RISING_FEATURE = "adx_14_rising_60"
 # History windows long enough for the EWM-based EMA50 and Wilder ADX on the
@@ -133,7 +160,10 @@ def _ema50(bars: int | None = None) -> dict[str, Any]:
     return {"lag": {"feature": "ema_50", "bars": bars}}
 
 
-def feature_adapters(adx_filter: bool) -> dict[str, Any]:
+def feature_adapters(
+    adx_filter: bool, breakout_lookback: int = 20
+) -> dict[str, Any]:
+    breakout = breakout_feature(breakout_lookback)
     adapters = {
         COMPRESSION_FEATURE: _history_adapter(
             COMPRESSION_FEATURE,
@@ -152,8 +182,8 @@ def feature_adapters(adx_filter: bool) -> dict[str, Any]:
                 "often: BBW(20,2) at a 20-bar low within 6 closed 1h candles"
             ),
         ),
-        BREAKOUT_FEATURE: _history_adapter(
-            BREAKOUT_FEATURE,
+        breakout: _history_adapter(
+            breakout,
             expression={
                 "op": "gt",
                 "args": [
@@ -162,7 +192,7 @@ def feature_adapters(adx_filter: bool) -> dict[str, Any]:
                         "rolling": {
                             "op": "max",
                             "field": "high",
-                            "lookback": 20,
+                            "lookback": breakout_lookback,
                             "offset": 1,
                         }
                     },
@@ -172,7 +202,7 @@ def feature_adapters(adx_filter: bool) -> dict[str, Any]:
             primitives=["candle_close", "candle_high"],
             rationale=(
                 "Breakout: the closed 1h close is above the highest high of "
-                "the 20 closed candles before it"
+                f"the {breakout_lookback} closed candles before it"
             ),
         ),
         EMA50_FEATURE: _history_adapter(
@@ -223,13 +253,17 @@ def _rule(
     }
 
 
-def entry_rules(adx_filter: bool) -> list[dict[str, Any]]:
+def entry_rules(
+    adx_filter: bool,
+    breakout_lookback: int = 20,
+    volume_ratio_min: float = 1.3,
+) -> list[dict[str, Any]]:
     # The signal timeframe comes first: the step 5b trade diagnosis reads
     # the first rule's timeframe as the candidate's interval.
     rules = [
-        _rule(SIGNAL_INTERVAL, BREAKOUT_FEATURE, "eq", True),
+        _rule(SIGNAL_INTERVAL, breakout_feature(breakout_lookback), "eq", True),
         _rule(SIGNAL_INTERVAL, COMPRESSION_FEATURE, "eq", True),
-        _rule(SIGNAL_INTERVAL, "volume_ratio_20", "gte", 1.3),
+        _rule(SIGNAL_INTERVAL, "volume_ratio_20", "gte", volume_ratio_min),
         _rule(TREND_INTERVAL, "ema_200_warmup_complete", "eq", True),
         _rule(TREND_INTERVAL, "ema_200_distance_pct", "gt", 0),
         _rule(TREND_INTERVAL, EMA50_FEATURE, "eq", True),
@@ -244,6 +278,15 @@ def entry_rules(adx_filter: bool) -> list[dict[str, Any]]:
 
 def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     spec_version = spec_version or SPEC_VERSION
+    params = SPEC_VERSIONS[spec_version]
+    lookback = int(params["breakout_lookback"])
+    volume_min = params["volume_ratio_min"]
+    max_distance = params["max_distance_atr"]
+    entry_risk = {
+        **ENTRY_RISK,
+        "reference": params["stop_reference"],
+        "max_distance_atr": max_distance,
+    }
     seed = step5b._seed_genome(RISK_LINEAGE)
     risk = {key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed}
     risk.update(RISK_OVERRIDES)
@@ -257,7 +300,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "trading_style": "swing",
             "research_history_candles": step5b.RESEARCH_HISTORY_CANDLES,
             "research_evaluation_interval_minutes": SIGNAL_INTERVAL,
-            "research_entry_risk": dict(ENTRY_RISK),
+            "research_entry_risk": entry_risk,
             "research_exit_policy": deepcopy(EXIT_POLICY),
             "research_max_hold_minutes": MAX_HOLD_MINUTES,
             **risk,
@@ -267,13 +310,13 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                 "trading_style": "swing",
                 "entry_logic": "all",
                 "exit_logic": "any",
-                "entry_rules": entry_rules(adx_filter),
+                "entry_rules": entry_rules(adx_filter, lookback, volume_min),
                 "exit_rules": [],
                 "risk_rules": {},
                 "required_features": [],
                 "unresolved_rules": {"entry_rules": [], "exit_rules": []},
                 "feature_specs": [],
-                "feature_adapters": feature_adapters(adx_filter),
+                "feature_adapters": feature_adapters(adx_filter, lookback),
             },
         }
         provenance = {
@@ -290,7 +333,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "variant": {"label": label, "adx_filter": adx_filter},
             "known_simplifications": {
                 "breakout_offset": (
-                    "close > prior 20-bar high + 0.1 x ATR is implied by the "
+                    f"close > prior {lookback}-bar high + 0.1 x ATR is implied by the "
                     "structure stop's 1.0 ATR minimum (needs >= 0.5 ATR "
                     "above the level); not a separate rule"
                 ),
@@ -303,8 +346,8 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                     "ema_50_distance_pct)"
                 ),
                 "stop_model": (
-                    "prior 20-bar high - 0.5 x ATR(14) on 1h at entry, "
-                    "entry skipped outside 1.0-2.5 ATR"
+                    f"prior {lookback}-bar high - 0.5 x ATR(14) on 1h at entry, "
+                    f"entry skipped outside 1.0-{max_distance} ATR"
                 ),
                 "target": "none",
                 "trailing": (
@@ -340,12 +383,21 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                     "compression in a 4h EMA200/EMA50 uptrend"
                     + (", ADX > 20 rising" if adx_filter else "")
                     + "; structure stop, 3 x ATR trail from +1R"
+                    + (
+                        ""
+                        if spec_version == "breakout-trend-v2-candidates-v1"
+                        else (
+                            f" ({spec_version.rsplit('-', 1)[-1]}: "
+                            f"{lookback}-bar breakout, volume >= {volume_min}, "
+                            f"stop <= {max_distance} ATR)"
+                        )
+                    )
                 ),
                 "strategy_type": "research_rule_spec_v1",
                 "lineage": lineage,
                 "hypothesis": {
                     "statement": (
-                        "On 1h, a close above the prior 20-bar high with "
+                        f"On 1h, a close above the prior {lookback}-bar high with "
                         "volume, shortly after a Bollinger-width low and "
                         "inside a 4h uptrend, follows through often enough "
                         "that a stop under the breakout level and an ATR "
@@ -517,12 +569,19 @@ def main() -> None:
         default=60,
         help="diagnose: trailing days for per-rule pass rates.",
     )
+    parser.add_argument(
+        "--spec",
+        choices=sorted(name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS),
+        default=SPEC_VERSION.rsplit("-", 1)[-1],
+        help="Frozen candidate spec version (default: latest).",
+    )
     args = parser.parse_args()
+    spec_version = f"breakout-trend-v2-candidates-{args.spec}"
 
-    step5b.SPEC_VERSION = SPEC_VERSION
+    step5b.SPEC_VERSION = spec_version
     step5b.RUN_SUMMARY_KEY = "breakout_trend_v2_run_v1"
     candidates = step5b._selected(
-        build_candidates(SPEC_VERSION), args.candidate or args.only
+        build_candidates(spec_version), args.candidate or args.only
     )
     payload = asyncio.run(COMMANDS[args.command](args, candidates))
     text = json.dumps(payload, indent=2, sort_keys=True, default=str)
