@@ -23,6 +23,23 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 
 
+V1 = "trend-following-candidates-v1"
+V2 = "trend-following-candidates-v2"
+
+
+def test_v1_is_frozen_and_v2_only_adds_the_max_hold():
+    (v1,) = module.build_candidates(V1)
+    (v2,) = module.build_candidates(V2)
+
+    assert str(v1["id"]) == "4d455cb1-4ea0-546b-90d9-6511789044b4"
+    assert "research_max_hold_minutes" not in v1["genome"]
+    assert v2["genome"]["research_max_hold_minutes"] == 43200
+    assert v2["id"] != v1["id"]
+    assert {
+        k: v for k, v in v2["genome"].items() if k != "research_max_hold_minutes"
+    } == v1["genome"]
+
+
 def test_single_deterministic_candidate_with_atr_stop_and_trailing():
     first = module.build_candidates()
     second = module.build_candidates()

@@ -1165,10 +1165,13 @@ Trailingen (2 % aktivering, 6 % trail) hann sällan verka på tre dygn. Den
 återlämnade vinsten minskade därför inte; den mäter här mest att en trade
 låg plus någon gång under tre dygn och stängdes på tid.
 
-**Nästa steg:** ett research-only fält för maxhålltid (t.ex. 30 dagar) så
-att trendtrades får löpa, sedan samma kandidat igen. Det är ett kodtillägg
-i backtesten (hålltiden är hårdkodad per `trading_style`) och fryses i
-checkpoint-identiteten via genomet. Inga tröskeljusteringar före det.
+**v2 (körs, 2026-10-20):** spec `trend-following-candidates-v2`, kandidat
+`1e4b6b7e-1fbc-5712-905b-1beaef340846`. Enda ändringen mot v1 är
+`research_max_hold_minutes = 43200` (30 dagar), så trailing och ATR-stopp
+får verka. Samma entry, stopp, trailing, risk och fönster. v1 återskapas med
+`--spec v1` och behåller sitt kandidat-id. Resultatet registreras här;
+bedömningen görs på brutto per trade mot 0,30 % och på avkastning mot buy &
+hold i tjurfönstret, inte på win rate.
 
 **Syfte:** första kandidaten som använder de research-only exitfälten i
 stället för fast procentstopp och mål. De tre korta testerna visade att
@@ -2178,6 +2181,14 @@ of the short tests. PAPER/LIVE and Risk Guard ignore both: the runtime keeps
   `take_profit_rr` null means no fixed target: the trade exits on the stop, the
   trailing policy, a rule exit or the maximum hold. An entry without an ATR
   value is rejected (`missing_atr_for_dynamic_stop`), never sized blind.
+
+- `research_max_hold_minutes` (added 2026-10-20): an integer from 1 to 129600
+  (90 days) that replaces the `trading_style` hold limit (swing 4320, day
+  1080) in research replay. `run_multitimeframe_backtest` rejects the field
+  outside `BacktestMode.RESEARCH`, candidate validation rejects invalid
+  values (`invalid_research_max_hold_minutes`), and the result echoes the
+  effective `max_hold_minutes`. PAPER keeps the agent row's
+  `max_holding_minutes` from settings and never reads the field.
 
 Both are resolved from the genome by `strategy_registry` (`normalize_research_
 exit_policy`, `normalize_research_entry_risk`; unknown keys, wrong versions or

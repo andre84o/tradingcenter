@@ -10,7 +10,8 @@ of a fixed percent stop and target:
 - stop: 2.0 x ATR(14) of the 1d snapshot at entry (research_entry_risk), no
   fixed target;
 - exit: percent trailing (research_exit_policy, activation 2 %, trail 6 %),
-  the ATR stop or the swing maximum hold (72 h).
+  the ATR stop or the maximum hold: the swing default of 72 h in v1, which
+  closed 41 of 52 trades, and 30 days in v2 (research_max_hold_minutes).
 
 This is a new hypothesis, not a seed-profile gate: no research profile in
 agent_strategy_research describes it. Risk sizing comes from the macro-swing
@@ -41,7 +42,7 @@ _SPEC = importlib.util.spec_from_file_location(
 step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
-SPEC_VERSION = "trend-following-candidates-v1"
+SPEC_VERSION = "trend-following-candidates-v2"
 RISK_LINEAGE = "macro-swing"
 STRATEGY_FAMILY = "trend_following"
 TREND_INTERVAL = 1440
@@ -50,19 +51,26 @@ STRUCTURE_FEATURE = "bullish_structure_240"
 # The seed's stop_loss_pct stays in the genome as the runtime fallback only;
 # research replay sizes and stops on the ATR plan. The seed take_profit_rr is
 # used by Risk Guard sizing in replay but no take-profit price is set.
+_V1_EXITS: dict[str, Any] = {
+    "research_entry_risk": {
+        "policy_version": "atr-entry-risk-v1",
+        "atr_timeframe_minutes": TREND_INTERVAL,
+        "atr_multiple": 2.0,
+        "take_profit_rr": None,
+    },
+    "research_exit_policy": {
+        "policy_version": "profit-protection-trailing-v1",
+        "activation_pct": 0.02,
+        "trail_pct": 0.06,
+    },
+}
+# v1 is frozen (candidate 4d455cb1, swing default max hold). v2 changes one
+# thing: the maximum hold, so the trailing and ATR exits get to act.
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
-    "trend-following-candidates-v1": {
-        "research_entry_risk": {
-            "policy_version": "atr-entry-risk-v1",
-            "atr_timeframe_minutes": TREND_INTERVAL,
-            "atr_multiple": 2.0,
-            "take_profit_rr": None,
-        },
-        "research_exit_policy": {
-            "policy_version": "profit-protection-trailing-v1",
-            "activation_pct": 0.02,
-            "trail_pct": 0.06,
-        },
+    "trend-following-candidates-v1": {**_V1_EXITS},
+    "trend-following-candidates-v2": {
+        **_V1_EXITS,
+        "research_max_hold_minutes": 30 * 24 * 60,
     },
 }
 
@@ -130,6 +138,11 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         "research_history_candles": step5b.RESEARCH_HISTORY_CANDLES,
         "research_entry_risk": dict(spec["research_entry_risk"]),
         "research_exit_policy": dict(spec["research_exit_policy"]),
+        **(
+            {"research_max_hold_minutes": spec["research_max_hold_minutes"]}
+            if "research_max_hold_minutes" in spec
+            else {}
+        ),
         **risk,
         "rule_spec": {
             "version": "research_rule_spec_v1",
@@ -168,7 +181,10 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             ),
             "direction": "long only (research_rule_spec_v1)",
             "max_hold": (
-                "4320 minutes (trading_style=swing) caps every trend trade"
+                f"{spec['research_max_hold_minutes']} minutes "
+                "(research_max_hold_minutes)"
+                if "research_max_hold_minutes" in spec
+                else "4320 minutes (trading_style=swing) caps every trend trade"
             ),
             "base_interval": (
                 "240m is the smallest rule timeframe, so stop and trailing "
@@ -209,7 +225,11 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                 "direction": "long",
                 "trading_style": "swing",
                 "uncertainties": [
-                    "72 h maximum hold cuts trend trades",
+                    (
+                        "72 h maximum hold cuts trend trades"
+                        if "research_max_hold_minutes" not in spec
+                        else "30-day maximum hold still caps long trends"
+                    ),
                     "percent trailing instead of ATR trailing",
                     "few trades per 90-day window",
                 ],

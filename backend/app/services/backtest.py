@@ -40,6 +40,7 @@ from app.services.strategy_registry import (
     get_strategy_definition,
     normalize_research_exit_policy,
     required_timeframes_for_genome,
+    research_max_hold_minutes_for_genome,
 )
 
 ZERO = Decimal("0")
@@ -1935,10 +1936,20 @@ def run_multitimeframe_backtest(
 
     entry_threshold = _d(genome.get("entry_threshold"), "0.35")
     exit_threshold = _d(genome.get("exit_threshold"), "0.30")
-    max_hold_minutes = (
+    style_max_hold_minutes = (
         4320
         if str(genome.get("trading_style") or "day") == "swing"
         else 1080
+    )
+    if (
+        genome.get("research_max_hold_minutes") is not None
+        and mode != BacktestMode.RESEARCH
+    ):
+        raise ValueError(
+            "research_max_hold_minutes is allowed only in research mode"
+        )
+    max_hold_minutes = research_max_hold_minutes_for_genome(
+        genome, default=style_max_hold_minutes
     )
 
     history_requirements = history_requirements_for_genome(
@@ -3404,6 +3415,7 @@ def run_multitimeframe_backtest(
         "entry_risk_plan_rejections": (
             entry_risk_plan_rejections
         ),
+        "max_hold_minutes": max_hold_minutes,
         "evaluation_window_started_at": (
             prepared.evaluation_start.isoformat()
             if prepared.evaluation_start
