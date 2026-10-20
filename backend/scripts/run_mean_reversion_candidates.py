@@ -333,6 +333,10 @@ def main() -> None:
     )
     parser.add_argument("--output", help="Write the command result as JSON.")
     parser.add_argument(
+        "--diagnosis-file",
+        help="persist: store this `diagnose --output` file in the summaries.",
+    )
+    parser.add_argument(
         "--days",
         type=int,
         default=3,

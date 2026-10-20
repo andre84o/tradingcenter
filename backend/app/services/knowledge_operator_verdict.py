@@ -136,6 +136,34 @@ def build_verdict_item(
         _candidate_evidence(spec, candidates.get(spec["id"]))
         for spec in verdict["candidates"]
     ]
+    source_fingerprint = canonical_fingerprint(
+        {
+            "verdict_code": verdict_code,
+            "candidates": [
+                {
+                    "candidate_id": row["candidate_id"],
+                    "status": row["status"],
+                    "checkpoint_fingerprint": row["checkpoint_fingerprint"],
+                }
+                for row in evidence
+            ],
+        }
+    )
+    return _verdict_item(
+        verdict_code=verdict_code,
+        verdict=verdict,
+        evidence=evidence,
+        source_fingerprint=source_fingerprint,
+    )
+
+
+def _verdict_item(
+    *,
+    verdict_code: str,
+    verdict: dict[str, Any],
+    evidence: list[dict[str, Any]],
+    source_fingerprint: str,
+) -> dict[str, Any]:
     symbols = sorted(
         {symbol for row in evidence for symbol in row["symbols"]}
     )
@@ -175,22 +203,10 @@ def build_verdict_item(
         "symbols": symbols,
         "timeframes": timeframes,
         "regimes": [],
-        "costs": {"fee_bps_per_side": 10, "slippage_bps_per_side": 5},
+        "costs": verdict.get("costs")
+        or {"fee_bps_per_side": 10, "slippage_bps_per_side": 5},
     }
     source_id = f"{family}:{verdict_code}"
-    source_fingerprint = canonical_fingerprint(
-        {
-            "verdict_code": verdict_code,
-            "candidates": [
-                {
-                    "candidate_id": row["candidate_id"],
-                    "status": row["status"],
-                    "checkpoint_fingerprint": row["checkpoint_fingerprint"],
-                }
-                for row in evidence
-            ],
-        }
-    )
     starts = [
         _timestamp(row["period_start"]) for row in evidence
         if row["period_start"]
@@ -242,6 +258,7 @@ def build_verdict_item(
             "recorded_on": verdict["recorded_on"],
             "documentation": verdict["documentation"],
             "candidate_ids": [row["candidate_id"] for row in evidence],
+            **dict(verdict.get("provenance") or {}),
             "decided_by": "operator",
             "paper_mutation_allowed": False,
             "risk_guard_mutation_allowed": False,
@@ -249,6 +266,115 @@ def build_verdict_item(
             "live_execution_allowed": False,
         },
     }
+
+
+def build_experiment_verdict_item(
+    *,
+    verdict_code: str,
+    verdict: dict[str, Any],
+    candidate_id: str,
+    version: str,
+    timeframe: str,
+    experiments: list[dict[str, Any] | None],
+) -> dict[str, Any]:
+    """One TESTED_NOT_SUPPORTED item from one candidate's persisted runs.
+
+    Used for a verdict the research orchestrator proposed and an operator
+    approved. The evidence is the stored ``research_experiments`` rows (one
+    per symbol, immutable per test period), not the candidate's latest
+    validation summary, which a later run on another period replaces. Fails
+    closed unless every experiment exists, is completed, belongs to the
+    candidate and carries the step 5b evidence level ``REJECTED``.
+    ``verdict`` has the shape of a ``VERDICTS`` entry without
+    ``candidates``.
+    """
+    if not experiments:
+        raise VerdictEvidenceError("no research experiments given")
+    symbols: dict[str, Any] = {}
+    starts: list[str] = []
+    ends: list[str] = []
+    fingerprints: list[dict[str, Any]] = []
+    for experiment in experiments:
+        if experiment is None:
+            raise VerdictEvidenceError("a research experiment is missing")
+        experiment_id = str(experiment.get("id"))
+        if str(experiment.get("candidate_id")) != str(candidate_id):
+            raise VerdictEvidenceError(
+                f"experiment {experiment_id} does not belong to candidate "
+                f"{candidate_id}"
+            )
+        if str(experiment.get("status") or "") != "completed":
+            raise VerdictEvidenceError(
+                f"experiment {experiment_id} is not completed"
+            )
+        summary = experiment.get("summary") or {}
+        if summary.get("evidence_level") != "REJECTED":
+            raise VerdictEvidenceError(
+                f"experiment {experiment_id} has evidence level "
+                f"{summary.get('evidence_level')!r}, expected 'REJECTED'"
+            )
+        symbol = str(experiment.get("symbol"))
+        if symbol in symbols:
+            raise VerdictEvidenceError(
+                f"two experiments for {symbol} in one verdict"
+            )
+        strategy = summary.get("strategy") or {}
+        symbols[symbol] = {
+            "window_count": int(summary.get("window_count") or 0),
+            "trade_count": int(strategy.get("trade_count") or 0),
+            "mean_return_pct": strategy.get("mean_return_pct"),
+            "worst_max_drawdown_pct": strategy.get("worst_max_drawdown_pct"),
+        }
+        for key, values in (
+            ("evaluation_start", starts),
+            ("evaluation_end", ends),
+        ):
+            value = experiment.get(key)
+            if value is not None:
+                values.append(
+                    value.isoformat()
+                    if isinstance(value, datetime)
+                    else str(value)
+                )
+        config = experiment.get("config_snapshot") or {}
+        fingerprints.append(
+            {
+                "experiment_id": experiment_id,
+                "experiment_fingerprint": config.get(
+                    "experiment_fingerprint"
+                ),
+                "validation_fingerprint": config.get(
+                    "validation_fingerprint"
+                ),
+            }
+        )
+    fingerprints.sort(key=lambda row: row["experiment_id"])
+    evidence = [
+        {
+            "version": version,
+            "timeframe": timeframe,
+            "candidate_id": str(candidate_id),
+            "status": "rejected",
+            "evidence_level": "REJECTED",
+            "experiment_ids": [row["experiment_id"] for row in fingerprints],
+            "symbols": dict(sorted(symbols.items())),
+            "period_start": min(starts) if starts else None,
+            "period_end": max(ends) if ends else None,
+        }
+    ]
+    source_fingerprint = canonical_fingerprint(
+        {
+            "verdict_code": verdict_code,
+            "candidate_id": str(candidate_id),
+            "experiments": fingerprints,
+        }
+    )
+    return _verdict_item(
+        verdict_code=verdict_code,
+        verdict=verdict,
+        evidence=evidence,
+        source_fingerprint=source_fingerprint,
+    )
 
 
 def projection_run_key(item: dict[str, Any]) -> str:

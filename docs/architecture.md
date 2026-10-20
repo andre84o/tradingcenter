@@ -377,6 +377,135 @@ Earlier research runs from the clone without `PYTHONPATH` used the `app`
 code that `/opt/tradingcenter/app` had at the time, not the clone's. That
 only differs when the two checkouts differ.
 
+### Research orchestrator
+
+**Status:** implemented 2026-10-20, tested only in CI, **not yet run on the
+VPS**. Research-only, zero PAPER/LIVE authority, no service: an operator
+starts it from the research clone (for example in `tmux` in the evening).
+
+The Test-Robot `backend/scripts/run_research_orchestrator.py` runs a queue of
+frozen research strategies through the same commands an operator ran by hand
+(see the `breakout-trend-v2` run below), one entry at a time, and records
+the outcome in the queue. It automates testing only: it never changes a
+frozen spec or a parameter, never retries a rejected strategy with other
+settings, never writes a Knowledge Bank verdict and never activates,
+promotes or touches PAPER, Risk Guard, v3 or Champion state.
+
+**Strategy queue** (JSON, default
+`/var/lib/tradingcenter/research-orchestrator/queue.json`, outside the
+checkout so the clone stays clean; example in
+`backend/scripts/research_orchestrator_queue.example.json`). Format
+`research-orchestrator-queue-v1`, one entry per test:
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique, lower case, e.g. `breakout-trend-v2-1h-v2-2020-2021-btc` |
+| `strategy_family` | The candidate lineage, e.g. `breakout-trend-v2-1h` (A) or `breakout-trend-v2-1h-adx` (B) |
+| `spec_version` | The runner's frozen `--spec`, e.g. `v2` |
+| `test_period` | `{"start": "2020-01-01", "end": "2021-12-31"}` |
+| `symbols` | e.g. `["BTC/USD"]` |
+| `status` | `pending`, `running`, `completed`, `rejected` or `failed` |
+| `intelligence_poll_seconds` | Optional override, see below |
+| `diagnose_days` | Optional `diagnose --days` (default: the runner's) |
+
+The robot writes `started_at`, `finished_at`, `current_step`,
+`run_environment`, `runner`, `result`, `error`, `proposed_verdict` and
+`verdict_not_proposed_reason`. Every change is a locked read-modify-write
+with an atomic replace, so `add` and `reset` are safe during a run; a second
+`run` refuses to start while one holds `queue.json.run.lock`. The whole file
+is validated before anything runs and a malformed entry fails closed.
+
+**Runner resolution.** `strategy_family` + `spec_version` must be built by
+exactly one allow-listed step 5b runner (`run_breakout_trend_candidates.py`,
+`run_breakout_trend_v2_candidates.py`, `run_trend_following_candidates.py`,
+`run_mean_reversion_candidates.py`, `run_liquidity_sweep_candidates.py`);
+the matching candidate gives the label, id and genome. Unknown or ambiguous
+fails closed.
+
+**Per entry**, each step a subprocess of the runner script with
+`--spec <spec_version>` and the candidate's label, logs and JSON outputs in
+`/var/lib/tradingcenter/research-orchestrator/runs/<id>/`:
+`create --apply`, `validate` (PostgreSQL checkpoints, so an interrupted
+entry reruns only the unfinished window), `report`, `diagnose`, and
+`persist --apply --diagnosis-file diagnose.json`. Environment overrides on
+top of the caller's (`set -a; source /etc/tradingcenter/.env; set +a`):
+
+- `RESEARCH_VALIDATION_START_DATE` / `RESEARCH_VALIDATION_END_DATE` from
+  `test_period`, `MARKET_DATA_SYMBOLS` from `symbols`;
+- `INTELLIGENCE_POLL_SECONDS`: `intelligence_poll_seconds`, else the
+  genome's `research_evaluation_interval_minutes` × 60, never below the
+  runtime default 900 (so 3600 for a 1h strategy and 900 for 5m/15m, as in
+  the manual runs). Validation rejects a research cadence longer than the
+  poll (`invalid_research_evaluation_interval`), and an explicit value below
+  the genome's cadence is refused before anything runs.
+  `NEWS_CACHE_TTL_SECONDS` is raised to at least the poll, which settings
+  require;
+- `PYTHONPATH` = this checkout's `backend/` (see above); the robot itself
+  refuses to start when `app` is imported from another checkout.
+
+A non-zero step marks the entry `failed` with the step and log, and the
+robot continues with the next entry. An entry left `running` by a run that
+died is marked `failed` (`orphaned_running_entry`) by the next run, never
+guessed; `reset <id>` puts a failed entry back to `pending`. A completed or
+rejected test is never rerun: a new period or spec is a new entry.
+
+**Outcome.** `rejected` when candidate validation rejected the candidate,
+otherwise `completed`. `result` holds the candidate id and status,
+`rejection_reason`, the `breakout-trend-evidence-label-v1` level from
+`report`, per-symbol trades, win rate, average R, compound return, exit
+reasons, `all_rules_pass_count` and the experiment ids.
+
+**Strategy Lab and diagnose.** `persist` stores one `research_experiments`
+row per symbol (Strategy Lab and `GET /v1/research/experiments` read them).
+With `--diagnosis-file` (all five runners accept it; without it the summary
+is unchanged), the experiment summary gets `diagnosis`
+(`research-diagnosis-summary-v1`): that candidate's and symbol's
+`trade_diagnosis` (exit reasons, holding time, profit before loss, window
+and entry regimes), `rule_pass_rates` (per-rule pass rate and
+`all_rules_pass_count`) and `no_history` rows, readable through
+`GET /v1/research/experiments/{id}`. `persist` keeps running the existing
+historical-validation Knowledge Bank projection, as in the manual runs.
+
+**Verdicts need an operator.** For a rejected entry whose report evidence
+level is `REJECTED` and which has an experiment for every symbol, the robot
+only writes `proposed_verdict` (`status = proposed`, `evidence_state =
+TESTED_NOT_SUPPORTED`, the experiment ids, costs and a verdict code such as
+`BREAKOUT_TREND_V2_1H_V2_2020_01_01_2021_12_31_NO_EDGE`). Any other
+rejection (for example a positive symbol that failed the challenger gates)
+gets `verdict_not_proposed_reason` instead. The operator decides with
+`backend/scripts/apply_research_verdict.py <id>`: the dry run rebuilds the
+item from the stored `research_experiments` rows (not from the queue file
+and not from the candidate's latest validation, which a later period
+replaces) and prints it; `--apply` writes one `STRATEGY_FAMILY_VERDICT` item
+(`projector_name = operator-verdict`, `source_kind = operator_verdict`,
+`subject_key = strategy_family:<strategy_family>`, scoped to the spec,
+period and symbols, `decided_by = operator`) through the normal idempotent
+projection and marks the proposal `applied`; `--decline [--note ...]` marks
+it `declined` and writes nothing. It fails closed when an experiment is
+missing, not completed, from another candidate or not `REJECTED`
+(`knowledge_operator_verdict.build_experiment_verdict_item`; the
+hand-registered `register_operator_verdict.py` verdicts are unchanged).
+
+```bash
+cd ~/tc-research/backend
+set -a; source /etc/tradingcenter/.env; set +a
+export PYTHONPATH=$PWD
+PY=/opt/tradingcenter/app/backend/.venv/bin/python
+Q=/var/lib/tradingcenter/research-orchestrator/queue.json
+$PY scripts/run_research_orchestrator.py --queue $Q add --id breakout-trend-v2-1h-v2-2020-2021-btc \
+  --strategy-family breakout-trend-v2-1h --spec-version v2 --start 2020-01-01 --end 2021-12-31 --symbols BTC/USD
+$PY scripts/run_research_orchestrator.py --queue $Q plan       # resolves runners, prints commands and environment, runs nothing
+$PY scripts/run_research_orchestrator.py --queue $Q run > /var/lib/tradingcenter/research-orchestrator/run.log 2>&1
+$PY scripts/run_research_orchestrator.py --queue $Q list
+$PY scripts/apply_research_verdict.py breakout-trend-v2-1h-v2-2020-2021-btc            # dry run
+$PY scripts/apply_research_verdict.py breakout-trend-v2-1h-v2-2020-2021-btc --apply    # operator approval
+```
+
+Validation of one candidate on a new period replaces that candidate's
+`validation_summary` and prunes its checkpoints for the same symbols, as in
+the manual runs; the persisted experiment of each earlier entry stays, and
+that is what a verdict is built from.
+
 ### Challenger eligibility
 
 `challenger-eligibility-v1` (unchanged): at least four walk-forward windows,
@@ -1407,6 +1536,10 @@ den övre. Med buffert 0,5 ATR kräver 1,0 ATR minsta avstånd att close ligger
 minst 0,5 ATR över nivån; en close strax över nivån ger 0,5–1,0 ATR och
 avvisas (`structure_stop_outside_atr_bounds`). Nedre gränsen och bufferten
 är oförändrade i v2.
+
+**Körning med Test-Roboten:** samma kedja kan köas, se "Research
+orchestrator" ovan (exempelposten där är kandidat A, spec v2, BTC/USD
+2020-01-01 → 2021-12-31).
 
 **Körning** (research-klonen, fönster 10–14, bara BTC/USD, kandidat A):
 
