@@ -9,22 +9,28 @@ repository script for the assignment). That agent went ACTIVE → PROBATION on
 (`PERSISTENT_NEGATIVE_EDGE`, 40-episode expectancy −0.49 R), exactly as
 section 2 specifies. Because RETIRED sets `status = 'paused'` and the seed
 logic only reseeds a lineage whose agent is `dead`, a retired seed lineage
-stays silent until a Champion activation targets it. Other agents remain on
-`legacy-lifecycle-v0` unless explicitly migrated.
+stays silent until a Champion activation targets it. Verified on the VPS on
+2026-10-20: `balanced-day`, `conservative-day`, `macro-swing` and
+`news-reactive-day` also run `lifecycle-policy-v1` with
+`risk-guard-recovery-v1`, all with `lifecycle_state = 'ACTIVE'`. Other agents
+remain on `legacy-lifecycle-v0` unless explicitly migrated.
 
 Update 2026-10-20, operator pause (not a lifecycle transition):
 `conservative-day` (`5ce75ba8-0b9b-48de-9d39-0261f6d24311`) and
 `news-reactive-day` (`866be346-61c3-4a13-959b-d5479fa4cb9b`), both generation 0
-on `legacy-lifecycle-v0`, no children, no open positions and not Champion,
-were set to `status = 'paused'` by the operator between 18:16 and 18:17 CEST.
+on `lifecycle-policy-v1` with `lifecycle_state = 'ACTIVE'` (an earlier version
+of this note said legacy; corrected after a database check), no children, no
+open positions and not Champion, were set to `status = 'paused'` by the
+operator between 18:16 and 18:17 CEST. `lifecycle_state` stays `ACTIVE`.
 Reason: by construction they cannot BUY under the current inputs. With Macro
 `neutral` (0) and News 0 the highest weighted score is 0.241 for
 `news-reactive-day` (threshold 0.31) and requires Quant ≥ 0.96 plus a bullish
 240m filter for `conservative-day` (threshold 0.48), which also needs News to
 be available (`docs/architecture.md`, legacy-retained-v1 denominator).
-RETIRED was not used: v1 sets it only from post-probation evidence, and a
-legacy agent cannot carry a `lifecycle_state`. `paused` has the same runtime
-effect as RETIRED (the colony processes only `status = 'active'`, and seed
+RETIRED was not used: v1 sets it only from post-probation evidence, so
+setting it by hand would record evidence that does not exist. `paused` has
+the same runtime effect as RETIRED (lifecycle evaluation also runs only for
+active agents) (the colony processes only `status = 'active'`, and seed
 sync re-creates only `dead` lineages; `ensure_seed_agents` does not change
 `status`). Verified on the VPS (release `d09157f`): the colony went from
 `agents=4` to `agents=2` at 18:17:19 CEST with no errors. The update was
@@ -32,7 +38,11 @@ guarded to skip any agent with an open position, because protective exits
 handle only active agents. Undo:
 `update public.agents set status='active', updated_at=now() where lineage in ('conservative-day','news-reactive-day') and status='paused';`.
 The paused agents' equity still counts in the colony daily-loss sum, and each
-Intelligence run's AI cost is now split over two agents instead of four.
+Intelligence run's AI cost is now split over two agents instead of four. The
+dashboard agent card shows `paused` when `status = 'paused'` and
+`lifecycle_state` is not `RETIRED` (`agentState` in
+`app/dashboard/sage-live-tiles.tsx`); before, it preferred
+`lifecycle_state` and showed such an agent as `active`.
 
 Policy identifiers: `lifecycle-policy-v1` · `risk-guard-recovery-v1`
 
