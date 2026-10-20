@@ -3473,21 +3473,18 @@ function ColonyAgentHistory({
       <div className="grid grid-cols-3 gap-2 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
         <div>
           <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Affärer</p>
-          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">
-            {episodes.length}
-            {episodes.length === 100 && <span className="text-xs font-normal text-slate-400"> (senaste 100)</span>}
-          </p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">{episodes.length}</p>
+          <p className="text-[11px] text-slate-400">{episodes.length === 100 ? "de 100 senaste" : "avslutade"}</p>
         </div>
         <div>
           <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Vinstandel</p>
-          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">
-            {Math.round((100 * wins) / episodes.length)}%
-            <span className="text-xs font-normal text-slate-400"> {wins}/{episodes.length}</span>
-          </p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">{Math.round((100 * wins) / episodes.length)} %</p>
+          <p className="text-[11px] tabular-nums text-slate-400">{wins} {wins === 1 ? "vinst" : "vinster"} av {episodes.length}</p>
         </div>
         <div>
           <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Netto efter avgifter</p>
           <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: toneColor(totalPnl) }}>{signUsd(totalPnl, 2)}</p>
+          <p className="text-[11px] text-slate-400">summa för listan</p>
         </div>
       </div>
 
