@@ -370,6 +370,24 @@ export type AdvisorActions = {
 const CATEGORIES: Category[] = ["flow", "no_trades", "profitability", "learning", "research"];
 
 const SEVERITY_TONE: Record<Severity, ChipTone> = { critical: "neg", warning: "warn", info: "neutral" };
+/** Card left-edge colour for a chip tone, so a card's colour matches its chip. */
+const TONE_ACCENT: Record<ChipTone, string> = {
+  neg: SAGE.NEG,
+  warn: "#d59f00",
+  pos: SAGE.POS,
+  accent: SAGE.ACCENT,
+  neutral: "#b6c6b9",
+};
+
+/** Section heading inside the advisor body: divider, title and a count. */
+function SectionHeader({ title, count }: { title: string; count?: number }) {
+  return (
+    <div className="mt-6 flex items-center gap-2 border-t pt-4" style={{ borderColor: SAGE.BORDER }}>
+      <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+      {count !== undefined && <Chip>{count}</Chip>}
+    </div>
+  );
+}
 const STATUS_TONE: Record<ReportStatus, ChipTone> = { CRITICAL: "neg", ATTENTION: "warn", INCOMPLETE: "warn", OK: "pos" };
 const TIER_TONE: Record<string, ChipTone> = {
   deterministic: "accent",
@@ -473,6 +491,8 @@ function FindingCard({ finding, lang }: { finding: AdvisorFinding; lang: Lang })
   const t = useT().advisor;
   return (
     <Expandable
+      card
+      accent={TONE_ACCENT[SEVERITY_TONE[finding.severity] ?? "neutral"]}
       defaultOpen={finding.severity === "critical"}
       title={
         <>
@@ -777,6 +797,8 @@ function AgentCard({
   const insufficient = row.evidence_status && !row.evidence_status.sufficient_for_no_trade_analysis && !row.evidence_status.sufficient_for_profitability_analysis;
   return (
     <Expandable
+      card
+      accent={TONE_ACCENT[(cause && ROOT_CAUSE_TONE[cause.classification]) || "neutral"]}
       defaultOpen={cause ? !["trading", "neutral_market_signal"].includes(cause.classification) : false}
       title={
         <>
@@ -1219,7 +1241,7 @@ export function StrategyAdvisorView({
 
           <p className="mt-3 text-sm font-medium text-slate-800">{report.headline[lang]}</p>
 
-          <div className="mt-3 rounded-xl p-3" style={{ background: SAGE.SURFACE_ALT }}>
+          <div className="mt-3 rounded-xl border p-3.5" style={{ background: SAGE.SURFACE_ALT, borderColor: SAGE.BORDER }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>{t.aiTitle}</Label>
               {activeSynthesis && (
@@ -1242,7 +1264,10 @@ export function StrategyAdvisorView({
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
+          <div
+            className="mt-3 grid grid-cols-2 gap-3 rounded-xl border bg-white p-3.5 shadow-sm sm:grid-cols-3 xl:grid-cols-7"
+            style={{ borderColor: SAGE.BORDER }}
+          >
             <Stat k={t.agents} v={`${report.summary.agents_with_entries ?? "—"}/${report.summary.agents_total} ${t.withEntries}`} />
             <Stat k={t.withFills} v={`${report.summary.agents_with_buy_fills ?? "—"}/${report.summary.agents_total}`} />
             <Stat k={t.profitable} v={`${report.summary.agents_profitable}/${report.summary.agents_total}`} />
@@ -1252,9 +1277,9 @@ export function StrategyAdvisorView({
             <Stat k={t.breakEven} v={breakEven !== null ? `${breakEven.toFixed(2)}%` : "—"} />
           </div>
 
-          <div className="mt-4">
-            <Label>{t.agentsTitle}</Label>
-            <div className="mt-2 space-y-2">
+          <div>
+            <SectionHeader title={t.agentsTitle} count={report.agents.length} />
+            <div className="mt-3 space-y-3">
               {report.agents.map((row) => (
                 <AgentCard key={row.agent_id} row={row} lang={lang} synthesis={activeSynthesis} onQueue={onQueue} />
               ))}
@@ -1262,7 +1287,7 @@ export function StrategyAdvisorView({
           </div>
 
           {report.autonomy && (
-            <div className="mt-4 rounded-xl p-3 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
+            <div className="mt-4 rounded-xl border p-3.5 text-xs" style={{ background: SAGE.SURFACE_ALT, borderColor: SAGE.BORDER }}>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Label>{t.autonomyTitle}</Label>
                 <Chip tone={report.autonomy.auto_hypothesis_enabled ? "pos" : "neutral"}>{t.autoHypothesis}: {report.autonomy.auto_hypothesis_enabled ? t.on : t.off}</Chip>
@@ -1316,7 +1341,8 @@ export function StrategyAdvisorView({
             </div>
           )}
 
-          <div className="mt-4 flex flex-wrap gap-1.5" role="tablist">
+          <SectionHeader title={t.findingsTitle} count={report.findings.length} />
+          <div className="mt-3 flex flex-wrap gap-1.5" role="tablist">
             {(["all", ...CATEGORIES] as const).map((key) => {
               const count = key === "all" ? report.findings.length : counts[key] ?? 0;
               if (key !== "all" && count === 0) return null;
@@ -1336,7 +1362,7 @@ export function StrategyAdvisorView({
             })}
           </div>
 
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-3">
             {visible.length === 0 ? <Empty>{t.noFindings}</Empty> : visible.map((finding) => <FindingCard key={finding.id} finding={finding} lang={lang} />)}
           </div>
 

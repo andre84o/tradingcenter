@@ -137,6 +137,8 @@ export function Expandable({
   defaultOpen = false,
   open: openProp,
   onOpenChange,
+  card = false,
+  accent,
   children,
 }: {
   title: ReactNode;
@@ -145,6 +147,10 @@ export function Expandable({
   /** Controlled open state (optional). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Separate card: white surface, border and shadow (default: flat). */
+  card?: boolean;
+  /** Left edge colour of a card, e.g. by severity. */
+  accent?: string;
   children: ReactNode;
 }) {
   const [openState, setOpenState] = useState(defaultOpen);
@@ -154,7 +160,19 @@ export function Expandable({
     onOpenChange?.(!open);
   };
   return (
-    <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+    <div
+      className={card ? "rounded-xl border p-3.5 shadow-sm" : "rounded-xl p-3"}
+      style={
+        card
+          ? {
+              background: "#ffffff",
+              borderColor: BORDER,
+              borderLeftWidth: accent ? 4 : 1,
+              borderLeftColor: accent ?? BORDER,
+            }
+          : { background: SURFACE_ALT }
+      }
+    >
       <button onClick={toggle} className="flex w-full items-center justify-between gap-2 text-left">
         <span className="flex min-w-0 flex-wrap items-center gap-2">{title}</span>
         <span className="flex shrink-0 items-center gap-2">
