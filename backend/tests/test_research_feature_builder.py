@@ -1,3 +1,5 @@
+import pytest
+
 from app.services.research_feature_builder import (
     FEATURE_DSL_VERSION,
     build_candidate_feature_resolution,
@@ -757,3 +759,157 @@ def test_semantic_triangle_rule_is_not_misclassified_as_alias() -> None:
         "deterministic_semantics_not_yet_verified"
     )
 
+
+
+def _rolling_feature_spec(
+    *,
+    feature: str,
+    op: str = "min",
+    lookback: int = 30,
+    offset: int = 0,
+    history_bars: int = 49,
+) -> dict:
+    return {
+        "feature_key": "rolling_feature_check",
+        "mode": "contextual_boundary",
+        "value_type": "number",
+        "primitive_features": [feature],
+        "history_spec": {
+            "lookback_bars": history_bars,
+            "parameter_provenance": {
+                "source": "source_evidence",
+                "segment_indexes": [0],
+            },
+            "expression": {
+                "rolling": {
+                    "op": op,
+                    "feature": feature,
+                    "lookback": lookback,
+                    "offset": offset,
+                }
+            },
+        },
+    }
+
+
+def test_rolling_min_of_quant_bollinger_bandwidth_is_point_in_time() -> None:
+    from app.services.quant import quant_research_feature_series
+    from app.services.research_feature_engine import (
+        evaluate_history_feature,
+    )
+
+    prices = [
+        100.0 + (index % 9) * 0.15 + index * 0.01
+        for index in range(70)
+    ]
+    candles = [{"close": str(value)} for value in prices]
+    spec = _rolling_feature_spec(feature="bollinger_bandwidth_pct")
+    verified = verify_feature_spec(spec)
+    assert verified["verification"]["auto_implementable"] is True
+    assert verified["verification"]["required_history_bars"] == 49
+
+    expected = min(
+        quant_research_feature_series(
+            candles, "bollinger_bandwidth_pct"
+        )[-30:]
+    )
+    observed = evaluate_feature_adapter(
+        snapshot={},
+        feature="rolling_feature_check",
+        adapters={"rolling_feature_check": spec},
+        history=candles[-49:],
+    )
+    assert float(observed) == pytest.approx(expected)
+    assert evaluate_history_feature(spec, candles=candles[-48:]) is None
+
+    # A future candle must not alter the result for the cutoff candle.
+    future = candles + [{"close": "9999"}]
+    assert evaluate_history_feature(spec, candles=future[-50:-1]) == observed
+
+
+@pytest.mark.parametrize(
+    "op,expected",
+    [("min", 2), ("max", 8), ("mean", 14 / 3)],
+)
+def test_rolling_feature_works_for_existing_numeric_values(
+    op: str,
+    expected: float,
+) -> None:
+    from app.services.research_feature_engine import evaluate_history_feature
+
+    candles = [
+        {"rsi_14": value}
+        for value in [10, 6, 8, 4, 2, 999]
+    ]
+    spec = _rolling_feature_spec(
+        feature="rsi_14", op=op,
+        lookback=3, offset=1, history_bars=6,
+    )
+    assert verify_feature_spec(spec)["verification"]["auto_implementable"]
+    assert float(evaluate_history_feature(spec, candles=candles)) == pytest.approx(
+        expected
+    )
+
+
+def test_rolling_feature_rejects_unknown_or_missing_values() -> None:
+    from app.services.research_feature_engine import evaluate_history_feature
+
+    unknown = _rolling_feature_spec(
+        feature="invented_feature", lookback=3,
+        offset=0, history_bars=3,
+    )
+    assert verify_feature_spec(unknown)["verification"]["auto_implementable"] is False
+
+    spec = _rolling_feature_spec(
+        feature="rsi_14", lookback=3,
+        offset=0, history_bars=3,
+    )
+    assert evaluate_history_feature(
+        spec, candles=[{"rsi_14": 1}, {}, {"rsi_14": 3}]
+    ) is None
+    assert evaluate_history_feature(
+        spec, candles=[{"rsi_14": 1}, {"rsi_14": 2}]
+    ) is None
+    assert evaluate_history_feature(
+        spec, candles=[{"rsi_14": 1}, {"rsi_14": float("nan")}, {"rsi_14": 3}]
+    ) is None
+
+    ambiguous = _rolling_feature_spec(
+        feature="rsi_14", lookback=3, offset=0, history_bars=3,
+    )
+    ambiguous["history_spec"]["expression"]["rolling"]["field"] = "close"
+    assert verify_feature_spec(ambiguous)["verification"]["auto_implementable"] is False
+
+
+def test_rolling_feature_warmup_for_adx_and_ema50() -> None:
+    from app.services.research_feature_engine import (
+        evaluate_history_feature,
+    )
+
+    candles = [
+        {
+            "close": str(100 + index),
+            "high": str(101 + index),
+            "low": str(99 + index),
+        }
+        for index in range(70)
+    ]
+    for feature, required in (
+        ("adx_14", 30),
+        ("ema_50_distance_pct", 52),
+    ):
+        spec = _rolling_feature_spec(
+            feature=feature, op="mean", lookback=3,
+            offset=0, history_bars=required,
+        )
+        verified = verify_feature_spec(spec)
+        assert verified["verification"]["auto_implementable"]
+        assert verified["verification"]["required_history_bars"] == required
+        assert evaluate_history_feature(
+            spec, candles=candles[-required + 1:]
+        ) is None
+        actual = evaluate_history_feature(
+            spec, candles=candles[-required:]
+        )
+        assert actual is not None
+        assert float(actual) >= 0
