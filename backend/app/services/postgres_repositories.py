@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -25,6 +26,14 @@ from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
 from app.services.lifecycle_v2 import LifecycleEvaluation
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.agent_names import (
+    FIRST_NAME_REUSE_GAP,
+    choose_first_name,
+    choose_last_name,
+)
+
+
+logger = logging.getLogger(__name__)
 
 
 def _json(value: Any) -> Jsonb:
@@ -50,6 +59,102 @@ def _json_safe(value: Any) -> Any:
 
 def _rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
+
+
+AGENT_NAME_LOCK_KEY = "tradingcenter:agent_human_names"
+
+
+async def _assign_agent_human_name(cur: Any, agent_id: UUID | str) -> None:
+    """Name a just-born agent inside the caller's transaction.
+
+    Presentation metadata only: the last name is inherited from the parent
+    (a seed starts a new family) and the first name avoids the names of the
+    ``FIRST_NAME_REUSE_GAP`` agents on either side in ``agent_number``
+    order. An unnamed parent (before the backfill ran) leaves the child
+    unnamed for ``backfill_agent_names.py`` instead of starting a family.
+    """
+
+    await cur.execute(
+        "select pg_advisory_xact_lock(hashtext(%s))",
+        (AGENT_NAME_LOCK_KEY,),
+    )
+    await cur.execute(
+        """
+        select a.id, a.agent_number, a.parent_id, a.first_name,
+               a.last_name, p.last_name as parent_last_name
+          from public.agents a
+          left join public.agents p on p.id = a.parent_id
+         where a.id = %s
+        """,
+        (agent_id,),
+    )
+    agent = await cur.fetchone()
+    if agent is None or agent.get("first_name"):
+        return
+
+    if agent.get("parent_id") is not None:
+        last_name = agent.get("parent_last_name")
+        if not last_name:
+            return
+    else:
+        await cur.execute(
+            """
+            select distinct last_name
+              from public.agents
+             where last_name is not null
+            """
+        )
+        last_name = choose_last_name(
+            used=[row["last_name"] for row in await cur.fetchall()],
+            seed=str(agent["id"]),
+        )
+
+    await cur.execute(
+        """
+        (
+          select first_name
+            from public.agents
+           where agent_number < %(number)s
+           order by agent_number desc
+           limit %(gap)s
+        )
+        union all
+        (
+          select first_name
+            from public.agents
+           where agent_number > %(number)s
+           order by agent_number asc
+           limit %(gap)s
+        )
+        """,
+        {"number": agent["agent_number"], "gap": FIRST_NAME_REUSE_GAP},
+    )
+    first_name = choose_first_name(
+        blocked=[row["first_name"] for row in await cur.fetchall()],
+        seed=str(agent["id"]),
+    )
+    await cur.execute(
+        """
+        update public.agents
+           set first_name = %s,
+               last_name = %s
+         where id = %s
+        """,
+        (first_name, last_name, agent["id"]),
+    )
+
+
+async def _name_agent_best_effort(conn: Any, agent_id: UUID | str) -> None:
+    # A naming failure must never block a birth: it runs in a savepoint and
+    # leaves the agent unnamed (the backfill script can name it later).
+    try:
+        async with conn.transaction():
+            async with conn.cursor() as cur:
+                await _assign_agent_human_name(cur, agent_id)
+    except Exception:
+        logger.warning(
+            "Agent naming skipped for %s", agent_id, exc_info=True
+        )
 
 
 class _PostgresBase:
@@ -1530,6 +1635,7 @@ class PostgresColonyRepository(_PostgresBase):
                             """,
                             (created["id"], birth_capital_usd),
                         )
+                        await _name_agent_best_effort(conn, created["id"])
             return await self.get_active_agents()
         except Exception as exc:
             raise ColonyRepositoryError(
@@ -1927,14 +2033,20 @@ class PostgresColonyRepository(_PostgresBase):
         child_genome: dict[str, Any],
     ) -> UUID | None:
         try:
-            row = await self._fetchone(
-                """
-                select public.clone_paper_agent(%s, %s) as child_id
-                """,
-                (parent_id, _json(child_genome)),
-            )
-            value = row["child_id"] if row else None
-            return UUID(str(value)) if value is not None else None
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select public.clone_paper_agent(%s, %s) as child_id
+                        """,
+                        (parent_id, _json(child_genome)),
+                    )
+                    row = await cur.fetchone()
+                value = row["child_id"] if row else None
+                if value is None:
+                    return None
+                await _name_agent_best_effort(conn, value)
+                return UUID(str(value))
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres clone_paper_agent failed: {exc}"
@@ -3782,6 +3894,7 @@ class PostgresDashboardRepository(_PostgresBase):
             agents = await self._fetchall(
                 """
                 select id, agent_number, parent_id, generation, lineage,
+                       first_name, last_name, full_name,
                        birth_capital_usd, gross_equity_usd,
                        net_equity_usd, peak_net_equity_usd,
                        status, trading_style, reproduction_count,

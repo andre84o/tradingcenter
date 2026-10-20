@@ -791,7 +791,10 @@ Lifecycle v2 changes the semantics:
 - a child begins in `ACTIVE`;
 - a child inherits the parent's `lifecycle_policy_version`;
 - a child inherits the parent's birth-capital semantics through the existing clone model;
-- genome mutation remains a separate strategy-evolution mechanism.
+- genome mutation remains a separate strategy-evolution mechanism;
+- a child inherits the parent's `last_name` (family) and draws a new
+  `first_name`; names are presentation metadata only (see
+  `docs/architecture.md`, "Human agent names").
 
 This prevents a high-capital but currently suspect `PROBATION` agent from spawning children merely because it remains above the 300% birth-capital threshold.
 

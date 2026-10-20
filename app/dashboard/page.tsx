@@ -88,6 +88,9 @@ type Overview = {
     parent_id: string | null;
     generation: number;
     lineage: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    full_name?: string | null;
     provider?: string | null;
     model?: string | null;
     net_equity_usd: string;

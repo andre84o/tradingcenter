@@ -22,6 +22,7 @@ import { requireAccessToken } from "@/lib/supabase/access-token";
 import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sage-ui";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
+import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -2973,6 +2974,9 @@ export type ColonyAgent = {
   parent_id?: string | null;
   generation?: number;
   lineage: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  full_name?: string | null;
   provider?: string | null;
   model?: string | null;
   net_equity_usd: string;
@@ -3210,14 +3214,16 @@ export function ColonyTile({
                         color={capStyle?.color ?? LAMP.off}
                         title={cap ? fill(tt.capTitle, { label: capStyle?.label ?? "", reason: cap.reason }) : tt.capUnavailable}
                       />
-                      <span className="truncate text-sm font-semibold text-slate-800">{a.lineage}</span>
+                      <span className="truncate text-sm font-semibold text-slate-800" title={agentFullLabel(a)}>
+                        {agentDisplayName(a)}
+                      </span>
                     </span>
                     <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : retired ? "neg" : "neutral"}>
                       {labelFor(t.common.enums.lifecycle, st)}
                     </Chip>
                   </div>
                   <p className="mt-0.5 text-[11px] tabular-nums text-slate-400">
-                    #{a.agent_number} · G{a.generation ?? 0}
+                    #{a.agent_number} · {agentLineageLabel(a)}
                     {a.trading_style ? ` · ${labelFor(te.tradingStyle, a.trading_style)}` : ""}
                     {a.reproduction_count ? ` · ${fill(tt.births, { n: a.reproduction_count })}` : ""}
                   </p>
@@ -3373,7 +3379,7 @@ function ColonyAgentDetail({
       <div className="flex shrink-0 items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-lg font-semibold text-slate-900">{a.lineage}</span>
+            <span className="text-lg font-semibold text-slate-900">{agentDisplayName(a)}</span>
             <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : isRetired(a) ? "neg" : "neutral"}>
               {labelFor(lc, st)}
             </Chip>
@@ -3381,7 +3387,7 @@ function ColonyAgentDetail({
             {a.stalled && <Chip tone="warn">{tt.stalled}</Chip>}
           </div>
           <p className="mt-0.5 text-xs tabular-nums text-slate-400">
-            #{a.agent_number} · G{a.generation ?? 0}
+            #{a.agent_number} · {agentLineageLabel(a)}
             {a.trading_style ? ` · ${labelFor(te.tradingStyle, a.trading_style)}` : ""}
             {a.born_at ? fill(ta.born, { date: a.born_at.slice(0, 10) }) : ""}
             {modelLabel ? ` · ${modelLabel}` : ""}
