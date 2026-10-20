@@ -12,6 +12,45 @@ The architecture is intentionally split:
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
 
+### XRP/USD and DOGE/USD research archive (code support, no automatic import)
+
+The existing Kraken OHLCVT importer and `public.historical_candles` PostgreSQL
+table now accept `XRP/USD` and `DOGE/USD`, alongside BTC/ETH. Use the same
+six archive intervals: **1, 5, 15, 60, 240 and 1440 minutes**. The
+2019-01-01 to 2026-07-01 UTC window is a *filter*, not a guarantee that
+every asset was traded throughout that period. Kraken archives omit intervals
+with no trades; coverage and gaps must be measured after import.
+
+The importer uses the shared Kraken pair mapping (`XRPUSD`, `XDGUSD`),
+also recognizing `DOGEUSD` as an alternate DOGE CSV basename. Before writing,
+it checks the verified archive checksum and requires exactly one source file
+for every requested pair and interval. Reimports upsert on the existing
+`(exchange, symbol, interval_minutes, open_time)` key.
+
+Run from `backend/` with configured PostgreSQL credentials and an **already
+available** verified full Kraken 2026Q2 OHLCVT ZIP:
+
+```bash
+python scripts/import_kraken_full_history.py \
+  --archive /path/to/Kraken_OHLCVT_Full_2026Q2.zip \
+  --symbols XRP/USD,DOGE/USD \
+  --intervals 1,5,15,60,240,1440 \
+  --start 2019-01-01T00:00:00Z \
+  --end 2026-07-01T00:00:00Z \
+  --dry-run
+```
+
+Review the preflight; remove `--dry-run` to actually persist candles.
+**Import has not been executed or verified on the production database.**
+No migration, new service, live/PAPER symbol change, automated research job,
+Vercel deploy, or historical strategy validation is part of this change.
+Keep `MARKET_DATA_SYMBOLS` on its approved PAPER assets. The existing
+single-symbol backtest and walk-forward scripts can select XRP/DOGE explicitly;
+normal Research candidate validation still follows runtime-configured
+symbols, so do not change the runtime setting merely to validate these assets.
+
+
+
 ## Production checkpoint: 2026-10-19 (PAPER-only deployment)
 
 **Verified on the production VPS on 2026-10-19.** This checkpoint supersedes the *runtime status* in dated 2026-10-10/11 checkpoints further below. Those sections remain historical, not current release or operator instructions.

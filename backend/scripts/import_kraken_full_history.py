@@ -14,6 +14,7 @@ import httpx
 
 from app.config import get_settings
 from app.services.repository_factory import create_historical_data_repository
+from app.services.market_data.kraken import KRAKEN_PAIRS
 from app.services.historical_data import (
     SupabaseHistoricalDataRepository,
     iter_kraken_ohlcvt_rows,
@@ -31,16 +32,63 @@ FULL_ARCHIVE_PART_URLS = tuple(
 )
 
 DEFAULT_SYMBOLS = ("BTC/USD", "ETH/USD")
+SUPPORTED_SYMBOLS = tuple(KRAKEN_PAIRS)
 DEFAULT_INTERVALS = (5, 15, 60, 240, 1440)
 SUPPORTED_INTERVALS = (1, 5, 15, 60, 240, 1440)
 DEFAULT_START = datetime(2019, 1, 1, tzinfo=timezone.utc)
 DEFAULT_END = datetime(2026, 7, 1, tzinfo=timezone.utc)
 MIN_FREE_BYTES_FOR_DOWNLOAD = 12 * 1024**3
 
-KRAKEN_FILE_PREFIX = {
-    "BTC/USD": "XBTUSD",
-    "ETH/USD": "ETHUSD",
-}
+# Kraken uses XDG for DOGE; permit the newer DOGE spelling in archives.
+KRAKEN_ARCHIVE_ALIASES = {"DOGE/USD": ("DOGEUSD",)}
+
+
+def target_basenames(
+    *, symbol: str, interval_minutes: int,
+) -> tuple[str, ...]:
+    primary = target_basename(
+        symbol=symbol, interval_minutes=interval_minutes,
+    )
+    return (
+        primary,
+        *(
+            f"{prefix}_{interval_minutes}.csv"
+            for prefix in KRAKEN_ARCHIVE_ALIASES.get(symbol.upper(), ())
+        ),
+    )
+
+
+def resolve_target_members(
+    members: dict[str, str],
+    *,
+    symbols: list[str],
+    intervals: list[int],
+) -> list[tuple[str, int, str]]:
+    """Validate all requested archive entries before any database writes."""
+    targets = []
+    for symbol in symbols:
+        for interval in intervals:
+            filenames = target_basenames(
+                symbol=symbol, interval_minutes=interval,
+            )
+            matches = [
+                members[name.upper()]
+                for name in filenames
+                if name.upper() in members
+            ]
+            if not matches:
+                raise ValueError(
+                    f"Missing Kraken OHLCVT file for {symbol} {interval}m; "
+                    f"expected one of: {', '.join(filenames)}"
+                )
+            if len(matches) != 1:
+                raise ValueError(
+                    f"Ambiguous Kraken OHLCVT files for {symbol} {interval}m: "
+                    + ", ".join(matches)
+                )
+            targets.append((symbol, interval, matches[0]))
+    return targets
+
 
 
 def _utc_datetime(value: str) -> datetime:
@@ -115,7 +163,7 @@ def target_basename(
     interval_minutes: int,
 ) -> str:
     normalized = symbol.upper()
-    if normalized not in KRAKEN_FILE_PREFIX:
+    if normalized not in KRAKEN_PAIRS:
         raise ValueError(
             f"Unsupported Kraken full-history symbol: {symbol}"
         )
@@ -124,7 +172,7 @@ def target_basename(
             f"Unsupported interval: {interval_minutes}"
         )
     return (
-        f"{KRAKEN_FILE_PREFIX[normalized]}_"
+        f"{KRAKEN_PAIRS[normalized]}_"
         f"{interval_minutes}.csv"
     )
 
@@ -312,10 +360,12 @@ def _member_map(
     for name in archive.namelist():
         basename = Path(name).name
         if basename:
-            members.setdefault(
-                basename.upper(),
-                name,
-            )
+            key = basename.upper()
+            if key in members:
+                raise ValueError(
+                    f"Duplicate Kraken archive filename: {basename}"
+                )
+            members[key] = name
     return members
 
 
@@ -377,8 +427,8 @@ async def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Download Kraken's verified full OHLCVT archive "
-            "and selectively import BTC/USD and ETH/USD "
-            "history into TradingCenter."
+            "and selectively import USD pair history "
+            "into TradingCenter for research and backtests."
         )
     )
     parser.add_argument(
@@ -404,6 +454,12 @@ async def main() -> None:
     parser.add_argument(
         "--symbols",
         default=",".join(DEFAULT_SYMBOLS),
+        help="Research symbols BTC/USD,ETH/USD,XRP/USD,DOGE/USD.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Verify checksum and archive files without database writes.",
     )
     parser.add_argument(
         "--intervals",
@@ -429,7 +485,7 @@ async def main() -> None:
     try:
         symbols = _parse_csv_list(
             args.symbols,
-            allowed=DEFAULT_SYMBOLS,
+            allowed=SUPPORTED_SYMBOLS,
         )
         intervals = _parse_intervals(
             args.intervals
@@ -482,8 +538,6 @@ async def main() -> None:
             + ",".join(map(str, unconfigured))
         )
 
-    repository = create_historical_data_repository(settings)
-
     print(
         "AI provider calls=0 "
         "PAPER strategy changed=false",
@@ -504,56 +558,57 @@ async def main() -> None:
             flush=True,
         )
 
-    total = 0
     with zipfile.ZipFile(
-        archive_path,
-        "r",
-        allowZip64=True,
+        archive_path, "r", allowZip64=True,
     ) as archive:
-        members = _member_map(archive)
+        try:
+            targets = resolve_target_members(
+                _member_map(archive),
+                symbols=symbols,
+                intervals=intervals,
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
 
-        for symbol in symbols:
-            for interval in intervals:
-                basename = target_basename(
-                    symbol=symbol,
-                    interval_minutes=interval,
-                )
-                member = members.get(
-                    basename.upper()
-                )
-                if member is None:
-                    raise SystemExit(
-                        "Required file missing from Kraken "
-                        f"archive: {basename}"
-                    )
+        print(
+            f"archive_preflight_ok=true files={len(targets)}",
+            flush=True,
+        )
+        for symbol, interval, member in targets:
+            print(
+                f"archive_target symbol={symbol} "
+                f"interval={interval} member={member}",
+                flush=True,
+            )
+        if args.dry_run:
+            print("dry_run=true database_writes=0", flush=True)
+            return
 
-                print(
-                    f"import_start symbol={symbol} "
-                    f"interval={interval} "
-                    f"member={member}",
-                    flush=True,
-                )
-                imported = await _import_member(
-                    archive=archive,
-                    member=member,
-                    repository=repository,
-                    exchange=(
-                        settings.market_data_provider
-                    ),
-                    symbol=symbol,
-                    interval_minutes=interval,
-                    start=start,
-                    end=end,
-                    batch_size=args.batch_size,
-                )
-                total += imported
-                print(
-                    f"import_complete symbol={symbol} "
-                    f"interval={interval} "
-                    f"rows={imported}",
-                    flush=True,
-                )
-
+        repository = create_historical_data_repository(settings)
+        total = 0
+        for symbol, interval, member in targets:
+            print(
+                f"import_start symbol={symbol} "
+                f"interval={interval} member={member}",
+                flush=True,
+            )
+            imported = await _import_member(
+                archive=archive,
+                member=member,
+                repository=repository,
+                exchange="kraken",
+                symbol=symbol,
+                interval_minutes=interval,
+                start=start,
+                end=end,
+                batch_size=args.batch_size,
+            )
+            total += imported
+            print(
+                f"import_complete symbol={symbol} "
+                f"interval={interval} rows={imported}",
+                flush=True,
+            )
     print(
         f"complete total_rows_processed={total} "
         "upsert_idempotent=true",

@@ -379,3 +379,104 @@ def test_market_structure_range_reader_rejects_empty_window() -> None:
                 history_candles=120,
             )
         )
+
+
+def test_full_history_import_supports_xrp_doge_without_changing_defaults() -> None:
+    from app.services.market_data.kraken import KrakenMarketDataClient
+    from scripts.import_kraken_full_history import (
+        DEFAULT_SYMBOLS,
+        SUPPORTED_SYMBOLS,
+        target_basename,
+        target_basenames,
+    )
+
+    assert DEFAULT_SYMBOLS == ("BTC/USD", "ETH/USD")
+    assert set(SUPPORTED_SYMBOLS) == {
+        "BTC/USD", "ETH/USD", "XRP/USD", "DOGE/USD",
+    }
+    assert target_basename(
+        symbol="XRP/USD", interval_minutes=1440,
+    ) == "XRPUSD_1440.csv"
+    assert target_basenames(
+        symbol="DOGE/USD", interval_minutes=1,
+    ) == ("XDGUSD_1.csv", "DOGEUSD_1.csv")
+    assert KrakenMarketDataClient()._pair("XRP/USD") == "XRPUSD"
+    assert KrakenMarketDataClient()._pair("DOGE/USD") == "XDGUSD"
+
+
+def test_full_history_archive_preflight_rejects_missing_and_ambiguous() -> None:
+    from scripts.import_kraken_full_history import resolve_target_members
+
+    with pytest.raises(ValueError, match="Missing Kraken"):
+        resolve_target_members(
+            {"XRPUSD_1.CSV": "XRPUSD_1.csv"},
+            symbols=["XRP/USD", "DOGE/USD"],
+            intervals=[1],
+        )
+    with pytest.raises(ValueError, match="Ambiguous Kraken"):
+        resolve_target_members(
+            {
+                "XDGUSD_1.CSV": "XDGUSD_1.csv",
+                "DOGEUSD_1.CSV": "DOGEUSD_1.csv",
+            },
+            symbols=["DOGE/USD"],
+            intervals=[1],
+        )
+
+
+def test_full_history_existing_pipeline_persists_xrp_and_doge_rows() -> None:
+    import io
+    import zipfile
+
+    from scripts.import_kraken_full_history import (
+        _import_member,
+        _member_map,
+        resolve_target_members,
+    )
+
+    archive_bytes = io.BytesIO()
+    with zipfile.ZipFile(archive_bytes, "w") as archive:
+        archive.writestr(
+            "XRPUSD_1.csv", "1767225600,2,3,1,2.5,100,10\n",
+        )
+        archive.writestr(
+            "DOGEUSD_1.csv", "1767225600,0.2,0.3,0.1,0.25,20,5\n",
+        )
+    archive_bytes.seek(0)
+
+    class FakeRepository:
+        def __init__(self):
+            self.rows = []
+
+        async def upsert_candles(self, rows):
+            self.rows.extend(rows)
+
+    repository = FakeRepository()
+    with zipfile.ZipFile(archive_bytes) as archive:
+        targets = resolve_target_members(
+            _member_map(archive),
+            symbols=["XRP/USD", "DOGE/USD"],
+            intervals=[1],
+        )
+        for symbol, interval, member in targets:
+            count = asyncio.run(
+                _import_member(
+                    archive=archive,
+                    member=member,
+                    repository=repository,
+                    exchange="kraken",
+                    symbol=symbol,
+                    interval_minutes=interval,
+                    start=datetime(2019, 1, 1, tzinfo=timezone.utc),
+                    end=datetime(2026, 7, 1, tzinfo=timezone.utc),
+                    batch_size=1,
+                )
+            )
+            assert count == 1
+
+    assert {row["symbol"] for row in repository.rows} == {
+        "XRP/USD", "DOGE/USD",
+    }
+    assert {row["exchange"] for row in repository.rows} == {"kraken"}
+    assert {row["interval_minutes"] for row in repository.rows} == {1}
+    assert all(row["source"] == "kraken_ohlcvt_csv" for row in repository.rows)
