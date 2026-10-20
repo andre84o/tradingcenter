@@ -622,21 +622,93 @@ selektionsbias (multipla jämförelser).
 - Befintliga kandidater ska bete sig byte-identiskt.
 
 **Kända avvikelser mellan körningskonfigurationen och kontrakten i steg 5b:**
-- `strategy_candidates.origin_type` tillåter bara `research_source`,
-  `post_trade` och `manual` (DB-constraint). Kandidaterna sparas därför som
-  `manual`, med `evidence.origin=system_hypothesis` och provenance till
-  profilen. Ett eget `system_hypothesis`-värde kräver en migration.
-- Knowledge Bank lagrar `evidence_quality` (`insufficient` / `weak` /
-  `medium` / `strong` / `unknown`). Evidence Policy v1 använder
-  `NOT_ENOUGH_EVIDENCE` / `EVIDENCE_SUPPORTED` / `DATA_QUALITY_BLOCKED`.
-  Steg 5b:s beskrivande etikett (`breakout-trend-evidence-label-v1`:
-  `REJECTED` / `EXPLORATORY_SIGNAL` / `REGIME_CONDITIONAL`) sparas därför i
-  experimentets sammanfattning och i kandidatens valideringssammanfattning.
-  `REPLICATED_SIGNAL` och `SUPPORTED` sätts aldrig, eftersom körningen saknar
-  oberoende fönster.
+- Origin: se gapet `ORIGIN_TYPE_SCHEMA_MISMATCH`.
+- Evidensnivå: se gapet `EVIDENCE_LEVEL_NOT_IN_KNOWLEDGE_BANK`.
 - Den isolerade runnern köar bara validering för kandidater med research
   source. Skriptet anropar därför `validate_strategy_candidate` direkt, med
   samma PostgreSQL-checkpoints. Det ska köras när runnern är idle.
+
+#### `ORIGIN_TYPE_SCHEMA_MISMATCH`
+
+**Status:** Öppen. Registrerad i steg 5b; inte åtgärdad.
+
+**Beskrivning:** Steg 5b skulle spara kandidaterna med
+`origin=system_hypothesis`. `strategy_candidates.origin_type` har en
+DB-constraint (`003_research_learning.sql`) som bara tillåter
+`research_source`, `post_trade` och `manual`. Kandidaterna sparas därför som
+`origin_type=manual`. Det systemgenererade ursprunget och provenance till
+`breakout_trend`-profilen ligger i `evidence.origin` och
+`evidence.provenance`, där bara steg 5b-skriptet läser dem.
+
+**Följder:**
+- En systemhypotes går inte att skilja från en manuellt designad kandidat på
+  kolumnnivå. Filter, rapporter och audit som läser `origin_type` blandar
+  ihop dem.
+- Flera kedjor filtrerar på `origin_type='research_source'` och kräver en
+  `research_source_id`: runnerns claim av candidate validation,
+  Feature Builder-återköningen av `needs_feature` och Strategy Proposal
+  (`strategy_proposal.py`). En systemhypotes kan därför aldrig köas av runnern
+  och aldrig nå challenger-kedjan automatiskt, även om den valideras. Det är
+  fail-closed, men det betyder också att vägen till challenger saknas.
+
+**Vad som krävs för att lösa det (eget beslut):**
+- En migration som lägger till `system_hypothesis` i check-constrainten, plus
+  en repository-metod för att skapa sådana kandidater idempotent, med
+  provenance-fingerprint som i `create_manual_research_candidate`.
+- Ett beslut om vilka kedjor som ska acceptera `system_hypothesis`:
+  runner-claim (kräver en jobbväg utan research source) och Strategy
+  Proposal. Varje sådan utvidgning behöver egna tester och samma
+  fail-closed-krav som `research_source`.
+- Eventuell backfill av steg 5b-kandidaterna (`evidence.origin =
+  'system_hypothesis'`) till det nya värdet, så att historiken blir
+  konsekvent.
+
+#### `EVIDENCE_LEVEL_NOT_IN_KNOWLEDGE_BANK`
+
+**Status:** Öppen. Registrerad i steg 5b; inte åtgärdad.
+
+**Beskrivning:** Steg 5b skulle sätta en evidensnivå per kandidat:
+`EXPLORATORY_SIGNAL`, `REPLICATED_SIGNAL`, `REGIME_CONDITIONAL`, `SUPPORTED`
+eller `REJECTED`. Den vokabulären finns inte i systemet. Det finns tre andra,
+oberoende skalor:
+- `knowledge_items.evidence_quality` (`048_knowledge_bank.sql`):
+  `insufficient` / `weak` / `medium` / `strong` / `unknown`.
+- `knowledge_items.evidence_state`: `OBSERVED` / `ASSOCIATION_ONLY` /
+  `TESTED_SUPPORTED` / `TESTED_NOT_SUPPORTED` / `INSUFFICIENT`.
+  Historical-validation-projektorn sätter alltid `OBSERVED` när fönster finns.
+- Evidence Policy v1: `NOT_ENOUGH_EVIDENCE` / `EVIDENCE_SUPPORTED` /
+  `DATA_QUALITY_BLOCKED`.
+
+Steg 5b sparar därför sin beskrivande etikett
+(`breakout-trend-evidence-label-v1`: `REJECTED` / `EXPLORATORY_SIGNAL` /
+`REGIME_CONDITIONAL`) i experimentets sammanfattning
+(`summary.evidence_level`) och i kandidatens valideringssammanfattning.
+Knowledge-items får `evidence_quality=insufficient` vid 0 trades, annars
+`weak`. `REPLICATED_SIGNAL` och `SUPPORTED` sätts aldrig, eftersom körningen
+saknar oberoende, icke-överlappande fönster.
+
+**Följder:**
+- Etiketten är osynlig för allt som läser Knowledge Bank: retrieval,
+  hypothesis ranking och Evidence Policy. Hypothesis ranking viktar bara
+  `weak`/`medium`/`strong`. En `insufficient`-post (0 trades) ger ingen
+  kvalitetspoäng.
+- Ett negativt resultat (`REJECTED`) och ett ofullständigt (`insufficient`)
+  syns båda men skiljs bara åt i experimentets sammanfattning. Knowledge Bank
+  kan inte fråga efter "avfärdade strategier" som kategori, så det
+  upprepningsskydd som negativa resultat ska ge är svagare än avsett.
+- Etikettreglerna är en körspecifik konvention i skriptet, inte en versionerad
+  policy i `app/`.
+
+**Vad som krävs för att lösa det (eget beslut):**
+- Välj en enda kanonisk skala. Antingen mappas steg 5b-vokabulären på
+  befintliga fält (t.ex. `REJECTED` → `evidence_state=TESTED_NOT_SUPPORTED`,
+  vilket kräver att projektorn får sätta det utifrån ett testat utfall), eller
+  så införs ett versionerat fält med egen constraint.
+- Flytta etikettreglerna från skriptet till en versionerad policy i `app/`.
+  `REPLICATED_SIGNAL` och `SUPPORTED` får bara sättas av Evidence Policy
+  (oberoende, icke-överlappande replikering), aldrig av en enskild körning.
+- Backfill av steg 5b-experimentens `summary.evidence_level` till den valda
+  skalan.
 
 ### Differentiated seed-agent research profiles v1
 
