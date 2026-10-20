@@ -131,7 +131,7 @@ const H = {
   fleet: 300,
   positions: 285,
   colony: 440,
-  advisor: 760,
+  advisor: 640,
   intel: 278,
   actions: 780,
   latest: 400,

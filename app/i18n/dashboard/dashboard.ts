@@ -148,6 +148,8 @@ export const dashboard = {
       aiPrefix: "AI",
       run: "körning {id}",
       httpError: "HTTP-fel {status}",
+      expand: "Visa Strategirådgivaren",
+      collapse: "Dölj Strategirådgivaren",
     },
     enums: {
       heatStatus: {
@@ -327,6 +329,8 @@ export const dashboard = {
       aiPrefix: "AI",
       run: "run {id}",
       httpError: "HTTP {status}",
+      expand: "Show the Strategy Advisor",
+      collapse: "Hide the Strategy Advisor",
     },
     enums: {
       heatStatus: {

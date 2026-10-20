@@ -5,7 +5,7 @@
 // backend report carries no execution authority. The optional AI synthesis
 // only explains and ranks the deterministic findings; it never changes them.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
@@ -1018,6 +1018,8 @@ export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: n
   );
 }
 
+const ADVISOR_OPEN_KEY = "advisor-open";
+
 /** Presentational advisor tile; data loading lives in StrategyAdvisorTile. */
 export function StrategyAdvisorView({
   report,
@@ -1040,6 +1042,25 @@ export function StrategyAdvisorView({
   const da = useT().dashboard.advisor;
   const { lang } = useLang();
   const [category, setCategory] = useState<Category | "all">("all");
+  // Open/closed is a per-browser convenience; closed shows only the header.
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(ADVISOR_OPEN_KEY) === "0") setOpen(false);
+    } catch {
+      /* storage unavailable: stay open */
+    }
+  }, []);
+  const toggleOpen = () =>
+    setOpen((value) => {
+      const next = !value;
+      try {
+        localStorage.setItem(ADVISOR_OPEN_KEY, next ? "1" : "0");
+      } catch {
+        /* storage unavailable: the toggle still works for this visit */
+      }
+      return next;
+    });
   const [synthesis, setSynthesis] = useState<AiSynthesis | null>(null);
   const [aiState, setAiState] = useState<{ busy: boolean; error: string | null; cached: boolean | null }>({ busy: false, error: null, cached: null });
 
@@ -1084,15 +1105,44 @@ export function StrategyAdvisorView({
     : undefined;
 
   return (
-    <Tile id="sg-advisor" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
-      {/* Header stays pinned while the report body scrolls inside the tile. */}
+    <Tile id="sg-advisor" className="md:col-span-6 xl:col-span-12" maxH={open ? maxH : undefined}>
+      {/* Header stays pinned while the report body scrolls inside the tile.
+          Clicking it (outside its buttons) opens or closes the tile. */}
       <div
-        className="sticky -top-5 z-10 -mx-5 -mt-5 mb-2 border-b px-5 pb-3 pt-5"
+        className={`cursor-pointer ${open ? "sticky -top-5 z-10 -mx-5 -mt-5 mb-2 border-b px-5 pb-3 pt-5" : ""}`}
         style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER }}
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+          toggleOpen();
+        }}
       >
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <TileTitle>{t.title}</TileTitle>
+          <span
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            aria-controls="sg-advisor-body"
+            aria-label={open ? da.collapse : da.expand}
+            title={open ? da.collapse : da.expand}
+            className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggleOpen();
+              }
+            }}
+          >
+            <TileTitle>{t.title}</TileTitle>
+            <svg
+              viewBox="0 0 16 16"
+              className={`h-4 w-4 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}
+              fill="none"
+              aria-hidden
+            >
+              <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
           {report && <Chip tone={STATUS_TONE[report.status] ?? "neutral"}>{label(t.status, report.status)}</Chip>}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1153,6 +1203,8 @@ export function StrategyAdvisorView({
       <p className="text-xs text-slate-500">{t.subtitle}</p>
       </div>
 
+      {open && (
+      <div id="sg-advisor-body">
       {!report && (
         <div className="mt-4">
           <Empty>{loading ? t.loading : `${t.unavailable}${error ? ` (${error})` : ""}.`}</Empty>
@@ -1300,6 +1352,8 @@ export function StrategyAdvisorView({
             </p>
           </div>
         </>
+      )}
+      </div>
       )}
     </Tile>
   );
