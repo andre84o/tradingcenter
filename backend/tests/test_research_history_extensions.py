@@ -53,6 +53,46 @@ def test_history_feature_lag_slope_numeric_and_missing_value():
     assert evaluate_history_feature(slope, candles=[{}, {}, {}]) is None
 
 
+def test_strict_rising_feature_expression_and_adx_now_vs_lag():
+    expression = {
+        "op": "and",
+        "args": [
+            {"op": "gt", "args": [
+                {"feature": "adx_14"}, {"lag": {"feature": "adx_14", "bars": 1}},
+            ]},
+            {"op": "gt", "args": [
+                {"feature": "adx_14"}, {"const": "20"},
+            ]},
+        ],
+    }
+    spec = _spec(expression, lookback=29)
+    values = [19]*27 + [21, 23]
+    assert evaluate_history_feature(
+        spec, candles=[{"adx_14": v} for v in values]
+    ) is True
+    assert evaluate_history_feature(
+        spec, candles=[{"adx_14": v} for v in [19]*27 + [23, 21]]
+    ) is False
+
+    monotonic = _spec({
+        "op": "and", "args": [
+            {"op": "gt", "args": [
+                {"feature": "rsi_14"}, {"lag": {"feature": "rsi_14", "bars": 1}},
+            ]},
+            {"op": "gt", "args": [
+                {"lag": {"feature": "rsi_14", "bars": 1}},
+                {"lag": {"feature": "rsi_14", "bars": 2}},
+            ]},
+        ],
+    }, lookback=3)
+    assert evaluate_history_feature(
+        monotonic, candles=[{"rsi_14": v} for v in [10, 12, 13]]
+    ) is True
+    assert evaluate_history_feature(
+        monotonic, candles=[{"rsi_14": v} for v in [10, 14, 13]]
+    ) is False
+
+
 def test_ema50_lag_and_slope_on_closed_240m_history():
     candles = [
         {"open": str(i+99), "high": str(i+101), "low": str(i+98),
