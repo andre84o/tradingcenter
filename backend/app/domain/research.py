@@ -39,6 +39,10 @@ class ResearchExperimentListItem(BaseModel):
     summary: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     completed_at: datetime | None = None
+    # Human name of the candidate (strategy_candidates.full_name), set on
+    # listings only; presentation metadata, lineage stays the identity.
+    strategy_full_name: str | None = None
+    strategy_last_name: str | None = None
 
 
 class ResearchExperimentListResponse(BaseModel):

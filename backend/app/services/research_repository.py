@@ -10,6 +10,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.strategy_names import name_strategy_best_effort
+
 
 class ResearchRepositoryError(RuntimeError):
     pass
@@ -1754,6 +1756,8 @@ class PostgresResearchRepository:
                             for candidate in candidates
                         ],
                     )
+                for candidate in candidates:
+                    await name_strategy_best_effort(conn, candidate["id"])
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research strategy candidate save failed: {exc}"
