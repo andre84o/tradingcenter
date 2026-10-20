@@ -1493,6 +1493,15 @@ Gate avvisar fortfarande på `benchmark_underperformance`, så vägen mot
 Champion och PAPER kräver ett separat beslut. Därefter eventuella
 förbättringar (EMA50-filter, delexits) mot samma 24 fönster.
 
+**Resultat per symbol verifierat på VPS:en 2026-10-20 på `c4ad343`:** en
+omvalidering med bara `MARKET_DATA_SYMBOLS=BTC/USD` (24 fönster omräknade,
+`reused_windows=0`, nytt fingerprint `6f3c4546…`) gav `status=validated` och
+behöll ETH/USD. `persist --spec v3 --apply` skrev därefter ett experiment per
+symbol: ett nytt för BTC/USD (`2e0e6690-…`) och det befintliga för ETH/USD
+(`54853c4d-…`). `research_experiments` har nu båda symbolerna; den äldre
+BTC/USD-raden från körningen med båda symbolerna ligger kvar eftersom den har
+ett annat valideringsfingerprint.
+
 #### `TREND_FOLLOWING_NO_EDGE`
 
 **Status:** REJECTED. Registrerad 2026-10-20. Gäller den testade
@@ -1646,6 +1655,12 @@ kandidaternas lagrade valideringar och vägrar om någon saknas eller inte är
 $PY scripts/register_operator_verdict.py MEAN_REVERSION_NO_EDGE
 $PY scripts/register_operator_verdict.py MEAN_REVERSION_NO_EDGE --apply
 ```
+
+**Verifierat på VPS:en 2026-10-20 på `c4ad343`:** torrkörningen hittade alla
+sex kandidaterna med `status=rejected` (1 745 trades, 49 fönster, snitt per
+fönster −0,51 % i bästa fallet, v6, och −1,44 % i sämsta, v2). `--apply`
+skrev en post (`projection_run_id = 048ef25f-3ee6-4831-85fa-a736997a16bb`,
+`item_count = 1`, `reused = false`).
 
 **Nästa steg:** inga fler `mean_reversion`-varianter med samma entry.
 Fokus flyttas till trendföljning på 1d.
