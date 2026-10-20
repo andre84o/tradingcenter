@@ -1149,7 +1149,8 @@ $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v5 --
 
 #### `mean_reversion` v6: 1h-signal
 
-**Status:** förberedd 2026-10-20, ej körd.
+**Status:** klart 2026-10-20. Avvisat (TESTED_NOT_SUPPORTED), bästa
+mean_reversion-versionen hittills.
 
 **Syfte:** se om längre tidsram ger rörelser som är stora nog att bära
 kostnaderna. v1:s design (inga exit-regler, fast stopp och mål) med alla fem
@@ -1168,6 +1169,27 @@ trend-following använder (beskrivet under "Research exit policy and ATR entry r
 **Break-even:** mål +4,5 % och stopp −3,0 % ger netto cirka +4,20 % och
 −3,30 % vid 10 + 5 bps per sida, alltså cirka 44 % vinnande.
 
+**Resultat** (VPS, research-klonen på main `bdc0b31`, BTC/USD, fönster 10–14,
+`saved_windows=5`, `status=rejected`, `one_or_more_challenger_gates_failed`):
+60 trades, 23 vinster, 38,3 % win rate mot break-even cirka 44 %. 2 av 5
+fönster positiva: bull +0,11 %, range +0,16 %; bear −0,93 % i snitt över tre
+fönster; totalt cirka −0,51 % per fönster. Exits: 19 mål, 33 stopp, 6
+maxhålltid, 2 slut på backtest. Medianhålltid 2 190 minuter. 30 av 37
+förlust-trades (81 %) låg på nettovinst innan de vände. Diagnose på senaste
+fönstret: `rsi_divergence` uppfylld i 2,8 % av punkterna, inga entries.
+Replay-basen blev 60m eftersom alla regler ligger på 1h, så beslut och
+stopp/mål-kontroll sker per timme; det ger samma entry-tidpunkt som 15 min
+men grövre intrabar-upplösning (stopp först vid samma candle).
+
+Ett första försök körde ETH/USD i stället (skalet hade
+`MARKET_DATA_SYMBOLS=ETH/USD`); synliga fönster: −1,55 %, −1,62 %, −0,37 %,
+alla bear.
+
+**Tolkning:** 1h minskade kostnadsbördan (60 trades mot 152 i v1) men inte
+tillräckligt. Hela förlusten kommer från bear-fönstren; bull och range är
+svagt positiva. Kvarvarande, otestad hypotes: entries bara när 4h-biasen
+inte är bearish.
+
 **Körning** (research-klonen på main). Valideringen tar period och symboler
 från miljön, inte från scriptet: utan `RESEARCH_VALIDATION_START_DATE`/`END_DATE`
 blir det standardperioden med 24 fönster (som i v5), och utan
@@ -1184,7 +1206,8 @@ $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v6 --
 
 #### `MEAN_REVERSION_NO_EDGE`
 
-**Status:** REJECTED. Registrerad 2026-10-20.
+**Status:** TESTED_NOT_SUPPORTED (valideringsstatus `rejected`). Registrerad
+2026-10-20.
 
 **Vad testades:** `mean_reversion` (`balanced-day`-profilen, 15m, BTC/USD) i
 två versioner, båda med 10 bps avgift + 5 bps slippage per sida, beslut var
@@ -1200,6 +1223,8 @@ två versioner, båda med 10 bps avgift + 5 bps slippage per sida, beslut var
   `research-exit-policy-v2` med ATR-trail från entry.
 - v5 (kandidat `79dd0add-a094-5954-b697-acb2305e1075`): som v4 men
   ATR-trail aktiverad vid +1R; körd på 24 fönster 2019 → 2026.
+- v6 (kandidat `e23aa3ba-d6a9-557d-9e57-2dac10ba8fdf`): v1:s design på 1h,
+  SL 3,0 %, TP RR 1,5, 168 h maxhålltid.
 
 Båda kördes på VPS:en 2026-10-20 från en separat klon (v1 på `d259e59`, v2 på
 `a0169a7`, som efter rebase på main är `e4299fb` med samma innehåll). Valideringen gav `status=rejected`
@@ -1246,12 +1271,11 @@ gå vidare till de strategifamiljer som återstår (se
 "Strategitestning – sammanfattning" nedan). `mean_reversion` ska inte köras
 igen med samma entry och samma exits.
 
-**Knowledge Bank:** registreras som för `BREAKOUT_TREND_NO_EDGE`: en ny post
-med `evidence_state = TESTED_NOT_SUPPORTED` och `projector_name =
-operator-verdict` för v2:s experiment (det experiment i `research_experiments`
-som har `candidate_id = bc5a1f10-…`), kopplad med `SUPPORTS` från
-experimentets fem `OBSERVED`-poster. Verifieringen på VPS:en läggs in här när
-den är gjord.
+**Knowledge Bank:** registreras för hela familjen (v1–v6) med
+`scripts/register_operator_verdict.py`, se `MEAN_REVERSION_NO_EDGE`
+(slutsats) under "Strategitestning – sammanfattning". Posten kopplas inte med
+`SUPPORTS`-relationer till experimentens `OBSERVED`-poster; den refererar
+kandidaterna i `provenance.candidate_ids`.
 
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
@@ -1355,6 +1379,22 @@ chans efter 0,30 % kostnad); behandlas som hypotes, inte som känt resultat.
   merge). Inga delexits eller breakeven i första körningen.
 - Exit-regel: 1d close under EMA200 (`exit_rules`). Maxhålltid 90 dagar
   (`research_max_hold_minutes`).
+- **`signal_exit` är exit-regeln** (granskad 2026-10-20, legitim). Regeln är
+  `ema_200_distance_pct < 0` på 1d (`exit_rules("daily_close_below_ema200")`
+  i `run_trend_following_candidates.py`), alltså senaste stängda dagens close
+  under EMA200. `research_rule_spec_v1` utvärderar exit-regler före entry och
+  ger då SELL (`strategy_registry.py`, "research rule exit condition
+  matched"); replay stänger hela positionen och sätter orsaken
+  `signal_exit` för varje stängning som inte har en tvingad orsak
+  (`backtest.py`, `reason = forced_reason or "signal_exit"`). För ett
+  registrerat genom kommer SELL bara från strategins signal, så i v3 betyder
+  `signal_exit` att trendvillkoret upphört. Regeln är deterministisk och
+  point-in-time: tidsramar läses bara upp till `now - interval`, så bara
+  stängda dagscandles används, och utan varm EMA200 är
+  `ema_200_distance_pct` 0 och regeln slår inte till. Etiketten används också
+  om en tvingad stängning (stopp, trail, maxhålltid) bara delvis fylls av
+  volymgränsen och resten stängs ett senare beslut; det påverkar orsaksräkningen,
+  inte P&L, och är inte troligt med 100 USD kapital på BTC/ETH 1d.
 - Storlek: 1 % risk per trade genom ATR-stoppet; kassa- och positionstaken
   höjda till 50 % i research-genomet så att riskbudgeten styr.
 - Körs på BTC/USD över **alla 24 fönster** (2019-01-01 → 2026-07-01), inte
@@ -1562,6 +1602,53 @@ förlusterna små.
   kraschen 2022 utan kostnad.
 - Testen bygger på en symbol och fem fönster. De räcker för att avvisa, inte
   för att godkänna.
+
+#### `MEAN_REVERSION_NO_EDGE` (slutsats)
+
+**Status:** TESTED_NOT_SUPPORTED. Registrerad 2026-10-20. Detaljer per
+version under `mean_reversion` ovan.
+
+**Vad testades:** `mean_reversion` på 15m (v1–v5) och 1h (v6), BTC/USD,
+10 bps avgift + 5 bps slippage per sida.
+
+**Resultat:**
+- 15m v1: 152 trades, 38,8 % win rate, −4,06 USD netto. Brutto −0,44 USD
+  (nära noll, under break-even cirka 46 %).
+- 15m v2–v5: inte bättre. VWAP-exit (v2, −7,20 USD), lägre mål (v3, −0,87 %
+  per fönster), ATR-trail från entry (v4, −1,22 % per fönster) och
+  scale-out, breakeven och ATR-trail efter +1R (v5, 24 fönster, −0,66 % per
+  fönster, negativt i bull, bear och range).
+- 1h (v6): 60 trades, 38,3 % win rate mot break-even cirka 44 %, cirka
+  −0,51 % per fönster. Bull +0,11 % och range +0,16 % (ett fönster var),
+  bear −0,93 % i snitt över tre fönster.
+
+**Varför det inte fungerar:** signalen hittar rörelser som är ungefär lika
+stora som kostnaden för en tur och retur (cirka 0,30 %). Två av tre
+förlust-trades låg på nettovinst innan de vände, men ingen exit (fast mål,
+VWAP, ATR-trail, scale-out, breakeven) gjorde netto positivt. Längre tidsram
+(1h) sänkte antalet trades och kostnaderna men inte tillräckligt; förlusten
+kommer från bear-fönstren.
+
+**Vad som inte testades:** 4h-tidsram, och entries bara när 4h-biasen inte
+är bearish (den enda kvarvarande hypotesen från v6). Inget av testerna visade
+att ett regimfilter skulle blockera alla entries.
+
+**Knowledge Bank:** en post med `evidence_state = TESTED_NOT_SUPPORTED`,
+`knowledge_type = STRATEGY_FAMILY_VERDICT`, `subject_key =
+strategy_family:mean_reversion`, `projector_name = operator-verdict`,
+`source_kind = operator_verdict`, `source_id =
+mean_reversion:MEAN_REVERSION_NO_EDGE`. Den byggs bara från de sex
+kandidaternas lagrade valideringar och vägrar om någon saknas eller inte är
+`rejected`. Ingen ny backtest körs. Torrkörning först, sedan `--apply`
+(idempotent):
+
+```bash
+$PY scripts/register_operator_verdict.py MEAN_REVERSION_NO_EDGE
+$PY scripts/register_operator_verdict.py MEAN_REVERSION_NO_EDGE --apply
+```
+
+**Nästa steg:** inga fler `mean_reversion`-varianter med samma entry.
+Fokus flyttas till trendföljning på 1d.
 
 **Strategifamiljer som återstår:**
 - `market_structure_shift` (`macro-swing`): `research_testable` med
@@ -2510,6 +2597,13 @@ of the short tests. PAPER/LIVE and Risk Guard ignore both: the runtime keeps
   trailing policy, a rule exit or the maximum hold. An entry without an ATR
   value is rejected (`missing_atr_for_dynamic_stop`), never sized blind.
 
+- Rule exits are not part of `research_exit_policy`. A
+  `research_rule_spec_v1` genome's `exit_rules` produce a strategy SELL
+  (evaluated before entry rules on closed candles only), and replay records
+  that close as `signal_exit`; the label is the fallback for every full close
+  without a forced reason (stop, target, trail, breakeven, max hold, end of
+  backtest). Stop, trail and max hold still run alongside; the earliest
+  trigger wins. Trend-following v3's `daily_close_below_ema200` is such a rule.
 - `research_max_hold_minutes` (added 2026-10-20): an integer from 1 to 129600
   (90 days) that replaces the `trading_style` hold limit (swing 4320, day
   1080) in research replay. `run_multitimeframe_backtest` rejects the field
