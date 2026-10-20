@@ -135,6 +135,13 @@ Live workers maintain:
 
 The Quant Engine calculates:
 
+- **Research-only ADX(14)** using Wilder-smoothed +DM/-DM/TR followed
+  by Wilder-smoothed DX. Requires 28 completed candles; returns `None`
+  before warm-up. It is a Quant snapshot feature `adx_14`, not a new
+  weighting or veto in PAPER decisions.
+- **Research-only EMA50 distance (%)**, `(close - EMA50) / EMA50 * 100`,
+  across all native frames including 240m. Returns `None` until 50
+  candles; its snapshot key is `ema_50_distance_pct`.
 - RSI 14;
 - MACD 12/26/9;
 - EMA 200 plus distance-to-EMA and explicit warm-up state;
@@ -147,6 +154,23 @@ The Quant Engine calculates:
 - support/resistance;
 - order-book imbalance;
 - a normalized score from -1 to 1.
+
+The research Feature Engine v3 extends `rolling.min/max/mean` with a
+`feature` input beside the existing raw `field` input. Numeric values
+already included in strictly closed-candle feature history can be
+aggregated for any supported feature; for `bollinger_bandwidth_pct`,
+`adx_14` and `ema_50_distance_pct`, the same Quant implementation
+reconstructs point-in-time values from OHLC and warm-up history.
+For example `{"rolling":{"op":"min","feature":"bollinger_bandwidth_pct","lookback":30,"offset":0}}`
+takes the minimum over the **30 most recent closed candles** and requires
+49 consecutive candles (20-band warm-up + 29 additional); `offset:1`
+excludes the current closed candle and requires 50. The original
+`field` form and default `offset:1` remain unchanged. Unsupported or
+nonnumeric/unavailable features, partial windows, missing warm-up and
+mixed feature-value provenance return `None` (fail closed). All history
+parameters still require source evidence; no arbitrary code or future
+candles are consulted. This is a research feature, not an activation,
+PAPER weighting or trading-risk change.
 
 EMA200, Bollinger and relative-volume fields are deterministic research/context
 features in v1. They are persisted and available to Research Learning, but they
