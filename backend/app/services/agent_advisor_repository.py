@@ -8,7 +8,7 @@ presenting partial evidence as a clean bill of health.
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from psycopg import AsyncConnection
@@ -518,6 +518,39 @@ class PostgresAgentAdvisorRepository:
         finally:
             await conn.close()
         return rows[0] if rows else None
+
+    async def latest_ai_synthesis_at(self) -> datetime | None:
+        """When the newest synthesis (any fingerprint) was created.
+
+        Used by the automatic daily synthesis as a persisted spend cap that
+        survives worker restarts.
+        """
+
+        try:
+            conn = await self._connect()
+        except Exception as exc:
+            raise AgentAdvisorRepositoryError(
+                f"Advisor database unavailable: {type(exc).__name__}"
+            ) from exc
+        try:
+            rows = await self._fetchall(
+                conn,
+                """
+                select created_at
+                from public.agent_advisor_ai_syntheses
+                order by created_at desc, id desc
+                limit 1
+                """,
+                (),
+            )
+        finally:
+            await conn.close()
+        if not rows:
+            return None
+        value = rows[0].get("created_at")
+        if isinstance(value, datetime):
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return None
 
     async def save_ai_synthesis(
         self,

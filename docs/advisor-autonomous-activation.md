@@ -18,6 +18,7 @@ given, and check the listed signal before the next step.
 | Evidence Policy → challenger | `autonomous_challenger_bridge.py` | `tradingcenter-research-runner` | `RESEARCH_AUTO_CHALLENGER_ENABLED` |
 | PAPER Shadow → Promotion Gate → PENDING activation | `workers/paper_shadow.py` | `tradingcenter-paper-shadow` | `PAPER_SHADOW_ENABLED`, `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED` |
 | Follow-up ledger (both tracks) | `agent_advisor_followup.py` | `tradingcenter-learning` | `ADVISOR_FOLLOWUP_ENABLED` |
+| Daily AI explanation of the report (one Opus call per day at most, only when the diagnosis changed) | `agent_advisor_auto_synthesis.py` | `tradingcenter-learning` | `ADVISOR_AI_AUTO_SYNTHESIS_ENABLED` (+ `ADVISOR_AI_ENABLED`) |
 
 All services read `/etc/tradingcenter/.env`, so one file controls every flag.
 

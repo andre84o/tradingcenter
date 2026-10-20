@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     advisor_auto_hypothesis_daily_limit: int = 1
     advisor_inactivity_window_days: int = 90
     advisor_followup_enabled: bool = False
+    # Automatic daily AI synthesis of the advisor report in the learning
+    # worker. Default off; requires ADVISOR_AI_ENABLED and LEARNING_ENABLED.
+    # At most one advisor-role call per interval and only when the report's
+    # semantic fingerprint has no stored synthesis.
+    advisor_ai_auto_synthesis_enabled: bool = False
+    advisor_ai_auto_synthesis_interval_hours: int = 24
     # The deterministic advisor report is expensive (tens of evidence
     # queries over 90 days of decisions). The API keeps the last built
     # report per window for this many seconds and serves concurrent
@@ -929,6 +935,18 @@ class Settings(BaseSettings):
         if not 14 <= self.advisor_inactivity_window_days <= 120:
             raise ValueError(
                 "ADVISOR_INACTIVITY_WINDOW_DAYS must be between 14 and 120"
+            )
+        if self.advisor_ai_auto_synthesis_enabled and not self.advisor_ai_enabled:
+            raise ValueError(
+                "ADVISOR_AI_AUTO_SYNTHESIS_ENABLED requires ADVISOR_AI_ENABLED=true"
+            )
+        if self.advisor_ai_auto_synthesis_enabled and not self.learning_enabled:
+            raise ValueError(
+                "ADVISOR_AI_AUTO_SYNTHESIS_ENABLED requires LEARNING_ENABLED=true"
+            )
+        if not 1 <= self.advisor_ai_auto_synthesis_interval_hours <= 168:
+            raise ValueError(
+                "ADVISOR_AI_AUTO_SYNTHESIS_INTERVAL_HOURS must be between 1 and 168"
             )
         if not 0 <= self.advisor_report_cache_seconds <= 3600:
             raise ValueError(

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+from app.ai.providers import AIProviderClient
 from app.config import get_settings
 from app.services.learning import (
     build_trade_learning_outcome,
@@ -56,6 +57,9 @@ from app.services.closed_learning_evolution_repository import (
 )
 from app.services.strategy_candidate_repository import (
     PostgresStrategyCandidateRepository,
+)
+from app.services.agent_advisor_auto_synthesis import (
+    run_advisor_auto_synthesis_once,
 )
 from app.services.agent_advisor_autonomy import (
     run_advisor_autonomous_learning_once,
@@ -170,6 +174,8 @@ async def run_learning_cycle() -> dict[str, int]:
             "advisor_auto_hypotheses_queued": 0,
             "advisor_auto_hypotheses_blocked": 0,
             "advisor_auto_errors": 0,
+            "advisor_auto_synthesis_calls": 0,
+            "advisor_auto_synthesis_errors": 0,
         }
 
     auto_strategy_evolution = _auto_strategy_evolution_enabled(settings)
@@ -751,12 +757,16 @@ async def run_learning_cycle() -> dict[str, int]:
     advisor_auto_hypotheses_queued = 0
     advisor_auto_hypotheses_blocked = 0
     advisor_auto_errors = 0
+    advisor_auto_synthesis_calls = 0
+    advisor_auto_synthesis_errors = 0
     # Strategy Advisor phase 3. Both jobs are default off. Follow-up only
     # derives the hypothesis outcome ledger from persisted chain state; the
     # autonomous hand-off queues at most the configured daily limit through
     # the same operator queue path and never calls an AI provider.
-    if getattr(settings, "advisor_followup_enabled", False) or getattr(
-        settings, "advisor_auto_hypothesis_enabled", False
+    if (
+        getattr(settings, "advisor_followup_enabled", False)
+        or getattr(settings, "advisor_auto_hypothesis_enabled", False)
+        or getattr(settings, "advisor_ai_auto_synthesis_enabled", False)
     ):
         try:
             advisor_repository = PostgresAgentAdvisorRepository(
@@ -792,6 +802,28 @@ async def run_learning_cycle() -> dict[str, int]:
                 # The autonomy job persists and logs its own heartbeat for
                 # every cycle status (ran, blocked, failed).
                 advisor_auto_errors = int(autonomy.get("errors") or 0)
+            if getattr(settings, "advisor_ai_auto_synthesis_enabled", False):
+                # Daily AI explanation of the deterministic report. One
+                # advisor-role call per interval at most, only when the
+                # report diagnosis changed; same cache the dashboard reads.
+                synthesis = await run_advisor_auto_synthesis_once(
+                    settings=settings,
+                    advisor_repository=advisor_repository,
+                    providers_factory=lambda: AIProviderClient(settings),
+                    now=datetime.now(timezone.utc),
+                )
+                advisor_auto_synthesis_calls = int(synthesis.get("calls") or 0)
+                advisor_auto_synthesis_errors = int(synthesis.get("errors") or 0)
+                if synthesis.get("status") not in {"skipped_interval", "disabled"}:
+                    print(
+                        "[learning] advisor_auto_synthesis "
+                        f"status={synthesis.get('status')} "
+                        f"calls={advisor_auto_synthesis_calls} "
+                        f"cost_usd={synthesis.get('estimated_cost_usd')} "
+                        f"fingerprint={synthesis.get('semantic_fingerprint')} "
+                        f"error={synthesis.get('error')}",
+                        flush=True,
+                    )
         except Exception as exc:
             advisor_auto_errors += 1
             print(
@@ -854,6 +886,8 @@ async def run_learning_cycle() -> dict[str, int]:
         "advisor_auto_hypotheses_queued": advisor_auto_hypotheses_queued,
         "advisor_auto_hypotheses_blocked": advisor_auto_hypotheses_blocked,
         "advisor_auto_errors": advisor_auto_errors,
+        "advisor_auto_synthesis_calls": advisor_auto_synthesis_calls,
+        "advisor_auto_synthesis_errors": advisor_auto_synthesis_errors,
     }
 
 
@@ -878,6 +912,8 @@ async def run_forever() -> None:
         f"{getattr(settings, 'advisor_followup_enabled', False)} "
         "advisor_auto_hypothesis="
         f"{getattr(settings, 'advisor_auto_hypothesis_enabled', False)} "
+        "advisor_ai_auto_synthesis="
+        f"{getattr(settings, 'advisor_ai_auto_synthesis_enabled', False)} "
         f"horizons={settings.learning_horizon_list} "
         f"poll_seconds={settings.learning_poll_seconds}",
         flush=True,

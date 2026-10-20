@@ -30,8 +30,10 @@ descriptive PAPER Learning Analysis (`LEARNING_AUTO_PAPER_ANALYSIS_ENABLED`),
 its hand-off to Autonomous Strategy Evolution
 (`LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED`), loss-only research
 (`LEARNING_AUTO_LOSS_RESEARCH_ENABLED`), historical hypothesis discovery
-(`LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED`) and Strategy Advisor autonomy
-(`ADVISOR_AUTO_HYPOTHESIS_ENABLED`, `ADVISOR_FOLLOWUP_ENABLED`). Do not move
+(`LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED`), Strategy Advisor autonomy
+(`ADVISOR_AUTO_HYPOTHESIS_ENABLED`, `ADVISOR_FOLLOWUP_ENABLED`) and the daily
+AI explanation of the advisor report (`ADVISOR_AI_AUTO_SYNTHESIS_ENABLED`,
+at most one `advisor`-role call per interval, only on a changed diagnosis). Do not move
 any of them into `tradingcenter-research.service` or
 `tradingcenter-research-runner.service`.
 
