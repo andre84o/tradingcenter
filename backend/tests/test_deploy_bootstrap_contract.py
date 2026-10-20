@@ -160,3 +160,23 @@ def test_research_orchestrator_runs_nightly_from_its_own_checkout() -> None:
     # The setup pins the timer to a staged release, never to a branch.
     assert "/opt/tradingcenter/releases/$SHA/backend" in setup
     assert "Environment=PYTHONPATH=$RELEASE" in setup
+
+
+def test_deploy_workflow_migrate_mode_applies_one_explicit_migration() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "deploy-vps.yml").read_text(
+        encoding="utf-8"
+    )
+    entry = (ROOT / "deploy" / "tradingcenter-deploy").read_text(encoding="utf-8")
+    assert "          - migrate" in workflow
+    assert "MIGRATION: ${{ inputs.migration }}" in workflow
+    assert r'[[ "$MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]]' in workflow
+    assert "environment: vps-paper" in workflow
+    # Only the explicit, acknowledged ledger path; never --apply.
+    assert (
+        'apply-postgres-migrations.sh" --apply-explicit "$MIGRATION" '
+        "--acknowledge-legacy-ledger"
+    ) in entry
+    assert '--apply"' not in entry and "--apply " not in entry
+    assert 'grep -qxF "$MIGRATION" "$MANIFEST"' in entry
+    migrate = entry.split('if [[ "$MODE" == migrate ]]; then', 1)[1].split("fi\n", 1)[0]
+    assert "systemctl" not in migrate and "api_release_switch" not in migrate

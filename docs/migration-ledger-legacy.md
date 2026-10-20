@@ -57,6 +57,11 @@ empty even though the schema is not. The repository rule is unchanged:
 
    A file whose ledger row is already `applied` is skipped; a row in
    `applying` or `failed` state stops the run until it has been inspected.
+
+   For one file the same command can run from GitHub: Actions → "Deploy VPS"
+   → `mode = migrate`, `migration = <file>` (`docs/manual-vps-deploy.md`).
+   It runs exactly `--apply-explicit <file> --acknowledge-legacy-ledger` on
+   the VPS checkout at the dispatched main SHA and restarts nothing.
 5. **Verify.** Confirm the effects directly, for example:
 
    ```sql

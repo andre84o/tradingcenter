@@ -2,9 +2,9 @@
 # VPS entrypoint for the manual GitHub "Deploy VPS" workflow.
 #
 # Installed on the VPS as /usr/local/sbin/tradingcenter-deploy (root-owned)
-# and run through `sudo -n` by the deploy user. The workflow passes exactly
-# two arguments: MODE (verify | deploy-api) and the full 40-hex main SHA it
-# was dispatched for.
+# and run through `sudo -n` by the deploy user. The workflow passes MODE
+# (verify | deploy-api | migrate), the full 40-hex main SHA it was dispatched
+# for and, for migrate only, one migration filename.
 #
 #   verify      read-only: repo clean, on main, origin/main == SHA
 #   deploy-api  stage the release directory for SHA (idempotent) and switch
@@ -13,6 +13,11 @@
 #               an unauthenticated 401, pins api-verified and keeps a
 #               rollback pointer. Workers, migrations, .env and PAPER/LIVE
 #               state are not touched.
+#   migrate     fast-forward the app checkout to SHA and apply exactly one
+#               named manifest migration with --apply-explicit FILE
+#               --acknowledge-legacy-ledger (docs/migration-ledger-legacy.md);
+#               an applied file is skipped, checksum drift or an unresolved
+#               ledger row fails closed. No service is restarted.
 #
 # Every service runs from /opt/tradingcenter/releases/<sha>/backend via a
 # systemd drop-in, so "git pull + systemctl restart" would relaunch the old
@@ -24,16 +29,18 @@ RELEASES=/opt/tradingcenter/releases
 STATE=/var/lib/tradingcenter-release
 DEPLOY_USER=andre
 
-if [[ $# -ne 2 ]]; then
-  echo "Usage: tradingcenter-deploy verify|deploy-api SHA" >&2
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+  echo "Usage: tradingcenter-deploy verify|deploy-api SHA | migrate SHA FILE" >&2
   exit 2
 fi
 
 MODE="$1"
 SHA="$2"
+MIGRATION="${3:-}"
 
 case "$MODE" in
-  verify|deploy-api) ;;
+  verify|deploy-api) [[ -z "$MIGRATION" ]] || { echo "$MODE takes no migration" >&2; exit 2; } ;;
+  migrate) [[ "$MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]] || { echo "migrate needs one migration filename" >&2; exit 2; } ;;
   *) echo "Invalid mode: $MODE" >&2; exit 2 ;;
 esac
 
@@ -65,9 +72,18 @@ if [[ "$MODE" == verify ]]; then
   exit 0
 fi
 
-# ---------------------------------------------------------------- deploy-api
+# ---------------------------------------------------------------- deploy-api / migrate
 git_as_user pull --ff-only origin main
 [[ "$(git_as_user rev-parse HEAD)" == "$SHA" ]] || { echo "App checkout did not land on $SHA" >&2; exit 1; }
+
+if [[ "$MODE" == migrate ]]; then
+  MANIFEST="$APP/backend/postgres/migrations/manifest.txt"
+  grep -qxF "$MIGRATION" "$MANIFEST" || { echo "$MIGRATION is not in the migration manifest at $SHA" >&2; exit 1; }
+  as_user bash "$APP/deploy/apply-postgres-migrations.sh" --apply-explicit "$MIGRATION" --acknowledge-legacy-ledger
+  echo "MIGRATE_OK $SHA $MIGRATION"
+  echo "services unchanged; deploy the API or workers separately"
+  exit 0
+fi
 
 as_user bash "$APP/deploy/bootstrap-vps.sh" --verify-only
 

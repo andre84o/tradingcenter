@@ -4,13 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "verify = read-only checks; deploy-api = pull main and restart API only"
+        description: "verify = read-only checks; deploy-api = pull main and restart API only; migrate = apply one named migration"
         required: true
         type: choice
         default: verify
         options:
           - verify
           - deploy-api
+          - migrate
+      migration:
+        description: "migrate only: one manifest file, e.g. 093_research_ai_proposals.sql"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -47,10 +53,18 @@ jobs:
           VPS_PORT: ${{ secrets.VPS_DEPLOY_PORT }}
           DEPLOY_MODE: ${{ inputs.mode }}
           EXPECTED_SHA: ${{ github.sha }}
+          MIGRATION: ${{ inputs.migration }}
         run: |
           set -euo pipefail
           test -n "$VPS_HOST"
           test -n "$VPS_USER"
+          EXTRA=""
+          if [[ "$DEPLOY_MODE" == migrate ]]; then
+            [[ "$MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]] || { echo "::error::migrate needs one migration filename like 093_research_ai_proposals.sql"; exit 1; }
+            EXTRA=" '$MIGRATION'"
+          elif [[ -n "$MIGRATION" ]]; then
+            echo "::error::migration is only used with mode=migrate"; exit 1
+          fi
           PORT="${VPS_PORT:-22}"
           case "$PORT" in *[!0-9]*|'') echo "Invalid SSH port" >&2; exit 1;; esac
           ssh -i "$HOME/.ssh/id_ed25519" \
@@ -59,4 +73,4 @@ jobs:
             -o ConnectTimeout=10 \
             -p "$PORT" \
             "$VPS_USER@$VPS_HOST" \
-            "sudo -n /usr/local/sbin/tradingcenter-deploy '$DEPLOY_MODE' '$EXPECTED_SHA'"
+            "sudo -n /usr/local/sbin/tradingcenter-deploy '$DEPLOY_MODE' '$EXPECTED_SHA'$EXTRA"

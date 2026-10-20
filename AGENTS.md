@@ -136,7 +136,7 @@ documents that describe the affected area say what is now true. Concretely:
 | Area | Read first |
 | --- | --- |
 | Any deploy or restart on the VPS | `docs/staged-backend-release.md`, then `docs/api-release-operations.md` (API) or `docs/worker-release-operations.md` (workers). Every service runs from a pinned release directory; `git pull` + `systemctl restart` deploys nothing. |
-| Database migrations | `docs/migration-ledger-legacy.md` and `docs/migration-evidence-audit.md`. Only `--apply-explicit … --acknowledge-legacy-ledger` on the VPS, never `--apply`. The ledger is never filled by inference. |
+| Database migrations | `docs/migration-ledger-legacy.md` and `docs/migration-evidence-audit.md`. Only `--apply-explicit … --acknowledge-legacy-ledger` on the VPS, never `--apply`. The ledger is never filled by inference. The GitHub "Deploy VPS" workflow's `migrate` mode runs exactly that for one named file (`docs/manual-vps-deploy.md`). |
 | Pausing PAPER entries | `docs/paper-entry-pause.md`. Database-level, operator only, never automated. |
 | Agent lifecycle, PROBATION, RETIRED | `docs/agent-lifecycle-policy-v1.md`. v1 is live for selected agents; RETIRED is terminal, sets `status = 'paused'`, and a retired seed lineage is not reseeded. |
 | Strategy Advisor and autonomous learning flags | `docs/advisor-autonomous-activation.md`. |
