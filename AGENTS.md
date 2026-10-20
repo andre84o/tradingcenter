@@ -103,6 +103,7 @@ Any PAPER/LIVE/Risk Guard behavior change requires a separate explicit decision.
 - Verify current `main` before editing because this repository changes frequently.
 - Prefer the existing shared validation, feature-history, checkpoint, and walk-forward infrastructure over parallel implementations.
 - Preserve fail-closed behavior when required evidence, history, provenance, or execution context is missing.
+- `/opt/tradingcenter/app` on the VPS is the deploy checkout and must stay on `main` with a clean tree. Do not check out a feature branch there; the deploy entrypoint and the GitHub "Deploy VPS" workflow refuse to run otherwise, and it has already broken two deploys (2026-10-20). Work on branches in a separate clone or locally.
 - Production runs `DATABASE_BACKEND=postgres`. A repository method added to the Supabase repository class alone will 500 in production; add it to the Postgres class too (`backend/app/services/postgres_repositories.py`).
 
 ## Documentation is part of the change
