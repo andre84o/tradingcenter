@@ -39,6 +39,8 @@ SUPPORTED_FEATURES = {
     "rsi_14",
     "ema_200",
     "ema_200_distance_pct",
+    "ema_50_distance_pct",
+    "adx_14",
     "ema_200_warmup_complete",
     "bollinger_middle_20",
     "bollinger_upper_20",
