@@ -2944,7 +2944,11 @@ const agentState = (a: ColonyAgent) =>
     ? "paused"
     : a.lifecycle_state ?? a.status ?? "unknown"
   ).toLowerCase();
-const isRetired = (a: ColonyAgent) => ["dead", "retired", "terminal"].includes(agentState(a)) || a.status === "dead";
+// An operator-paused agent no longer trades and is not re-seeded, so it is
+// shown like a retired one (dimmed, red chip, "Pensionerade" filter); the chip
+// still says "paused" because its lifecycle_state is not RETIRED.
+const isRetired = (a: ColonyAgent) =>
+  ["dead", "retired", "terminal", "paused"].includes(agentState(a)) || a.status === "dead";
 
 /** Capability lamps use clear traffic-light colours (not the muted text tones). */
 const LAMP = { green: "#22c55e", yellow: "#facc15", red: "#ef4444", off: "#cbd5e1" };
