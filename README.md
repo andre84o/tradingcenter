@@ -541,6 +541,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/walk_forward.py` / `walk_forward_runner.py` — walk-forward evaluation and persisted observational selection-bias evidence.
 - `backend/app/services/selection_bias.py` — PSR/Deflated Sharpe diagnostics over OOS walk-forward returns; PBO/CPCV are not fabricated from ordinary rolling windows.
 - `backend/app/workers/research.py` / `research_runner.py` — ingestion and isolated heavy validation.
+- `backend/scripts/run_research_orchestrator.py` — Research Test-Robot: runs a JSON queue of frozen research strategies (family, spec, test period, symbols) through the step 5b `create`/`validate`/`report`/`diagnose`/`persist` chain with the entry's validation dates, symbols and `INTELLIGENCE_POLL_SECONDS`, so the results land in `research_experiments` (Strategy Lab) with the diagnose result in `summary.diagnosis`. It only proposes a `TESTED_NOT_SUPPORTED` verdict; the operator approves with `backend/scripts/apply_research_verdict.py`. No parameter changes, no PAPER/LIVE authority; see `docs/architecture.md`, "Research orchestrator".
 
 Unknown concepts are not silently guessed. They flow into a feature-resolution/re-extraction path and fail closed when deterministic source-grounded semantics cannot be established.
 

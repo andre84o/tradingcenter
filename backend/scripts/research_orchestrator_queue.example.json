@@ -1,0 +1,13 @@
+{
+  "version": "research-orchestrator-queue-v1",
+  "entries": [
+    {
+      "id": "breakout-trend-v2-1h-v2-2020-2021-btc",
+      "strategy_family": "breakout-trend-v2-1h",
+      "spec_version": "v2",
+      "test_period": {"start": "2020-01-01", "end": "2021-12-31"},
+      "symbols": ["BTC/USD"],
+      "status": "pending"
+    }
+  ]
+}

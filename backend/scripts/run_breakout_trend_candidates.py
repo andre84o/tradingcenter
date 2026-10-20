@@ -757,7 +757,53 @@ async def _persist_experiment(
     }
 
 
+DIAGNOSIS_SUMMARY_VERSION = "research-diagnosis-summary-v1"
+
+
+def load_diagnosis(path: str | None) -> dict[str, Any] | None:
+    """A ``diagnose --output`` file, or None when no file was given."""
+    if not path:
+        return None
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Unreadable --diagnosis-file {path}: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(
+        payload.get("trade_diagnosis"), list
+    ):
+        raise SystemExit(
+            f"--diagnosis-file {path} is not a diagnose result"
+        )
+    return payload
+
+
+def diagnosis_summary(
+    diagnosis: dict[str, Any],
+    *,
+    label: str,
+    symbol: str,
+) -> dict[str, Any]:
+    """The diagnose rows of one candidate and symbol for its experiment."""
+
+    def rows(key: str) -> list[dict[str, Any]]:
+        return [
+            item
+            for item in diagnosis.get(key) or []
+            if isinstance(item, dict)
+            and item.get("symbol") == symbol
+            and item.get("label", label) == label
+        ]
+
+    return {
+        "version": DIAGNOSIS_SUMMARY_VERSION,
+        "trade_diagnosis": rows("trade_diagnosis"),
+        "rule_pass_rates": rows("rule_pass_rates"),
+        "no_history": rows("no_history"),
+    }
+
+
 async def cmd_persist(args, candidates) -> dict[str, Any]:
+    diagnosis = load_diagnosis(getattr(args, "diagnosis_file", None))
     settings = get_settings()
     research_repository, _, results_repository = await _repositories(
         settings
@@ -811,6 +857,15 @@ async def cmd_persist(args, candidates) -> dict[str, Any]:
                     "evidence_label_version": EVIDENCE_LABEL_VERSION,
                     "origin": "system_hypothesis",
                     "paper_promotion_allowed": False,
+                    **(
+                        {
+                            "diagnosis": diagnosis_summary(
+                                diagnosis, label=spec["label"], symbol=symbol
+                            )
+                        }
+                        if diagnosis is not None
+                        else {}
+                    ),
                 },
             )
             persisted.append(
@@ -1411,6 +1466,13 @@ def main() -> None:
         help="Baseline window results and reports.",
     )
     parser.add_argument("--output", help="Write the command result as JSON.")
+    parser.add_argument(
+        "--diagnosis-file",
+        help=(
+            "persist: a `diagnose --output` file whose rows are stored in "
+            "each experiment summary under `diagnosis`."
+        ),
+    )
     parser.add_argument(
         "--days",
         type=int,
