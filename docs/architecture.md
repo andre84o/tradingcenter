@@ -949,7 +949,8 @@ $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --symbol BTC
 
 #### `mean_reversion` v4: exit policy v2
 
-**Status:** förberedd 2026-10-20, ej körd.
+**Status:** klart 2026-10-20. Avvisat, men testet mätte inte det som var
+avsett, se resultatet nedan.
 
 **Syfte:** testa Groks fullständiga exit på den signal som v1–v3 visade
 hittar rörelser men tappar dem (67–72 % av förlust-trades var nettopositiva
@@ -972,6 +973,23 @@ trade och netto efter avgifter avgör. Positivt netto och minst 3 av 5
 positiva fönster motiverar fler fönster; annars är `mean_reversion` avvisad
 även med fullständig exit.
 
+**Resultat** (VPS, research-klonen på main `7ff7d1c`, `saved_windows=5`,
+`status=rejected`, `one_or_more_challenger_gates_failed`): 256 trades, 75
+vinster, 29,3 % win rate, 0 av 5 fönster positiva, snitt −1,22 % per fönster
+(bear −1,23 % över tre fönster, bull −1,40 %, range −0,98 %). Exits: 248
+`research_atr_trailing_stop_exit`, 5 `stop_loss_exit`, 1
+`research_breakeven_stop_exit`, 2 slut på backtest. Medianhålltid 375
+minuter. 97 av 181 förlust-trades (54 %) låg på nettovinst innan de vände.
+
+**Tolkning:** ATR-trailen låg över 2 %-stoppet nästan direkt efter varje köp
+och blev i praktiken stoppet; bara 5 trades nådde det ursprungliga stoppet.
+Trades stängdes innan +1R, så scale-out och breakeven kom nästan aldrig i
+spel. Testet mätte alltså ett snävt rullande stopp från första candlen, inte
+Groks upplägg där trailen tar över efter scale-out. Orsaken är att
+`atr_trail` i `research-exit-policy-v2` saknar aktiveringsnivå; procent-
+trailen har `activation_pct`. Ett v5 med aktivering vid +1R krävs för att
+testa den avsedda exiten.
+
 **Körning** (research-klonen på main, inte `/opt/tradingcenter/app`):
 
 ```bash
@@ -979,6 +997,32 @@ $PY scripts/run_mean_reversion_candidates.py create --only A --spec v4 --apply
 $PY scripts/run_mean_reversion_candidates.py validate --only A --spec v4 --output $OUT/validate_mr_v4.json
 $PY scripts/run_mean_reversion_candidates.py report --only A --spec v4 --output-dir $OUT --output $OUT/report_mr_v4.json > /dev/null
 $PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v4 --symbol BTC/USD --output $OUT/diagnose_mr_v4.json
+```
+
+#### `mean_reversion` v5: ATR-trail aktiverad vid +1R
+
+**Status:** förberedd 2026-10-20, ej körd.
+
+**Syfte:** testa den exit v4 var avsedd att testa. Enda ändringen mot v4 är
+`atr_trail.activation_r` 1,0: trailen börjar först när högsta pris sedan entry
+är +1R (+2,0 %), samtidigt som scale-out. Innan dess gäller 2 %-stoppet.
+Allt annat lika v4: samma entry-regler, sälj 50 % vid +1R, stopp till +0,1R
+vid +1,5R, trail 2 × ATR(60m), RR 10 som inget fast mål, 72 h maxhålltid,
+BTC/USD, fönster 10–14. Spec `mean-reversion-candidates-v5` (nu standard),
+kandidat `79dd0add-a094-5954-b697-acb2305e1075`. v1–v4 behåller sina id.
+
+**Bedömning:** som v4, R per trade och netto efter avgifter. Väntat jämfört
+med v4: färre `research_atr_trailing_stop_exit` före +1R, fler
+`stop_loss_exit` och fler scale-outs. Faller v5 också är `mean_reversion`
+avvisad även med Groks fullständiga exit.
+
+**Körning** (research-klonen på main, inte `/opt/tradingcenter/app`):
+
+```bash
+$PY scripts/run_mean_reversion_candidates.py create --only A --spec v5 --apply
+$PY scripts/run_mean_reversion_candidates.py validate --only A --spec v5 --output $OUT/validate_mr_v5.json
+$PY scripts/run_mean_reversion_candidates.py report --only A --spec v5 --output-dir $OUT --output $OUT/report_mr_v5.json > /dev/null
+$PY scripts/run_mean_reversion_candidates.py diagnose --candidate A --spec v5 --symbol BTC/USD --output $OUT/diagnose_mr_v5.json
 ```
 
 #### `MEAN_REVERSION_NO_EDGE`
@@ -2090,7 +2134,11 @@ it is not itself limited by candle volume (its size is at most the
 already-filled position).
 
 **ATR trail** is `high since entry − atr_multiple × ATR(14)` of
-`atr_timeframe`. The ATR used for candles after an evaluation is the snapshot
+`atr_timeframe`. Optional `activation_r` (positive) delays it until the high
+since entry is `activation_r × R` above the entry; until then the initial or
+breakeven stop applies, and without a valid R it never starts. Without
+`activation_r` the trail runs from the first candle (mean_reversion v4 showed
+that this effectively replaces a wider initial stop). The ATR used for candles after an evaluation is the snapshot
 value as of that evaluation (the entry snapshot for the first scan), so no
 future candle informs it. The timeframe is in `required_timeframes_for_genome`.
 

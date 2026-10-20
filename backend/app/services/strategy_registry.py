@@ -463,7 +463,8 @@ def _normalize_research_exit_policy_v2(
         }
 
     atr_trail = _block(
-        "atr_trail", frozenset({"atr_multiple", "atr_timeframe"})
+        "atr_trail",
+        frozenset({"atr_multiple", "atr_timeframe", "activation_r"}),
     )
     if atr_trail is not None:
         multiple = _finite_decimal(
@@ -481,6 +482,19 @@ def _normalize_research_exit_policy_v2(
                 "research_exit_policy.atr_trail.atr_timeframe",
             ),
         }
+        # Optional: the trail starts only once the high since entry is
+        # activation_r x R above the entry. Absent = trail from entry.
+        if atr_trail.get("activation_r") is not None:
+            activation_r = _finite_decimal(
+                atr_trail.get("activation_r"),
+                "research_exit_policy.atr_trail.activation_r",
+            )
+            if activation_r <= ZERO:
+                raise ValueError(
+                    "research_exit_policy.atr_trail.activation_r must be "
+                    "positive"
+                )
+            normalized["atr_trail"]["activation_r"] = str(activation_r)
 
     if len(normalized) == 1:
         raise ValueError(

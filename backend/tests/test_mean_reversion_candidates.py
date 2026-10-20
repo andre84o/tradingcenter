@@ -27,6 +27,7 @@ V1 = "mean-reversion-candidates-v1"
 V2 = "mean-reversion-candidates-v2"
 V3 = "mean-reversion-candidates-v3"
 V4 = "mean-reversion-candidates-v4"
+V5 = "mean-reversion-candidates-v5"
 
 
 def test_v1_is_frozen_to_the_validated_candidate():
@@ -174,7 +175,6 @@ def test_v4_is_v1_entries_and_stop_with_exit_policy_v2():
 
     (v1,) = module.build_candidates(V1)
     (v4,) = module.build_candidates(V4)
-    assert module.SPEC_VERSION == V4
     genome = v4["genome"]
     assert genome["stop_loss_pct"] == 0.02
     assert genome["take_profit_rr"] == 10.0
@@ -193,4 +193,19 @@ def test_v4_is_v1_entries_and_stop_with_exit_policy_v2():
     } == {
         key: value for key, value in v1["genome"].items()
         if key not in {"take_profit_rr", "rule_spec"}
+    }
+
+
+def test_v4_id_is_frozen_and_v5_only_adds_trail_activation():
+    (v4,) = module.build_candidates(V4)
+    (v5,) = module.build_candidates(V5)
+    assert str(v4["id"]) == "1a865b81-2238-57b6-8fe9-8def79d5ae95"
+    assert module.SPEC_VERSION == V5
+    assert v5["id"] != v4["id"]
+    p4 = v4["genome"]["research_exit_policy"]
+    p5 = v5["genome"]["research_exit_policy"]
+    assert p5["atr_trail"] == {**p4["atr_trail"], "activation_r": 1.0}
+    assert {k: v for k, v in p5.items() if k != "atr_trail"} == {k: v for k, v in p4.items() if k != "atr_trail"}
+    assert {k: v for k, v in v5["genome"].items() if k != "research_exit_policy"} == {
+        k: v for k, v in v4["genome"].items() if k != "research_exit_policy"
     }

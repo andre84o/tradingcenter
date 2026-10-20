@@ -463,7 +463,18 @@ def _scan_research_exit_v2(
             source: str | None = None
             if atr_trail is not None:
                 atr_value = state["atr_value"]
-                if atr_value is not None and atr_value > ZERO:
+                activation_r = atr_trail.get("activation_r")
+                # With activation_r the trail waits until the high is that
+                # many R above the entry; without a valid R it never starts.
+                trail_active = activation_r is None or (
+                    r_unit is not None
+                    and high_water >= entry + _d(activation_r) * r_unit
+                )
+                if (
+                    trail_active
+                    and atr_value is not None
+                    and atr_value > ZERO
+                ):
                     candidate = (
                         high_water
                         - _d(atr_trail["atr_multiple"]) * atr_value

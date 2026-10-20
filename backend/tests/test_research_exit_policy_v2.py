@@ -386,3 +386,57 @@ def test_results_without_v2_have_no_new_keys():
     v1 = _run({"policy_version": "profit-protection-trailing-v1", "activation_pct": 0.01, "trail_pct": 0.01})
     assert "research_exit_v2_counts" not in v1
     assert all("research_exit_events" not in t for t in v1["trade_audit"])
+
+
+# --- ATR trail activation ---------------------------------------------------
+
+ACTIVATED = {
+    "policy_version": V2,
+    "atr_trail": {"atr_multiple": 2, "atr_timeframe": 15, "activation_r": 1},
+}
+
+
+def test_activation_r_is_optional_and_normalised():
+    assert normalize_research_exit_policy(ACTIVATED)["atr_trail"] == {
+        "atr_multiple": "2", "atr_timeframe": 15, "activation_r": "1",
+    }
+    assert "activation_r" not in normalize_research_exit_policy(FULL)["atr_trail"]
+    with pytest.raises(ValueError, match="activation_r"):
+        normalize_research_exit_policy(
+            {"policy_version": V2, "atr_trail": {"atr_multiple": 2, "atr_timeframe": 15, "activation_r": 0}}
+        )
+
+
+def test_trail_waits_for_activation_and_initial_stop_holds_until_then():
+    # entry 100, stop 98, R 2, activation at 102; ATR 1 -> trail = hw - 2
+    candles, closes = _path(
+        [
+            ("100", "101.5", "99"),     # hw 101.5 < 102: no trail (would be 99.5)
+            ("100", "100.5", "98.5"),   # low 98.5 > 98 initial stop: still open
+            ("100", "102.5", "100"),    # hw 102.5 >= 102: trail 100.5
+            ("101", "101.2", "100.4"),  # low 100.4 <= 100.5 -> trail exit
+        ]
+    )
+    state = _state()
+    hit = _scan(candles, closes, state, ACTIVATED)
+    assert hit["reason"] == "research_atr_trailing_stop_exit"
+    assert Decimal(hit["market_price_usd"]) == Decimal("100.5")
+    assert hit["trigger_time"] == closes[3]
+    updates = [Decimal(e["atr_trail_stop_price"]) for e in state["events"] if e["event"] == "atr_trail_update"]
+    assert updates == [Decimal("100.5")]
+
+
+def test_without_activation_the_same_path_trails_from_the_first_candle():
+    candles, closes = _path([("100", "101.5", "99"), ("100", "100.5", "99.4")])
+    state = _state()
+    hit = _scan(candles, closes, state, {**ACTIVATED, "atr_trail": {"atr_multiple": 2, "atr_timeframe": 15}})
+    # c1: trail 99.5 from the first candle; c2 low 99.4 -> exit at 99.5
+    assert hit["reason"] == "research_atr_trailing_stop_exit"
+    assert Decimal(hit["market_price_usd"]) == Decimal("99.5")
+
+
+def test_activation_needs_a_valid_r():
+    candles, closes = _path([("100", "110", "100")])
+    state = _new_research_exit_v2_state(entry_price=Decimal("100"), initial_stop=None, atr_value=Decimal("1"))
+    assert _scan(candles, closes, state, ACTIVATED) is None
+    assert state["stop"] is None
