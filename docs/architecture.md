@@ -616,6 +616,14 @@ Profilens samlade beslut, där vilken gren som helst får trigga, valideras
 därför aldrig som en strategi. Fyra separata tester ökar också risken för
 selektionsbias (multipla jämförelser).
 
+**Delvis möjligt redan i dag (upptäckt 2026-10-20):** en feature-adapter i
+läget `derived_expression` stöder operatorerna `or`, `and`, `not` och
+jämförelser mellan två features (`research_feature_builder.py`,
+`ALLOWED_DSL_OPS`). Antingen–eller **inom samma tidsram**, till exempel
+Bollinger-breakout eller retest på 5m, går alltså att uttrycka som en härledd
+boolesk feature. Det som saknas är antingen–eller **mellan tidsramar** (5m
+eller 15m), eftersom en adapter utvärderas på en enda tidsrams snapshot.
+
 **Vad som krävs för att lösa det (eget beslut):**
 - En versionerad utökning av regelspråket, t.ex. `entry_logic` som ett
   booleskt uttrycksträd (`any`/`all` i nivåer) eller namngivna
@@ -767,6 +775,35 @@ kunskapsbanken.
 
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
+
+#### `mean_reversion` (balanced-day): kort test
+
+**Status:** körs. Startad 2026-10-20; resultatet registreras här.
+
+**Kandidat:** `backend/scripts/run_mean_reversion_candidates.py` (spec
+`mean-reversion-candidates-v1`, lineage `mean-reversion-15m`). Profilens gate
+(`_balanced_gate`) har en enda gren och blir därför en kandidat som ger exakt
+samma beslut som gaten (`tests/test_mean_reversion_candidates.py`). Alla villkor
+på 15m: `rsi_divergence = bullish` (lägre botten i pris men högre RSI mellan de
+två senaste bekräftade bottnarna), stängning på eller under `vwap_20`,
+`nearest_support_strength >= 70`, `nearest_support_distance_pct <= 1` och
+EMA200-uppvärmning klar. Jämförelsen mot VWAP är en verifierad härledd feature
+(`derived_expression`, `lte(close_price, vwap_20)`). Bara long.
+
+**Inställningar:** beslut var 15:e minut, 240 candles, 72 h maxhålltid
+(`swing`), stopp 2,0 % (seedens värde) och `take_profit_rr` 1,5 (mål +3,0 %;
+seedens 2,1 sänkt för testet), övrig risk från `balanced-day`-seeden
+(positionsstorlek 8 % av kassan). 10 + 5 bps per sida ger break-even vid cirka
+46 % vinnande trades. Ingen exit vid VWAP: bara stopp, mål och maxhålltid, som
+i breakout-testet. Profilens stopp under stödet går inte att uttrycka i
+genomet (`MISSING_ATR_STOP_IN_GENOME`).
+
+**Testupplägg:** BTC/USD, walk-forward-fönster 10–14 (samma perioder som
+breakout v3, 2022-06-02 → 2023-09-27), så att strategierna jämförs på samma
+marknad. Skriptet återanvänder breakout-skriptets kommandon oförändrade. Det
+har ingen baslinje: `balanced-day`-seeden kräver Macro, som saknar historik,
+så dess FAITHFUL-replay kan aldrig köpa. Skriptet körs från en separat klon,
+aldrig från deploy-checkouten `/opt/tradingcenter/app`.
 
 ### Differentiated seed-agent research profiles v1
 
