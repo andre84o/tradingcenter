@@ -228,3 +228,40 @@ def test_settings_validation() -> None:
     ok = Settings(_env_file=None, advisor_ai_auto_synthesis_enabled=True, advisor_ai_enabled=True,
                   learning_enabled=True, database_backend="postgres", database_url="postgresql://x")
     assert ok.advisor_ai_auto_synthesis_interval_hours == 24
+
+
+def test_token_limit_failure_counts_the_billed_call(monkeypatch) -> None:
+    _stub_report(monkeypatch)
+
+    class TruncatingProviders(FakeProviders):
+        async def call(self, *, role, system, prompt):
+            self.calls += 1
+            from app.ai.providers import ProviderResult
+
+            return ProviderResult(
+                role=role, provider="anthropic", model="claude-opus-5-5", text="{",
+                input_tokens=10, output_tokens=12000, cached_tokens=0, search_queries=0,
+                source_urls=[], estimated_cost_usd=Decimal("0.24"), finish_reason="max_tokens",
+            )
+
+    providers = TruncatingProviders()
+    result = _run(run_advisor_auto_synthesis_once(
+        settings=_settings(), advisor_repository=FakeRepo(latest_at=NOW - timedelta(days=2)),
+        providers_factory=lambda: providers, now=NOW,
+    ))
+    assert result["status"] == "failed"
+    assert "token limit" in result["error"]
+    assert result["calls"] == 1
+    assert providers.calls == 1
+
+
+def test_advisor_role_cap_and_prompt_brevity() -> None:
+    from app.ai.catalog import get_model_spec
+    from app.services.agent_advisor_ai import build_synthesis_prompt
+
+    spec = get_model_spec("advisor")
+    assert spec.max_output_tokens == 12000
+    assert spec.reasoning_effort == "low"
+    prompt = build_synthesis_prompt({"status": "READY", "findings": [], "agents": [], "recommendations": []})
+    assert "at most two sentences" in prompt
+    assert "at most three caveats per agent" in prompt

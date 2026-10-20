@@ -540,7 +540,7 @@ def test_advisor_model_spec_omits_thinking_and_prices_opus() -> None:
     spec = get_model_spec("advisor")
     body = anthropic_request_body(spec, "sys", "prompt")
     assert "thinking" not in body
-    assert body["output_config"] == {"effort": "medium"}
+    assert body["output_config"] == {"effort": "low"}
     critic = anthropic_request_body(get_model_spec("critic"), "sys", "prompt")
     assert critic["thinking"] == {"type": "disabled"}
     cost = estimate_cost_usd(spec=spec, input_tokens=1_000_000, output_tokens=0)

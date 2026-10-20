@@ -66,12 +66,16 @@ MODEL_SPECS: dict[str, ModelSpec] = {
     ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
+    # Output tokens include adaptive thinking. The bilingual answer for five
+    # agents and up to twenty recommendations exhausted 6000 in production
+    # (2026-10-20), so the cap is 12000 with low effort: the task is a
+    # ranking and explanation of an already deterministic report.
     "advisor": ModelSpec(
         "advisor",
         "anthropic",
         "claude-opus-5-5",
-        6000,
-        "medium",
+        12000,
+        "low",
         thinking="adaptive",
     ),
 }

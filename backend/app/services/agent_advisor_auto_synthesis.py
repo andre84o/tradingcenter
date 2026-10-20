@@ -127,6 +127,9 @@ async def run_advisor_auto_synthesis_once(
         result["next_call_after"] = latest_at + interval
         return result
 
+    # ``calls`` counts provider calls attempted: a call that returns an
+    # unusable answer (token limit, invalid JSON) is still billed.
+    result["calls"] = 1
     try:
         synthesis = await synthesize_advisor_report(
             report=report,
@@ -134,6 +137,8 @@ async def run_advisor_auto_synthesis_once(
             repository=advisor_repository,
         )
     except AIBudgetBlockedError as exc:
+        # The budget guard refuses before any provider request is made.
+        result["calls"] = 0
         result["status"] = "blocked_budget"
         result["errors"] = 1
         result["error"] = str(exc)[:300]
@@ -145,7 +150,8 @@ async def run_advisor_auto_synthesis_once(
         return result
 
     result["status"] = "synthesized"
-    result["calls"] = 0 if synthesis.get("cached") else 1
+    if synthesis.get("cached"):
+        result["calls"] = 0
     result["estimated_cost_usd"] = synthesis.get("estimated_cost_usd")
     result["provider"] = synthesis.get("provider")
     result["model"] = synthesis.get("model")

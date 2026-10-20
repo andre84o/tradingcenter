@@ -80,7 +80,7 @@ def test_critic_and_advisor_specs_are_untouched() -> None:
         "anthropic", "claude-sonnet-5", 2400, "low"
     )
     assert (advisor.provider, advisor.model, advisor.max_output_tokens, advisor.thinking) == (
-        "anthropic", "claude-opus-5-5", 6000, "adaptive"
+        "anthropic", "claude-opus-5-5", 12000, "adaptive"
     )
 
 

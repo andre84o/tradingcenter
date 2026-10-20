@@ -232,7 +232,10 @@ def build_synthesis_prompt(report: dict[str, Any]) -> str:
         "recommendations whose evidence_tier is statistically_supported or "
         "deterministic and whose validation has no blockers. Be explicit when "
         "evidence is insufficient. Write every text in both Swedish (sv) and "
-        "English (en). Use only ids that appear in the report.\n"
+        "English (en). Use only ids that appear in the report. Be brief: each "
+        "explanation at most two sentences, each caveat and each reason one "
+        "short sentence, at most three caveats per agent, and no repetition "
+        "between agents.\n"
         "Return exactly this JSON shape:\n" + OUTPUT_SCHEMA_TEXT
     )
 
