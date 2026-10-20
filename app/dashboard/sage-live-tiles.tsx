@@ -275,6 +275,7 @@ function Status({ s, empty }: { s: Loadable<unknown>; empty?: string }) {
 
 type EpisodeSummary = {
   id: string;
+  agent_id?: string | null;
   lineage: string;
   symbol: string;
   opened_at: string;
@@ -3305,7 +3306,7 @@ function ColonyAgentDetail({
         className="sage-scroll -mr-3 min-h-0 flex-1 overflow-y-auto pr-3"
       >
         {tab === "trades" ? (
-          <ColonyAgentHistory apiUrl={apiUrl} agentId={a.id} />
+          <ColonyAgentHistory apiUrl={apiUrl} agentId={a.id} lineage={a.lineage} />
         ) : (
           <div className="space-y-3">
       {/* capability */}
@@ -3405,17 +3406,31 @@ function ColonyAgentDetail({
   );
 }
 
-function ColonyAgentHistory({ apiUrl, agentId }: { apiUrl: string; agentId: string }) {
+function ColonyAgentHistory({
+  apiUrl,
+  agentId,
+  lineage,
+}: {
+  apiUrl: string;
+  agentId: string;
+  lineage: string;
+}) {
   const result = useLoad(
-    [apiUrl, agentId],
+    [apiUrl, agentId, lineage],
     async (getToken, force) => {
       const payload = await apiGet<{ episodes: EpisodeSummary[] }>(
         apiUrl,
-        `/v1/agent-replay/trades?agent_id=${encodeURIComponent(agentId)}&limit=100`,
+        `/v1/agent-replay/trades?agent_id=${encodeURIComponent(agentId)}&lineage=${encodeURIComponent(lineage)}&limit=100`,
         await getToken(),
         force,
       );
-      return payload.episodes ?? [];
+      const rows = payload.episodes ?? [];
+      // Fail closed if a lagging backend ignores the agent_id query parameter.
+      // Never show another agent's trades, even for the same lineage.
+      return {
+        episodes: rows.filter((trade) => trade.agent_id === agentId),
+        rejectedForeignRows: rows.some((trade) => trade.agent_id !== agentId),
+      };
     },
   );
   if (result.loading && !result.data) {
@@ -3424,13 +3439,24 @@ function ColonyAgentHistory({ apiUrl, agentId }: { apiUrl: string; agentId: stri
   if (result.error) {
     return <p role="alert" className="py-6 text-sm text-rose-700">Handelshistoriken kunde inte hämtas ({result.error}).</p>;
   }
-  const episodes = result.data ?? [];
+  const episodes = result.data?.episodes ?? [];
   if (episodes.length === 0) {
-    return <p className="py-6 text-sm text-slate-500">Agenten har inga avslutade affärer ännu.</p>;
+    return (
+      <p className="py-6 text-sm text-slate-500">
+        {result.data?.rejectedForeignRows
+          ? "Inga verifierade affärer för denna agent. Backend returnerade andra agenters historik och resultatet har därför dolts."
+          : "Agenten har inga avslutade affärer ännu."}
+      </p>
+    );
   }
 
   return (
     <section aria-label="Agentens avslutade affärer">
+      {result.data?.rejectedForeignRows && (
+        <p role="status" className="mb-3 text-xs text-amber-700">
+          Backend returnerade även andra agenters affärer. De har filtrerats bort. Kontrollera att senaste API-versionen är driftsatt.
+        </p>
+      )}
       <p className="mb-3 text-xs text-slate-500">
         {episodes.length === 100 ? "De 100 senaste" : episodes.length} avslutade affärer för denna agent. Resultat efter handelsavgifter.
       </p>
