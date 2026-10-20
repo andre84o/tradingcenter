@@ -531,12 +531,13 @@ via exponerade fönster: medianen över alla 48 fönster är exakt 0 (21
 positiva, 8 utan trades), över de 40 exponerade +0,243 %. Per symbol är
 medianen över exponerade fönster negativ för BTC/USD (−0,278 %, 8 av 20
 positiva) och positiv för ETH/USD (+0,576 %, 13 av 20); grinden mäter som
-förut poolat över symbolerna. Det som återstår före PAPER: PAPER kör inte
-v3:s valideringsexits (`research_exit_policy`, `research_entry_risk`,
-`research_max_hold_minutes` läses bara av replay; PAPER skulle använda
-`stop_loss_pct = 0.03`, `take_profit_rr = 2.2` och swing-hålltiden), och
-PAPER Shadow mäter en dagsstrategi på 4-timmars avkastning. Båda är
-beslutade att åtgärdas (2026-10-20) i separata ändringar.
+förut poolat över symbolerna. Det som återstår före PAPER: PAPER håller nu
+en rule-spec-Champion i `research_max_hold_minutes` (90 dagar för v3), men
+kör ännu inte ATR-startstoppet (`research_entry_risk`) eller
+chandelier-trailingen (`research_exit_policy`); aktivering av v3 vägras
+därför tills de stöds. PAPER Shadow mäter dessutom en dagsstrategi på
+4-timmars avkastning. Båda är beslutade att åtgärdas (2026-10-20) i
+separata ändringar.
 
 ## Champion PAPER Activation v1
 
@@ -1243,8 +1244,9 @@ v1–v5 behåller sina id.
 
 **Maxhålltid:** replay hårdkodar 72 h för `swing` och 18 h för `day`. v6 sätter
 genomfältet `research_max_hold_minutes` = 10080 (168 h), samma fält som
-trend-following använder (beskrivet under "Research exit policy and ATR entry risk" nedan); PAPER behåller
-`agents.max_holding_minutes`.
+trend-following använder (beskrivet under "Research exit policy and ATR entry risk" nedan). PAPER använder
+fältet för en aktiverad `research_rule_spec_v1`-Champion (sedan
+2026-10-20), annars `agents.max_holding_minutes` som förut.
 
 **Break-even:** mål +4,5 % och stopp −3,0 % ger netto cirka +4,20 % och
 −3,30 % vid 10 + 5 bps per sida, alltså cirka 44 % vinnande.
@@ -2782,8 +2784,22 @@ of the short tests. PAPER/LIVE and Risk Guard ignore both: the runtime keeps
   1080) in research replay. `run_multitimeframe_backtest` rejects the field
   outside `BacktestMode.RESEARCH`, candidate validation rejects invalid
   values (`invalid_research_max_hold_minutes`), and the result echoes the
-  effective `max_hold_minutes`. PAPER keeps the agent row's
-  `max_holding_minutes` from settings and never reads the field.
+  effective `max_hold_minutes`. PAPER (since 2026-10-20, decision to run
+  trend-following v3's validated exits): Champion activation of a
+  `research_rule_spec_v1` genome writes the field to
+  `agents.max_holding_minutes` (`champion_max_holding_minutes` in
+  `paper_activation.py`), so `paper_positions.max_exit_at` and the existing
+  protective `maximum_holding_time_exit` enforce it. Positions opened before
+  an activation keep their frozen `max_exit_at`. On any other strategy type
+  the field makes activation fail (`research_max_hold_minutes_not_paper_supported`),
+  an invalid value too (`invalid_research_max_hold_minutes`). Genomes
+  without the field keep the genome's `max_holding_minutes` or the style
+  default, as before. Seed agents are unchanged.
+- PAPER activation refuses `research_entry_risk` and `research_exit_policy`
+  (`research_entry_risk_not_paper_supported`,
+  `research_exit_policy_not_paper_supported`) until PAPER executes them;
+  before 2026-10-20 they were silently ignored, so a Champion would have
+  traded different exits than were validated.
 
 Both are resolved from the genome by `strategy_registry` (`normalize_research_
 exit_policy`, `normalize_research_entry_risk`; unknown keys, wrong versions or
