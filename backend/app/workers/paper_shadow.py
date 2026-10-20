@@ -224,6 +224,9 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                         cache=history_cache,
                     ),
                     feature_history_result=champion_history,
+                    runtime_score_normalization=(
+                        settings.paper_score_normalization_policy
+                    ),
                 )
                 challenger_decision = evaluate_shadow_signal(
                     genome=run["challenger_config"],
@@ -238,6 +241,9 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                         cache=history_cache,
                     ),
                     feature_history_result=challenger_history,
+                    runtime_score_normalization=(
+                        settings.paper_score_normalization_policy
+                    ),
                 )
                 market_regime = classify_point_in_time_regime(
                     snapshots

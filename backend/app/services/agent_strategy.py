@@ -21,6 +21,11 @@ HIGHER_TIMEFRAME_ENTRY_FILTER_V1 = "higher-timeframe-entry-filter-v1"
 NEWS_SCORE_VERSION = "news-score-v2"
 SCORE_NORMALIZATION_LEGACY_V1 = "legacy-retained-v1"
 SCORE_NORMALIZATION_ACTIVE_V2 = "active-contributors-v2"
+# PAPER/Shadow runtime only (decision 2026-10-20): a component that is
+# unavailable or contributes exactly 0 (Macro "neutral", News without events)
+# leaves the denominator, so the score reflects the evidence that exists.
+# Never read from a genome, so replay and backtests keep their policy.
+SCORE_NORMALIZATION_NONZERO_V3 = "paper-nonzero-contributors-v3"
 REQUIRED_COMPONENT_GATE_V1 = "required-component-gate-v1"
 # v2 enforces the gate whenever a contract resolves (seed lineage contract or
 # explicit genome contract), also under legacy-retained-v1.
@@ -551,7 +556,8 @@ def evaluate_required_component_gate(
     """
     required, source = _required_component_contract(genome)
     enforced = (
-        normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2
+        normalization_policy
+        in {SCORE_NORMALIZATION_ACTIVE_V2, SCORE_NORMALIZATION_NONZERO_V3}
         or str(genome.get("required_component_gate_policy") or "").strip()
         == REQUIRED_COMPONENT_GATE_V1
         or required is not None
@@ -778,6 +784,17 @@ def score_agent(
             )
             for role in SCORE_COMPONENTS
         }
+    elif normalization_policy == SCORE_NORMALIZATION_NONZERO_V3:
+        denominator_components = {
+            role: (
+                abs(weights[role])
+                if component_availability.get(role)
+                and values[role] is not None
+                and values[role] != ZERO
+                else ZERO
+            )
+            for role in SCORE_COMPONENTS
+        }
     else:
         # Legacy v1 deliberately retains the weights of components that are
         # temporarily unavailable (News/Macro outage, a failed legacy AI
@@ -851,7 +868,17 @@ def evaluate_agent_signal(
         int,
         list[dict[str, Any]],
     ] | None = None,
+    runtime_score_normalization: str | None = None,
 ) -> AgentSignal:
+    """Decide one symbol for one agent.
+
+    ``runtime_score_normalization`` is passed by the PAPER colony and PAPER
+    Shadow only. ``paper-nonzero-contributors-v3`` applies to a
+    weighted_signal_v1 genome without an explicit
+    ``score_normalization_policy`` whose required-component contract
+    resolves (so the gate keeps blocking BUY without a required component);
+    anything else keeps the genome's policy.
+    """
     quant_context = intelligence_run.get("quant_context") or {}
     symbol_snapshots = quant_context.get(symbol) or {}
     deterministic_regime = classify_point_in_time_regime(
@@ -974,6 +1001,24 @@ def evaluate_agent_signal(
         SCORE_NORMALIZATION_ACTIVE_V2,
     }:
         normalization_policy = SCORE_NORMALIZATION_LEGACY_V1
+    runtime_normalization: dict[str, Any] | None = None
+    if runtime_score_normalization == SCORE_NORMALIZATION_NONZERO_V3:
+        explicit = genome.get("score_normalization_policy")
+        contract, _ = _required_component_contract(genome)
+        applied = not explicit and contract is not None
+        if applied:
+            normalization_policy = SCORE_NORMALIZATION_NONZERO_V3
+        runtime_normalization = {
+            "requested": SCORE_NORMALIZATION_NONZERO_V3,
+            "applied": applied,
+            "reason": (
+                "applied"
+                if applied
+                else "genome_explicit_policy"
+                if explicit
+                else "required_component_contract_unresolved"
+            ),
+        }
 
     contribution_available = {
         "quant": bool(
@@ -1119,6 +1164,7 @@ def evaluate_agent_signal(
         "components": components,
         "weights": score_weights,
         "score_normalization_policy": normalization_policy,
+        "runtime_score_normalization": runtime_normalization,
         "score_formula_version": SCORE_FORMULA_VERSION,
         "score_denominator": float(denominator),
         "score_denominator_components": {

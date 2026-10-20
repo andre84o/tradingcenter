@@ -123,8 +123,13 @@ def evaluate_shadow_signal(
     symbol: str,
     intelligence_run: dict[str, Any],
     feature_history_result: dict[str, Any] | None = None,
+    runtime_score_normalization: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a strategy on the same point-in-time inputs as PAPER."""
+    """Evaluate a strategy on the same point-in-time inputs as PAPER.
+
+    ``runtime_score_normalization`` is the PAPER setting, so a
+    weighted_signal_v1 Champion is scored exactly as the colony scores it.
+    """
 
     quant_context = intelligence_run.get("quant_context") or {}
     snapshots = quant_context.get(symbol) or {}
@@ -182,6 +187,7 @@ def evaluate_shadow_signal(
             genome=genome,
             symbol=symbol,
             intelligence_run=intelligence_run,
+            runtime_score_normalization=runtime_score_normalization,
         )
     else:
         signal = evaluate_registered_strategy(

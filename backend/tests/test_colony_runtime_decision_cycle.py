@@ -138,6 +138,7 @@ def _settings() -> SimpleNamespace:
         market_data_symbol_list=["BTC/USD"],
         quant_timeframe_list=[1],
         quant_history_candles=120,
+        paper_score_normalization_policy="legacy-retained-v1",
         quant_min_candles=40,
         analysis_timeframe_list=[1],
         colony_max_daily_loss_pct=Decimal("0"),
@@ -321,3 +322,108 @@ def test_colony_persists_stale_entry_rejection(monkeypatch) -> None:
         == "10"
     )
     assert repository.failed_contexts == []
+
+
+def test_colony_logs_knowledge_recommendations_without_changing_decision(
+    monkeypatch,
+) -> None:
+    colony = FakeColonyRepository(_agent())
+    intelligence = FakeIntelligenceRepository()
+    seen_runtime_policies: list[str | None] = []
+    evidence_reads: list[int] = []
+
+    async def fake_process_protective_exits(**kwargs):
+        return 0
+
+    async def fake_process_lifecycle(**kwargs):
+        return "active"
+
+    async def fake_knowledge_evidence(settings):
+        evidence_reads.append(1)
+        return (
+            [
+                {
+                    "knowledge_item_id": "ki-1",
+                    "lineage": "trend-following-1d",
+                    "symbol_scope": ["BTC/USD"],
+                    "sample_size": 87,
+                    "metrics": {
+                        "win_rate_pct": "46.0",
+                        "compound_strategy_return_pct": "112.4",
+                    },
+                    "genome": {
+                        "research_exit_policy": {
+                            "atr_trail": {"multiplier": 3}
+                        }
+                    },
+                }
+            ],
+            None,
+        )
+
+    def fake_evaluate_agent_signal(**kwargs):
+        seen_runtime_policies.append(
+            kwargs.get("runtime_score_normalization")
+        )
+        return AgentSignal(
+            action=TradeAction.HOLD,
+            confidence=Decimal("0.50"),
+            score=Decimal("0"),
+            rationale="test hold",
+            snapshot={"test_signal": True},
+        )
+
+    monkeypatch.setattr(colony_worker, "get_settings", _settings)
+    monkeypatch.setattr(
+        colony_worker,
+        "create_colony_repository",
+        lambda _settings: colony,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "create_intelligence_repository",
+        lambda _settings: intelligence,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "_process_protective_exits",
+        fake_process_protective_exits,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "_process_lifecycle",
+        fake_process_lifecycle,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "_knowledge_evidence",
+        fake_knowledge_evidence,
+    )
+    monkeypatch.setattr(
+        colony_worker,
+        "evaluate_agent_signal",
+        fake_evaluate_agent_signal,
+    )
+
+    asyncio.run(colony_worker.run_once())
+
+    assert evidence_reads == [1]
+    assert seen_runtime_policies == ["legacy-retained-v1"]
+    assert len(colony.saved_decisions) == 1
+    row = colony.saved_decisions[0]
+    assert row["action"] == TradeAction.HOLD
+    block = row["strategy_snapshot"]["knowledge_recommendations"]
+    assert block["status"] == "available"
+    assert block["authority"]["decision_effect"] == "none_observational_v1"
+    assert [item["recommendation"] for item in block["recommendations"]] == [
+        "consider ATR-trailing from trend-following-1d "
+        "(win_rate 46%, BTC/USD)"
+    ]
+
+
+def test_colony_knowledge_read_is_unavailable_without_postgres() -> None:
+    evidence, reason = asyncio.run(
+        colony_worker._knowledge_evidence(_settings())
+    )
+    assert evidence is None
+    assert reason == "postgres_backend_required"

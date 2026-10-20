@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.config import Settings
+from app.config import Settings as _Settings
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SEED_AGENT_GENOMES,
@@ -11,6 +11,14 @@ from app.services.component_reachability_audit import (
     AUDIT_VERSION,
     build_component_reachability_audit,
 )
+
+
+def Settings(**overrides):  # noqa: N802
+    """These tests pin the legacy denominator they were written for; the
+    PAPER runtime policy has its own tests in test_paper_score_normalization.
+    """
+    overrides.setdefault("paper_score_normalization_policy", "legacy-retained-v1")
+    return _Settings(**overrides)
 
 
 def _intelligence_run(
@@ -374,3 +382,32 @@ def test_missing_quant_context_is_technically_broken() -> None:
         state = row["current_state_by_symbol"]["BTC/USD"]
         assert state["classification"] == "technically_broken"
         assert state["blocking_gate"] == "quant_context_missing"
+
+
+def test_paper_nonzero_v3_runtime_matches_colony_denominator() -> None:
+    # PAPER runtime policy: neutral Macro and disabled News leave the
+    # denominator, so balanced-day can reach its threshold on Quant alone;
+    # the audit uses the same rule as the colony.
+    report = build_component_reachability_audit(
+        settings=_Settings(
+            paper_score_normalization_policy="paper-nonzero-contributors-v3"
+        ),
+        intelligence_run=_intelligence_run(),
+    )
+    balanced = _by_lineage(report)["balanced-day"]
+
+    assert balanced["max_reachable_buy_score"] == pytest.approx(1.0)
+    assert balanced["buy_reachable"] is True
+    btc = balanced["current_state_by_symbol"]["BTC/USD"]
+    # Current state: Macro is neutral (0), so only Quant counts.
+    assert btc["current_state_max_score"] == pytest.approx(1.0)
+
+    legacy = _by_lineage(
+        build_component_reachability_audit(
+            settings=Settings(), intelligence_run=_intelligence_run()
+        )
+    )["balanced-day"]["current_state_by_symbol"]["BTC/USD"]
+    assert legacy["current_state_max_score"] == pytest.approx(1.0 / 2.6)
+    assert btc["current_score"] == pytest.approx(
+        legacy["current_score"] * 2.6
+    )

@@ -8,7 +8,9 @@ from app.domain.models import TradeAction
 from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
+    SCORE_NORMALIZATION_NONZERO_V3,
     SEED_AGENT_GENOMES,
+    _required_component_contract,
     evaluate_agent_signal,
     evaluate_required_component_gate,
     macro_unavailable_reason,
@@ -280,9 +282,11 @@ def _current_state_by_symbol(
     denominator: Decimal,
     entry_threshold: Decimal,
     structural_buy_reachable: bool,
+    runtime_score_normalization: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     if not isinstance(intelligence_run, dict):
         return {}
+    nonzero = runtime_score_normalization == SCORE_NORMALIZATION_NONZERO_V3
 
     quant_context = intelligence_run.get("quant_context") or {}
     if not isinstance(quant_context, dict):
@@ -298,6 +302,7 @@ def _current_state_by_symbol(
             genome=genome,
             symbol=symbol,
             intelligence_run=intelligence_run,
+            runtime_score_normalization=runtime_score_normalization,
         )
         signal_components = signal.snapshot.get("components") or {}
         snapshot = signal.snapshot
@@ -328,16 +333,34 @@ def _current_state_by_symbol(
             if components["quant"]["contribution_available"]
             else ZERO
         )
+        symbol_denominator = denominator
+        if nonzero:
+            # PAPER runtime: only components contributing a non-zero value
+            # stay in the denominator; Quant at its maximum is non-zero.
+            symbol_denominator = sum(
+                (
+                    abs(weight)
+                    for weight, term in (
+                        (w_news, news_term),
+                        (w_macro, macro_term),
+                        (w_chief, chief_term),
+                    )
+                    if term != ZERO
+                ),
+                abs(w_quant) if quant_max else ZERO,
+            )
+            if symbol_denominator <= ZERO:
+                symbol_denominator = ONE
         current_state_max = (
             quant_max * w_quant + fixed_without_quant
-        ) / denominator
+        ) / symbol_denominator
 
         if (
             components["quant"]["contribution_available"]
             and w_quant != ZERO
         ):
             required_quant = (
-                entry_threshold * denominator
+                entry_threshold * symbol_denominator
                 - fixed_without_quant
             ) / w_quant
         else:
@@ -476,6 +499,7 @@ def _genome_reachability(
     genome: dict[str, Any],
     components: dict[str, dict[str, Any]],
     intelligence_run: dict[str, Any] | None,
+    runtime_score_normalization: str | None = None,
 ) -> dict[str, Any]:
     weights = genome.get("weights") or {}
     normalized_weights = {
@@ -491,6 +515,15 @@ def _genome_reachability(
         SCORE_NORMALIZATION_ACTIVE_V2,
     }:
         normalization_policy = SCORE_NORMALIZATION_LEGACY_V1
+    # Same rule as evaluate_agent_signal for the PAPER runtime policy.
+    if (
+        runtime_score_normalization == SCORE_NORMALIZATION_NONZERO_V3
+        and not genome.get("score_normalization_policy")
+        and _required_component_contract(genome)[0] is not None
+    ):
+        normalization_policy = SCORE_NORMALIZATION_NONZERO_V3
+    else:
+        runtime_score_normalization = None
 
     contributing_weight = sum(
         (
@@ -521,7 +554,12 @@ def _genome_reachability(
         ZERO,
     )
 
-    if normalization_policy == SCORE_NORMALIZATION_ACTIVE_V2:
+    if normalization_policy in {
+        SCORE_NORMALIZATION_ACTIVE_V2,
+        SCORE_NORMALIZATION_NONZERO_V3,
+    }:
+        # Under the PAPER nonzero policy every component at its maximum is
+        # non-zero, so the structural maximum equals active-contributors.
         denominator = contributing_weight
     else:
         # legacy-retained-v1 keeps temporarily unavailable weights but not
@@ -557,6 +595,7 @@ def _genome_reachability(
         denominator=denominator,
         entry_threshold=entry_threshold,
         structural_buy_reachable=structural_buy_reachable,
+        runtime_score_normalization=runtime_score_normalization,
     )
 
     return {
@@ -675,6 +714,9 @@ def build_component_reachability_audit(
             genome=genome,
             components=components,
             intelligence_run=intelligence_run,
+            runtime_score_normalization=(
+                settings.paper_score_normalization_policy
+            ),
         )
         for genome in selected_genomes
     ]
