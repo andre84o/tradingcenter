@@ -56,7 +56,8 @@ def test_two_deterministic_candidates_differ_only_by_adx_filter():
     ]
     for genome in (a, b):
         assert genome["research_only"] is True
-        assert genome["research_evaluation_interval_minutes"] == 60
+        # Validation only accepts a cadence at or below the 15-minute poll.
+        assert "research_evaluation_interval_minutes" not in genome
         assert genome["risk_per_trade_pct"] == 0.01
         assert genome["research_max_hold_minutes"] == 30 * 24 * 60
         assert genome["rule_spec"]["exit_rules"] == []
@@ -206,6 +207,68 @@ def test_prior_high_20_fails_closed_without_matching_history():
                  "feature_history": {60: stale}}) == missing
 
 
+def test_prior_high_matches_candle_times_from_a_non_utc_session():
+    # The VPS database returns candle times in its session time zone
+    # (+02:00); the snapshot records the same instant in UTC. v1 compared
+    # the text and rejected every breakout entry on BTC/USD windows 10-14.
+    last = START + timedelta(hours=40)
+    stockholm = timezone(timedelta(hours=2))
+    history = [
+        {**row, "open_time": row["open_time"].astimezone(stockholm)}
+        for row in _history([100] * 5 + list(range(86, 106)) + [109], last_open=last)
+    ]
+    snapshot = {"atr_14": "2", "source_candle_open_time": last.isoformat()}
+    result = _plan()(
+        {"price": Decimal("107"), "snapshots": {60: snapshot},
+         "feature_history": {60: history}}
+    )
+    assert result["approved"] is True
+    assert result["structure_reference_price_usd"] == Decimal("105")
+
+
+def test_prior_high_fix_invalidates_only_prior_high_checkpoints():
+    from app.config import Settings
+    from app.services.backtest_analysis import PRIOR_HIGH_REFERENCE_VERSION
+    from app.services.research_validation_checkpoint import (
+        validation_checkpoint_fingerprint,
+    )
+
+    settings = Settings(market_data_symbols="BTC/USD")
+    spec = _candidates()["A"]
+    candidate = {"id": str(spec["id"]), "lineage": spec["lineage"],
+                 "strategy_type": spec["strategy_type"], "genome": spec["genome"]}
+    fingerprint = validation_checkpoint_fingerprint(
+        candidate=candidate, settings=settings
+    )
+    atr_genome = {
+        **spec["genome"],
+        "research_entry_risk": {
+            "policy_version": "atr-entry-risk-v1",
+            "atr_timeframe_minutes": 60,
+            "atr_multiple": 2.0,
+            "take_profit_rr": None,
+        },
+    }
+    import app.services.research_validation_checkpoint as checkpoint
+
+    original = checkpoint.PRIOR_HIGH_REFERENCE_VERSION
+    try:
+        checkpoint.PRIOR_HIGH_REFERENCE_VERSION = "prior-high-reference-v1"
+        assert validation_checkpoint_fingerprint(
+            candidate=candidate, settings=settings
+        ) != fingerprint
+        atr_candidate = {**candidate, "genome": atr_genome}
+        atr_before = validation_checkpoint_fingerprint(
+            candidate=atr_candidate, settings=settings
+        )
+    finally:
+        checkpoint.PRIOR_HIGH_REFERENCE_VERSION = original
+    assert PRIOR_HIGH_REFERENCE_VERSION == "prior-high-reference-v2"
+    assert validation_checkpoint_fingerprint(
+        candidate=atr_candidate, settings=settings
+    ) == atr_before
+
+
 def _synthetic_candles():
     """Uptrend, a tight 30 h range, one volume breakout, a run, a drop."""
     rows, price = [], Decimal(100)
@@ -263,7 +326,8 @@ def _replay(genome, hourly, four_hour):
         fee_bps=Decimal("10"),
         slippage_bps=Decimal("5"),
         mode=BacktestMode.RESEARCH,
-        evaluation_interval_minutes=60,
+        # The validation cadence (15-minute runtime poll) on 1h candles.
+        evaluation_interval_minutes=15,
         history_candles=240,
         min_candles=40,
         evaluation_start=START + timedelta(hours=1380),
@@ -303,8 +367,11 @@ def test_adx_variant_requires_adx_to_rise_on_the_breakout():
 def test_v1_candidate_ids_are_frozen():
     ids = {c["label"]: str(c["id"]) for c in module.build_candidates(V1)}
     assert ids == {
-        "A": "56474299-3418-5038-b431-1531c9a4903f",
-        "B": "f2274c35-a112-508b-b707-c37cac835a50",
+        # The ids validated on the VPS (experiment 49bd8e01). The first
+        # build (56474299/f2274c35) set a 60-minute cadence and was rejected
+        # as invalid_research_evaluation_interval before any window.
+        "A": "ddd17b82-1264-56a8-8062-83838236fb46",
+        "B": "9534264d-2f0d-57f7-b231-9eb46818ae70",
     }
     assert module.SPEC_VERSION == V2
 

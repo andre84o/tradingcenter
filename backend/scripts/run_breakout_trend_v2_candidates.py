@@ -67,7 +67,8 @@ step5b = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(step5b)
 
 # Frozen per-version thresholds. v1 must keep producing byte-identical
-# genomes (its candidate ids are recorded in docs/architecture.md).
+# genomes (its candidate ids are recorded in docs/architecture.md; they are
+# the ids validated on the VPS, without research_evaluation_interval_minutes).
 SPEC_VERSIONS: dict[str, dict[str, Any]] = {
     "breakout-trend-v2-candidates-v1": {
         "breakout_lookback": 20,
@@ -299,7 +300,11 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "research_only": True,
             "trading_style": "swing",
             "research_history_candles": step5b.RESEARCH_HISTORY_CANDLES,
-            "research_evaluation_interval_minutes": SIGNAL_INTERVAL,
+            # No research_evaluation_interval_minutes: it may only lower the
+            # 15-minute runtime cadence, never raise it to 60 (a genome with
+            # 60 is rejected as invalid_research_evaluation_interval before
+            # any window). Decisions run every 15 minutes on the latest
+            # closed 1h and 4h candles.
             "research_entry_risk": entry_risk,
             "research_exit_policy": deepcopy(EXIT_POLICY),
             "research_max_hold_minutes": MAX_HOLD_MINUTES,
