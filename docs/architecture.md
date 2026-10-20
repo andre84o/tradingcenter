@@ -1133,11 +1133,12 @@ experimentets poster finns. Verifieringen läggs in här när den är gjord.
 
 #### `trend_following` (1d trend, 4h struktur): kort test
 
-**Status:** körd 2026-10-20 (kandidat `4d455cb1-4ea0-546b-90d9-6511789044b4`,
-VPS, kod `1cfac7a`). Inte avgjort: 41 av 52 exits var maxhålltiden 72 h, så
-exit-tesen (trailing och ATR-stopp) prövades knappt. `diagnose` körd på
-`c5c6824` (första körningen kraschade på ett saknat genomfält i den delade
-diagnoskoden, rättat i samma commit).
+**Status:** avvisat 2026-10-20 efter två körningar (v1 kandidat
+`4d455cb1-4ea0-546b-90d9-6511789044b4` på `1cfac7a`, v2 kandidat
+`1e4b6b7e-1fbc-5712-905b-1beaef340846` på `dce5b6d`, båda VPS, BTC/USD,
+fönster 10–14). Se `TREND_FOLLOWING_NO_EDGE` nedan. v1:s exit-tes prövades
+knappt (41 av 52 exits var maxhålltiden 72 h); v2 med 30 dagars hålltid
+prövade den, och den höll inte.
 
 **Resultat (BTC/USD, fönster 10–14):** 52 trades, 36,5 % win rate, −0,04 R
 per trade, brutto +0,60 USD, kostnader 1,09 USD, netto −0,49 USD, 1 av 5
@@ -1165,13 +1166,52 @@ Trailingen (2 % aktivering, 6 % trail) hann sällan verka på tre dygn. Den
 återlämnade vinsten minskade därför inte; den mäter här mest att en trade
 låg plus någon gång under tre dygn och stängdes på tid.
 
-**v2 (körs, 2026-10-20):** spec `trend-following-candidates-v2`, kandidat
-`1e4b6b7e-1fbc-5712-905b-1beaef340846`. Enda ändringen mot v1 är
-`research_max_hold_minutes = 43200` (30 dagar), så trailing och ATR-stopp
-får verka. Samma entry, stopp, trailing, risk och fönster. v1 återskapas med
-`--spec v1` och behåller sitt kandidat-id. Resultatet registreras här;
-bedömningen görs på brutto per trade mot 0,30 % och på avkastning mot buy &
-hold i tjurfönstret, inte på win rate.
+**v2-resultat** (spec `trend-following-candidates-v2`; enda ändringen mot
+v1 är `research_max_hold_minutes = 43200`): 23 trades, 26,1 % win rate,
+−0,05 R per trade, brutto −0,18 USD, kostnader 0,48 USD, netto −0,66 USD,
+1 av 5 fönster positivt. Exits: 14 trailing, 5 ATR-stopp, 3 slut på fönster,
+1 maxhålltid; medianhålltid 5,2 dygn, längsta 30 dygn. Förlusttrades som låg
+på vinst först: 88,2 % (15 av 17), upp från 72,7 % i v1. Fönster 3 (tjur):
++1,71 % mot +38,6 % buy & hold; fönster 1–2 fortsatt 0 trades; fönster 5
+(björn): −1,39 % mot −13,1 %.
+
+#### `TREND_FOLLOWING_NO_EDGE`
+
+**Status:** REJECTED. Registrerad 2026-10-20. Gäller den testade
+konfigurationen: 1d EMA200-trend med 4h-struktur som entry, 2 × ATR(14)-stopp
+och procentuell trailing (2 % aktivering, 6 % trail), långt bara, BTC/USD,
+fönster 10–14, 72 h (v1) respektive 30 dagar (v2) maxhålltid.
+
+**Vad testerna visade:**
+- Längre hålltid halverade kostnaderna (1,09 → 0,48 USD) men vände brutto
+  från +0,60 till −0,18 USD. Netto blev sämre (−0,49 → −0,66 USD).
+- Trailingen minskade inte den återlämnade vinsten; den ökade den till 88 %.
+  Orsaken är strukturell: med aktivering 2 % och trail 6 % ligger
+  trailingstoppet på 94 % av högsta kursen, så en trade som toppat på +3 %
+  stängs på −3,2 %. Trailingen skyddar ingen vinst förrän traden nått +6,4 %,
+  och i 2022–2023 års marknad var sådana rörelser utan 6 % rekyl sällsynta.
+- Strategin fångade inte trenden den är byggd för: +1,7 % av +38,6 % i
+  tjurfönstret, med åtta trades som alla skakades ut av rekyler.
+- Regimvillkoret är det enda som höll: 0 trades i kraschfönstren 2022 och
+  −1,4 % mot −13 % i björnfönstret 2023.
+
+**Vad som inte testades:** ATR-baserad trailing (chandelier, 3 × ATR från
+högsta kursen, utan aktiveringströskel); exit när trendvillkoret upphör
+(1d under EMA200 eller 4h-struktur bearish) i stället för en priströsel,
+vilket `research_rule_spec_v1` redan kan uttrycka med `exit_rules`; 24
+fönster och en tjurperiod (2020–2021). Underlaget är en symbol, fem fönster
+och 23 trades: tillräckligt för att avvisa konfigurationen, inte idén.
+
+**Nästa steg (beslut):** om trendföljning ska prövas igen är det exiten
+som ska bytas, inte entryn: regelbaserad exit på trendvillkoret och/eller
+ATR-trail, med 30 dagars hålltid och ATR-stopp kvar. Ingen körning utan det.
+
+**Knowledge Bank:** registreras som `TESTED_NOT_SUPPORTED` med
+`projector_name = operator-verdict` på v2:s experiment, kopplad med
+`SUPPORTS` från observationerna. Verifieringen läggs in här när den är gjord.
+
+**Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME` (strukturstopp kvar),
+`RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
 
 **Syfte:** första kandidaten som använder de research-only exitfälten i
 stället för fast procentstopp och mål. De tre korta testerna visade att
@@ -1215,6 +1255,8 @@ avgift + 5 bps slippage per sida, 72 h maxhålltid.
 | `mean_reversion` | v1 (15m, SL 2,0 %, RR 1,5) | 152 | 38,8 % | −0,16 | −4,06 USD | 0 av 5 | REJECTED (nära noll brutto) |
 | `mean_reversion` | v2 (15m, SL 2,0 %, RR 1,2, VWAP-exit) | 306 | 23,9 % | −0,14 | −7,20 USD | 0 av 5 | REJECTED |
 | `liquidity_sweep_reversal` | v1 (15m, gaten) och v2 (lättade trösklar) | 0 | – | – | – | – | TESTED_NOT_SUPPORTED (inga trades) |
+| `trend_following` | v1 (1d/4h, ATR-stopp, 6 % trail, 72 h) | 52 | 36,5 % | −0,04 | −0,49 USD (brutto +0,60) | 1 av 5 | REJECTED |
+| `trend_following` | v2 (samma, 30 dagars hålltid) | 23 | 26,1 % | −0,05 | −0,66 USD (brutto −0,18) | 1 av 5 | REJECTED |
 
 **Slutsats:** ingen av de testade strategierna har en edge efter kostnader.
 Brutto ligger alla nära noll (−0,88, −0,44 och +0,08 USD); det är kostnaderna
@@ -1232,6 +1274,10 @@ resultatet sämre.
   dem bara.
 - Ett lägre mål höjer break-even (RR 1,2 kräver cirka 52 % vinnande mot
   cirka 46 % för RR 1,5).
+- En procentuell trailing med trail större än aktivering skyddar ingen vinst
+  förrän traden nått trail-avståndet över entry; den ökade den återlämnade
+  vinsten till 88 %. Ett EMA200-regimvillkor på 1d höll däremot strategin ur
+  kraschen 2022 utan kostnad.
 - Testen bygger på en symbol och fem fönster. De räcker för att avvisa, inte
   för att godkänna.
 
