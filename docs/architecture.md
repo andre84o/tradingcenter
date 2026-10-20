@@ -1175,7 +1175,8 @@ på vinst först: 88,2 % (15 av 17), upp från 72,7 % i v1. Fönster 3 (tjur):
 +1,71 % mot +38,6 % buy & hold; fönster 1–2 fortsatt 0 trades; fönster 5
 (björn): −1,39 % mot −13,1 %.
 
-**v3, "daily trend + chandelier" (förberedd 2026-10-20, ej körd):** spec
+**v3, "daily trend + chandelier" (körd 2026-10-20, VPS, kod `0625012`,
+alla 24 fönster; resultat nedan):** spec
 `trend-following-candidates-v3`, kandidat
 `60e369dc-b5e4-50b9-8f5f-a6a64cffec32`. Utformad efter en
 extern bedömning av v1/v2-resultaten (lågfrekvent, regimfiltrerad
@@ -1198,6 +1199,47 @@ chans efter 0,30 % kostnad); behandlas som hypotes, inte som känt resultat.
 - Körs på BTC/USD över **alla 24 fönster** (2019-01-01 → 2026-07-01), inte
   bara 10–14. Bedöms på netto efter kostnader, brutto per trade, max drawdown
   och avkastning mot buy & hold över alla fönster.
+
+**v3-resultat** (BTC/USD, 24 fönster, testperioder 2020-01-02 → 2026-06-03,
+`saved_windows=24`, `status=rejected` på challenger-kraven): **första
+kandidaten med positivt netto efter kostnader.** 87 trades, 30 vinster,
+34,5 % win rate, **+0,20 R per trade**, brutto +19,95 USD, kostnader 2,28 USD,
+netto **+17,67 USD**, sammansatt +18,6 %, 8 av 24 fönster positiva,
+fönster-Sharpe 0,65 (annualiserad), största drawdown i ett fönster 2,6 %.
+Exits: 48 ATR-trail, 26 regel-exit (1d under EMA200), 13 slut på fönster,
+inget fast mål och ingen maxhålltid nådd. Medianhålltid 11 dygn, längsta 49.
+
+| Regim | Fönster | Positiva | Snitt per fönster |
+|---|---|---|---|
+| Tjur | 10 | 8 | +2,58 % |
+| Björn | 9 | 0 | −0,51 % (fyra fönster utan en enda trade) |
+| Range | 5 | 0 | −0,71 % |
+
+**Tolkning:** kanten kommer helt från tjurfönstren, och förlusterna i björn
+och range är små eftersom regimfiltret håller strategin ute. Det är
+trendföljningens förväntade form: få, stora vinster och många små förluster
+(65 % förlusttrades, 93 % av dem låg på vinst först, vilket här är väntat med
+ett 3 × ATR-stopp som ska ge trenden utrymme). Absolut avkastning ligger långt
+under buy & hold (snitt +0,74 % mot +15,1 % per fönster), men exponeringen är
+bara cirka 10 % av kassan per trade (1 % risk / cirka 10 % stoppavstånd).
+Skalat till den exponeringen fångade strategin ungefär hälften till två
+tredjedelar av rörelsen i de stora tjurfönstren (t.ex. fönster 4: +7,6 % mot
++180 %, fönster 15: +4,1 % mot +61 %), och den stod utanför kraschfönstren
+2022 och 2025–2026.
+
+**Förbehåll:**
+- En symbol, 87 trades. Ett positivt resultat, inte ett bevis.
+- Körningsloggen på VPS:en innehåller två valideringspass med något olika
+  fönsteravkastningar (samma tecken i varje fönster, samma 8 positiva). Det
+  ska utredas innan resultatet byggs vidare på: antingen startades
+  valideringen två gånger samtidigt, eller så är replayen inte deterministisk.
+  Rapporten ovan bygger på det sista passet.
+- Absolut avkastning beror på risknivån (1 % per trade); att höja den skalar
+  både vinst och drawdown och är ett separat beslut.
+
+**Nästa steg (beslut):** samma kandidat på ETH/USD för att se om kanten
+håller på en andra symbol, och utreda dubbelkörningen. Först därefter
+EMA50-filter, delexits eller högre risk.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 
@@ -1280,11 +1322,15 @@ avgift + 5 bps slippage per sida, 72 h maxhålltid.
 | `liquidity_sweep_reversal` | v1 (15m, gaten) och v2 (lättade trösklar) | 0 | – | – | – | – | TESTED_NOT_SUPPORTED (inga trades) |
 | `trend_following` | v1 (1d/4h, ATR-stopp, 6 % trail, 72 h) | 52 | 36,5 % | −0,04 | −0,49 USD (brutto +0,60) | 1 av 5 | REJECTED |
 | `trend_following` | v2 (samma, 30 dagars hålltid) | 23 | 26,1 % | −0,05 | −0,66 USD (brutto −0,18) | 1 av 5 | REJECTED |
+| `trend_following` | v3 (1d > EMA200, 3 × ATR-stopp och trail, exit under EMA200, 90 d; **24 fönster**) | 87 | 34,5 % | **+0,20** | **+17,67 USD** (brutto +19,95) | 8 av 24 | positivt, ej validerat |
 
-**Slutsats:** ingen av de testade strategierna har en edge efter kostnader.
-Brutto ligger alla nära noll (−0,88, −0,44 och +0,08 USD); det är kostnaderna
-som gör resultatet negativt. `mean_reversion` v1 kom närmast. VWAP-exit gjorde
-resultatet sämre.
+**Slutsats:** ingen av de korta 15m/5m-strategierna har en edge efter
+kostnader. Brutto ligger alla nära noll (−0,88, −0,44 och +0,08 USD); det är
+kostnaderna som gör resultatet negativt. VWAP-exit gjorde resultatet sämre.
+Trendföljning v3 (daglig trend, ATR-stopp och trail, exit när trenden
+upphör) är den första kandidaten med positivt netto, +0,20 R per trade över
+24 fönster; kanten kommer från tjurfönstren och regimfiltret håller
+förlusterna små.
 
 **Vad testerna lärde oss:**
 - Kostnaderna avgör. Med 0,30 % tur och retur måste en strategi fånga
