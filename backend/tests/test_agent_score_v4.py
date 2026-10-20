@@ -23,12 +23,17 @@ from tests.agent_score_v4_baseline import (
     V4_REPLAY_BASELINE,
 )
 from tests.agent_score_v4_derivation import derive_live_decision
-from tests.seed_genome_history import pre_step4_seed_genomes
+from tests.seed_genome_history import (
+    pre_step4_seed_genomes,
+    pre_step5_seed_genomes,
+)
 
 STEP4_LABEL = "macro_weight_1.7_to_0.5+entry_threshold_0.30_to_0.35"
+# V4_BASELINE was frozen before step 5; test it against those genomes.
+V4_SEED_GENOMES = pre_step5_seed_genomes()
 
 
-def _genome(lineage: str, policy: str, seeds=SEED_AGENT_GENOMES) -> dict:
+def _genome(lineage: str, policy: str, seeds=V4_SEED_GENOMES) -> dict:
     genome = copy.deepcopy(
         next(item for item in seeds if item["lineage"] == lineage)
     )
@@ -58,7 +63,7 @@ def _run(case: tuple) -> dict:
 
 def test_only_macro_swing_weight_and_threshold_changed():
     before = {g["lineage"]: g for g in pre_step4_seed_genomes()}
-    after = {g["lineage"]: g for g in SEED_AGENT_GENOMES}
+    after = {g["lineage"]: g for g in V4_SEED_GENOMES}
 
     for lineage, genome in after.items():
         if lineage != "macro-swing":
@@ -146,7 +151,11 @@ def _macro_swing_score(quant: str, news: str, macro: str) -> Decimal:
         macro_available=True,
     )
     return evaluate_agent_signal(
-        genome=_genome("macro-swing", SCORE_NORMALIZATION_LEGACY_V1),
+        genome=_genome(
+            "macro-swing",
+            SCORE_NORMALIZATION_LEGACY_V1,
+            SEED_AGENT_GENOMES,
+        ),
         symbol=SYMBOL,
         intelligence_run=run,
     ).score

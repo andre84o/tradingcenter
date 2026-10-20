@@ -203,6 +203,26 @@ def higher_timeframe_filter_timeframes(
     return tuple(sorted(intervals))
 
 
+def primary_timeframe_filter_timeframes(
+    genome: dict[str, Any],
+) -> tuple[int, ...]:
+    intervals: set[int] = set()
+    raw_confirmations = genome.get("confirmation_timeframes")
+    for value in [
+        genome.get("primary_timeframe"),
+        *(raw_confirmations if isinstance(raw_confirmations, list) else []),
+    ]:
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            interval = int(value)
+        except (TypeError, ValueError):
+            continue
+        if interval > 0:
+            intervals.add(interval)
+    return tuple(sorted(intervals))
+
+
 RESEARCH_HISTORY_CANDLES_MAX = 1000
 
 
@@ -316,6 +336,8 @@ def required_timeframes_for_genome(
     # The higher-timeframe entry filter is part of the live weighted
     # decision, so replay must load its timeframes too.
     dynamic.update(higher_timeframe_filter_timeframes(genome))
+    # Likewise the primary-timeframe entry filter.
+    dynamic.update(primary_timeframe_filter_timeframes(genome))
 
     return tuple(
         sorted(

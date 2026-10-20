@@ -463,6 +463,7 @@ Each genome controls:
 
 - component weights for Quant / News / Macro, plus the legacy OpenAI-chief weight. In Python-chief mode that chief weight is structurally absent and, since `score-agent-availability-v2`, excluded from the score denominator (it is still reported as `neutral_reserve` in the decision snapshot);
 - timeframe weights;
+- primary and confirmation timeframes, and the News entry filter (step 5, see below);
 - entry and exit thresholds;
 - minimum confidence;
 - risk per trade;
@@ -474,11 +475,81 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
+### Primär tidsram, 1m och News som filter (steg 5)
+
+**Status:** i kod 2026-10-20. Beteendeändring för PAPER: seed-agenter som inte
+är bundna till en strategiversion eller champion får sitt genom synkat från
+`SEED_AGENT_GENOMES` i varje colony-cykel (`ensure_seed_agents`), så ändringen
+gäller från första cykeln efter deploy. Champion- och strategibundna agenter
+behåller sina sparade genom och därmed det gamla beteendet.
+
+Före steg 5 viktade `weighted_signal_v1` ihop alla tidsramar utan filter, och
+1m kunde ensam ge en entry. En stark News-signal kunde också ensam nå
+tröskeln (`balanced-day`: (0,9 + 0,7) / 2,6 = 0,615 ≥ 0,34 med quant 0).
+
+**Ändringar i `SEED_AGENT_GENOMES`** (`momentum-day`, RETIRED, är oförändrad och
+behåller 1m):
+
+| Lineage | `timeframe_weights` före → efter | `primary_timeframe` | `confirmation_timeframes` |
+|---|---|---|---|
+| `balanced-day` | 1/5/15/60 = 0,25/0,30/0,30/0,15 → 5/15/60 = 0,40/0,40/0,20 | 15 | 5, 60 |
+| `news-reactive-day` | 0,35/0,30/0,25/0,10 → 0,461/0,385/0,154 | 5 | 15, 60 |
+| `conservative-day` | 0,15/0,25/0,35/0,25 → 0,294/0,412/0,294 | 15 | 5, 60 |
+| `macro-swing` | 15/60 = 0,40/0,60 (oförändrad) | 60 | 15 |
+
+1m-nyckeln är borttagen, inte satt till 0: mutation (`lifecycle.py`)
+normaliserar alla nycklar i `timeframe_weights` och skulle annars kunna ge 1m
+vikt igen. Övriga vikter är proportionellt omskalade till summa 1 (avrundade
+till tre decimaler). Quant-scoren är ett viktat medelvärde, så bara kvoterna
+påverkar den.
+
+**`primary-timeframe-entry-filter-v1`** (`evaluate_primary_timeframe_entry_filter`):
+BUY kräver att primär tidsrams Quant-score är minst genomets `entry_threshold`
+och att minst en bekräftande tidsram är positiv. Det är ett hårt BUY-veto som
+körs efter tröskeln, Critic, required-component-gaten och HTF-filtret; det
+påverkar inte SELL. Saknad primär tidsram, saknade bekräftelser eller ogiltig
+konfiguration blockerar (fail closed). Genom utan `primary_timeframe` får
+tidigare beteende.
+
+**`news-entry-filter-v1`** (`evaluate_news_entry_filter`, genomfält
+`news_entry_filter = {"version": "news-entry-filter-v1", "veto_below": -0.5}`):
+tillgänglig News under −0,5 blockerar BUY. News behåller sin vikt i scoren
+men kan inte längre ge en entry på egen hand, eftersom primärfiltret avgör om
+en entry alls är möjlig. Otillgänglig News blockerar aldrig.
+
+**Replay:** `replay-decision-semantics-v2` kör samma primärfilter i
+`weighted_replay_decision` (`entry_vetoes` får `primary_timeframe_filter`,
+räknas i `replay_decision_semantics.primary_timeframe_vetoes`).
+`required_timeframes_for_genome` laddar filtrets tidsramar. News-filtret
+blockerar aldrig i replay, eftersom News saknar historik. Protokoll med
+`replay-decision-semantics-v1` är oförändrade.
+
+**Andra strategityper:** `research_rule_spec_v1`, `trend_pullback_v1` och
+`research_entry_gate_overlay_v1` returnerar innan filtren och har inga av de
+nya fälten. Kandidat-id:n (uuid5 av hela genomet) för breakout v3 A–D,
+mean_reversion v1/v2 och liquidity_sweep A/B är oförändrade
+(`tests/test_agent_score_v5.py`).
+
+**Golden values:** `V5_BASELINE` (`tests/agent_score_v5_baseline.py`), härledd
+oberoende av koden i `tests/agent_score_v5_derivation.py`. Ingen score ändras;
+38 live-rader går från BUY till HOLD (`primary_timeframe_veto` 36,
+`news_veto` 2). `V4_BASELINE` och tidigare testas mot genomen före steg 5
+(`tests/seed_genome_history.py`).
+
+**Följder att känna till:**
+- Seed-genomens ändrade signalnycklar (`SIGNAL_KEYS` innehåller nu de tre nya
+  fälten) gör att PAPER-observationer från före deploy inte längre matchar den
+  frysta seed-parenten i parameterspåret; evidensen byggs upp på nytt.
+- Valideringscheckpoints för seed-genomen invalideras, eftersom genomet ingår i
+  checkpoint-identiteten. Det är en verklig ändring av exekveringen.
+- Autonom parameterevolution kan föreslå `timeframe_weights.1` för en avkomma.
+  Primärfiltret gäller ändå, så 1m kan inte ge en entry ensam.
+
 ### Registrerade gap
 
 #### `MISSING_DETERMINISTIC_MACRO_SCORE`
 
-Macro reaches the weighted score only as Claude Macro's binary `macro_regime` label (risk_on / neutral / risk_off → +1 / 0 / −1); FRED observations are only prompt input, not a score. That single word can steer `macro-swing` and also feeds `balanced-day` and `conservative-day`. As a safety measure (not an improvement) `macro-swing`'s macro weight was lowered from 1.7 to 0.5 and its entry threshold raised from 0.30 to 0.35, so that neither Macro alone (0.5 / 1.9 = 0.263) nor Quant alone (0.6 / 1.9 = 0.316) reaches the threshold while Quant plus positive Macro does ((0.6 + 0.5) / 1.9 = 0.579). A deterministic, point-in-time macro score (FRED-based or equivalent) is required before the macro weight may be raised again. Known side effect: News now carries the largest `macro-swing` weight share (0.8 / 1.9 = 0.421), so a strongly positive News score can reach the 0.35 threshold on its own.
+Macro reaches the weighted score only as Claude Macro's binary `macro_regime` label (risk_on / neutral / risk_off → +1 / 0 / −1); FRED observations are only prompt input, not a score. That single word can steer `macro-swing` and also feeds `balanced-day` and `conservative-day`. As a safety measure (not an improvement) `macro-swing`'s macro weight was lowered from 1.7 to 0.5 and its entry threshold raised from 0.30 to 0.35, so that neither Macro alone (0.5 / 1.9 = 0.263) nor Quant alone (0.6 / 1.9 = 0.316) reaches the threshold while Quant plus positive Macro does ((0.6 + 0.5) / 1.9 = 0.579). A deterministic, point-in-time macro score (FRED-based or equivalent) is required before the macro weight may be raised again. Known side effect: News now carries the largest `macro-swing` weight share (0.8 / 1.9 = 0.421), so a strongly positive News score can reach the 0.35 threshold on its own; since step 5 the primary-timeframe filter blocks such an entry unless 60m reaches 0.35 as well.
 
 ##### Plan B – höj macro-vikten när deterministisk macro finns
 
@@ -502,8 +573,9 @@ kontinuerlig i `[-1, 1]` med backfill för 2019–2026):
 2. Kör grid över `m ∈ {0,9, 1,1, 1,3, 1,5, 1,7}` och `threshold ∈ {0,28, 0,30, 0,32}`.
 3. Välj det par som uppfyller alla tre kraven med marginal ≥ 0,03 och är närmast
    det ursprungliga (1,7 / 0,30).
-4. Skapa `V5_BASELINE`. `V4_BASELINE` kvar som referens.
-5. Verifiera att de fyra andra seed är byte-identiska med `V4_BASELINE`.
+4. Skapa nästa baseline (`V6_BASELINE`; `V5_BASELINE` är steg 5). Tidigare
+   baselines kvar som referens.
+5. Verifiera att de fyra andra seed är byte-identiska med `V5_BASELINE`.
 6. Stäng gapet.
 
 **Viktigt:** kompromissen 0,5 + 0,35 var avsiktlig. Om du höjer vikten utan att
@@ -1547,7 +1619,7 @@ Historical candles are aligned by close time. A higher-timeframe candle is never
 
 Every walk-forward execution protocol freezes `replay_decision_semantics`:
 
-- `replay-decision-semantics-v2` (new protocols, direct backtests and Research candidate validation) replays the live weighted decision through the same functions: `score_agent` with the live Python-Chief denominator, `evaluate_required_component_gate` as a BUY veto (seed contracts are enforced, so lineages that require News/Macro cannot BUY in replay) and the live `higher-timeframe-entry-filter-v1` over 4h/1d history (`required_timeframes_for_genome` now includes the filter's timeframes). The Claude Critic veto is **not replayable**: it depends on an LLM output with no point-in-time history, so replay never applies it (`critic_veto=not_replayable_no_historical_llm_output`). Live order-book imbalance remains 0 in history.
+- `replay-decision-semantics-v2` (new protocols, direct backtests and Research candidate validation) replays the live weighted decision through the same functions: `score_agent` with the live Python-Chief denominator, `evaluate_required_component_gate` as a BUY veto (seed contracts are enforced, so lineages that require News/Macro cannot BUY in replay) and the live `higher-timeframe-entry-filter-v1` over 4h/1d history (`required_timeframes_for_genome` now includes the filter's timeframes). Since step 5 it also applies the live `primary-timeframe-entry-filter-v1`; the News entry filter never vetoes in replay because News has no history. The Claude Critic veto is **not replayable**: it depends on an LLM output with no point-in-time history, so replay never applies it (`critic_veto=not_replayable_no_historical_llm_output`). Live order-book imbalance remains 0 in history.
 - `replay-decision-semantics-v1` is the pre-alignment replay (chief reserve in the legacy denominator, no live entry vetoes, v2 required-gate score cap, RESEARCH on raw Quant). Protocols frozen before the key existed resolve to v1, so queued, in-flight and historical experiments finish and stay reproducible unchanged; their results are not comparable with v2 experiments. Research candidate checkpoints of `weighted_signal_v1` genomes carry the semantics version, so incompatible checkpoints are not reused; other strategy types keep their checkpoints.
 
 ### FAITHFUL mode

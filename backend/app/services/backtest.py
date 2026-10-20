@@ -27,6 +27,7 @@ from app.services.agent_strategy import (
     SCORE_NORMALIZATION_ACTIVE_V2,
     SCORE_NORMALIZATION_LEGACY_V1,
     evaluate_higher_timeframe_entry_filter,
+    evaluate_primary_timeframe_entry_filter,
     evaluate_required_component_gate,
     score_agent,
 )
@@ -887,12 +888,23 @@ def weighted_replay_decision(
     )
     if higher_timeframe["enabled"] and not higher_timeframe["passed"]:
         entry_vetoes.append("higher_timeframe_filter")
+    primary_timeframe = evaluate_primary_timeframe_entry_filter(
+        genome=genome,
+        symbol_snapshots=snapshots,
+        entry_threshold=_d(genome.get("entry_threshold"), "0.35"),
+    )
+    if primary_timeframe["enabled"] and not primary_timeframe["passed"]:
+        entry_vetoes.append("primary_timeframe_filter")
+    # The News entry filter never vetoes in replay: News has no
+    # point-in-time history (FAITHFUL_HISTORICAL_COMPONENT_AVAILABILITY),
+    # and live unavailable News does not veto either.
     return {
         "score": score,
         "score_source": "genome_live_aligned",
         "entry_vetoes": entry_vetoes,
         "required_component_gate": gate,
         "higher_timeframe_entry_filter": higher_timeframe,
+        "primary_timeframe_entry_filter": primary_timeframe,
     }
 
 
@@ -1661,6 +1673,7 @@ def run_multitimeframe_backtest(
     entry_gate_rejections = 0
     entry_required_component_vetoes = 0
     entry_higher_timeframe_vetoes = 0
+    entry_primary_timeframe_vetoes = 0
     entry_risk_plan_rejections = 0
     evaluation_history: list[dict[str, Any]] = []
     trade_audit: list[dict[str, Any]] = []
@@ -1797,6 +1810,8 @@ def run_multitimeframe_backtest(
                     entry_required_component_vetoes += 1
                 if "higher_timeframe_filter" in entry_vetoes:
                     entry_higher_timeframe_vetoes += 1
+                if "primary_timeframe_filter" in entry_vetoes:
+                    entry_primary_timeframe_vetoes += 1
             exit_candidate = score <= -exit_threshold
             signal_confidence = abs(score)
         else:
@@ -2893,6 +2908,7 @@ def run_multitimeframe_backtest(
                 entry_required_component_vetoes
             ),
             "higher_timeframe_vetoes": entry_higher_timeframe_vetoes,
+            "primary_timeframe_vetoes": entry_primary_timeframe_vetoes,
         },
         "symbol": symbol,
         "evaluation_interval_minutes": evaluation_interval_minutes,
