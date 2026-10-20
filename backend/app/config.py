@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     intelligence_poll_seconds: int = 900
     macro_analysis_cache_seconds: int = 10800
     python_chief_trader_enabled: bool = True
+    # PAPER colony and PAPER Shadow only (never replay): drop unavailable and
+    # zero-valued components from the weighted_signal_v1 denominator.
+    # "legacy-retained-v1" restores the genome policy everywhere.
+    paper_score_normalization_policy: str = "paper-nonzero-contributors-v3"
     critic_high_risk_size_multiplier: Decimal = Decimal("0.50")
     market_event_feeds_enabled: bool = False
     news_research_enabled: bool = False
@@ -1141,6 +1145,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RESEARCH_CHALLENGER_ELIGIBILITY_VERSION must be "
                 "challenger-eligibility-v1 or challenger-eligibility-v2"
+            )
+        if self.paper_score_normalization_policy not in {
+            "legacy-retained-v1",
+            "paper-nonzero-contributors-v3",
+        }:
+            raise ValueError(
+                "PAPER_SCORE_NORMALIZATION_POLICY must be legacy-retained-v1 "
+                "or paper-nonzero-contributors-v3"
             )
         if self.research_challenger_symbol_mode not in {"all", "per_symbol"}:
             raise ValueError(

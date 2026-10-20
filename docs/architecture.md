@@ -2231,11 +2231,29 @@ When snapshot mode is enabled, Shared Intelligence reads the latest fresh persis
 
 ## Required-component gate and score normalization
 
-Three stages are separate: (1) `required-component-gate-v2` capability gate from `seed_genome_capability.py`, (2) score normalization (`legacy-retained-v1` or `active-contributors-v2`), (3) strategy threshold, followed by the critic and higher-timeframe entry filters. The gate is BUY-only and never blocks exits. Under `active-contributors-v2` it is always enforced and fails closed when no contract resolves, so rescaling over available contributors can never let a lineage buy without a component it requires. Since `required-component-gate-v2` it is also enforced under `legacy-retained-v1` whenever a contract resolves (every seed lineage, or an explicit `required_components` genome contract): a missing required component returns HOLD with `reason=required_component_unavailable` instead of silently diluting the score. A legacy genome without a resolvable contract stays observational unless it sets `required_component_gate_policy: required-component-gate-v1`. Seeds remain `legacy-retained-v1`.
+Three stages are separate: (1) `required-component-gate-v2` capability gate from `seed_genome_capability.py`, (2) score normalization (`legacy-retained-v1` or `active-contributors-v2`), (3) strategy threshold, followed by the critic and higher-timeframe entry filters. The gate is BUY-only and never blocks exits. Under `active-contributors-v2` it is always enforced and fails closed when no contract resolves, so rescaling over available contributors can never let a lineage buy without a component it requires. Since `required-component-gate-v2` it is also enforced under `legacy-retained-v1` whenever a contract resolves (every seed lineage, or an explicit `required_components` genome contract): a missing required component returns HOLD with `reason=required_component_unavailable` instead of silently diluting the score. A legacy genome without a resolvable contract stays observational unless it sets `required_component_gate_policy: required-component-gate-v1`. Seed genomes remain `legacy-retained-v1`; in PAPER and PAPER Shadow they are scored with the runtime policy `paper-nonzero-contributors-v3` described below.
 
 Both policies share one pure scorer, `score_agent` in `agent_strategy.py`, recorded as `score_formula_version=score-agent-availability-v2` in each weighted decision snapshot. An unavailable component never adds a numerator term, whatever value it carries; a missing availability entry counts as unavailable, and an available component without a value is an error. `legacy-retained-v1` keeps the weights of *temporarily* unavailable components (News/Macro outage, a failed legacy AI chief) in the denominator, so missing evidence dilutes rather than inflates the score. The structurally absent Python-Chief reserve is excluded in Python-chief mode only; with the legacy AI-chief engine the chief weight stays, so a failed chief cannot raise the score. Persisted decisions keep their stored score, denominator and formula version and are never recomputed; only new evaluations use this denominator. Live-aligned replay (`replay-decision-semantics-v2`, below) uses the same live denominator; experiments frozen under `replay-decision-semantics-v1` keep the pre-fix chief reserve.
 
 The reachability audit (`component-availability-genome-reachability-audit-v1.5`, aligned with `score-agent-availability-v2` and `required-component-gate-v2`) classifies each lineage/symbol as `technically_broken`, `component_blocked`, `mathematically_unreachable`, `reachable_but_currently_below_threshold`, `legitimately_hold` or `ready`, with the exact blocking gate, score denominator components, critic veto and higher-timeframe filter state.
+
+### PAPER runtime normalization `paper-nonzero-contributors-v3` (2026-10-20)
+
+**Ändring:** I PAPER och PAPER Shadow räknas en komponent som är otillgänglig *eller* neutral (värde exakt 0, t.ex. Macro `neutral` eller News utan händelser) bort ur nämnaren för `weighted_signal_v1`-seed-agenter. Exempel balanced-day (Q/N/M = 1,0/0,9/0,7, tröskel 0,34) med Quant 0,6, News 0, Macro neutral: legacy 0,6 / 2,6 = 0,23 → HOLD; v3 0,6 / 1,0 = 0,60 → BUY. En komponent med ett värde ≠ 0 (även negativt) stannar i nämnaren, så motsägande evidens späder fortfarande ut poängen.
+
+**Varför:** Med legacy-nämnaren kunde balanced-day bara nå tröskeln när Macro och News samtidigt var positiva, så agenten berodde på andra komponenters data i stället för sin egen signal.
+
+**Påverkar inte:** historiska backtester/replay, v3 (`research_rule_spec_v1`), forskningen, Risk Guard, PAPER total risk, required-component-gaten.
+
+Detaljer:
+
+- Policyn väljs av `PAPER_SCORE_NORMALIZATION_POLICY` (standard `paper-nonzero-contributors-v3`, tillåtet även `legacy-retained-v1` som rollback). Colonyn (`colony.py`) och PAPER Shadow-workern skickar värdet som `runtime_score_normalization` till `evaluate_agent_signal`. Replay och walk-forward skickar det inte och får exakt samma poäng som före ändringen.
+- Ett genom kan inte välja v3 självt: `score_normalization_policy: paper-nonzero-contributors-v3` i ett genom ignoreras (blir `legacy-retained-v1`), så v3 kan aldrig nå en backtest via genomet. Ett genom med en uttrycklig policy behåller den även i PAPER (`reason=genome_explicit_policy`).
+- v3 tillämpas bara när genomets required-component-kontrakt löses (alla seed-linjer). Gaten är alltid enforced under v3: balanced-day utan *tillgänglig* Macro (avstängd, saknad snapshot) blockeras fortfarande med `required_component_unavailable`. Neutral Macro är tillgänglig och passerar gaten. Genom utan kontrakt behåller legacy (`reason=required_component_contract_unresolved`).
+- Varje beslut loggar `score_normalization_policy`, `runtime_score_normalization` (`requested`/`applied`/`reason`), `score_denominator` och `score_denominator_components` i `agent_decisions.strategy_snapshot`.
+- Reachability-auditen (UI-lamporna, dashboardens monitoring och Strategy Advisors reachability-del, som alla anropar `build_component_reachability_audit`) använder samma regel och `PAPER_SCORE_NORMALIZATION_POLICY`, så lamporna visar samma nämnare som PAPER. Strukturellt max blir då samma som `active-contributors-v2`.
+- Tester: `backend/tests/test_paper_score_normalization.py` (balanced-day når tröskeln med neutral Macro och News 0, replay oförändrad, genomet kan inte välja v3, gaten blockerar vid otillgänglig Macro, Shadow lika som PAPER, agenten oberoende av andra agenters förluster med koloni-spärrarna på 0).
+- Driftsättning kräver ny release för colony, paper-shadow och API (monitoring). Ej verifierad på VPS ännu.
 
 ## PAPER agent diagnostics v1
 
@@ -2291,6 +2309,23 @@ Decision Provenance
 ~~~
 
 The current regime is produced by the existing point-in-time Market Regime classifier and the genome identity uses the existing canonical fingerprint. Recall has no vector store, embedding service, new outcome table or second learning engine. v1 never changes the deterministic signal, confidence, Risk Guard result, sizing or execution. Repository-read failure is persisted as unavailable observational context rather than becoming a hidden trade veto.
+
+### Knowledge Bank strategy recommendations v1 (2026-10-20)
+
+**Ändring:** I början av varje colony-cykel läses Knowledge Bank en gång, och varje `weighted_signal_v1`-agents beslut får blocket `knowledge_recommendations` i `agent_decisions.strategy_snapshot`, t.ex. `consider ATR-trailing from trend-following-1d (win_rate 46%, BTC/USD)`.
+
+**Varför:** Agenterna ska kunna se vilka validerade strategier (t.ex. v3) som har exits de själva saknar, utan att det blir ett tyst beroende.
+
+**Påverkar inte:** beslut, storlek, confidence, genom, Risk Guard, PAPER-exekvering, v3, forskningen, `research_rule_spec_v1`-agenter.
+
+Detaljer (`backend/app/services/knowledge_strategy_recommendations.py`, version `knowledge-strategy-recommendations-v1`):
+
+- Källa: `knowledge_items` med `knowledge_type=STRATEGY_HISTORICAL_VALIDATION`, `source_kind=research_experiment`, `evidence_state=OBSERVED`, `claim.scope_kind=aggregate`, joinat mot `research_experiments` för genomet i `config_snapshot.genome` (de 200 senaste raderna). Bara Postgres-backend; annars `status=unavailable`, `reason=postgres_backend_required`.
+- Urval: senaste raden per (lineage, symbol); inte agentens egen lineage; strategin har en `research_exit_policy` som agenten saknar (ATR-trailing, procent-trailing, breakeven, partial exit); minst 30 trades; positiv sammansatt avkastning (`compound_strategy_return_pct > 0`). Win rate visas men krävs inte (trendföljning vinner under hälften av affärerna).
+- Observationellt: blocket läggs till *efter* beslutet och bär `authority.decision_effect=none_observational_v1` och alla mutationsflaggor `false`. Ingen rekommendation tillämpas automatiskt; att använda en kräver ett separat genombeslut.
+- Fel vid läsning loggas (`[colony] knowledge recommendations unavailable …`) och sparas som `status=unavailable`, `reason=read_failed:<typ>`; cykeln fortsätter.
+- Läs i efterhand: `select strategy_snapshot->'knowledge_recommendations' from agent_decisions where agent_id = … order by created_at desc limit 1;`
+- Tester: `backend/tests/test_knowledge_strategy_recommendations.py` (urval, uteslutningar, fail-safe, DB-läsning mot projicerad historisk validering) och `backend/tests/test_colony_runtime_decision_cycle.py` (en läsning per cykel, beslutet oförändrat).
 
 ## Feature Effectiveness v1
 
@@ -2520,6 +2555,10 @@ inte på spärrarna igen. Produktionsvärdet ligger i
 `/etc/tradingcenter/.env` (tidigare 0,10 och 0,60 enligt colony-loggen
 2026-10-20) och läses av colony (riskbeslut) och API:t
 (dashboardens riskrapport, `monitoring.py`), som båda måste startas om.
+**Verifierat på VPS:en 2026-10-20 (release `d09157f`):** båda satta till `0`
+i env-filen, colony och API omstartade 18:41:49 CEST; colony-loggen visar
+inte längre `[colony] risk guard …` (loggas bara när en spärr är på) och
+`agents=2` från 18:42:53 utan fel.
 
 Vad som är per agent (oförändrat): kassa (`paper_accounts`), position,
 equity (uppdateras i varje agents egen cykel, `colony.py:1345`, oberoende
@@ -2540,6 +2579,8 @@ AI-kostnaden per körning delad lika mellan aktiva agenter
 (operatörsspärr, `docs/paper-entry-pause.md`). Portfolio heat och
 korrelerad exponering beräknas bara när en koloni-spärr är på och har
 aldrig blockerat något (`risk_guard_effect: False`).
+
+Oberoendet är testat i `backend/tests/test_paper_score_normalization.py::test_agent_entry_is_independent_of_other_agents_losses`: med standardvärdena 0 godkänns en agents köp trots att kolonin tappat 40 % samma dag; med 0,10 avvisas samma köp med `colony_daily_loss_guard`.
 
 Maximum holding time is deterministic:
 

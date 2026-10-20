@@ -240,6 +240,7 @@ def test_paper_monitoring_uses_colony_risk_semantics(monkeypatch) -> None:
         ],
     }
     settings = Settings(
+        paper_score_normalization_policy="legacy-retained-v1",
         database_backend="postgres",
         database_url="postgresql://test",
         market_data_provider="kraken",

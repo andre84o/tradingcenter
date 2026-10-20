@@ -57,6 +57,14 @@ from app.services.paper_feature_history import (
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
 )
+from app.services.strategy_registry import (
+    WEIGHTED_SIGNAL_V1,
+    get_strategy_definition,
+)
+from app.services.knowledge_strategy_recommendations import (
+    PostgresKnowledgeRecommendationReader,
+    recommendations_snapshot,
+)
 from app.services.market_data.adapter import create_market_data_adapter
 from app.services.research_history_runtime import (
     research_history_requirement,
@@ -606,6 +614,32 @@ async def _risk_context(
         ),
         position,
     )
+
+
+async def _knowledge_evidence(
+    settings: Any,
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Knowledge Bank strategy evidence, read once per colony cycle.
+
+    Observational only; a failure is recorded and never fails the cycle.
+    """
+    if not (
+        getattr(settings, "database_backend", "") == "postgres"
+        and getattr(settings, "database_url", "")
+    ):
+        return None, "postgres_backend_required"
+    try:
+        reader = PostgresKnowledgeRecommendationReader(
+            database_url=settings.database_url
+        )
+        return await reader.latest_strategy_evidence(), None
+    except Exception as exc:  # noqa: BLE001 - observational read
+        print(
+            f"[colony] knowledge recommendations unavailable "
+            f"error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return None, f"read_failed:{type(exc).__name__}"
 
 
 async def _research_history_intelligence_runs(
@@ -1266,6 +1300,9 @@ async def run_once() -> None:
         "quant_context": runtime_quant_context,
     }
     cycle_now = utc_now()
+    knowledge_evidence, knowledge_unavailable = await _knowledge_evidence(
+        settings
+    )
     agent_intelligence_runs = await _research_history_intelligence_runs(
         agents=agents,
         intelligence_run=intelligence_run,
@@ -1588,6 +1625,9 @@ async def run_once() -> None:
                             if history_runtime is not None
                             else None
                         ),
+                        runtime_score_normalization=(
+                            settings.paper_score_normalization_policy
+                        ),
                     )
                     if (
                         history_runtime is not None
@@ -1606,17 +1646,27 @@ async def run_once() -> None:
                                 ),
                             },
                         )
+                extra_snapshot: dict[str, Any] = {
+                    "runtime_experience_recall": experience_recall,
+                }
+                if (
+                    get_strategy_definition(genome).strategy_type
+                    == WEIGHTED_SIGNAL_V1.strategy_type
+                ):
+                    # Observational: attached after the decision.
+                    extra_snapshot["knowledge_recommendations"] = (
+                        recommendations_snapshot(
+                            agent_genome=genome,
+                            evidence=knowledge_evidence,
+                            unavailable_reason=knowledge_unavailable,
+                        )
+                    )
                 signal = AgentSignal(
                     action=signal.action,
                     confidence=signal.confidence,
                     score=signal.score,
                     rationale=signal.rationale,
-                    snapshot={
-                        **signal.snapshot,
-                        "runtime_experience_recall": (
-                            experience_recall
-                        ),
-                    },
+                    snapshot={**signal.snapshot, **extra_snapshot},
                 )
                 signal = _apply_champion_activation_gate(
                     agent=agent,
