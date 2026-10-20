@@ -12,6 +12,8 @@ class MarketDataError(RuntimeError):
 KRAKEN_PAIRS = {
     "BTC/USD": "XBTUSD",
     "ETH/USD": "ETHUSD",
+    "XRP/USD": "XRPUSD",
+    "DOGE/USD": "XDGUSD",
 }
 
 
