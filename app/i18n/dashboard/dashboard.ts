@@ -45,6 +45,7 @@ export const dashboard = {
       long: "long",
       cols: {
         symbol: "Symbol",
+        agent: "Agent",
         side: "Sida",
         qty: "Antal",
         entry: "Ingång",
@@ -223,6 +224,7 @@ export const dashboard = {
       long: "long",
       cols: {
         symbol: "Symbol",
+        agent: "Agent",
         side: "Side",
         qty: "Qty",
         entry: "Entry",
