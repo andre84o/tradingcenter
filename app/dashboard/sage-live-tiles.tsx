@@ -2958,10 +2958,12 @@ function relTime(iso: string | null | undefined, nowMs: number | null) {
 
 /** Agent colony: one card per agent (equity, P&L, risk, capability), click for lifecycle. */
 export function ColonyTile({
+  apiUrl,
   agents,
   capabilities,
   maxH,
 }: {
+  apiUrl: string;
   agents: ColonyAgent[];
   capabilities: ColonyCapability[];
   maxH?: number;
@@ -3060,7 +3062,7 @@ export function ColonyTile({
         <>
           {selected && (
             <AgentModal onClose={() => setSelectedId(null)}>
-              <ColonyAgentDetail agent={selected} capability={capBy.get(selected.lineage)} onClose={() => setSelectedId(null)} />
+              <ColonyAgentDetail key={selected.id} apiUrl={apiUrl} agent={selected} capability={capBy.get(selected.lineage)} onClose={() => setSelectedId(null)} />
             </AgentModal>
           )}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
@@ -3215,14 +3217,17 @@ function AgentModal({ onClose, children }: { onClose: () => void; children: Reac
 }
 
 function ColonyAgentDetail({
+  apiUrl,
   agent: a,
   capability,
   onClose,
 }: {
+  apiUrl: string;
   agent: ColonyAgent;
   capability?: ColonyCapability;
   onClose: () => void;
 }) {
+  const [tab, setTab] = useState<"overview" | "trades">("overview");
   const equity = num(a.net_equity_usd) ?? 0;
   const birth = num(a.birth_capital_usd) ?? 0;
   const pnl = equity - birth;
@@ -3265,6 +3270,37 @@ function ColonyAgentDetail({
         </button>
       </div>
 
+      {/* Same popup, two views. Existing agent metrics remain unchanged. */}
+      <div className="flex gap-1 rounded-lg p-1" style={{ background: SURFACE_ALT }} role="tablist" aria-label="Agentinformation">
+        {([
+          { key: "overview", label: "Översikt" },
+          { key: "trades", label: "Handelshistorik" },
+        ] as const).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            id={`agent-tab-${item.key}`}
+            aria-selected={tab === item.key}
+            aria-controls="agent-tab-content"
+            onClick={() => setTab(item.key)}
+            className="rounded-md px-3 py-2 text-sm font-medium transition-colors"
+            style={{
+              background: tab === item.key ? SURFACE : "transparent",
+              color: tab === item.key ? "#1f2937" : "#64748b",
+              boxShadow: tab === item.key ? "0 1px 3px rgba(0,0,0,.07)" : "none",
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <div id="agent-tab-content" role="tabpanel" aria-labelledby={`agent-tab-${tab}`}>
+        {tab === "trades" ? (
+          <ColonyAgentHistory apiUrl={apiUrl} agentId={a.id} />
+        ) : (
+          <div className="space-y-3">
       {/* capability */}
       {capability && (
         <div className="flex items-start gap-2 rounded-xl border p-3" style={{ borderColor: capStyle?.color ?? BORDER, background: SURFACE }}>
@@ -3355,7 +3391,83 @@ function ColonyAgentDetail({
           </div>
         )}
       </DetailSection>
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+function ColonyAgentHistory({ apiUrl, agentId }: { apiUrl: string; agentId: string }) {
+  const result = useLoad(
+    [apiUrl, agentId],
+    async (getToken, force) => {
+      const payload = await apiGet<{ episodes: EpisodeSummary[] }>(
+        apiUrl,
+        `/v1/agent-replay/trades?agent_id=${encodeURIComponent(agentId)}&limit=100`,
+        await getToken(),
+        force,
+      );
+      return payload.episodes ?? [];
+    },
+  );
+  if (result.loading && !result.data) {
+    return <p className="py-6 text-sm text-slate-500">Laddar agentens avslutade affärer…</p>;
+  }
+  if (result.error) {
+    return <p role="alert" className="py-6 text-sm text-rose-700">Handelshistoriken kunde inte hämtas ({result.error}).</p>;
+  }
+  const episodes = result.data ?? [];
+  if (episodes.length === 0) {
+    return <p className="py-6 text-sm text-slate-500">Agenten har inga avslutade affärer ännu.</p>;
+  }
+
+  return (
+    <section aria-label="Agentens avslutade affärer">
+      <p className="mb-3 text-xs text-slate-500">
+        {episodes.length === 100 ? "De 100 senaste" : episodes.length} avslutade affärer för denna agent. Resultat efter handelsavgifter.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[680px] border-collapse text-xs">
+          <thead>
+            <tr className="border-b text-slate-500" style={{ borderColor: BORDER }}>
+              <th className="py-2 pr-2 text-left font-medium">Marknad</th>
+              <th className="px-2 py-2 text-right font-medium">Köp → Sälj</th>
+              <th className="px-2 py-2 text-right font-medium">Resultat</th>
+              <th className="px-2 py-2 text-right font-medium">Avkastning</th>
+              <th className="px-2 py-2 text-right font-medium">Tid</th>
+              <th className="px-2 py-2 text-right font-medium">Avslutad</th>
+              <th className="py-2 pl-2 text-right font-medium">Orsak</th>
+            </tr>
+          </thead>
+          <tbody>
+            {episodes.map((trade) => {
+              const pnl = num(trade.net_trade_pnl_usd);
+              const ret = num(trade.net_return_pct);
+              return (
+                <tr key={trade.id} className="border-b last:border-0" style={{ borderColor: BORDER }}>
+                  <td className="py-2.5 pr-2 font-semibold text-slate-800">{trade.symbol}</td>
+                  <td className="px-2 py-2.5 text-right tabular-nums text-slate-700">
+                    {plain(num(trade.average_entry_price_usd) ?? 0, 2)}
+                    {" → "}
+                    {plain(num(trade.average_exit_price_usd) ?? 0, 2)}
+                  </td>
+                  <td className="px-2 py-2.5 text-right font-semibold tabular-nums" style={{ color: pnl !== null ? toneColor(pnl) : "#64748b" }}>
+                    {pnl !== null ? signUsd(pnl, 2) : "—"}
+                  </td>
+                  <td className="px-2 py-2.5 text-right tabular-nums" style={{ color: ret !== null ? toneColor(ret) : "#64748b" }}>
+                    {ret !== null ? pct(ret, 2) : "—"}
+                  </td>
+                  <td className="px-2 py-2.5 text-right tabular-nums text-slate-500">{Math.round(trade.holding_minutes)}m</td>
+                  <td className="px-2 py-2.5 text-right tabular-nums text-slate-500">{trade.closed_at.slice(0, 16).replace("T", " ")}</td>
+                  <td className="py-2.5 pl-2 text-right"><Chip tone={trade.outcome === "win" ? "pos" : trade.outcome === "loss" ? "neg" : "neutral"}>{humanize(trade.exit_reason)}</Chip></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
