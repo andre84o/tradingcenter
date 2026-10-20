@@ -1230,7 +1230,7 @@ också med avgiften (`risk.py`). Någon separat forskningsavgift finns inte.
 |---|---|---|
 | `backend/app/config.py` (`paper_fee_bps`, `paper_slippage_bps`) | 40 / 5 bps | Fallback när miljön inte sätter något. Ska inte ändras. |
 | `/etc/tradingcenter/.env` på VPS:en | 10 / 5 bps sedan 2026-10-20 | Auktoritativt. Alla tjänster läser filen via `EnvironmentFile=`. |
-| `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` | 20 / 5 bps (standard) | OKX-shadow-profilen. I OKX PAPER-läge kräver `config.py` att PAPER-värdena är lika med dessa. |
+| `OKX_SHADOW_MAKER_FEE_BPS` / `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` / `OKX_SHADOW_PROFILE_VERSION` | `config.py`: 10 / 20 / 5, `okx-eea-spot-regular-2026-09-25-v1` (fallback). `.env` sedan 2026-10-20: 8 / 10 / 5, `okx-eea-spot-regular-2026-10-20-v1` | OKX-shadow-profilen, läses av `learning` när `PAPER_VENUE_SHADOW_ENABLED=true`. I OKX PAPER-läge kräver `config.py` att PAPER-värdena är lika med taker och slippage här. |
 
 **Ändring 2026-10-20:** avgiften sänktes från 40 till 10 bps (OKX spot taker,
 Regular user). Slippage är oförändrad 5 bps. Värdet lades till i `.env`
@@ -1253,9 +1253,23 @@ Följder:
 - **Marknadsdata kommer fortfarande från Kraken (BTC/USD).** 10 bps är
   OKX-avgiften. Fram till OKX-bytet simulerar PAPER alltså OKX-avgift på
   Kraken-priser.
-- **Om OKX PAPER-läget slås på** måste `OKX_SHADOW_TAKER_FEE_BPS` också sättas
-  till 10 (eller `PAPER_FEE_BPS` tillbaka till 20). Annars stoppar
-  konfigurationskontrollen alla tjänster vid start.
+- **OKX PAPER-lägets kostnadskrav är uppfyllt.** Sedan shadow-profilen
+  uppdaterades (nedan) är `PAPER_FEE_BPS` = `OKX_SHADOW_TAKER_FEE_BPS` = 10 och
+  `PAPER_SLIPPAGE_BPS` = `OKX_SHADOW_SLIPPAGE_BPS` = 5. Ändras det ena av
+  värdena senare utan det andra stoppar konfigurationskontrollen alla
+  tjänster vid start i OKX-läget.
+
+**Ändring 2026-10-20, OKX-shadow-profilen:** shadow-värdena sattes till de
+OKX spot-avgifter användaren verifierat för Regular user (EEA): maker 8 bps,
+taker 10 bps, slippage oförändrad 5 bps. Profilversionen bumpades till
+`okx-eea-spot-regular-2026-10-20-v1`, vilket `config.py` kräver när de frysta
+standardvärdena ändras. Den tidigare profilen (`okx-eea-spot-regular-2026-09-25-v1`)
+angav taker 20 och maker 10; värdena lades till i `.env` eftersom nycklarna
+inte var satta där, så standardvärdena gällde tidigare. Bara `learning` läser
+profilen och startades om; värdena verifierades i processen
+(`/proc/<pid>/environ`). Tidigare shadow-mätningar behåller den gamla
+profilversionen och blandas inte med nya. PAPER-handeln, forskningen och
+checkpoint-identiteten påverkas inte, eftersom `PAPER_FEE_BPS` är oförändrat.
 
 Med `stop_loss_pct` 1,8 % och `take_profit_rr` 2,0 krävs ungefär 50 %
 vinnande trades för att gå jämnt ut vid 40 + 5 bps, och ungefär 39 % vid
