@@ -235,6 +235,35 @@ def research_history_candles_for_genome(
     return raw
 
 
+def research_evaluation_interval_for_genome(
+    genome: dict[str, Any],
+    *,
+    default: int,
+) -> int:
+    """Research-replay decision cadence; PAPER/LIVE keep the runtime poll.
+
+    A genome may lower (never raise) the minutes between replay decisions,
+    e.g. 5 so a 5m rule is evaluated on every closed 5m candle.
+    """
+    raw = (
+        genome.get("research_evaluation_interval_minutes")
+        if isinstance(genome, dict)
+        else None
+    )
+    if raw is None:
+        return int(default)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(
+            "research_evaluation_interval_minutes must be an integer"
+        )
+    if not 1 <= raw <= int(default):
+        raise ValueError(
+            "research_evaluation_interval_minutes must be between "
+            f"1 and {int(default)}"
+        )
+    return raw
+
+
 def required_timeframes_for_genome(
     genome: dict[str, Any],
 ) -> tuple[int, ...]:
