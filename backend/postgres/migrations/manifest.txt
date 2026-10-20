@@ -79,3 +79,4 @@
 085_historical_auto_candidate_precommit.sql
 086_trading_only_lifecycle_r.sql
 087_paper_entry_pause.sql
+088_paper_research_atr_trail.sql

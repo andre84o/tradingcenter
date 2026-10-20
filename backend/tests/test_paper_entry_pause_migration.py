@@ -11,7 +11,7 @@ MIGRATION = ROOT / "postgres/migrations/087_paper_entry_pause.sql"
 
 def test_paper_entry_migration_is_registered():
     manifest = (ROOT / "postgres/migrations/manifest.txt").read_text()
-    assert manifest.splitlines()[-1] == "087_paper_entry_pause.sql"
+    assert "087_paper_entry_pause.sql" in manifest.splitlines()
 
 
 def test_entry_guard_targets_position_increases_only():
