@@ -3450,56 +3450,83 @@ function ColonyAgentHistory({
     );
   }
 
+  const wins = episodes.filter((trade) => trade.outcome === "win").length;
+  const totalPnl = episodes.reduce((sum, trade) => sum + (num(trade.net_trade_pnl_usd) ?? 0), 0);
+  const fmtClosed = (iso: string) =>
+    new Date(iso).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const fmtHold = (minutes: number) => {
+    const m = Math.round(minutes);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    return h < 48 ? `${h} h ${m % 60} min` : `${Math.round(h / 24)} d`;
+  };
+
   return (
-    <section aria-label="Agentens avslutade affärer">
+    <section aria-label="Agentens avslutade affärer" className="space-y-2">
       {result.data?.rejectedForeignRows && (
-        <p role="status" className="mb-3 text-xs text-amber-700">
+        <p role="status" className="text-xs text-amber-700">
           Backend returnerade även andra agenters affärer. De har filtrerats bort. Kontrollera att senaste API-versionen är driftsatt.
         </p>
       )}
-      <p className="mb-3 text-xs text-slate-500">
-        {episodes.length === 100 ? "De 100 senaste" : episodes.length} avslutade affärer för denna agent. Resultat efter handelsavgifter.
-      </p>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[680px] border-collapse text-xs">
-          <thead>
-            <tr className="border-b text-slate-500" style={{ borderColor: BORDER }}>
-              <th className="py-2 pr-2 text-left font-medium">Marknad</th>
-              <th className="px-2 py-2 text-right font-medium">Köp → Sälj</th>
-              <th className="px-2 py-2 text-right font-medium">Resultat</th>
-              <th className="px-2 py-2 text-right font-medium">Avkastning</th>
-              <th className="px-2 py-2 text-right font-medium">Tid</th>
-              <th className="px-2 py-2 text-right font-medium">Avslutad</th>
-              <th className="py-2 pl-2 text-right font-medium">Orsak</th>
-            </tr>
-          </thead>
-          <tbody>
-            {episodes.map((trade) => {
-              const pnl = num(trade.net_trade_pnl_usd);
-              const ret = num(trade.net_return_pct);
-              return (
-                <tr key={trade.id} className="border-b last:border-0" style={{ borderColor: BORDER }}>
-                  <td className="py-2.5 pr-2 font-semibold text-slate-800">{trade.symbol}</td>
-                  <td className="px-2 py-2.5 text-right tabular-nums text-slate-700">
-                    {plain(num(trade.average_entry_price_usd) ?? 0, 2)}
-                    {" → "}
-                    {plain(num(trade.average_exit_price_usd) ?? 0, 2)}
-                  </td>
-                  <td className="px-2 py-2.5 text-right font-semibold tabular-nums" style={{ color: pnl !== null ? toneColor(pnl) : "#64748b" }}>
-                    {pnl !== null ? signUsd(pnl, 2) : "—"}
-                  </td>
-                  <td className="px-2 py-2.5 text-right tabular-nums" style={{ color: ret !== null ? toneColor(ret) : "#64748b" }}>
-                    {ret !== null ? pct(ret, 2) : "—"}
-                  </td>
-                  <td className="px-2 py-2.5 text-right tabular-nums text-slate-500">{Math.round(trade.holding_minutes)}m</td>
-                  <td className="px-2 py-2.5 text-right tabular-nums text-slate-500">{trade.closed_at.slice(0, 16).replace("T", " ")}</td>
-                  <td className="py-2.5 pl-2 text-right"><Chip tone={trade.outcome === "win" ? "pos" : trade.outcome === "loss" ? "neg" : "neutral"}>{humanize(trade.exit_reason)}</Chip></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+
+      {/* summary strip */}
+      <div className="grid grid-cols-3 gap-2 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
+        <div>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Affärer</p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">
+            {episodes.length}
+            {episodes.length === 100 && <span className="text-xs font-normal text-slate-400"> (senaste 100)</span>}
+          </p>
+        </div>
+        <div>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Vinstandel</p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">
+            {Math.round((100 * wins) / episodes.length)}%
+            <span className="text-xs font-normal text-slate-400"> {wins}/{episodes.length}</span>
+          </p>
+        </div>
+        <div>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Netto efter avgifter</p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: toneColor(totalPnl) }}>{signUsd(totalPnl, 2)}</p>
+        </div>
       </div>
+
+      {/* one compact row per trade, no horizontal scrolling */}
+      <ul className="divide-y rounded-xl border" style={{ borderColor: BORDER }}>
+        {episodes.map((trade) => {
+          const pnl = num(trade.net_trade_pnl_usd);
+          const ret = num(trade.net_return_pct);
+          const entry = num(trade.average_entry_price_usd);
+          const exit = num(trade.average_exit_price_usd);
+          const tone = trade.outcome === "win" ? POS : trade.outcome === "loss" ? NEG : "#64748b";
+          return (
+            <li key={trade.id} className="flex items-center gap-3 px-3 py-2.5" style={{ borderColor: BORDER }}>
+              <span className="h-8 w-1 shrink-0 rounded-full" style={{ background: tone }} aria-hidden />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-900">{trade.symbol}</span>
+                  <span className="truncate text-xs text-slate-500">{humanize(trade.exit_reason)}</span>
+                </div>
+                <p className="mt-0.5 truncate text-xs tabular-nums text-slate-500">
+                  {entry !== null && exit !== null ? `${plain(entry, 2)} → ${plain(exit, 2)}` : "—"}
+                  {" · "}
+                  {fmtHold(trade.holding_minutes)}
+                  {" · "}
+                  {fmtClosed(trade.closed_at)}
+                </p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-sm font-semibold tabular-nums" style={{ color: pnl !== null ? toneColor(pnl) : "#64748b" }}>
+                  {pnl !== null ? signUsd(pnl, 2) : "—"}
+                </p>
+                <p className="text-xs tabular-nums" style={{ color: ret !== null ? toneColor(ret) : "#94a3b8" }}>
+                  {ret !== null ? pct(ret, 2) : "—"}
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
