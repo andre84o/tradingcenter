@@ -482,8 +482,9 @@ Each genome controls:
 har synkade genom (`primary_timeframe` 15/15/5/60, vikter utan 1m),
 `momentum-day` (paused) är oförändrad, beslut från 09:31:55 bär
 `primary_timeframe_entry_filter` och `news_veto_applied`, och colony-journalen
-är fri från fel. `research` och `research-runner` var vid verifieringen kvar
-på `5a02f17` (replay utan primärfiltret) tills de byts.
+är fri från fel. `tradingcenter-research` och `tradingcenter-research-runner`
+byttes samma dag från `7def6fc` till `2e42860` (inga aktiva leases vid bytet),
+så valideringens replay kör också primärfiltret.
 
 Beteendeändring för PAPER: seed-agenter som inte
 är bundna till en strategiversion eller champion får sitt genom synkat från
