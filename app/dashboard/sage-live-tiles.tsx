@@ -3674,7 +3674,7 @@ export function ColonyTile({
               <ColonyAgentDetail agent={selected} capability={capBy.get(selected.lineage)} onClose={() => setSelectedId(null)} />
             </AgentModal>
           )}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
             {shown.map((a) => {
               const equity = num(a.net_equity_usd) ?? 0;
               const birth = num(a.birth_capital_usd) ?? 0;
@@ -3694,13 +3694,14 @@ export function ColonyTile({
                   key={a.id}
                   type="button"
                   onClick={() => setSelectedId(active ? null : a.id)}
-                  className="rounded-xl p-3 text-left transition-shadow"
+                  className="flex h-full flex-col rounded-xl p-3 text-left transition-shadow hover:shadow-sm"
                   style={{
                     background: SURFACE_ALT,
                     opacity: retired ? 0.6 : 1,
                     boxShadow: active ? `inset 0 0 0 2px ${ACCENT}` : undefined,
                   }}
                 >
+                  {/* header: lamp + lineage, lifecycle state */}
                   <div className="flex items-start justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
                       <Lamp
@@ -3711,57 +3712,70 @@ export function ColonyTile({
                     </span>
                     <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : retired ? "neg" : "neutral"}>{st}</Chip>
                   </div>
-                  <p className="mt-0.5 text-xs tabular-nums text-slate-500">
+                  <p className="mt-0.5 text-[11px] tabular-nums text-slate-400">
                     #{a.agent_number} · G{a.generation ?? 0}
-                    {a.reproduction_count ? ` · ${a.reproduction_count} births` : ""}
                     {a.trading_style ? ` · ${humanize(a.trading_style)}` : ""}
+                    {a.reproduction_count ? ` · ${a.reproduction_count} births` : ""}
                   </p>
 
-                  <div className="mt-2 flex items-end justify-between gap-2">
-                    <div>
-                      <p className="text-lg font-semibold leading-tight tabular-nums text-slate-800">{usd(equity, 2)}</p>
-                      <p className="text-xs tabular-nums" style={{ color: toneColor(pnl) }}>
-                        {signUsd(pnl, 2)}
-                        {pnlPct !== null ? ` (${pct(pnlPct, 1)})` : ""}
-                      </p>
-                    </div>
-                    <div className="text-right text-xs tabular-nums text-slate-500">
-                      {er !== null && (
-                        <p style={{ color: toneColor(er) }}>
-                          {er >= 0 ? "+" : ""}
-                          {er.toFixed(2)}R
-                        </p>
-                      )}
-                      <p>{a.completed_episodes ?? 0} episodes</p>
-                    </div>
+                  {/* equity */}
+                  <div className="mt-3">
+                    <p className="text-2xl font-bold leading-none tracking-tight tabular-nums text-slate-900">{usd(equity, 2)}</p>
+                    <p className="mt-1 text-xs tabular-nums" style={{ color: toneColor(pnl) }}>
+                      {signUsd(pnl, 2)}
+                      {pnlPct !== null ? ` (${pct(pnlPct, 1)})` : ""}
+                      <span className="text-slate-400"> since birth</span>
+                    </p>
                   </div>
 
+                  {/* key figures */}
+                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5 border-t pt-3" style={{ borderColor: BORDER }}>
+                    <div>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Expectancy</dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: er !== null ? toneColor(er) : "#64748b" }}>
+                        {er !== null ? `${er >= 0 ? "+" : ""}${er.toFixed(2)}R` : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Episodes</dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">{a.completed_episodes ?? 0}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Drawdown</dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: dd !== null && dd > 10 ? NEG : "#1f2937" }}>
+                        {dd !== null ? `${dd.toFixed(1)}%` : "—"}
+                        {rm !== null && <span className="text-xs font-normal text-slate-400"> ×{rm.toFixed(2)}</span>}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Last trade</dt>
+                      <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: side === "buy" ? POS : side === "sell" ? NEG : "#64748b" }}>
+                        {side ? (
+                          <>
+                            {side}
+                            <span className="text-xs font-normal text-slate-400"> {relTime(a.last_trade_at, nowMs)} ago</span>
+                          </>
+                        ) : (
+                          <span className="font-normal text-slate-400">none yet</span>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
                   {dd !== null && (
                     <div className="mt-2">
-                      <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
-                        <span className="text-slate-500">drawdown</span>
-                        <span style={{ color: dd > 10 ? NEG : "#475569" }}>
-                          {dd.toFixed(1)}%{rm !== null ? ` · ×${rm.toFixed(2)}` : ""}
-                        </span>
-                      </div>
                       <Bar value={Math.min(100, dd * 4)} tone={dd > 10 ? NEG : dd > 5 ? AMBER : ACCENT} />
                     </div>
                   )}
 
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-                    {side && (
-                      <span className="tabular-nums" style={{ color: side === "buy" ? POS : side === "sell" ? NEG : "#64748b" }}>
-                        last {side} {relTime(a.last_trade_at, nowMs)} ago
-                      </span>
-                    )}
-                    {!side && <span className="text-slate-400">no trades yet</span>}
-                    {a.stalled && <Chip tone="warn">stalled</Chip>}
-                    {a.execution_halted && <Chip tone="neg">halted</Chip>}
-                  </div>
-                  {(a.provider || a.model) && (
-                    <p className="mt-1 truncate text-xs text-slate-400">
-                      {[a.provider, a.model].filter(Boolean).join("/")}
-                    </p>
+                  {/* footer: flags and model */}
+                  {(a.stalled || a.execution_halted || a.provider || a.model) && (
+                    <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t pt-2 text-[11px]" style={{ borderColor: BORDER, marginTop: "auto" }}>
+                      {a.stalled && <Chip tone="warn">stalled</Chip>}
+                      {a.execution_halted && <Chip tone="neg">halted</Chip>}
+                      {(a.provider || a.model) && (
+                        <span className="truncate text-slate-400">{[a.provider, a.model].filter(Boolean).join("/")}</span>
+                      )}
+                    </div>
                   )}
                 </button>
               );
