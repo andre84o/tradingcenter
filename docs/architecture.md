@@ -1064,11 +1064,14 @@ trend-following använder (beskrivet under "Research exit policy and ATR entry r
 **Break-even:** mål +4,5 % och stopp −3,0 % ger netto cirka +4,20 % och
 −3,30 % vid 10 + 5 bps per sida, alltså cirka 44 % vinnande.
 
-**Körning** (research-klonen på main; sätt perioden i samma kommando så att
-det inte kan bli standardperioden med 24 fönster, som i v5):
+**Körning** (research-klonen på main). Valideringen tar period och symboler
+från miljön, inte från scriptet: utan `RESEARCH_VALIDATION_START_DATE`/`END_DATE`
+blir det standardperioden med 24 fönster (som i v5), och utan
+`MARKET_DATA_SYMBOLS=BTC/USD` körs varje konfigurerad symbol (första
+v6-försöket startade på ETH/USD). Sätt alla tre:
 
 ```bash
-export RESEARCH_VALIDATION_START_DATE=2021-06-01 RESEARCH_VALIDATION_END_DATE=2023-10-04
+export RESEARCH_VALIDATION_START_DATE=2021-06-01 RESEARCH_VALIDATION_END_DATE=2023-10-04 MARKET_DATA_SYMBOLS=BTC/USD
 $PY scripts/run_mean_reversion_candidates.py create --only A --spec v6 --apply
 $PY scripts/run_mean_reversion_candidates.py validate --only A --spec v6 --output $OUT/validate_mr_1h.json
 $PY scripts/run_mean_reversion_candidates.py report --only A --spec v6 --output-dir $OUT --output $OUT/report_mr_1h.json > /dev/null
