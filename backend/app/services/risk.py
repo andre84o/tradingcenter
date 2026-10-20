@@ -406,6 +406,25 @@ def evaluate_risk(
     if action != TradeAction.BUY:
         return reject("unsupported_action")
 
+    # A rule-spec genome PAPER runs with its validated exits never adds to an
+    # open position: replay enters only when flat, and an add-on would reset
+    # the ratcheted trailing stop (paper_research_exits).
+    if (
+        context.position_quantity > ZERO
+        and isinstance(context.genome, dict)
+        and str(context.genome.get("strategy_type") or "")
+        == "research_rule_spec_v1"
+        and any(
+            context.genome.get(field) is not None
+            for field in (
+                "research_entry_risk",
+                "research_exit_policy",
+                "research_max_hold_minutes",
+            )
+        )
+    ):
+        return reject("research_rule_spec_position_open")
+
     stop_loss_pct = _decimal(
         context.genome,
         "stop_loss_pct",

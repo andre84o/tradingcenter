@@ -19,6 +19,7 @@ from app.services.knowledge_bank import canonical_fingerprint
 from app.services.research_feature_engine import (
     HISTORY_FEATURE_MODES,
 )
+from app.services.paper_research_exits import paper_atr_trail
 from app.services.strategy_registry import (
     RESEARCH_RULE_SPEC_V1,
     get_strategy_definition,
@@ -26,9 +27,6 @@ from app.services.strategy_registry import (
     research_max_hold_minutes_for_genome,
 )
 
-# Research-only genome fields PAPER does not execute yet. Activation refuses
-# them instead of silently trading different exits than were validated.
-PAPER_UNSUPPORTED_RESEARCH_FIELDS = ("research_exit_policy",)
 
 
 ACTIVATION_STATE_MACHINE_VERSION = "activation-state-machine-v1"
@@ -210,9 +208,18 @@ def paper_runtime_compatibility(
             except FeatureHistoryContractError:
                 reasons.append("invalid_history_requirement")
 
-    for field in PAPER_UNSUPPORTED_RESEARCH_FIELDS:
-        if genome.get(field) is not None:
-            reasons.append(f"{field}_not_paper_supported")
+    # PAPER runs exactly the ATR chandelier trail (paper_research_exits);
+    # any other research exit policy is refused instead of silently trading
+    # different exits than were validated.
+    if genome.get("research_exit_policy") is not None:
+        try:
+            paper_atr_trail(genome)
+        except ValueError as exc:
+            reasons.append(
+                str(exc)
+                if str(exc).startswith("research_exit_policy")
+                else "invalid_research_exit_policy"
+            )
     # Risk Guard executes research_entry_risk for rule-spec Champions
     # (paper_research_exits); anywhere else it is refused.
     if genome.get("research_entry_risk") is not None:
