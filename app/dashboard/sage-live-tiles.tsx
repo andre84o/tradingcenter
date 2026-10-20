@@ -770,7 +770,7 @@ export function ResearchTiles({
     const token = await getToken();
     const res = await apiGet<{ experiments: ResearchExperiment[] }>(
       apiUrl,
-      "/v1/research/experiments?experiment_type=walk_forward&limit=6&offset=0",
+      "/v1/research/experiments?experiment_type=walk_forward&limit=20&offset=0",
       token,
       force,
     );
@@ -822,7 +822,33 @@ export function ResearchTiles({
       {/* STRATEGY LAB — with sparklines */}
       <Tile id="sg-strategy" className="md:col-span-4 xl:col-span-8" maxH={maxH.strategy}>
         <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-          <TileTitle>Strategy Lab</TileTitle>
+          <span className="flex items-center gap-2">
+            <TileTitle>Strategy Lab</TileTitle>
+            {/* Soft refresh: the current rows stay visible until the reload lands. */}
+            <button
+              type="button"
+              onClick={strategies.reload}
+              disabled={strategies.refreshing}
+              title={t.lab.strategy.refresh}
+              aria-label={t.lab.strategy.refresh}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-black/[0.05] disabled:opacity-60"
+              style={{ color: ACCENT }}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                className={`h-3.5 w-3.5 ${strategies.refreshing ? "animate-spin" : ""}`}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+                <path d="M13.5 2.5v3h-3" />
+              </svg>
+            </button>
+          </span>
           {latestChampion && (
             <span className="max-w-[60%] truncate" title={`${latestChampion.lineage} ${latestChampion.strategy_version}`}>
               <Chip tone="accent">champion {latestChampion.lineage}</Chip>

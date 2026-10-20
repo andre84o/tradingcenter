@@ -45,6 +45,7 @@ export const lab = {
     },
     strategy: {
       empty: "Inga walk-forward-experiment än.",
+      refresh: "Uppdatera Strategy Lab",
       win: "vinst {n}%",
       trades: "{n} aff",
       dsrHint: "Deflated Sharpe: sannolikheten att fördelen är verklig efter korrigering för antalet provade varianter",
@@ -176,6 +177,7 @@ export const lab = {
     },
     strategy: {
       empty: "No walk-forward experiments yet.",
+      refresh: "Refresh Strategy Lab",
       win: "win {n}%",
       trades: "{n}t",
       dsrHint: "Deflated Sharpe: probability the edge is real after correcting for the number of variants tried",
