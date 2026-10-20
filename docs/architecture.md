@@ -508,6 +508,8 @@ PAPER Shadow v1 is a separate non-executing worker. It bootstraps the first incu
 
 Shadow v1 evaluates forward signal quality after a frozen horizon (default 240 minutes) and completes after a frozen observation minimum (default 192 observations). The result is descriptive only: it records BUY/SELL/HOLD counts, action-quality statistics, disagreement rate and Challenger-minus-Champion deltas. It cannot place orders, create PAPER positions, mutate an agent, change Risk Guard or grant trading authority.
 
+**Daily Shadow (`paper-shadow-daily-v1`, operator decision 2026-10-20).** The default Shadow observes every 15-minute Intelligence run on a 4-hour horizon, so a daily strategy (whose 1d decision changes once a day) completes in about 28 hours on roughly two independent daily decisions per symbol pair. A challenger whose every required timeframe is daily or longer (`paper_shadow.daily_shadow_profile`) therefore gets a daily run, frozen into its `config_snapshot` at start: one observation per symbol per UTC day (the first Intelligence run at or after 01:00 UTC, once the closed daily candle is stored; `observation_bucket`, enforced per run and symbol under an advisory lock in `append_observation_if_new`), scored on the 24-hour forward return (`forward_horizon_minutes = 1440`), with floors of 60 matured observations (about 30 days with two symbols) and 10 actionable signals per side. A DEFERRED retry adds 60 observations, as the default adds 192. Promotion Gate reads the floors from the run's frozen config (`promotion_gate.shadow_floors`) and records them in `checks.shadow_floors`; the policy snapshot carries both sets (`daily_shadow_floors`). Every other challenger keeps the default run and the 192 / 24 floors.
+
 Promotion Gate v2 is the only component allowed to convert the frozen promotion evidence package into a Champion-registry decision. Each immutable `PromotionEvidenceSnapshot v1` identifies the exact Shadow run, Shadow evidence fingerprint, frozen Champion baseline/config/metrics, historical economic and window-consistency evidence, retrospective regime evidence and Evidence Policy snapshot. Decisions are append-only and lifecycle-linked with `evaluation_sequence_number` and `previous_evaluation_id`; identical policy/evidence fingerprints are idempotent. `PROMOTED` means the complete evidence package passed. `REJECTED` means sufficient evidence exists and the Challenger failed. `DEFERRED` means more evidence is required and records an explicit `next_evaluation_condition`. `INVALIDATED` means the comparison itself is no longer valid, for example because the Champion changed. A stale baseline is therefore never treated as Challenger failure. PROMOTED appends a new `champion_history` row with `previous_champion_version_id` preserved for rollback provenance. Promotion changes no PAPER agent, Risk Guard, order flow or LIVE authority; `execution_authority=false` remains explicit.
 
 Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes[]`, structured `reason_details`, and any `next_evaluation_condition`. Challenger current status remains derived from the latest append-only event. Lifecycle aggregates such as first/latest evaluation time and evaluation counts are derived from append-only decisions rather than duplicated as mutable Challenger columns.
@@ -585,9 +587,13 @@ fast mål), flyttar upp stoppet med chandelier-trailingen och köper inte till
 en öppen position. v3:s genom är därmed PAPER-kompatibelt, och PAPER och
 PAPER Shadow räknar v3:s 1d-snapshot på 240 stängda candles
 (`research_history_candles`, se "Research history window"), så
-`ema_200_warmup_complete` kan bli sann. Kvar: PAPER Shadow mäter en
-dagsstrategi på 4-timmars avkastning (beslutat 2026-10-20 att åtgärdas med
-daglig Shadow, egen ändring).
+`ema_200_warmup_complete` kan bli sann. PAPER Shadow mäter v3 med daglig
+Shadow (`paper-shadow-daily-v1`): en observation per symbol och dygn,
+24-timmars avkastning, minst 60 observationer och 10 handlingsbara per sida
+(cirka 30 dagar). Därmed är alla beslut från 2026-10-20 genomförda i kod.
+Inget av det är driftsatt på VPS:en ännu, och att v3 har blivit Challenger
+är inte verifierat; den måste gå hela kedjan (Challenger, daglig Shadow,
+Promotion Gate, operatörens PENDING → ACTIVE).
 
 ## Champion PAPER Activation v1
 
@@ -639,7 +645,7 @@ Activation registration may be enabled independently so promoted Champions can b
 
 Regime-controlled activation remains a later, separately versioned policy. v1 does not invent regime thresholds inside the activation service.
 
-Promotion Gate v2 is functionally frozen after hardening, with one deliberate change since: `promotion-gate-v2` (2026-10-20) accepts the risk-adjusted path of `challenger-eligibility-v2` as an alternative to the raw benchmark comparison (see "`promotion_gate_v2` – riskjusterad väg"). Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists.
+Promotion Gate v2 is functionally frozen after hardening, with one deliberate change since: `promotion-gate-v2` (2026-10-20) accepts the risk-adjusted path of `challenger-eligibility-v2` as an alternative to the raw benchmark comparison (see "`promotion_gate_v2` – riskjusterad väg"). Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists. Exception, by explicit operator decision on 2026-10-20 rather than calibration: daily strategies use the daily Shadow with its own floors of 60 daily observations and 10 actionable signals per side (see "Daily Shadow" above). These are equally provisional and uncalibrated.
 
 ## Shared AI Intelligence
 

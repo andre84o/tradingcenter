@@ -17,6 +17,30 @@ PROMOTION_POLICY_VERSION = "paper-promotion-gate-v2"
 PROMOTION_EVIDENCE_SNAPSHOT_VERSION = "promotion-evidence-v1"
 MIN_OBSERVATIONS = 192
 MIN_ACTIONABLE_SIGNALS = 24
+# Daily Shadow floors (decision 2026-10-20, paper_shadow.daily_shadow_profile):
+# applied only to a Shadow run whose frozen config carries
+# shadow_policy_version paper-shadow-daily-v1.
+DAILY_SHADOW_POLICY_VERSION = "paper-shadow-daily-v1"
+DAILY_MIN_OBSERVATIONS = 60
+DAILY_MIN_ACTIONABLE_SIGNALS = 10
+
+
+def shadow_floors(shadow_config: dict[str, Any] | None) -> dict[str, Any]:
+    """The Shadow evidence floors for a run's frozen config."""
+    config = shadow_config if isinstance(shadow_config, dict) else {}
+    if config.get("shadow_policy_version") == DAILY_SHADOW_POLICY_VERSION:
+        return {
+            "shadow_policy_version": DAILY_SHADOW_POLICY_VERSION,
+            "min_observations": DAILY_MIN_OBSERVATIONS,
+            "min_actionable_signals_per_side": DAILY_MIN_ACTIONABLE_SIGNALS,
+        }
+    return {
+        "shadow_policy_version": str(
+            config.get("shadow_policy_version") or "paper-shadow-v1"
+        ),
+        "min_observations": MIN_OBSERVATIONS,
+        "min_actionable_signals_per_side": MIN_ACTIONABLE_SIGNALS,
+    }
 MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT = Decimal("50")
 
 # promotion-gate-v1: the historical benchmark comparison must pass in raw
@@ -108,6 +132,14 @@ def promotion_policy_snapshot() -> dict[str, Any]:
         },
         "min_observations": MIN_OBSERVATIONS,
         "min_actionable_signals_per_side": MIN_ACTIONABLE_SIGNALS,
+        "daily_shadow_floors": {
+            "shadow_policy_version": DAILY_SHADOW_POLICY_VERSION,
+            "forward_horizon_minutes": 1440,
+            "observation_interval_minutes": 1440,
+            "min_observations": DAILY_MIN_OBSERVATIONS,
+            "min_actionable_signals_per_side": DAILY_MIN_ACTIONABLE_SIGNALS,
+            "authority": "operator_decision_2026_10_20",
+        },
         "min_challenger_positive_action_rate_pct": str(
             MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT
         ),
@@ -444,7 +476,11 @@ def risk_adjusted_window_consistency(
     }
 
 
-def _next_conditions(reason_codes: list[str]) -> dict[str, Any]:
+def _next_conditions(
+    reason_codes: list[str],
+    floors: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    floors = floors or shadow_floors(None)
     conditions: list[dict[str, Any]] = []
     reason_set = set(reason_codes)
 
@@ -457,9 +493,13 @@ def _next_conditions(reason_codes: list[str]) -> dict[str, Any]:
             {
                 "type": "new_shadow_evidence",
                 "requirements": {
-                    "observation_count_gte": MIN_OBSERVATIONS,
-                    "champion_actionable_gte": MIN_ACTIONABLE_SIGNALS,
-                    "challenger_actionable_gte": MIN_ACTIONABLE_SIGNALS,
+                    "observation_count_gte": floors["min_observations"],
+                    "champion_actionable_gte": floors[
+                        "min_actionable_signals_per_side"
+                    ],
+                    "challenger_actionable_gte": floors[
+                        "min_actionable_signals_per_side"
+                    ],
                 },
             }
         )
@@ -503,7 +543,11 @@ def evaluate_promotion_policy(
     evidence_policy: dict[str, Any] | None = None,
     champion_is_current: bool = True,
     manual_evidence_override: bool = False,
+    shadow_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    floors = shadow_floors(shadow_config)
+    min_observations = floors["min_observations"]
+    min_actionable = floors["min_actionable_signals_per_side"]
     observation_count = int(
         comparison_metrics.get("observation_count")
         or challenger_metrics.get("observation_count")
@@ -553,6 +597,7 @@ def evaluate_promotion_policy(
             else None
         ),
         "manual_evidence_override": manual_evidence_override,
+        "shadow_floors": floors,
     }
 
     if not champion_is_current:
@@ -763,22 +808,22 @@ def evaluate_promotion_policy(
         if int(regime_evidence.get("regime_group_count") or 0) <= 0:
             deferred.append("insufficient_regime_coverage")
 
-    if observation_count < MIN_OBSERVATIONS:
+    if observation_count < min_observations:
         deferred.append("insufficient_observations")
         reason_details["insufficient_observations"] = {
             "actual": observation_count,
-            "required": MIN_OBSERVATIONS,
+            "required": min_observations,
         }
 
     if (
-        champion_actionable < MIN_ACTIONABLE_SIGNALS
-        or challenger_actionable < MIN_ACTIONABLE_SIGNALS
+        champion_actionable < min_actionable
+        or challenger_actionable < min_actionable
     ):
         deferred.append("insufficient_actionable_signals")
         reason_details["insufficient_actionable_signals"] = {
             "champion_actual": champion_actionable,
             "challenger_actual": challenger_actionable,
-            "required_per_side": MIN_ACTIONABLE_SIGNALS,
+            "required_per_side": min_actionable,
         }
 
     if (
@@ -836,7 +881,7 @@ def evaluate_promotion_policy(
             "reason_details": reason_details,
             "checks": checks,
             "promotion_gate_version": PROMOTION_GATE_VERSION,
-            "next_evaluation_condition": _next_conditions(deferred),
+            "next_evaluation_condition": _next_conditions(deferred, floors),
         }
 
     return {
@@ -1379,6 +1424,9 @@ class PostgresPromotionGateRepository:
                             evidence_policy=evidence_policy,
                             champion_is_current=champion_is_current,
                             manual_evidence_override=manual_override,
+                            shadow_config=candidate.get(
+                                "shadow_config_snapshot"
+                            ),
                         )
                         if not champion_is_current:
                             policy_result["reason_details"][
