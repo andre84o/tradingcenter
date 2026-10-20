@@ -1,5 +1,6 @@
 import asyncio
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -54,6 +55,7 @@ from app.services.paper_feature_history import (
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
 )
+from app.services.paper_research_exits import paper_entry_risk_plan
 from app.services.risk import RiskContext, evaluate_risk
 from app.services.research_feature_engine import (
     genome_uses_history_engine,
@@ -594,6 +596,28 @@ async def _risk_context(
         ),
         position,
     )
+
+
+def _with_entry_risk_plan(
+    *,
+    context: RiskContext,
+    action: TradeAction,
+    price: Decimal,
+    symbol_snapshots: Any,
+) -> RiskContext:
+    """Attach the ATR entry plan of a research_entry_risk genome to a BUY."""
+    if action != TradeAction.BUY:
+        return context
+    plan = paper_entry_risk_plan(
+        genome=context.genome,
+        price=price,
+        snapshots=(
+            symbol_snapshots if isinstance(symbol_snapshots, dict) else {}
+        ),
+    )
+    if plan is None:
+        return context
+    return replace(context, entry_risk_plan=plan)
 
 
 def _execution_reference_price(
@@ -1448,6 +1472,12 @@ async def run_once() -> None:
                     ),
                     colony_risk=colony_risk,
                     genome_override=risk_genome,
+                )
+                context = _with_entry_risk_plan(
+                    context=context,
+                    action=signal.action,
+                    price=price,
+                    symbol_snapshots=symbol_snapshots,
                 )
                 approval = evaluate_risk(
                     action=signal.action,

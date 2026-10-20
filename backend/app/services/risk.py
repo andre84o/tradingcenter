@@ -55,6 +55,9 @@ class RiskContext:
     market_reference_age_seconds: Decimal | None = None
     entry_market_reference_max_age_seconds: Decimal = ZERO
     market_reference_source: str = ""
+    # ATR entry plan for a research_rule_spec_v1 Champion with
+    # ``research_entry_risk`` (paper_research_exits.paper_entry_risk_plan).
+    entry_risk_plan: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -440,6 +443,31 @@ def evaluate_risk(
         "5",
     )
 
+    # PAPER passes the ATR entry plan of a genome with research_entry_risk
+    # (the colony builds one for every such BUY, approved or not). The entry
+    # then sizes and stops on the plan and has no fixed target when the plan
+    # has none; an unapproved plan rejects it. Replay applies its plan to the
+    # genome before calling, so it passes none.
+    entry_risk_plan = context.entry_risk_plan
+    uses_entry_risk_plan = entry_risk_plan is not None
+    if uses_entry_risk_plan:
+        if not isinstance(entry_risk_plan, dict) or not entry_risk_plan.get(
+            "approved"
+        ):
+            return reject(
+                str(
+                    (entry_risk_plan or {}).get("reason")
+                    or "invalid_research_entry_risk_plan"
+                )
+            )
+        stop_loss_pct = Decimal(str(entry_risk_plan["stop_loss_pct"]))
+        plan_take_profit_rr = entry_risk_plan.get("take_profit_rr")
+        take_profit_rr = (
+            None
+            if plan_take_profit_rr is None
+            else Decimal(str(plan_take_profit_rr))
+        )
+
     if stop_loss_pct <= ZERO:
         return reject("invalid_stop_loss")
 
@@ -612,7 +640,14 @@ def evaluate_risk(
     take_profit_price = (
         context.market_price_usd
         * (ONE + stop_loss_pct * take_profit_rr)
+        if take_profit_rr is not None
+        else None
     )
+    if uses_entry_risk_plan:
+        audit_snapshot["research_entry_risk_plan"] = {
+            key: (str(value) if isinstance(value, Decimal) else value)
+            for key, value in entry_risk_plan.items()
+        }
 
     if recovery_policy:
         reason = (

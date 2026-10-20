@@ -360,7 +360,10 @@ def test_without_the_fields_the_replay_is_unchanged():
     assert Decimal(trade["stop_loss_price_usd"]) == entry * Decimal("0.98")
 
 
-# --- PAPER/LIVE ignore the fields ------------------------------------------
+# --- Risk Guard reads no genome research field ------------------------------
+# PAPER executes research_entry_risk by passing the colony's ATR plan on the
+# context (tests/test_paper_research_entry_risk.py); the genome alone, as
+# replay passes it, leaves Risk Guard unchanged.
 
 
 def test_risk_guard_ignores_the_research_fields():
