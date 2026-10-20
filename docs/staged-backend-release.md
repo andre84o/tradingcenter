@@ -12,7 +12,7 @@ Verified on the VPS on 2026-10-20:
 | --- | --- |
 | tradingcenter-intelligence | `3333d82` (Macro on DeepSeek Flash) |
 | colony, quant, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `7def6fc` |
-| tradingcenter-api | `72b4520` (pinned in `/var/lib/tradingcenter-release/api-verified`) |
+| tradingcenter-api | `7def6fc` (pinned in `/var/lib/tradingcenter-release/api-verified`; was `72b4520` earlier the same day) |
 
 ## Mechanism
 
