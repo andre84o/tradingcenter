@@ -398,3 +398,85 @@ def test_risk_guard_ignores_the_research_fields():
     assert with_fields.stop_loss_price_usd == plain.stop_loss_price_usd
     assert with_fields.take_profit_price_usd == plain.take_profit_price_usd
     assert plain.stop_loss_price_usd == Decimal("98")
+
+
+def test_entry_risk_rejection_reason_is_preserved_in_checkpoint_strategy():
+    import json
+
+    genome = _genome(research_entry_risk=ENTRY_RISK)
+    result = run_multitimeframe_backtest(
+        candle_sets={15: _candles(15, 100)},
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=15,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("10"),
+        slippage_bps=Decimal("5"),
+        mode=BacktestMode.RESEARCH,
+        evaluation_interval_minutes=15,
+        history_candles=100,
+        min_candles=40,
+        entry_risk_plan=lambda context: {
+            "approved": False,
+            "reason": "missing_atr_for_dynamic_stop",
+        },
+    )
+    assert result["trade_count"] == 0
+    assert result["entry_risk_plan_rejections"] > 10
+    details = result["entry_risk_plan_rejections_detail"]
+    assert len(details) == 10
+    assert result["entry_risk_plan_rejections_omitted_count"] == (
+        result["entry_risk_plan_rejections"] - len(details)
+    )
+    assert all(
+        row["rejection_reason"] == "missing_atr_for_dynamic_stop"
+        and row["timestamp"]
+        and row["entry_price"]
+        and Decimal(row["atr_value"]) > 0
+        for row in details
+    )
+    # The unchanged checkpoint writer persists window_result as result.
+    checkpoint = json.loads(json.dumps({"result": {"strategy": result}}))
+    assert checkpoint["result"]["strategy"][
+        "entry_risk_plan_rejections_detail"
+    ] == details
+
+
+def test_structure_rejection_detail_shows_matching_prior_high_and_atr_distance():
+    from app.services.backtest import _entry_risk_rejection_detail
+
+    last = START + timedelta(hours=20)
+    history = [
+        {
+            "open_time": (START + timedelta(hours=i)).isoformat(),
+            "high": "100" if i < 20 else "104",
+        }
+        for i in range(21)
+    ]
+    genome = _genome(research_entry_risk={
+        "policy_version": "structure-20-atr-research-v1",
+        "atr_timeframe_minutes": 60,
+        "reference": "prior_high_20",
+        "buffer_atr_multiple": "0.5",
+        "min_distance_atr": "1",
+        "max_distance_atr": "2.5",
+        "take_profit_rr": None,
+    })
+    detail = _entry_risk_rejection_detail(
+        now=last + timedelta(hours=1),
+        price=Decimal("100.4"),
+        genome=genome,
+        snapshots={60: {
+            "atr_14": "2",
+            "source_candle_open_time": last.isoformat(),
+        }},
+        feature_history={60: history},
+        rejected_plan={
+            "approved": False,
+            "reason": "structure_stop_outside_atr_bounds",
+        },
+    )
+    assert detail["rejection_reason"] == "structure_stop_outside_atr_bounds"
+    assert detail["atr_value"] == "2"
+    assert detail["prior_high"] == "100"
+    assert Decimal(detail["stop_distance_atr"]) == Decimal("0.7")
