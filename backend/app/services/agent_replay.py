@@ -476,6 +476,7 @@ def build_live_replay(
     candles: list[dict[str, Any]],
     decisions: list[dict[str, Any]],
     positions: list[dict[str, Any]],
+    executions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "version": REPLAY_CHART_VERSION,
@@ -485,6 +486,35 @@ def build_live_replay(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "candles": _candle_rows(candles),
         "decisions": _decision_rows(decisions),
+        "executions": [
+            {
+                "id": str(row["id"]),
+                "agent_id": str(row["agent_id"]),
+                "agent_label": (
+                    f"{row.get('lineage') or 'unknown'} · "
+                    f"G{int(row.get('generation') or 0)}"
+                ),
+                "side": str(row["side"]).lower(),
+                "time": (
+                    _time(row.get("opened_at")).isoformat()
+                    if _time(row.get("opened_at"))
+                    else None
+                ),
+                "price_usd": _json_price(row.get("average_price")),
+                "quantity": _json_price(row.get("quantity")),
+                "exchange_fee_usd": _json_price(
+                    row.get("exchange_fee_usd")
+                ),
+                "slippage_cost_usd": _json_price(
+                    row.get("slippage_cost_usd")
+                ),
+                "realized_pnl_usd": _json_price(
+                    row.get("realized_pnl_usd")
+                ),
+            }
+            for row in (executions or [])
+            if str(row.get("side") or "").lower() in {"buy", "sell"}
+        ],
         "positions": [
             {
                 "agent_id": str(row["agent_id"]),
@@ -526,6 +556,7 @@ def build_live_replay(
                 "(live wins on overlap)"
             ),
             "decisions": "public.agent_decisions",
+            "executions": "public.trades (actual fills only)",
             "positions": "public.paper_positions",
         },
     }
