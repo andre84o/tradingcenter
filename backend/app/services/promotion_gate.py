@@ -144,6 +144,12 @@ def promotion_policy_snapshot() -> dict[str, Any]:
             MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT
         ),
         "require_supported_evidence_policy": True,
+        "operator_manual_evidence_policy_substitute": {
+            "challenger_source_kind": "manual",
+            "provenance_key": "evidence_policy_substitute",
+            "kind": "paper_shadow_and_promotion_gate",
+            "applies_only_without_evaluation": True,
+        },
         "require_historical_challenger_eligibility": True,
         "require_positive_net_pnl": True,
         "require_execution_cost_evidence": True,
@@ -544,6 +550,7 @@ def evaluate_promotion_policy(
     champion_is_current: bool = True,
     manual_evidence_override: bool = False,
     shadow_config: dict[str, Any] | None = None,
+    evidence_policy_substitute: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     floors = shadow_floors(shadow_config)
     min_observations = floors["min_observations"]
@@ -791,7 +798,15 @@ def evaluate_promotion_policy(
         policy_status = str(
             (evidence_policy or {}).get("status") or ""
         )
-        if not evidence_policy:
+        if not evidence_policy and evidence_policy_substitute:
+            # Operator path for a manual candidate: no Evidence Policy
+            # evaluation can exist before PAPER outcomes, so PAPER Shadow and
+            # every other check here decide. An existing evaluation always
+            # wins (handled below), whatever its status.
+            reason_details["evidence_policy_substitute"] = dict(
+                evidence_policy_substitute
+            )
+        elif not evidence_policy:
             deferred.append("missing_evidence_policy")
         elif policy_status == "NOT_ENOUGH_EVIDENCE":
             deferred.append("insufficient_replication_evidence")
@@ -893,6 +908,35 @@ def evaluate_promotion_policy(
         "checks": checks,
         "promotion_gate_version": PROMOTION_GATE_VERSION,
         "next_evaluation_condition": {},
+    }
+
+
+def _evidence_policy_substitute(
+    *,
+    source_kind: Any,
+    challenger_provenance: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The operator path's Evidence Policy substitute, or None.
+
+    Only a manual Challenger created by the operator path
+    (operator_manual_challenger) carries it, together with the recorded
+    operator decision.
+    """
+    substitute = challenger_provenance.get("evidence_policy_substitute")
+    decision = challenger_provenance.get("operator_decision")
+    if (
+        source_kind != "manual"
+        or not isinstance(substitute, dict)
+        or substitute.get("kind") != "paper_shadow_and_promotion_gate"
+        or not isinstance(decision, dict)
+        or decision.get("operator_approved") is not True
+    ):
+        return None
+    return {
+        **substitute,
+        "operator_id": decision.get("operator_id"),
+        "decided_at": decision.get("decided_at"),
+        "motivation": decision.get("motivation"),
     }
 
 
@@ -1426,6 +1470,14 @@ class PostgresPromotionGateRepository:
                             manual_evidence_override=manual_override,
                             shadow_config=candidate.get(
                                 "shadow_config_snapshot"
+                            ),
+                            evidence_policy_substitute=(
+                                _evidence_policy_substitute(
+                                    source_kind=candidate.get("source_kind"),
+                                    challenger_provenance=(
+                                        challenger_provenance
+                                    ),
+                                )
                             ),
                         )
                         if not champion_is_current:

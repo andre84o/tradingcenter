@@ -542,6 +542,57 @@ champion_history (append-only transition / rollback provenance)
 
 Autonomous Strategy Evolution v1 reuses the same registry with `source_kind='autonomous_evolution'`; see that section for its readiness gate. The dashboard and protected API remain read-only. A narrow Strategy Proposal bridge runs inside the Research worker for `research_source` candidates that are already `validated`, have `challenger_eligibility.eligible=true`, and have a matching immutable Evidence Policy evaluation with `status=EVIDENCE_SUPPORTED`. The bridge itself does not manufacture evidence support: it fails closed until that evidence exists. When allowed, it creates exactly one immutable Strategy Version and Challenger per source candidate, records `created`, `validation_passed` and `marked_eligible` events, and freezes the exact candidate validation plus Evidence Policy snapshot behind a SHA-256 fingerprint.
 
+### Operatörsväg för manuella kandidater
+
+**Status:** Implementerad 2026-10-20 (`operator-manual-challenger-v1`). Inte
+körd på VPS:en när detta skrevs.
+
+**Varför:** Manuella kandidater (origin_type='manual') kan inte bli Challenger automatiskt – de saknar `research_source`-koppling och PAPER-utfall för `EVIDENCE_SUPPORTED`. Operatörsvägen gör det möjligt att manuellt befordra en validerad kandidat till Challenger, med explicit loggning.
+
+**Krav:** `challenger_eligibility_v2` godkänd (per-symbol, Sharpe ≥ 0,5). Explicit `--operator-approved`-flagga.
+I detalj (`operator_manual_challenger.manual_promotion_refusals`):
+`origin_type = 'manual'`, `status = 'validated'`, `final_status =
+'validated'`, `challenger_eligibility_version = challenger-eligibility-v2`
+och `eligible = true`, minst en symbol med fönster-Sharpe ≥ 0,5 (vid
+`symbol_mode = per_symbol` bara symboler med status `validated`),
+`strategy_type = research_rule_spec_v1` och ett genom som PAPER kan köra
+(`paper_runtime_compatibility`). Utan `--operator-approved`, `--operator` och
+en skriven `--motivation` skrivs ingenting; standard är en torrkörning som
+visar om kandidaten får gå vägen.
+
+**Kommando:** `scripts/promote_manual_candidate_to_challenger.py
+<candidate-id> --operator-approved --operator <id> --motivation "<text>"`.
+Skapar samma oföränderliga rader som den automatiska vägen: Strategy Version
+(`version = candidate-<id>`), Challenger med `source_kind = 'manual'` och
+händelserna `created` → `validation_passed` → `marked_eligible` med
+`source = 'manual'`. Kandidaten blir `challenger`. Idempotent: en andra
+körning returnerar samma Challenger. Därefter tar PAPER Shadow den som vilken
+Challenger som helst (daglig Shadow för v3), inte direkt till PAPER.
+
+**Ersätter:** `EVIDENCE_SUPPORTED`-kravet. Daglig Shadow + Promotion Gate gör jobbet istället.
+Challengerns provenance får `evidence_policy_substitute` (`kind =
+paper_shadow_and_promotion_gate`). Promotion Gate godtar den bara för en
+`manual`-Challenger med godkänt operatörsbeslut och bara när ingen Evidence
+Policy-utvärdering finns för lineagen; en befintlig utvärdering vinner alltid,
+oavsett status. Alla historiska kontroller, fönsterkonsistens, Shadow-golv och
+Shadow-kvalitet gäller som förut. Vägen sätter aldrig den äldre
+`promotion_evidence_override`, som hoppar över alla historiska kontroller.
+
+**Loggas:** candidate_id, operator_id, timestamp, motivation, challenger_eligibility_version, symbols.
+Som `operator_decision` i Challengerns och Strategy Versionens provenance och
+i händelsernas `source_ref`/`reason_details`; alla tre tabeller är
+append-only/oföränderliga.
+
+**Påverkar inte:** `weighted_signal_v1`-agenter, PAPER, Risk Guard, LIVE.
+Den automatiska vägen (`strategy_proposal`) och Evidence Policy för andra
+kandidater är oförändrade.
+
+**Känt:** Promotion Gates historiska evidens (`_historical_evidence`)
+summerar alla symboler i den frysta valideringen, även de som per-symbol-
+bedömningen avvisade eller saknade data för; själva challenger-kontrollen
+(riskjusterad väg) läser bara de godkända symbolerna.
+
+
 PAPER Shadow v1 is a separate non-executing worker. It bootstraps the first incumbent Champion from an active, unhalted PAPER agent, preferring agents with reliable Lifecycle evidence and then normalized net equity. Once `champion_history` exists, that append-only history is the source of the incumbent snapshot. A Challenger may now receive multiple immutable `paper_shadow_runs` records across its lifecycle, all with `execution_authority=false`. The first run starts from eligibility; a DEFERRED decision caused by thin Shadow evidence starts a larger follow-up sample, while an INVALIDATED stale-Champion comparison starts a fresh run against the current Champion. The worker reuses already-completed shared Intelligence runs, evaluates Champion and Challenger on the same market snapshot, persists at most one observation per run/symbol, and makes zero additional AI provider calls.
 
 Shadow v1 evaluates forward signal quality after a frozen horizon (default 240 minutes) and completes after a frozen observation minimum (default 192 observations). The result is descriptive only: it records BUY/SELL/HOLD counts, action-quality statistics, disagreement rate and Challenger-minus-Champion deltas. It cannot place orders, create PAPER positions, mutate an agent, change Risk Guard or grant trading authority.
@@ -629,9 +680,11 @@ PAPER Shadow räknar v3:s 1d-snapshot på 240 stängda candles
 Shadow (`paper-shadow-daily-v1`): en observation per symbol och dygn,
 24-timmars avkastning, minst 60 observationer och 10 handlingsbara per sida
 (cirka 30 dagar). Därmed är alla beslut från 2026-10-20 genomförda i kod.
-Inget av det är driftsatt på VPS:en ännu, och att v3 har blivit Challenger
-är inte verifierat; den måste gå hela kedjan (Challenger, daglig Shadow,
-Promotion Gate, operatörens PENDING → ACTIVE).
+Inget av det är driftsatt på VPS:en ännu. v3 är inte Challenger (verifierat
+på VPS:en 2026-10-20: `status = validated`, ingen rad i `challengers`), och
+den automatiska vägen kan aldrig ta den dit eftersom den är `manual`.
+Operatörsvägen (se "Operatörsväg för manuella kandidater") är vägen in; sedan
+daglig Shadow, Promotion Gate och operatörens PENDING → ACTIVE.
 
 ## Champion PAPER Activation v1
 
