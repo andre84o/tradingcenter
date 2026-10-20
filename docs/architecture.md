@@ -1452,14 +1452,20 @@ avvisningen `b20fd8c8-8bab-417f-8b77-42545ad3959d` på experiment
 #### `breakout-trend-v2` (1h, kompression, 4h-trend, strukturstopp)
 
 **Status:** v1 körd 2026-10-20 på BTC/USD, fönster 10–14: 0 trades
-(`REJECTED`). v2 med lägre trösklar byggd samma dag, **inte körd än**. Ny
+(`REJECTED`), men **på grund av ett fel i `prior_high_20`**, inte trösklarna
+(se v1-resultat nedan; rättat samma dag, omkörning krävs). v2 med lägre
+trösklar byggd samma dag, **inte körd än**. Ny
 hypotes (operatörsförslag från ChatGPT/Grok), inte bevisad. Körs på VPS:en
 från en klon (se "Running research scripts from a clone").
 
 **Kandidater** (`backend/scripts/run_breakout_trend_v2_candidates.py`, spec
 `breakout-trend-v2-candidates-v1`, BTC/USD och ETH/USD, alla 24 fönster):
-A utan ADX (`breakout-trend-v2-1h`, `56474299-3418-5038-b431-1531c9a4903f`)
-och B med ADX (`breakout-trend-v2-1h-adx`). Beslut på varje stängt 1h-ljus.
+A utan ADX (`breakout-trend-v2-1h`, `ddd17b82-1264-56a8-8062-83838236fb46`)
+och B med ADX (`breakout-trend-v2-1h-adx`, `9534264d-2f0d-57f7-b231-9eb46818ae70`).
+Beslut var 15:e minut (runtime-takten) på senaste stängda 1h- och 4h-ljus.
+`research_evaluation_interval_minutes` får bara sänka takten under 15
+minuter; en första version med 60 (`56474299-…`, `f2274c35-…`) avvisades med
+`invalid_research_evaluation_interval` innan något fönster kördes.
 
 | Regel | Tidsram | Uttryck |
 |---|---|---|
@@ -1503,18 +1509,39 @@ Risk Guard, v3 eller seed-agenterna.
 `BREAKOUT_TREND_NO_EDGE` (5m, −0,13 R per trade). Resultaten läggs in här
 efter körningen.
 
-**v1-resultat** (operatörens körning 2026-10-20, kandidat A, BTC/USD,
-fönster 10–14; siffrorna från operatören, `diagnose` över de senaste 60
-dagarna): 0 trades, experimentet sparat som `REJECTED`. `all_rules_pass_count
-= 2`: alla regler var uppfyllda två gånger, men ingen entry godkändes.
-Regelpassage: `close_above_prior_20_high` 3,6 %, `bbw_new_20_low_within_6`
+**v1-resultat** (VPS 2026-10-20, klon på `f54a579`, kandidat A `ddd17b82`,
+BTC/USD, fönster 10–14, valideringsfingerprint `764bd1b9…`, experiment
+`49bd8e01-2ce9-4490-9fd2-f748f1dc074c`): 0 trades, experimentet sparat som
+`REJECTED`. **Resultatet är ogiltigt.** Fönstren gav 31 entry-signaler
+(9, 2, 13, 6, 1; varje 1h-signal räknas upp till fyra gånger med
+15-minuterstakten) och `entry_risk_plan_rejections` var lika med signalerna i
+alla fem fönster, alltså stoppade strukturstoppet varje entry. En
+skrivskyddad omräkning av de 11 signaltimmarna juli–oktober 2022 gav
+`missing_structure_atr_reference` på alla 11, även när stoppet låg inom
+gränserna: PostgreSQL på VPS:en lämnar ljusens tider i sessionens tidszon
+(`+02:00`) medan snapshoten anger UTC, och `_prior_high` jämförde tiderna som
+text. Stoppavstånden vid de 11 timmarna: fem under 1,0 ATR (0,59–0,94), fyra
+inom 1,0–2,5 ATR (1,06, 1,38, 1,53, 1,88) och två över 2,5 ATR (2,87, 3,24).
+Med rättelsen hade alltså minst fyra blivit affärer i fönster 1.
+
+**Rättelse (2026-10-20):** `_prior_high` jämför tidpunkter, inte text
+(`backtest_analysis.py`). `PRIOR_HIGH_REFERENCE_VERSION =
+"prior-high-reference-v2"` ingår i valideringens checkpoint-fingerprint för
+genom med `prior_high_20`/`prior_high_10`, så en omkörning räknar om fönstren
+i stället för att återanvända de felaktiga; andra genom får oförändrat
+fingerprint. Test:
+`test_prior_high_matches_candle_times_from_a_non_utc_session`.
+
+Diagnosens `all_rules_pass_count = 2` gäller bara de 60 dagarna fram till
+2023-10-04, inte testfönstren. Regelpassage där: `close_above_prior_20_high` 3,6 %, `bbw_new_20_low_within_6`
 32,7 %, `volume_ratio_20 >= 1,3` 25,4 %, `ema_200_distance_pct > 0` 19,2 %,
 `ema50_rising_3_closed` 37,0 %.
 
 **v2** (spec `breakout-trend-v2-candidates-v2`, standard i skriptet sedan
 2026-10-20; v1 återskapas med `--spec v1` och behåller sina id). Kandidat A
-`593cdaf8-6cd0-5ec7-9542-9d9d8f629d92`, B
-`440f3eb8-f8e6-59b1-acbb-87d271617413`. Samma entry-principer, tre trösklar
+`6fce62c9-ee5f-5e3d-8d2e-d82b553aaf19`, B
+`17b3a08c-1936-5342-b2b8-85cd37b49dfa` (utan 60-minuterstakten; de tidigare
+v2-id:na `593cdaf8-…`/`440f3eb8-…` hade den och kan inte valideras). Samma entry-principer, tre trösklar
 sänkta, allt annat oförändrat (kompression, 4h-trend, ATR-trail, maxhålltid,
 storlek):
 
@@ -1531,11 +1558,10 @@ av stoppet i stället för att testas. Den nya referensen `prior_high_10` är
 research-only och ändrar inte `prior_high_20`; PAPER avvisar fortfarande hela
 strukturstoppet.
 
-Oprövat: troligen avvisades v1:s två passeringar av **nedre** gränsen, inte
-den övre. Med buffert 0,5 ATR kräver 1,0 ATR minsta avstånd att close ligger
-minst 0,5 ATR över nivån; en close strax över nivån ger 0,5–1,0 ATR och
-avvisas (`structure_stop_outside_atr_bounds`). Nedre gränsen och bufferten
-är oförändrade i v2.
+v2:s trösklar valdes innan felet hittades. Av v1:s 11 analyserade
+signaltimmar låg fem under nedre gränsen 1,0 ATR och två över 2,5 ATR; v2
+höjer den övre till 3,5 men behåller den nedre och bufferten. Kör v1 igen
+med rättelsen innan v2 bedöms, så att trösklarna bedöms på giltiga fönster.
 
 **Körning med Test-Roboten:** samma kedja kan köas, se "Research
 orchestrator" ovan (exempelposten där är kandidat A, spec v2, BTC/USD

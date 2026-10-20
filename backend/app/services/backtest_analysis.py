@@ -1817,6 +1817,26 @@ def build_atr_entry_risk_plan(
 
 
 _PRIOR_HIGH_REFERENCES = {"prior_high_20": 20, "prior_high_10": 10}
+# Bumped when the prior-high semantics change; part of the validation
+# checkpoint fingerprint of genomes that use a prior-high reference.
+# v2: candle and snapshot times compared as instants (v1 compared text and
+# rejected every entry when the database returned non-UTC offsets).
+PRIOR_HIGH_REFERENCE_VERSION = "prior-high-reference-v2"
+
+
+def _utc_instant(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _prior_high(
@@ -1833,11 +1853,13 @@ def _prior_high(
     history = (context.get("feature_history") or {}).get(timeframe_minutes)
     if not isinstance(history, (list, tuple)) or len(history) < bars + 1:
         return None
-    def _iso(value: Any) -> str:
-        return value.isoformat() if hasattr(value, "isoformat") else str(value)
-
     latest = history[-1]
-    if not isinstance(latest, dict) or _iso(latest.get("open_time")) != _iso(
+    if not isinstance(latest, dict):
+        return None
+    # Compare instants, not text: PostgreSQL returns candle times in the
+    # session time zone (+02:00 on the VPS) while the snapshot records UTC.
+    latest_open = _utc_instant(latest.get("open_time"))
+    if latest_open is None or latest_open != _utc_instant(
         snapshot.get("source_candle_open_time")
     ):
         return None
