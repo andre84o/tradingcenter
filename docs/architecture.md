@@ -544,8 +544,14 @@ Autonomous Strategy Evolution v1 reuses the same registry with `source_kind='aut
 
 ### Operatörsväg för manuella kandidater
 
-**Status:** Implementerad 2026-10-20 (`operator-manual-challenger-v1`). Inte
-körd på VPS:en när detta skrevs.
+**Status:** Implementerad 2026-10-20 (`operator-manual-challenger-v1`).
+**Körd på VPS:en 2026-10-20 (release `d09157f`)** för trendföljning v3:
+torrkörning `allowed = true` (BTC/USD 0,6498, ETH/USD 1,0864, `symbol_mode =
+per_symbol`), därefter operatörsbeslut av `andre` 15:28:15 UTC (evidens-
+fingeravtryck `98107b55…`). Challenger `817e1a99-1586-48b1-8ead-420d05a710a4`;
+PAPER Shadow startade en minut senare körning
+`96f09809-5d37-4fb8-becc-2b522adf15ea` med `paper-shadow-daily-v1`, 60
+observationer, horisont 1440.
 
 **Varför:** Manuella kandidater (origin_type='manual') kan inte bli Challenger automatiskt – de saknar `research_source`-koppling och PAPER-utfall för `EVIDENCE_SUPPORTED`. Operatörsvägen gör det möjligt att manuellt befordra en validerad kandidat till Challenger, med explicit loggning.
 
@@ -606,8 +612,8 @@ Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes
 ### `promotion_gate_v2` – riskjusterad väg
 
 **Status:** Implementerad 2026-10-20 (`promotion_gate_version =
-promotion-gate-v2`). Inte driftsatt på VPS:en när detta skrevs; Promotion
-Gate körs i PAPER Shadow-workern, som först får den med en releaseflytt.
+promotion-gate-v2`). Driftsatt på VPS:en 2026-10-20 (PAPER Shadow-workern,
+där Promotion Gate körs, på release `d09157f`).
 
 **Varför:** `v1` kräver att en strategi slår fullt investerade benchmarks i
 rå avkastning. Det är matematiskt omöjligt för en strategi med låg
@@ -679,12 +685,15 @@ PAPER Shadow räknar v3:s 1d-snapshot på 240 stängda candles
 `ema_200_warmup_complete` kan bli sann. PAPER Shadow mäter v3 med daglig
 Shadow (`paper-shadow-daily-v1`): en observation per symbol och dygn,
 24-timmars avkastning, minst 60 observationer och 10 handlingsbara per sida
-(cirka 30 dagar). Därmed är alla beslut från 2026-10-20 genomförda i kod.
-Inget av det är driftsatt på VPS:en ännu. v3 är inte Challenger (verifierat
-på VPS:en 2026-10-20: `status = validated`, ingen rad i `challengers`), och
-den automatiska vägen kan aldrig ta den dit eftersom den är `manual`.
-Operatörsvägen (se "Operatörsväg för manuella kandidater") är vägen in; sedan
-daglig Shadow, Promotion Gate och operatörens PENDING → ACTIVE.
+(cirka 30 dagar). Därmed är alla beslut från 2026-10-20 genomförda i kod
+och driftsatta (alla tjänster på `d09157f`, migration 088 tillämpad, se
+`docs/staged-backend-release.md`). v3 blev Challenger via operatörsvägen
+2026-10-20 (`817e1a99…`, se "Operatörsväg för manuella kandidater"; den
+automatiska vägen kan aldrig ta en `manual`-kandidat dit) och är i daglig
+PAPER Shadow (körning `96f09809…`, startad 17:28:16 CEST). Första
+observationen kommer vid första Intelligence-körningen efter 01:00 UTC; efter
+cirka 30 dagar bedömer Promotion Gate. Därefter krävs operatörens PENDING →
+ACTIVE för PAPER.
 
 ## Champion PAPER Activation v1
 

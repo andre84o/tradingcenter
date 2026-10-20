@@ -6,25 +6,36 @@ systemd services run from immutable per-commit release directories under
 `.venv`. Nothing runs from `/opt/tradingcenter/app` any more; that checkout
 is the staging source and the place `git pull` lands, not the running code.
 
-Verified on the VPS on 2026-10-20 (after PR #339: missing-symbol handling
-in challenger eligibility): research and research-runner run release
-`1305bc1`; every other service runs `af57b86`.
+Verified on the VPS on 2026-10-20 (after PRs #343–#349: risk-adjusted
+Promotion Gate paths, PAPER research exits, research history, daily Shadow,
+operator path for manual candidates): every service runs release `d09157f`.
 
 | Service | Release |
 | --- | --- |
-| research, research-runner | `1305bc1` |
-| api, colony, quant, intelligence, learning, paper-shadow, realtime-execution, market-data, market-intel | `af57b86` |
+| api, colony, quant, intelligence, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `d09157f` |
 
-The split is deliberate. Between `af57b86` and `1305bc1` the only runtime
-change is `research_validation.py` (a requested symbol without history now
-fails challenger eligibility), and only the research workers validate
-candidates; the other backend changes are scripts and the
-`knowledge_operator_verdict` module, which only
-`scripts/register_operator_verdict.py` imports. Both units were switched with
-`docs/worker-release-operations.md`, came up `active` on the new directory
-with `NRestarts=0`, and their journals showed no errors afterwards.
+Order and evidence:
+- Workers were first moved to `9cd6aee` (#348) and the API to `9cd6aee`
+  (`API_RELEASE_VERIFIED`), but migration 088 had not run: the migration
+  script has no execute bit in the checkout, so `deploy/apply-postgres-migrations.sh`
+  failed with `Permission denied` and the failure went unnoticed.
+- Migration `088_paper_research_atr_trail.sql` was applied at about 17:22
+  CEST with `bash deploy/apply-postgres-migrations.sh --apply-explicit
+  088_paper_research_atr_trail.sql --acknowledge-legacy-ledger` after a
+  scoped `paper_positions` backup; both columns verified.
+- Between about 17:16 and 17:23 realtime-execution on `9cd6aee` failed its
+  position read (`column p.stop_source does not exist`). There were no open
+  positions and no trades in that window; the colony fallback covered
+  protective checks. No errors after the restart.
+- All ten workers were moved from `9cd6aee` to `d09157f` (active,
+  `NRestarts=0`) and the API through `api_release_switch.py`
+  (`API_RELEASE_VERIFIED d09157f…`).
 
-Earlier the same day (after PRs #334–#337: research exit fields, research max
+Lesson: run the migration first and verify its columns before moving any
+worker that reads them; run the script with `bash`.
+
+Earlier the same day (after PR #339) research and research-runner ran
+`1305bc1` while every other service ran `af57b86`. Before that (after PRs #334–#337: research exit fields, research max
 hold, challenger-eligibility-v2, per-symbol validation results) every service
 was moved to `af57b86`:
 
