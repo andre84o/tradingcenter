@@ -4629,21 +4629,43 @@ class PostgresResearchRepository:
         *,
         candidate_id: UUID,
         validation_fingerprint: str,
+        symbols: list[str] | None = None,
     ) -> int:
+        """Delete the candidate's checkpoints from other fingerprints.
+
+        With ``symbols`` only rows of those symbols are deleted, so a
+        validation of one symbol never removes another symbol's completed
+        windows (they stay reusable and reportable).
+        """
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute(
-                        """
-                        delete from public.research_validation_checkpoints
-                        where candidate_id = %s
-                          and validation_fingerprint <> %s
-                        """,
-                        (
-                            candidate_id,
-                            validation_fingerprint,
-                        ),
-                    )
+                    if symbols is None:
+                        await cur.execute(
+                            """
+                            delete from public.research_validation_checkpoints
+                            where candidate_id = %s
+                              and validation_fingerprint <> %s
+                            """,
+                            (
+                                candidate_id,
+                                validation_fingerprint,
+                            ),
+                        )
+                    else:
+                        await cur.execute(
+                            """
+                            delete from public.research_validation_checkpoints
+                            where candidate_id = %s
+                              and validation_fingerprint <> %s
+                              and symbol = any(%s)
+                            """,
+                            (
+                                candidate_id,
+                                validation_fingerprint,
+                                list(symbols),
+                            ),
+                        )
                     return int(cur.rowcount or 0)
         except Exception as exc:
             raise ResearchRepositoryError(

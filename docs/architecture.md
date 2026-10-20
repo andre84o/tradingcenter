@@ -270,7 +270,108 @@ challenger eligibility
 
 The contradiction gate is deterministic Python. It detects impossible ALL-entry combinations such as mutually exclusive pivot states, structure-direction conflicts, conflicting equalities and numeric constraints with an empty intersection.
 
-Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge and a 7-day embargo. A candidate is challenger-eligible only if the configured minimum evidence gate passes: at least four walk-forward windows, at least ten completed trades, positive mean out-of-sample return, positive mean delta versus both benchmarks and worst maximum drawdown no greater than 20%.
+Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge and a 7-day embargo. A candidate is challenger-eligible only if the configured minimum evidence gate passes; since 2026-10-20 that gate is `challenger-eligibility-v2` (see "Challenger eligibility" below), which keeps the original v1 gate as one of two paths.
+
+### Challenger eligibility
+
+`challenger-eligibility-v1` (unchanged): at least four walk-forward windows,
+at least ten completed trades, positive mean out-of-sample return, positive
+mean delta versus both benchmarks (buy & hold and the 4h SMA trend, both
+fully invested) and worst maximum drawdown no greater than 20%.
+
+#### `challenger_eligibility_v2`
+
+**Status:** Implementerad 2026-10-20. Standard för Research candidate
+validation (`RESEARCH_CHALLENGER_ELIGIBILITY_VERSION=challenger-eligibility-v2`,
+`challenger-eligibility-v1` återställer det gamla beteendet).
+
+**Varför:** `v1` kräver att en strategi slår fullt investerade benchmarks i rå
+avkastning. Det är omöjligt för en strategi med låg exponering (~10 %) i
+tjurmarknader, oavsett kvalitet; trendföljning v3 klarade alla
+kvalitetskrav men föll på just de två jämförelserna. `v2` lägger till ett
+riskjusterat alternativ så att riskskalade strategier kan kvalificera sig på
+kvalitet i stället för rå avkastning.
+
+**Nya krav (OR):**
+- `v1`: slår buy & hold och SMA-trend i rå avkastning (vägen
+  `raw_benchmark`), ELLER
+- riskjusterat (vägen `risk_adjusted`): **varje** symbols annualiserade
+  fönster-Sharpe ≥ `RESEARCH_CHALLENGER_MIN_SHARPE` (standard 0,5).
+
+**Båda vägarna kräver:** minst 4 fönster, minst 10 trades, positiv
+snittavkastning, max drawdown ≤ 20 %.
+
+**Måttet:** Sharpe, inte avkastning per enhet exponering. Fönster-Sharpe =
+medel / stickprovsstandardavvikelse av fönstrens avkastning × √(365 /
+testdagar), samma formel som forskningsrapportens `window_sharpe_annualized`
+(verifierat på v3:s 24+24 fönster). Det går att räkna ur de sparade
+fönsteravkastningarna; exponering (andel av kassan och tid i marknaden)
+sparas inte i valideringssammanfattningen. Kravet gäller varje symbol för
+sig, så att en stark symbol inte döljer en svag, och en symbol utan
+definierad Sharpe (färre än två fönster eller noll varians) fäller vägen
+(fail closed).
+
+**Utdata:** `challenger_eligibility` får `version`, `paths`
+(`raw_benchmark`, `risk_adjusted`) och `risk_adjusted_checks`
+(`minimum_window_sharpe` med `per_symbol`, `actual_min`, `required`). Fältet
+`checks` är v1:s kontroller oförändrade, så Promotion Gate, som läser
+enskilda kontroller, ser samma värden som förut. `reason` blir
+`all_challenger_gates_passed` (v1-vägen), `risk_adjusted_challenger_gates_passed`
+eller `one_or_more_challenger_gates_failed`. Valideringssammanfattningen
+får `challenger_eligibility_version`.
+
+**Versionering:** inställningen gäller nya valideringar. Sparade
+sammanfattningar räknas aldrig om; en sammanfattning utan
+`challenger_eligibility_version` är v1. En kandidat som valideras om får den
+version som gäller vid omvalideringen. `challenger_eligibility(...)` har v1
+som standard, så autonom parameterevolution och förälder–barn-jämförelsen
+(som anropar funktionen direkt) är oförändrade.
+
+**Påverkar inte:** PAPER, Risk Guard, LIVE. Endast `challenger_eligibility`.
+Promotion Gate v2 avvisar fortfarande på `benchmark_underperformance` när
+`beats_buy_and_hold_mean` eller `beats_sma_trend_mean` har fallit, så en
+kandidat som bara klarar den riskjusterade vägen kan bli `validated` och
+Challenger men inte Champion utan ett separat beslut om Promotion Gate.
+
+**Känd svaghet:** Sharpe är skalfritt. En strategi med mycket låg och mycket
+jämn avkastning kan få hög Sharpe; positiv snittavkastning och minst 10
+trades är det enda golvet. Ett minimum för absolut avkastning är inte
+infört.
+
+**Relaterade buggar:** `LATEST_RUN_ONLY_OVERWRITES_PREVIOUS` (åtgärdad).
+
+#### `LATEST_RUN_ONLY_OVERWRITES_PREVIOUS`
+
+**Status:** Åtgärdad 2026-10-20.
+
+**Bugg:** checkpoint-fingeravtrycket innehåller symbollistan, och varje
+validering raderade alla kandidatens checkpoints med ett annat fingeravtryck.
+En validering med bara ETH/USD raderade därför BTC/USD:s färdiga fönster och
+skrev över `validation_summary`, så `report`, `persist` och
+`challenger_eligibility` bara såg den senaste symbolen.
+
+**Åtgärd:**
+- `prune_validation_checkpoints(..., symbols=...)` raderar bara rader för
+  symbolerna i den aktuella körningen. Fingeravtrycket är oförändrat, så inga
+  befintliga checkpoints invalideras.
+- Varje `per_symbol`-post får `checkpoint_fingerprint` och
+  `checkpoint_symbols`; `checkpointing` får `symbols` och
+  `carried_over_symbols`.
+- En tidigare symbol tas med i den nya sammanfattningen (`carried_over: true`)
+  bara om dess fingeravtryck är exakt det kandidaten, genomet och
+  inställningarna ger för den körningens symbollista, alltså när körningen
+  bara skilde sig i vilka symboler den täckte. Allt annat släpps (fail
+  closed). Äldre sammanfattningar utan `symbols` provas mot alla ordningar av
+  sina symboler.
+- `challenger_eligibility` utvärderar alla symboler i sammanfattningen.
+  `report`, `persist` och `diagnose` läser varje symbols fönster under dess
+  eget fingeravtryck; `report` visar version, vägar, symboler och vilka som
+  tagits med.
+
+**Befintliga experiment:** oförändrade. Checkpoints som redan raderats (som
+trendföljning v3:s BTC-fönster, raderade av ETH-körningen) kommer inte
+tillbaka; symbolen måste valideras om. Det enklaste är att validera alla
+symboler i samma körning (`MARKET_DATA_SYMBOLS=BTC/USD,ETH/USD`).
 
 A `validated` candidate remains `research_only=true`. The Research worker may now materialize that exact validated snapshot as an immutable `strategy_versions` row and an eligible Challenger. The bridge freezes the genome, validation summary and source evidence behind a SHA-256 evidence fingerprint, then moves the mutable candidate status to `challenger`. It still does not permit PAPER or LIVE promotion.
 
@@ -1276,12 +1377,17 @@ tiden, SMA-trend med hela kassan när den är lång), medan v3 har cirka 10 %
 av kassan i en position. En riskskalad strategi med låg exponering kan inte
 klara en rå jämförelse mot full exponering i tjurfönster, oavsett kvalitet.
 
-**Nästa steg (beslut):** antingen lämna kraven (då kan ingen riskskalad
-strategi med låg exponering bli Challenger), lägga till ett versionerat
-riskjusterat jämförelsekrav (exponeringsjusterad avkastning eller Sharpe mot
-benchmarkens Sharpe), eller höja risken per trade i kandidaten. Därefter
-eventuella förbättringar (EMA50-filter, delexits) mot samma 24 fönster.
-Ingen PAPER-aktivering utan ett separat, uttryckligt beslut.
+**Beslut 2026-10-20:** ett riskjusterat alternativ infördes som
+`challenger_eligibility_v2` (se "Challenger eligibility" under Research
+candidate validation). Med v3:s verkliga fönsteravkastningar ger det
+fönster-Sharpe 0,65 (BTC) och 1,09 (ETH), båda över golvet 0,5, och övriga
+kvalitetskrav klaras, så v3 kvalificerar via den riskjusterade vägen
+(verifierat offline i `tests/test_challenger_eligibility_v2.py`). Den
+sparade sammanfattningen på VPS:en är fortfarande v1 och bara ETH; v3 måste
+valideras om med båda symbolerna för att få en v2-sammanfattning. Promotion
+Gate avvisar fortfarande på `benchmark_underperformance`, så vägen mot
+Champion och PAPER kräver ett separat beslut. Därefter eventuella
+förbättringar (EMA50-filter, delexits) mot samma 24 fönster.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 

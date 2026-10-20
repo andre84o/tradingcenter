@@ -196,6 +196,12 @@ class Settings(BaseSettings):
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
+    # challenger-eligibility-v2 adds a risk-adjusted path (every symbol's
+    # annualized window Sharpe >= this) next to v1's raw benchmark path.
+    research_challenger_min_sharpe: Decimal = Decimal("0.5")
+    research_challenger_eligibility_version: str = (
+        "challenger-eligibility-v2"
+    )
     research_entry_backfill_min_family_coverage: Decimal = Decimal("0.80")
 
     paper_shadow_enabled: bool = False
@@ -1116,6 +1122,18 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT must be > 0 and <= 100"
+            )
+        if self.research_challenger_min_sharpe <= Decimal("0"):
+            raise ValueError(
+                "RESEARCH_CHALLENGER_MIN_SHARPE must be positive"
+            )
+        if self.research_challenger_eligibility_version not in {
+            "challenger-eligibility-v1",
+            "challenger-eligibility-v2",
+        }:
+            raise ValueError(
+                "RESEARCH_CHALLENGER_ELIGIBILITY_VERSION must be "
+                "challenger-eligibility-v1 or challenger-eligibility-v2"
             )
 
         if self.agent_birth_capital_usd <= 0:

@@ -1021,8 +1021,36 @@ def test_candidate_validation_runs_three_native_windows_in_parallel(
     saved: list[int] = []
     captured: dict[str, object] = {}
 
+    # An earlier ETH/USD-only validation of the same candidate and settings.
+    from app.services.research_validation_checkpoint import (
+        validation_checkpoint_fingerprint,
+    )
+
+    eth_settings = settings.model_copy(
+        update={"market_data_symbols": "ETH/USD"}
+    )
+    eth_fingerprint = validation_checkpoint_fingerprint(
+        candidate=candidate, settings=eth_settings, benchmark_interval=240
+    )
+    candidate["validation_summary"] = {
+        "checkpointing": {
+            "fingerprint": eth_fingerprint,
+            "symbols": ["ETH/USD"],
+        },
+        "per_symbol": {
+            "ETH/USD": {
+                "walk_forward": {
+                    "window_count": 3,
+                    "windows": [],
+                    "strategy": {"trade_count": 3},
+                },
+            },
+        },
+    }
+
     class Checkpoints:
         async def prune_validation_checkpoints(self, **kwargs):
+            captured["prune"] = kwargs
             return 0
 
         async def get_validation_checkpoints(self, **kwargs):
@@ -1087,6 +1115,25 @@ def test_candidate_validation_runs_three_native_windows_in_parallel(
     )
 
     assert captured["workers"] == 3
+    # LATEST_RUN_ONLY_OVERWRITES_PREVIOUS: only BTC/USD rows may be pruned,
+    # and the earlier ETH/USD result is kept next to the new BTC/USD one.
+    assert captured["prune"]["symbols"] == ["BTC/USD"]
+    assert sorted(summary["per_symbol"]) == ["BTC/USD", "ETH/USD"]
+    assert summary["per_symbol"]["ETH/USD"]["carried_over"] is True
+    assert summary["per_symbol"]["ETH/USD"]["checkpoint_fingerprint"] == (
+        eth_fingerprint
+    )
+    assert summary["per_symbol"]["BTC/USD"]["checkpoint_symbols"] == [
+        "BTC/USD"
+    ]
+    assert summary["checkpointing"]["symbols"] == ["BTC/USD"]
+    assert summary["checkpointing"]["carried_over_symbols"] == ["ETH/USD"]
+    assert summary["challenger_eligibility_version"] == (
+        "challenger-eligibility-v2"
+    )
+    assert summary["challenger_eligibility"]["version"] == (
+        "challenger-eligibility-v2"
+    )
     assert captured["execution_protocol"][
         "base_interval_minutes"
     ] == 15
