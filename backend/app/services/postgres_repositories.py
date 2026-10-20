@@ -2002,6 +2002,125 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Postgres open-position read failed: {exc}"
             ) from exc
 
+    async def raise_research_atr_trailing_stop(
+        self,
+        *,
+        agent_id: UUID | str,
+        symbol: str,
+        exchange: str,
+        base_interval_minutes: int,
+        atr_value: Decimal,
+        atr_multiple: Decimal,
+        now: datetime,
+    ) -> dict[str, Any] | None:
+        """Ratchet an open position's stop to high-water − k × ATR.
+
+        High water is the highest high of base candles that closed after
+        the position opened and by ``now`` (replay's
+        stop_from_prior_closed_base_candles_only). The stop only rises.
+        Returns the update, or None when nothing changed.
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select p.stop_loss_price_usd,
+                               p.research_high_water_usd,
+                               p.position_episode_id,
+                               (
+                                 select max(c.high)
+                                   from public.market_candles c
+                                  where c.exchange = %s
+                                    and c.symbol = p.symbol
+                                    and c.interval_minutes = %s
+                                    and c.open_time
+                                        + make_interval(mins => %s)
+                                        > p.opened_at
+                                    and c.open_time
+                                        + make_interval(mins => %s)
+                                        <= %s
+                               ) as candle_high_water
+                          from public.paper_positions p
+                         where p.agent_id = %s
+                           and p.symbol = %s
+                           and p.quantity > 0
+                         for update of p
+                        """,
+                        (
+                            exchange,
+                            base_interval_minutes,
+                            base_interval_minutes,
+                            base_interval_minutes,
+                            now,
+                            agent_id,
+                            symbol,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    high_water = max(
+                        (
+                            Decimal(str(value))
+                            for value in (
+                                row["research_high_water_usd"],
+                                row["candle_high_water"],
+                            )
+                            if value is not None
+                        ),
+                        default=None,
+                    )
+                    if high_water is None or high_water <= 0:
+                        return None
+                    candidate = high_water - atr_multiple * atr_value
+                    current = (
+                        Decimal(str(row["stop_loss_price_usd"]))
+                        if row["stop_loss_price_usd"] is not None
+                        else None
+                    )
+                    raised = candidate > 0 and (
+                        current is None or candidate > current
+                    )
+                    previous_high = row["research_high_water_usd"]
+                    if not raised and previous_high is not None and (
+                        Decimal(str(previous_high)) == high_water
+                    ):
+                        return None
+                    await cur.execute(
+                        """
+                        update public.paper_positions
+                           set research_high_water_usd = %s,
+                               stop_loss_price_usd = %s,
+                               stop_source = coalesce(%s, stop_source),
+                               updated_at = now()
+                         where agent_id = %s
+                           and symbol = %s
+                           and position_episode_id
+                               is not distinct from %s
+                        """,
+                        (
+                            high_water,
+                            candidate if raised else current,
+                            "atr_trail" if raised else None,
+                            agent_id,
+                            symbol,
+                            row["position_episode_id"],
+                        ),
+                    )
+                    return {
+                        "high_water_usd": high_water,
+                        "stop_loss_price_usd": (
+                            candidate if raised else current
+                        ),
+                        "previous_stop_loss_price_usd": current,
+                        "stop_raised": raised,
+                    }
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres research trailing-stop update failed: {exc}"
+            ) from exc
+
     async def get_realtime_open_positions(
         self,
         *,
@@ -2015,6 +2134,7 @@ class PostgresColonyRepository(_PostgresBase):
                     p.average_entry_price_usd, p.opened_at,
                     p.max_exit_at, p.stop_loss_price_usd,
                     p.take_profit_price_usd,
+                    p.stop_source,
                     p.position_episode_id,
                     p.updated_at as position_updated_at,
                     a.id, a.lineage, a.generation,

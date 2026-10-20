@@ -55,7 +55,10 @@ from app.services.paper_feature_history import (
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
 )
-from app.services.paper_research_exits import paper_entry_risk_plan
+from app.services.paper_research_exits import (
+    paper_atr_trail,
+    paper_entry_risk_plan,
+)
 from app.services.risk import RiskContext, evaluate_risk
 from app.services.research_feature_engine import (
     genome_uses_history_engine,
@@ -598,6 +601,72 @@ async def _risk_context(
     )
 
 
+async def _update_research_trailing_stops(
+    *,
+    repository: Any,
+    agents: list[dict[str, Any]],
+    quant_context: dict[str, Any],
+    exchange: str,
+    now: datetime,
+) -> int:
+    """Ratchet the ATR chandelier stop of rule-spec Champions' positions.
+
+    Runs once per colony cycle before decisions. ATR comes from the cycle's
+    quant snapshots (closed candles only); without it the stop stays where
+    it is, it is never lowered. The realtime worker and the colony fallback
+    enforce the stored stop as before.
+    """
+    raised = 0
+    for agent in agents:
+        genome = agent.get("genome") or {}
+        try:
+            trail = paper_atr_trail(genome)
+        except ValueError as exc:
+            print(
+                f"[colony] research trail skipped agent={agent['id']} "
+                f"reason={exc}",
+                flush=True,
+            )
+            continue
+        if trail is None:
+            continue
+        for position in await repository.get_open_positions(agent["id"]):
+            symbol = str(position["symbol"])
+            snapshot = (
+                (quant_context.get(symbol) or {}).get(
+                    str(trail["atr_timeframe"])
+                )
+                or {}
+            )
+            atr = _d(snapshot.get("atr_14"))
+            if atr <= 0:
+                print(
+                    f"[colony] research trail held agent={agent['id']} "
+                    f"symbol={symbol} reason=missing_atr",
+                    flush=True,
+                )
+                continue
+            update = await repository.raise_research_atr_trailing_stop(
+                agent_id=agent["id"],
+                symbol=symbol,
+                exchange=exchange,
+                base_interval_minutes=trail["base_interval_minutes"],
+                atr_value=atr,
+                atr_multiple=trail["atr_multiple"],
+                now=now,
+            )
+            if update and update["stop_raised"]:
+                raised += 1
+                print(
+                    f"[colony] research trail raised agent={agent['id']} "
+                    f"symbol={symbol} "
+                    f"stop={update['stop_loss_price_usd']} "
+                    f"high_water={update['high_water_usd']} atr={atr}",
+                    flush=True,
+                )
+    return raised
+
+
 def _with_entry_risk_plan(
     *,
     context: RiskContext,
@@ -1109,6 +1178,13 @@ async def run_once() -> None:
         **intelligence_run,
         "quant_context": runtime_quant_context,
     }
+    await _update_research_trailing_stops(
+        repository=colony,
+        agents=agents,
+        quant_context=runtime_quant_context,
+        exchange=exchange,
+        now=utc_now(),
+    )
     runtime_decision_context = _runtime_decision_context(
         intelligence_run_id=run_id,
         quant_context=runtime_quant_context,

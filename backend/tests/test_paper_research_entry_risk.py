@@ -142,13 +142,16 @@ def test_genomes_without_the_field_are_unchanged():
     assert "research_entry_risk_plan" not in approval.audit_snapshot
 
 
-def test_trend_v3_activation_now_only_waits_for_the_trail():
-    compatible, reasons = paper_runtime_compatibility(
-        genome=_trend_v3_genome(), strategy_type="research_rule_spec_v1"
-    )
+def test_entry_risk_alone_is_paper_compatible():
+    genome = {
+        key: value
+        for key, value in _trend_v3_genome().items()
+        if key != "research_exit_policy"
+    }
 
-    assert compatible is False
-    assert reasons == ["research_exit_policy_not_paper_supported"]
+    assert paper_runtime_compatibility(
+        genome=genome, strategy_type="research_rule_spec_v1"
+    ) == (True, [])
 
 
 def test_invalid_entry_risk_spec_fails_activation():

@@ -579,10 +579,14 @@ positiva, 8 utan trades), över de 40 exponerade +0,243 %. Per symbol är
 medianen över exponerade fönster negativ för BTC/USD (−0,278 %, 8 av 20
 positiva) och positiv för ETH/USD (+0,576 %, 13 av 20); grinden mäter som
 förut poolat över symbolerna. Det som återstår före PAPER: PAPER håller nu
-en rule-spec-Champion i `research_max_hold_minutes` (90 dagar för v3) och
+en rule-spec-Champion i `research_max_hold_minutes` (90 dagar för v3),
 sätter ATR-startstoppet från `research_entry_risk` (3×ATR(14) på 1d, inget
-fast mål), men kör ännu inte chandelier-trailingen (`research_exit_policy`);
-aktivering av v3 vägras därför tills den stöds. PAPER Shadow mäter dessutom en dagsstrategi på
+fast mål), flyttar upp stoppet med chandelier-trailingen och köper inte till
+en öppen position. v3:s genom är därmed PAPER-kompatibelt. Kvar: PAPER:s
+quant-snapshots räknas på 120 candles, så `ema_200_warmup_complete` är
+aldrig sann och v3 kan inte köpa i PAPER förrän strategin får sin
+`research_history_candles` (240) även där (beslutat 2026-10-20, egen
+ändring). PAPER Shadow mäter dessutom en dagsstrategi på
 4-timmars avkastning. Båda är beslutade att åtgärdas (2026-10-20) i
 separata ändringar.
 
@@ -2842,10 +2846,11 @@ Replay decides at every `evaluation_interval_minutes`. The execution protocol fr
 
 Status (2026-10-20): in code; trend-following v3 is validated with both.
 Two genome fields let a candidate replace the fixed percent exits of the
-short tests. PAPER executes `research_entry_risk` for `research_rule_spec_v1`
-Champions (see the PAPER bullet below); `research_exit_policy` is refused at
-PAPER activation until PAPER executes it. Risk Guard itself reads neither
-genome field (`tests/test_research_exit_and_entry_risk.py`).
+short tests. PAPER executes `research_entry_risk` and the ATR chandelier
+shape of `research_exit_policy` for `research_rule_spec_v1` Champions (see
+the PAPER bullets below); any other exit policy is refused at PAPER
+activation. Risk Guard itself reads neither genome field
+(`tests/test_research_exit_and_entry_risk.py`).
 
 - `research_exit_policy`: `{"policy_version": "profit-protection-trailing-v1",
   "activation_pct": <0..1>, "trail_pct": <0..1>}`. The backtest engine's
@@ -2885,10 +2890,39 @@ genome field (`tests/test_research_exit_and_entry_risk.py`).
   an invalid value too (`invalid_research_max_hold_minutes`). Genomes
   without the field keep the genome's `max_holding_minutes` or the style
   default, as before. Seed agents are unchanged.
-- PAPER activation refuses `research_exit_policy`
-  (`research_exit_policy_not_paper_supported`) until PAPER executes it;
-  before 2026-10-20 the research fields were silently ignored, so a Champion
-  would have traded different exits than were validated.
+- PAPER `research_exit_policy` (2026-10-20, step three of the same
+  decision, `paper-research-atr-trail-v1`, migration
+  `088_paper_research_atr_trail.sql`): PAPER runs exactly one shape, a
+  `research-exit-policy-v2` with only `atr_trail` and no `activation_r`
+  (trend-following v3). Every colony cycle,
+  `_update_research_trailing_stops` ratchets the open position's
+  `paper_positions.stop_loss_price_usd` to the highest high of base
+  candles (the strategy's lowest timeframe, 1440 for v3) that closed after
+  the position opened, minus `atr_multiple` × ATR(14) of `atr_timeframe` from
+  the cycle's quant snapshot (`raise_research_atr_trailing_stop`, one
+  transaction with a row lock). The stop only rises; without ATR it stays.
+  `research_high_water_usd` and `stop_source = 'atr_trail'` record the
+  state, and the realtime worker and the colony fallback enforce the stored
+  stop as before, exiting as `research_atr_trailing_stop_exit` once the
+  trail has raised it (`stop_loss_exit` before). Differences from replay,
+  which checks closed base-candle lows and fills at `min(stop, open)`: PAPER
+  triggers on the live bid and fills at the bid, and a base candle that
+  opened before an intraday entry but closed after it counts toward the
+  high water (replay enters at a candle close, so it has no such candle).
+  Partial exits, breakeven, `activation_r` and the v1 percent trail are
+  refused at activation
+  (`research_exit_policy_not_paper_supported:<key>`,
+  `research_exit_policy_version_not_paper_supported`); before 2026-10-20 the
+  research fields were silently ignored, so a Champion would have traded
+  different exits than were validated. The new exit reason is not one of
+  the reasons the loss-path analyzer tags; it counts as other.
+- No add-ons (2026-10-20, separate decision): Risk Guard rejects a BUY from
+  a `research_rule_spec_v1` genome carrying any of `research_entry_risk`,
+  `research_exit_policy` or `research_max_hold_minutes` while a position is
+  open (`research_rule_spec_position_open`). Replay enters only when flat,
+  and an add-on would size like a new entry (v3: up to `max_position_pct`
+  0.5 instead of ~13 %) and overwrite the ratcheted stop. Other genomes keep
+  PAPER's previous add-on behaviour.
 - PAPER `research_entry_risk` (2026-10-20, step two of the same decision,
   `paper-research-entry-risk-v1`): for every BUY of a `research_rule_spec_v1`
   genome with the field, the colony builds the replay plan

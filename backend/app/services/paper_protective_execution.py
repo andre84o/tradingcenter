@@ -39,6 +39,9 @@ def protective_exit_reason(
     )
 
     if stop is not None and trigger_price <= stop:
+        # The ATR chandelier trail ratchets the same stop column.
+        if position.get("stop_source") == "atr_trail":
+            return "research_atr_trailing_stop_exit"
         return "stop_loss_exit"
     if take is not None and trigger_price >= take:
         return "take_profit_exit"
