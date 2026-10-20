@@ -244,7 +244,7 @@ export function ExecutedTradesChartTile({
     async (getToken, force) =>
       apiGet<LiveExecutionChart>(
         apiUrl,
-        `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${interval}&minutes=${fetchMinutes}`,
+        `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${interval}&minutes=${fetchMinutes}&executions_only=true`,
         await getToken(),
         force,
       ),
