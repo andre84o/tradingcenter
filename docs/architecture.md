@@ -155,7 +155,7 @@ The Quant Engine calculates:
 - order-book imbalance;
 - a normalized score from -1 to 1.
 
-The research Feature Engine v3 extends `rolling.min/max/mean` with a
+The existing research Feature Engine v2 extends `rolling.min/max/mean` with a
 `feature` input beside the existing raw `field` input. Numeric values
 already included in strictly closed-candle feature history can be
 aggregated for any supported feature; for `bollinger_bandwidth_pct`,
