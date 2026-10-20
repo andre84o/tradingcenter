@@ -437,10 +437,10 @@ def test_full_history_existing_pipeline_persists_xrp_and_doge_rows() -> None:
     archive_bytes = io.BytesIO()
     with zipfile.ZipFile(archive_bytes, "w") as archive:
         archive.writestr(
-            "XRPUSD_1.csv", "1767225600,2,3,1,2.5,100,10\\n",
+            "XRPUSD_1.csv", "1767225600,2,3,1,2.5,100,10\n",
         )
         archive.writestr(
-            "DOGEUSD_1.csv", "1767225600,0.2,0.3,0.1,0.25,20,5\\n",
+            "DOGEUSD_1.csv", "1767225600,0.2,0.3,0.1,0.25,20,5\n",
         )
     archive_bytes.seek(0)
 
