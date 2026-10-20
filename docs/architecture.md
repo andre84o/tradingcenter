@@ -320,7 +320,9 @@ definierad Sharpe (färre än två fönster eller noll varians) fäller vägen
 `checks` är v1:s kontroller oförändrade, så Promotion Gate, som läser
 enskilda kontroller, ser samma värden som förut. `reason` blir
 `all_challenger_gates_passed` (v1-vägen), `risk_adjusted_challenger_gates_passed`
-eller `one_or_more_challenger_gates_failed`. Valideringssammanfattningen
+eller `one_or_more_challenger_gates_failed`, och
+`missing_history_for_symbol` i alla versioner när en efterfrågad symbol
+saknar historik (se "Missing symbol handling"). Valideringssammanfattningen
 får `challenger_eligibility_version`.
 
 **Versionering:** inställningen gäller nya valideringar. Sparade
@@ -366,7 +368,9 @@ skrev över `validation_summary`, så `report`, `persist` och
   bara skilde sig i vilka symboler den täckte. Allt annat släpps (fail
   closed). Äldre sammanfattningar utan `symbols` provas mot alla ordningar av
   sina symboler.
-- `challenger_eligibility` utvärderar alla symboler i sammanfattningen.
+- `challenger_eligibility` utvärderar alla symboler i sammanfattningen. En
+  symbol i den aktuella körningen utan historik fäller bedömningen (se
+  "Missing symbol handling").
   `report`, `persist` och `diagnose` läser varje symbols fönster under dess
   eget fingeravtryck; `report` visar version, vägar, symboler och vilka som
   tagits med.
@@ -2583,6 +2587,50 @@ Benchmark rules are fixed before results are inspected:
 - high-volatility labels require at least four test windows and use the top quartile of observed test-window volatility.
 
 The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
+
+### Missing symbol handling
+
+**Status:** Åtgärdad 2026-10-20 (`MISSING_SYMBOL_PASSES_ELIGIBILITY`,
+`DIAGNOSE_CRASHES_WITHOUT_HISTORY`).
+
+**Regel:** Om en symbol i `MARKET_DATA_SYMBOLS` saknar historik
+(`per_symbol[symbol].status == "insufficient_history"`, alltså inga candles
+för någon av valideringens tidsramar) ska `challenger_eligibility` faila med
+`reason = missing_history_for_symbol` och lista symbolerna i
+`missing_history_symbols`. Det gäller alla versioner (`v1`, `v2` och
+senare): kontrollen ligger i `challenger_eligibility()` efter versionens egen
+bedömning. Versionens `checks`, `paths` och `risk_adjusted_checks` är
+oförändrade; bara `eligible` och `reason` stängs. Valideringen blir
+`rejected` med `rejection_reason = missing_history_for_symbol`. Undantag:
+symboler som är "carried over" från en tidigare körning räknas som giltiga;
+de tas bara med när de har walk-forward-fönster, så de kan aldrig ha
+`insufficient_history`.
+
+**Diagnose:** `diagnose` returnerar för en sådan symbol
+`{"symbol", "status": "no_history", "reason": "insufficient_history",
+"windows": 0, "trades": 0}` under `no_history` i stället för att krascha
+(`KeyError: 'history_end'`), och diagnostiserar bara symbolerna som har
+historik.
+
+**Varför:** Tidigare kunde en körning rapportera "validated" trots att den
+efterfrågade symbolen aldrig testades. Det gjorde att XRP/DOGE-körningen såg
+ut som en validering, men saknade data. **Observerat på VPS:en 2026-10-20**
+(valideringskod som i release `af57b86`): trendföljning v3 med
+`MARKET_DATA_SYMBOLS=XRP/USD` respektive `DOGE/USD` gav `status=validated`
+med 0 fönster, enbart från BTC/USD- och ETH/USD-resultaten som togs med;
+`historical_candles` hade inga XRP- eller DOGE-rader.
+
+**Påverkar inte:** `paper_shadow`, Promotion Gate, PAPER, Risk Guard, LIVE.
+Sparade sammanfattningar räknas inte om. Trendföljning v3 (BTC/USD och
+ETH/USD) förblir `validated`. Autonom parameterevolution och
+förälder–barn-jämförelsen skickar bara poster med walk-forward-resultat och
+påverkas inte.
+
+**Kvar, inte åtgärdat:** en symbol som har candles men för kort historik
+för ett enda fönster får `status = insufficient_walk_forward_history` och
+ignoreras fortfarande av `challenger_eligibility`. `baseline` i
+`run_breakout_trend_candidates.py` läser `history_start`/`history_end` utan
+kontroll och kraschar på en symbol utan historik. Båda kräver eget beslut.
 
 ### Research history window (`research_history_candles`)
 
