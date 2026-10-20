@@ -529,6 +529,19 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
         label = spec["label"]
 
         async def progress(detail: dict, label: str = label) -> None:
+            if (
+                detail.get("phase") == "historical_preflight"
+                and detail.get("engine_phase")
+            ):
+                # Emitted in 10% steps by _run_preflight_with_progress.
+                print(
+                    f"candidate={label} phase=historical_preflight "
+                    f"symbol={detail.get('symbol')} "
+                    f"step={detail.get('engine_phase')} "
+                    f"{float(detail.get('engine_percent') or 0):.0f}%",
+                    flush=True,
+                )
+                return
             if detail.get("window_status") == "completed" or detail.get(
                 "phase"
             ) in {"symbol_complete", "challenger_eligibility"}:
