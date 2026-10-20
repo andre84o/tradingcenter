@@ -881,6 +881,8 @@ The authenticated dashboard exposes:
 - Challenger/Champion history;
 - live/replay trading chart.
 
+The dashboard and sign-in page are available in Swedish (default) and English; see `docs/dashboard-i18n.md` for where the texts live and the translation rules.
+
 The Tauri 2 Windows shell wraps the same Next.js application. It has no direct trading authority. The current packaged runtime still expects a local `node.exe`.
 
 ## Development

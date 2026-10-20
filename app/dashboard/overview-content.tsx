@@ -265,6 +265,7 @@ function birthDate(value: string | null | undefined) {
 /** SV / EN segmented switch; persists through LanguageProvider (localStorage). */
 export function LangSwitch() {
   const { lang, setLang } = useLang();
+  const languageLabel = useT().system.language;
   const option = (code: "sv" | "en", label: string) => {
     const active = lang === code;
     return (
@@ -285,7 +286,7 @@ export function LangSwitch() {
       className="inline-flex items-center gap-0.5 rounded-full border p-0.5"
       style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
       role="group"
-      aria-label="Language"
+      aria-label={languageLabel}
     >
       {option("sv", "SV")}
       {option("en", "EN")}

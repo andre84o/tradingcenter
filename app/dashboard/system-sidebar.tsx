@@ -7,11 +7,14 @@ import type { RuntimeStatus } from "./runtime-status";
 
 import { logout } from "@/app/actions";
 import { useT } from "@/app/i18n/useT";
+import { fill, labelFor } from "@/app/i18n/labels";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { LangSwitch } from "./overview-content";
 import { SAGE } from "./sage-ui";
 
 type Module = {
+  /** Stable key into t.system.modules; `name` is the fallback label. */
+  key?: string;
   name: string;
   description: string;
   status: string;
@@ -72,24 +75,22 @@ function workerDot(status: string) {
   return dotColor.yellow;
 }
 
-function freshnessAge(ageSeconds: number | null, noActivityLabel: string) {
+function freshnessAge(
+  ageSeconds: number | null,
+  noActivityLabel: string,
+  units: { s: string; m: string; h: string },
+) {
   if (ageSeconds === null) return noActivityLabel;
-  if (ageSeconds < 60) return `${ageSeconds}s`;
-  if (ageSeconds < 3600) return `${Math.floor(ageSeconds / 60)}m`;
-  return `${Math.floor(ageSeconds / 3600)}h`;
+  if (ageSeconds < 60) return fill(units.s, { n: ageSeconds });
+  if (ageSeconds < 3600) return fill(units.m, { n: Math.floor(ageSeconds / 60) });
+  return fill(units.h, { n: Math.floor(ageSeconds / 3600) });
 }
 
 function workerName(unit: string) {
   return unit.replace("tradingcenter-", "").replace(/-/g, " ");
 }
 
-function switchLabel(name: string) {
-  const labels: Record<string, string> = {
-    deepseek_quant_enabled:   "DeepSeek Quant",
-    claude_macro_enabled:     "Macro (DeepSeek)",
-    claude_critic_enabled:    "Claude Critic",
-    openai_synthesis_enabled: "OpenAI Synthesis",
-  };
+function switchLabel(name: string, labels: Readonly<Record<string, string>>) {
   return labels[name] ?? name;
 }
 
@@ -108,13 +109,22 @@ function indicatorWorkerDot(status: string | undefined) {
   return "slate";
 }
 
-function workerDetail(status: string | undefined) {
-  if (status === "healthy") return "worker healthy";
-  if (status === "recovering") return "worker recovering";
-  if (status === "degraded") return "worker degraded";
-  if (status === "failed") return "worker failed";
-  if (status === "unavailable") return "worker unavailable";
-  return "worker status unknown";
+type WorkerDetailLabels = {
+  healthy: string;
+  recovering: string;
+  degraded: string;
+  failed: string;
+  unavailable: string;
+  unknown: string;
+};
+
+function workerDetail(status: string | undefined, labels: WorkerDetailLabels) {
+  if (status === "healthy") return labels.healthy;
+  if (status === "recovering") return labels.recovering;
+  if (status === "degraded") return labels.degraded;
+  if (status === "failed") return labels.failed;
+  if (status === "unavailable") return labels.unavailable;
+  return labels.unknown;
 }
 
 function compactPct(value: string | number | null | undefined) {
@@ -123,10 +133,13 @@ function compactPct(value: string | number | null | undefined) {
   return `${Number.isInteger(parsed) ? parsed.toFixed(0) : parsed.toFixed(1)}%`;
 }
 
-function experimentLabel(type: RunningResearchExperiment["experiment_type"]) {
-  if (type === "walk_forward") return "walk-forward";
-  if (type === "historical_backtest") return "historical backtest";
-  return "strategy experiment";
+function experimentLabel(
+  type: RunningResearchExperiment["experiment_type"],
+  labels: { walk_forward: string; historical_backtest: string; strategy_experiment: string },
+) {
+  if (type === "walk_forward") return labels.walk_forward;
+  if (type === "historical_backtest") return labels.historical_backtest;
+  return labels.strategy_experiment;
 }
 
 function Tip({ text, children }: { text: string; children: React.ReactNode }) {
@@ -259,13 +272,17 @@ export function SystemSidebar({
     (worker) => worker.unit === "tradingcenter-colony.service",
   );
 
+  const sys = t.system;
+  const L = sys.indicators;
+  const D = sys.details;
+
   const riskIndicator: Indicator = (() => {
     const risk = monitoring?.risk;
     if (!risk) {
-      return { key: "risk", label: "Risk guard", detail: "Unknown — backend status unavailable", dot: "slate" };
+      return { key: "risk", label: L.risk, detail: D.backendUnknown, dot: "slate" };
     }
     if (!risk.available) {
-      return { key: "risk", label: "Risk guard", detail: "Unavailable — risk data error", dot: "red" };
+      return { key: "risk", label: L.risk, detail: D.riskDataError, dot: "red" };
     }
 
     const dailyLimit = Number(risk.daily_loss_limit_pct ?? 0);
@@ -273,74 +290,97 @@ export function SystemSidebar({
     const dailyUse = Number(risk.daily_loss_utilization_pct ?? 0);
     const exposureUse = Number(risk.exposure_utilization_pct ?? 0);
     const limits = [
-      dailyLimit > 0 ? `daily loss ${compactPct(dailyLimit)}` : null,
-      exposureLimit > 0 ? `exposure ${compactPct(exposureLimit)}` : null,
+      dailyLimit > 0 ? fill(D.dailyLossLimit, { pct: compactPct(dailyLimit) }) : null,
+      exposureLimit > 0 ? fill(D.exposureLimit, { pct: compactPct(exposureLimit) }) : null,
     ].filter(Boolean);
-    const detail = limits.length > 0 ? `Active — ${limits.join(" · ")}` : "Disabled — no risk limits configured";
+    const detail = limits.length > 0 ? fill(D.riskActive, { limits: limits.join(" · ") }) : D.riskDisabled;
     const maxUse = Math.max(
       Number.isFinite(dailyUse) ? dailyUse : 0,
       Number.isFinite(exposureUse) ? exposureUse : 0,
     );
     return {
-      key: "risk", label: "Risk guard", detail,
+      key: "risk", label: L.risk, detail,
       dot: limits.length === 0 ? "violet" : maxUse >= 100 ? "red" : maxUse >= 80 ? "yellow" : "green",
     };
   })();
 
   const backtestIndicator: Indicator = (() => {
     if (!researchStatus.available) {
-      return { key: "backtest", label: "Backtest", detail: "Unknown — research status unavailable", dot: "slate" };
+      return { key: "backtest", label: L.backtest, detail: D.researchUnknown, dot: "slate" };
     }
     if (researchStatus.experiment) {
       const experiment = researchStatus.experiment;
-      return { key: "backtest", label: "Backtest", detail: `Running — ${experiment.symbol} ${experimentLabel(experiment.experiment_type)}`, dot: "yellow" };
+      return {
+        key: "backtest",
+        label: L.backtest,
+        detail: fill(D.backtestRunning, {
+          symbol: experiment.symbol,
+          experiment: experimentLabel(experiment.experiment_type, sys.experiments),
+        }),
+        dot: "yellow",
+      };
     }
-    return { key: "backtest", label: "Backtest", detail: "Ready — engine idle", dot: "green" };
+    return { key: "backtest", label: L.backtest, detail: D.backtestReady, dot: "green" };
   })();
 
   const paperIndicator: Indicator = (() => {
     if (!runtime) {
-      return { key: "paper", label: "Paper trading", detail: "Unknown — runtime status unavailable", dot: "slate" };
+      return { key: "paper", label: L.paper, detail: D.runtimeUnknown, dot: "slate" };
     }
     if (runtime.execution_mode !== "paper") {
-      return { key: "paper", label: "Paper trading", detail: `Inactive — ${runtime.execution_mode.toUpperCase()} mode selected`, dot: "rose" };
+      return { key: "paper", label: L.paper, detail: fill(D.paperInactive, { mode: runtime.execution_mode.toUpperCase() }), dot: "rose" };
     }
     const status = colonyWorker?.status;
     if (status === "healthy") {
-      return { key: "paper", label: "Paper trading", detail: "Active — simulated capital · worker healthy", dot: "green" };
+      return { key: "paper", label: L.paper, detail: D.paperActive, dot: "green" };
     }
     if (status === "recovering" || status === "degraded") {
-      return { key: "paper", label: "Paper trading", detail: `Degraded — ${workerDetail(status)}`, dot: "yellow" };
+      return { key: "paper", label: L.paper, detail: fill(D.paperDegraded, { worker: workerDetail(status, sys.worker) }), dot: "yellow" };
     }
-    return { key: "paper", label: "Paper trading", detail: `Unavailable — ${workerDetail(status)}`, dot: status === "failed" || status === "unavailable" ? "red" : "slate" };
+    return {
+      key: "paper",
+      label: L.paper,
+      detail: fill(D.paperUnavailable, { worker: workerDetail(status, sys.worker) }),
+      dot: status === "failed" || status === "unavailable" ? "red" : "slate",
+    };
   })();
 
   const liveIndicator: Indicator = (() => {
     if (!runtime) {
-      return { key: "live", label: "Live trading", detail: "Unknown — runtime status unavailable", dot: "slate" };
+      return { key: "live", label: L.live, detail: D.runtimeUnknown, dot: "slate" };
     }
     if (!runtime.live_execution_implemented) {
-      return { key: "live", label: "Live trading", detail: "Locked — LIVE execution not implemented", dot: "rose" };
+      return { key: "live", label: L.live, detail: D.liveNotImplemented, dot: "rose" };
     }
     if (!runtime.live_trading_enabled) {
-      return { key: "live", label: "Live trading", detail: "Locked — backend authorization disabled", dot: "rose" };
+      return { key: "live", label: L.live, detail: D.liveAuthDisabled, dot: "rose" };
     }
     if (runtime.execution_mode === "live") {
-      return { key: "live", label: "Live trading", detail: "Active — LIVE execution authorized", dot: "green" };
+      return { key: "live", label: L.live, detail: D.liveActive, dot: "green" };
     }
-    return { key: "live", label: "Live trading", detail: `Ready — ${runtime.execution_mode.toUpperCase()} mode currently selected`, dot: "cyan" };
+    return { key: "live", label: L.live, detail: fill(D.liveReady, { mode: runtime.execution_mode.toUpperCase() }), dot: "cyan" };
   })();
 
   const colonyIndicator: Indicator = {
     key: "colony",
-    label: "Paper colony",
-    detail: `${generations} generation${generations !== 1 ? "s" : ""} — ${workerDetail(colonyWorker?.status)}`,
+    label: L.colony,
+    detail: fill(generations !== 1 ? D.generationsMany : D.generationsOne, {
+      n: generations,
+      worker: workerDetail(colonyWorker?.status, sys.worker),
+    }),
     dot: indicatorWorkerDot(colonyWorker?.status),
   };
 
   const indicators: Indicator[] = [
     riskIndicator,
-    { key: "intelligence", label: "Intelligence", detail: `${intelligenceStatus ?? "Unknown"} — last cycle`, dot: intelligenceDot(intelligenceStatus) },
+    {
+      key: "intelligence",
+      label: L.intelligence,
+      detail: fill(D.intelligence, {
+        status: intelligenceStatus ? labelFor(sys.enums.intelligenceStatus, intelligenceStatus) : D.unknown,
+      }),
+      dot: intelligenceDot(intelligenceStatus),
+    },
     backtestIndicator,
     paperIndicator,
     liveIndicator,
@@ -363,8 +403,8 @@ export function SystemSidebar({
             <SidebarRow
               key={name}
               dot={freshnessColor[item.status] ?? dotColor.slate}
-              label={name.replaceAll("_", " ")}
-              right={freshnessAge(item.age_seconds, t.sidebar.noActivity)}
+              label={labelFor(sys.enums.freshnessSource, name)}
+              right={freshnessAge(item.age_seconds, t.sidebar.noActivity, sys.units)}
             />
           ))}
         </Section>
@@ -377,7 +417,7 @@ export function SystemSidebar({
               key={w.unit}
               dot={workerDot(w.status)}
               label={workerName(w.unit)}
-              right={`${w.restart_count ?? 0}r`}
+              right={fill(sys.restartsCount, { n: w.restart_count ?? 0, restarts: t.sidebar.restarts })}
             />
           ))}
         </Section>
@@ -386,7 +426,7 @@ export function SystemSidebar({
       {switches.length > 0 && (
         <Section title={t.sidebar.providers} legend={t.sidebar.legends.providers}>
           {switches.map(([name, enabled]) => (
-            <SidebarRow key={name} dot={enabled ? dotColor.green : dotColor.red} label={switchLabel(name)} />
+            <SidebarRow key={name} dot={enabled ? dotColor.green : dotColor.red} label={switchLabel(name, sys.switches)} />
           ))}
         </Section>
       )}
@@ -394,7 +434,12 @@ export function SystemSidebar({
       {modules.length > 0 && (
         <Section title={t.sidebar.modules} legend={t.sidebar.legends.modules}>
           {modules.map((m) => (
-            <SidebarRow key={m.code} dot={dotColor[moduleDot(m.status)]} label={m.name} right={m.code} />
+            <SidebarRow
+              key={m.code}
+              dot={dotColor[moduleDot(m.status)]}
+              label={labelFor(sys.modules, m.key, m.name)}
+              right={m.code}
+            />
           ))}
         </Section>
       )}

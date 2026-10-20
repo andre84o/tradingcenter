@@ -118,6 +118,13 @@ documents that describe the affected area say what is now true. Concretely:
 - A status line in a document (`Status:`, "not implemented", "not activated",
   "today all services …") is a claim. When the claim stops being true, change
   it in the commit that makes it untrue.
+- Document a change where its area is described, not only in `README.md`.
+  The README is an overview; the detailed contract lives in `docs/`
+  (`docs/architecture.md` and the area documents in the table below).
+  Before finishing, search `docs/` for the flag, table, service, script or
+  behaviour you changed (`grep -rn "<name>" docs/`) and update every document
+  that describes it. A README-only update is incomplete when a `docs/` file
+  covers the same area.
 - When a new area appears, add a row to the table below so the next agent
   finds the document.
 - Anything that was verified on the VPS is recorded with the date and the
@@ -136,4 +143,5 @@ documents that describe the affected area say what is now true. Concretely:
 | OKX market data, AI cost separation | `docs/okx-cutover-and-ai-trading-pnl.md`. `MARKET_DATA_PROVIDER=okx` fails closed in the current USD PAPER ledger by design. |
 | Feature history for stateful Champions | `docs/paper-feature-history-runtime-contract-v1.md`. |
 | AI roles and models | `backend/app/ai/catalog.py`. Macro runs on DeepSeek Flash with thinking disabled; Critic and Advisor on Anthropic. Changing a role's provider is a cost and behavior decision, compare with `backend/scripts/compare_macro_models.py` first. |
+| Dashboard texts and languages | `docs/dashboard-i18n.md`. Every visible UI text goes through `app/i18n` (Swedish and English, same keys); trading terms stay English in both. |
 | Running backend tests | From `backend/`: `pytest -q`. Integration tests need `TEST_DATABASE_URL`; CI applies all migrations to a fresh PostgreSQL first. |

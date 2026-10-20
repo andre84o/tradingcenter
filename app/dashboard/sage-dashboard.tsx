@@ -48,6 +48,7 @@ import {
 } from "./portfolio-period";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { useT } from "@/app/i18n/useT";
+import { fill, labelFor } from "@/app/i18n/labels";
 import type { MarketIntelligenceSnapshot } from "./market-intelligence-card";
 
 /* ----------------------------- palette tokens ----------------------------- */
@@ -184,11 +185,14 @@ function horizonLabel(minutes: number) {
   return `${minutes}m`;
 }
 
-function roleLabel(role: string) {
-  if (role === "quant") return "DeepSeek Quant";
-  if (role === "macro") return "Macro Agent";
-  if (role === "critic") return "Critic Agent";
-  if (role === "synthesis") return "OpenAI Synthesis";
+function roleLabel(
+  role: string,
+  labels: { quant: string; macro: string; critic: string; synthesis: string },
+) {
+  if (role === "quant") return labels.quant;
+  if (role === "macro") return labels.macro;
+  if (role === "critic") return labels.critic;
+  if (role === "synthesis") return labels.synthesis;
   return role;
 }
 
@@ -231,23 +235,24 @@ function TimeAgo({ value }: { value: string }) {
 
 /* --------------------------- left-nav sections ----------------------------- */
 const SECTIONS = [
-  { id: "sg-portfolio", label: "Portfolio" },
-  { id: "sg-positions", label: "Open positions" },
-  { id: "sg-colony", label: "Agent colony" },
-  { id: "sg-advisor", label: "Strategy advisor" },
-  { id: "sg-intel", label: "Market intelligence" },
-  { id: "sg-actions", label: "Market & executed trades" },
-  { id: "sg-latest", label: "Latest executed trades" },
-  { id: "sg-strategy", label: "Strategy Lab" },
-  { id: "sg-challengers", label: "Challengers" },
-  { id: "sg-learning", label: "Learning" },
-  { id: "sg-ingestion", label: "Research ingestion" },
-  { id: "sg-capability", label: "Capability center" },
-  { id: "sg-system", label: "System" },
-  { id: "sg-ai-ops", label: "AI budget & data" },
+  { id: "sg-portfolio", key: "portfolio" },
+  { id: "sg-positions", key: "positions" },
+  { id: "sg-colony", key: "colony" },
+  { id: "sg-advisor", key: "advisor" },
+  { id: "sg-intel", key: "intel" },
+  { id: "sg-actions", key: "actions" },
+  { id: "sg-latest", key: "latest" },
+  { id: "sg-strategy", key: "strategy" },
+  { id: "sg-challengers", key: "challengers" },
+  { id: "sg-learning", key: "learning" },
+  { id: "sg-ingestion", key: "ingestion" },
+  { id: "sg-capability", key: "capability" },
+  { id: "sg-system", key: "system" },
+  { id: "sg-ai-ops", key: "aiOps" },
 ] as const;
 
 function SectionList({ active, onSelect }: { active: string; onSelect: (id: string) => void }) {
+  const labels = useT().dashboard.sections;
   return (
     <ol className="mt-3 space-y-1 pl-3">
       {SECTIONS.map((s, i) => {
@@ -270,7 +275,7 @@ function SectionList({ active, onSelect }: { active: string; onSelect: (id: stri
               >
                 {i + 1}
               </span>
-              {s.label}
+              {labels[s.key]}
             </button>
           </li>
         );
@@ -297,6 +302,7 @@ export function SageDashboard({
   systemSidebar,
 }: SageDashboardProps) {
   const t = useT();
+  const d = t.dashboard;
   const [active, setActive] = useState<string>("sg-portfolio");
   const [sectionsOpen, setSectionsOpen] = useState(false);
   const closeSections = useCallback(() => setSectionsOpen(false), []);
@@ -427,7 +433,7 @@ export function SageDashboard({
         {/* ---------- LEFT SECTION NAV ---------- */}
         <nav className="hidden w-52 shrink-0 pt-10 md:block">
           <div className="sticky top-6">
-            <p className="px-3 text-xs font-medium uppercase tracking-wide text-slate-500">Sections</p>
+            <p className="px-3 text-xs font-medium uppercase tracking-wide text-slate-500">{t.sidebar.sections}</p>
             <SectionList active={active} onSelect={go} />
           </div>
         </nav>
@@ -438,16 +444,16 @@ export function SageDashboard({
             {/* 1. PORTFOLIO OVERVIEW — hero tile */}
             <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-12 xl:row-auto min-[1920px]:col-span-6" maxH={H.portfolio}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <TileTitle>Portfolio</TileTitle>
+                <TileTitle>{d.portfolio.title}</TileTitle>
                 <div className="flex flex-wrap items-center gap-2">
                   <PortfolioPeriodControl period={period} onPreset={setPreset} onCustom={setCustom} />
-                  <Chip tone="accent">{summary.active_agents} active agents</Chip>
+                  <Chip tone="accent">{fill(d.portfolio.activeAgents, { n: summary.active_agents })}</Chip>
                 </div>
               </div>
 
               <div className="mb-5 flex flex-wrap items-end gap-6">
                 <div>
-                  <Label>Total equity</Label>
+                  <Label>{d.portfolio.totalEquity}</Label>
                   <p className="text-lg font-semibold tabular-nums text-slate-800">{usd(equity, 2)}</p>
                 </div>
                 <PortfolioPnlStat state={periodState} dayPnl={dayPnl} dayPnlPct={dayPnlPct} />
@@ -461,15 +467,21 @@ export function SageDashboard({
                   exposureUtil,
                   heatLine:
                     portfolioHeat !== null && stopRisk !== null
-                      ? `Heat ${portfolioHeat.toFixed(2)}% · ${usd(stopRisk, 2)} to stops`
+                      ? fill(d.portfolio.heatLine, { pct: portfolioHeat.toFixed(2), usd: usd(stopRisk, 2) })
                       : portfolioHeatStatus
-                      ? `Heat ${portfolioHeatStatus.toLowerCase().replace(/_/g, " ")}`
-                      : "Heat —",
+                      ? fill(d.portfolio.heatStatus, {
+                          status: labelFor(d.enums.heatStatus, portfolioHeatStatus.toLowerCase()),
+                        })
+                      : d.portfolio.heatNone,
                   dailyLoss,
                   dailyLossLimit,
                   dailyLossUtil,
                   aiDay,
-                  footer: `${summary.open_positions} open · ${summary.dead_agents} retired · gen ${summary.generations}`,
+                  footer: fill(d.portfolio.footer, {
+                    open: summary.open_positions,
+                    retired: summary.dead_agents,
+                    gen: summary.generations,
+                  }),
                 }}
               />
             </Tile>
@@ -485,23 +497,23 @@ export function SageDashboard({
 
             {/* Fleet micro tile */}
             <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={H.fleet}>
-              <TileTitle>Fleet</TileTitle>
+              <TileTitle>{d.fleet.title}</TileTitle>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <div>
-                  <Label>Active</Label>
+                  <Label>{d.fleet.active}</Label>
                   <p className="text-lg font-semibold tabular-nums" style={{ color: ACCENT }}>{summary.active_agents}</p>
                 </div>
                 <div>
-                  <Label>Retired</Label>
+                  <Label>{d.fleet.retired}</Label>
                   <p className="text-lg font-semibold tabular-nums text-slate-500">{summary.dead_agents}</p>
                 </div>
                 <div>
-                  <Label>Generations</Label>
+                  <Label>{d.fleet.generations}</Label>
                   <p className="text-sm font-semibold tabular-nums text-slate-800">{summary.generations}</p>
                 </div>
                 <div>
-                  <Label>Open risk</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">{summary.open_positions} pos</p>
+                  <Label>{d.fleet.openRisk}</Label>
+                  <p className="text-sm font-semibold tabular-nums text-slate-800">{fill(d.fleet.pos, { n: summary.open_positions })}</p>
                 </div>
               </div>
             </Tile>
@@ -509,29 +521,29 @@ export function SageDashboard({
             {/* 2. OPEN POSITIONS — wide live-risk table */}
             <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12" maxH={H.positions}>
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>Open positions — live risk</TileTitle>
+                <TileTitle>{d.positions.title}</TileTitle>
                 <Chip tone={positions.length > 0 ? "neg" : "neutral"}>
-                  {positions.length > 0 ? "unrealized risk on the book" : "flat"}
+                  {positions.length > 0 ? d.positions.riskOnBook : d.positions.flat}
                 </Chip>
               </div>
               {positions.length === 0 ? (
-                <Empty>No open positions.</Empty>
+                <Empty>{d.positions.empty}</Empty>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-sm">
                     <thead>
                       <tr className="text-xs uppercase tracking-wide text-slate-500">
-                        <th className="py-2 pr-3 text-left font-medium">Symbol</th>
-                        <th className="px-3 py-2 text-left font-medium">Side</th>
-                        <th className="px-3 py-2 text-right font-medium">Qty</th>
-                        <th className="px-3 py-2 text-right font-medium">Entry</th>
-                        <th className="px-3 py-2 text-right font-medium">Mark</th>
-                        <th className="px-3 py-2 text-right font-medium">Unreal. P&amp;L</th>
-                        <th className="px-3 py-2 text-right font-medium">Notional</th>
-                        <th className="px-3 py-2 text-right font-medium">Stop</th>
-                        <th className="px-3 py-2 text-right font-medium">Target</th>
-                        <th className="px-3 py-2 text-right font-medium">R:R</th>
-                        <th className="pl-3 py-2 text-right font-medium">Hold / left</th>
+                        <th className="py-2 pr-3 text-left font-medium">{d.positions.cols.symbol}</th>
+                        <th className="px-3 py-2 text-left font-medium">{d.positions.cols.side}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.qty}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.entry}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.mark}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.upnl}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.notional}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.stop}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.target}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.positions.cols.rr}</th>
+                        <th className="pl-3 py-2 text-right font-medium">{d.positions.cols.hold}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -551,7 +563,7 @@ export function SageDashboard({
                           <tr key={`${p.agent_id}-${p.symbol}`} className="border-t" style={{ borderColor: BORDER }}>
                             <td className="py-2.5 pr-3 font-semibold text-slate-800">{p.symbol}</td>
                             <td className="px-3 py-2.5">
-                              <Chip tone="pos">long</Chip>
+                              <Chip tone="pos">{d.positions.long}</Chip>
                             </td>
                             <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{qty.toFixed(4)}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{plain(entry, 2)}</td>
@@ -568,15 +580,19 @@ export function SageDashboard({
                             <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: POS }}>{target !== null ? plain(target, 2) : "—"}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-slate-800">{rr !== null ? rr.toFixed(1) : "—"}</td>
                             <td className="pl-3 py-2.5 text-right tabular-nums text-slate-500">
-                              {holdMin !== null ? `${Math.round(holdMin)}m` : "—"}
-                              {leftMin !== null && <span className="block text-xs text-slate-400">{Math.round(leftMin)}m left</span>}
+                              {holdMin !== null ? fill(d.units.m, { n: Math.round(holdMin) }) : "—"}
+                              {leftMin !== null && (
+                                <span className="block text-xs text-slate-400">
+                                  {fill(d.positions.left, { time: fill(d.units.m, { n: Math.round(leftMin) }) })}
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
-                  <p className="mt-2 text-xs text-slate-500">Mark = latest quant close (shortest timeframe).</p>
+                  <p className="mt-2 text-xs text-slate-500">{d.positions.markNote}</p>
                 </div>
               )}
               <CorrelatedExposurePanel apiUrl={apiUrl} />
@@ -596,33 +612,33 @@ export function SageDashboard({
             {/* 4b. MARKET INTELLIGENCE — real snapshot */}
             <Tile id="sg-intel" className="md:col-span-6 xl:col-span-12" maxH={H.intel}>
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>Market intelligence</TileTitle>
+                <TileTitle>{d.intel.title}</TileTitle>
                 {marketIntelligence ? (
                   <div className="flex items-center gap-2">
                     {news.market_regime && (
                       <Chip tone={news.market_regime === "risk_on" ? "pos" : news.market_regime === "risk_off" ? "neg" : "neutral"}>
-                        news {news.market_regime.replace(/_/g, " ")}
+                        {fill(d.intel.news, { regime: labelFor(d.enums.newsRegime, news.market_regime) })}
                       </Chip>
                     )}
                     {eventRiskLevel && (
                       <Chip tone={eventRiskTone as "pos" | "neg" | "warn"}>
-                        event risk {eventRiskLevel}
+                        {fill(d.intel.eventRisk, { level: labelFor(d.enums.eventRisk, eventRiskLevel) })}
                         {eventRiskNum !== null ? ` · ${(eventRiskNum * 100).toFixed(0)}%` : ""}
                       </Chip>
                     )}
                     <Chip tone={marketIntelligence.is_fresh ? "pos" : "warn"}>
-                      {marketIntelligence.is_fresh ? "fresh" : "stale"}
+                      {marketIntelligence.is_fresh ? t.common.enums.freshness.fresh : t.common.enums.freshness.stale}
                     </Chip>
                   </div>
                 ) : null}
               </div>
               {!marketIntelligence ? (
-                <p className="text-sm text-slate-500">Market intelligence unavailable.</p>
+                <p className="text-sm text-slate-500">{d.intel.unavailable}</p>
               ) : (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div className="md:col-span-2 space-y-2">
                     {intelEvents.length === 0 ? (
-                      <p className="text-sm text-slate-500">No recent events.</p>
+                      <p className="text-sm text-slate-500">{d.intel.noEvents}</p>
                     ) : (
                       intelEvents.slice(0, 4).map((e, i) => (
                         <div key={i} className="rounded-xl p-2.5" style={{ background: SURFACE_ALT }}>
@@ -630,7 +646,7 @@ export function SageDashboard({
                             <span className="text-sm text-slate-700">{e.headline ?? "—"}</span>
                             {e.impact && (
                               <Chip tone={e.impact === "bullish" ? "pos" : e.impact === "bearish" ? "neg" : "neutral"}>
-                                {e.impact}
+                                {labelFor(t.common.enums.direction, e.impact)}
                               </Chip>
                             )}
                           </div>
@@ -643,19 +659,19 @@ export function SageDashboard({
                   </div>
                   <div className="space-y-3">
                     <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                      <Label>Macro</Label>
+                      <Label>{d.intel.macro}</Label>
                       <p className="text-sm font-semibold tabular-nums text-slate-800">
-                        {macro.series_count ?? 0} series
+                        {fill(d.intel.series, { n: macro.series_count ?? 0 })}
                       </p>
                       <p className="text-xs text-slate-500 tabular-nums">
-                        {macro.vintage_date ? `vintage ${macro.vintage_date}` : ""}
-                        {macro.point_in_time ? " · point-in-time" : ""}
+                        {macro.vintage_date ? fill(d.intel.vintage, { date: macro.vintage_date }) : ""}
+                        {macro.point_in_time ? d.intel.pointInTime : ""}
                       </p>
                     </div>
                     <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                      <Label>Snapshot</Label>
+                      <Label>{d.intel.snapshot}</Label>
                       <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                        fp {marketIntelligence.snapshot_fingerprint?.slice(0, 8) ?? "—"}
+                        {fill(d.intel.fingerprint, { id: marketIntelligence.snapshot_fingerprint?.slice(0, 8) ?? "—" })}
                       </p>
                     </div>
                   </div>
@@ -669,32 +685,32 @@ export function SageDashboard({
             {/* AI shadow edge — real shadow_summary */}
             <Tile className="md:col-span-6 xl:col-span-12" maxH={H.edge}>
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>Edge &amp; calibration</TileTitle>
-                <Chip tone="accent">accuracy vs baseline</Chip>
+                <TileTitle>{d.edge.title}</TileTitle>
+                <Chip tone="accent">{d.edge.accuracyVsBaseline}</Chip>
               </div>
               <CalibrationTable apiUrl={apiUrl} />
 
               {/* AI shadow edge sub-table */}
               <div className="mt-5">
               <div className="mb-2 flex items-center justify-between">
-                <Label>AI shadow edge — model vs best naive</Label>
-                <Chip tone="neutral">observational</Chip>
+                <Label>{d.edge.shadowLabel}</Label>
+                <Chip tone="neutral">{d.edge.observational}</Chip>
               </div>
               {shadowRows.length === 0 ? (
-                <p className="text-sm text-slate-500">No shadow evaluation data.</p>
+                <p className="text-sm text-slate-500">{d.edge.empty}</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-sm">
                     <thead>
                       <tr className="text-xs uppercase tracking-wide text-slate-500">
-                        <th className="py-2 pr-3 text-left font-medium">Role</th>
-                        <th className="px-3 py-2 text-left font-medium">Model</th>
-                        <th className="px-3 py-2 text-left font-medium">Horizon</th>
-                        <th className="px-3 py-2 text-right font-medium">Samples</th>
-                        <th className="px-3 py-2 text-right font-medium">Accuracy</th>
-                        <th className="px-3 py-2 text-right font-medium">Baseline</th>
-                        <th className="px-3 py-2 text-right font-medium">Edge</th>
-                        <th className="pl-3 py-2 text-right font-medium">Fresh / reused</th>
+                        <th className="py-2 pr-3 text-left font-medium">{d.edge.cols.role}</th>
+                        <th className="px-3 py-2 text-left font-medium">{d.edge.cols.model}</th>
+                        <th className="px-3 py-2 text-left font-medium">{d.edge.cols.horizon}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.edge.cols.samples}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.edge.cols.accuracy}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.edge.cols.baseline}</th>
+                        <th className="px-3 py-2 text-right font-medium">{d.edge.cols.edge}</th>
+                        <th className="pl-3 py-2 text-right font-medium">{d.edge.cols.freshReused}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -704,7 +720,7 @@ export function SageDashboard({
                         const edge = num(s.edge_vs_best_naive_pp);
                         return (
                           <tr key={i} className="border-t" style={{ borderColor: BORDER }}>
-                            <td className="py-2.5 pr-3 font-semibold text-slate-800">{roleLabel(s.role)}</td>
+                            <td className="py-2.5 pr-3 font-semibold text-slate-800">{roleLabel(s.role, d.aiAgents.roles)}</td>
                             <td className="px-3 py-2.5 text-slate-600">{s.provider}/{s.model}</td>
                             <td className="px-3 py-2.5 text-slate-600">{horizonLabel(s.horizon_minutes)}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{s.samples}</td>
@@ -743,16 +759,16 @@ export function SageDashboard({
             {/* 8. SYSTEM — utilization */}
             <Tile id="sg-system" className="md:col-span-3 xl:col-span-4" maxH={H.utilization}>
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>Utilization</TileTitle>
+                <TileTitle>{d.utilization.title}</TileTitle>
               </div>
               <div className="space-y-3">
                 {[
-                  { k: "Exposure", v: exposureUtil },
-                  { k: "Daily loss", v: dailyLossUtil },
+                  { k: "exposure", label: d.utilization.exposure, v: exposureUtil },
+                  { k: "daily-loss", label: d.utilization.dailyLoss, v: dailyLossUtil },
                 ].map((u) => (
                   <div key={u.k}>
                     <div className="mb-1 flex items-center justify-between">
-                      <span className="text-sm text-slate-600">{u.k}</span>
+                      <span className="text-sm text-slate-600">{u.label}</span>
                       <span className="text-sm font-semibold tabular-nums text-slate-800">
                         {u.v !== null ? `${u.v.toFixed(1)}%` : "—"}
                       </span>
@@ -763,13 +779,13 @@ export function SageDashboard({
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                  <Label>Daily-loss headroom</Label>
+                  <Label>{d.utilization.dailyLossHeadroom}</Label>
                   <p className="text-sm font-semibold tabular-nums" style={{ color: POS }}>
                     {dailyLossHeadroom !== null ? usd(dailyLossHeadroom) : "—"}
                   </p>
                 </div>
                 <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                  <Label>Exposure headroom</Label>
+                  <Label>{d.utilization.exposureHeadroom}</Label>
                   <p className="text-sm font-semibold tabular-nums" style={{ color: POS }}>
                     {exposureHeadroom !== null ? usd(exposureHeadroom) : "—"}
                   </p>
@@ -778,11 +794,16 @@ export function SageDashboard({
 
               <div className="mt-4 flex flex-wrap gap-2">
                 {liveTradingEnabled !== null && (
-                  <Chip tone={liveTradingEnabled ? "neg" : "pos"}>live exec {liveTradingEnabled ? "on" : "off"}</Chip>
+                  <Chip tone={liveTradingEnabled ? "neg" : "pos"}>
+                    {fill(d.utilization.liveExec, { state: liveTradingEnabled ? d.utilization.on : d.utilization.off })}
+                  </Chip>
                 )}
                 {killSwitches.map((k) => (
                   <Chip key={k.k} tone={k.on ? "accent" : "neg"}>
-                    {k.k} {k.on ? "on" : "off"}
+                    {fill(d.utilization.killSwitch, {
+                      name: d.utilization.switchNames[k.k as keyof typeof d.utilization.switchNames],
+                      state: k.on ? d.utilization.on : d.utilization.off,
+                    })}
                   </Chip>
                 ))}
               </div>
@@ -790,13 +811,13 @@ export function SageDashboard({
               {/* per-agent lifecycle roster — expandable detail */}
               <div className="mt-4">
                 <div className="flex items-center justify-between">
-                  <Label>Agent lifecycle roster</Label>
-                  <span className="text-xs tabular-nums text-slate-500">{agents.length} agents</span>
+                  <Label>{d.utilization.roster}</Label>
+                  <span className="text-xs tabular-nums text-slate-500">{fill(d.utilization.agentsCount, { n: agents.length })}</span>
                 </div>
                 {/* own scroll area so the roster can grow without pushing the tile */}
                 <div className="sage-scroll mt-2 max-h-[248px] space-y-2 overflow-y-auto pr-1">
                   {agents.length === 0 ? (
-                    <Empty>No agents.</Empty>
+                    <Empty>{d.utilization.noAgents}</Empty>
                   ) : (
                     agents.map((a) => {
                       const state = a.lifecycle_state ?? a.status;
@@ -815,7 +836,7 @@ export function SageDashboard({
                               <span className="text-sm font-medium text-slate-800">
                                 {a.lineage} #{a.agent_number}
                               </span>
-                              <Chip tone={stateTone}>{state}</Chip>
+                              <Chip tone={stateTone}>{labelFor(t.common.enums.lifecycle, state)}</Chip>
                             </>
                           }
                           right={
@@ -827,37 +848,51 @@ export function SageDashboard({
                         >
                           <div className="space-y-3">
                             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                              <Stat k="lifecycle policy" v={a.lifecycle_policy_version ?? "—"} />
-                              <Stat k="risk policy" v={a.risk_policy_version ?? "—"} />
-                              <Stat k="episodes" v={`${a.completed_episodes ?? 0} (${a.reliable_lifecycle_episodes ?? 0} rel.)`} />
-                              <Stat k="peak equity" v={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0) : "—"} />
+                              <Stat k={d.utilization.stats.lifecyclePolicy} v={a.lifecycle_policy_version ?? "—"} />
+                              <Stat k={d.utilization.stats.riskPolicy} v={a.risk_policy_version ?? "—"} />
                               <Stat
-                                k="exp R10 / R20 / R40"
+                                k={d.utilization.stats.episodes}
+                                v={fill(d.utilization.stats.episodesValue, {
+                                  n: a.completed_episodes ?? 0,
+                                  rel: a.reliable_lifecycle_episodes ?? 0,
+                                })}
+                              />
+                              <Stat k={d.utilization.stats.peakEquity} v={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0) : "—"} />
+                              <Stat
+                                k={d.utilization.stats.expectancy}
                                 v={`${r(e10)} / ${r(e20)} / ${r(e40)}`}
                                 tone={e40 !== null ? toneColor(e40) : undefined}
                               />
-                              <Stat k="birth capital" v={usd(num(a.birth_capital_usd) ?? 0)} />
-                              <Stat k="drawdown" v={dd !== null ? pct(dd, 1) : "—"} tone={NEG} />
-                              <Stat k="risk ×" v={rm !== null ? rm.toFixed(2) : "—"} />
+                              <Stat k={d.utilization.stats.birthCapital} v={usd(num(a.birth_capital_usd) ?? 0)} />
+                              <Stat k={d.utilization.stats.drawdown} v={dd !== null ? pct(dd, 1) : "—"} tone={NEG} />
+                              <Stat k={d.utilization.stats.risk} v={rm !== null ? rm.toFixed(2) : "—"} />
                             </div>
                             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums text-slate-500">
-                              {a.execution_halt_reason && <span style={{ color: NEG }}>halt: {a.execution_halt_reason}</span>}
-                              {a.death_reason && <span style={{ color: NEG }}>death: {a.death_reason}</span>}
-                              {a.probation_started_at && (
-                                <span style={{ color: AMBER }}>probation {a.probation_started_at.slice(0, 10)}</span>
+                              {a.execution_halt_reason && (
+                                <span style={{ color: NEG }}>{fill(d.utilization.halt, { reason: a.execution_halt_reason })}</span>
                               )}
-                              {a.reactivated_at && <span style={{ color: POS }}>reactivated {a.reactivated_at.slice(0, 10)}</span>}
+                              {a.death_reason && <span style={{ color: NEG }}>{fill(d.utilization.death, { reason: a.death_reason })}</span>}
+                              {a.probation_started_at && (
+                                <span style={{ color: AMBER }}>
+                                  {fill(d.utilization.probation, { date: a.probation_started_at.slice(0, 10) })}
+                                </span>
+                              )}
+                              {a.reactivated_at && (
+                                <span style={{ color: POS }}>
+                                  {fill(d.utilization.reactivated, { date: a.reactivated_at.slice(0, 10) })}
+                                </span>
+                              )}
                             </div>
                             {(a.lifecycle_history ?? []).length > 0 && (
                               <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-                                <Label>Lifecycle history</Label>
+                                <Label>{d.utilization.history}</Label>
                                 <ol className="mt-2 space-y-1.5">
                                   {(a.lifecycle_history ?? []).slice(0, 8).map((h) => (
                                     <li key={h.id} className="flex gap-2 text-xs">
                                       <span className="mt-1 inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: ACCENT }} aria-hidden />
                                       <span className="min-w-0">
                                         <span className="font-medium text-slate-700 tabular-nums">
-                                          {h.from_state ?? "—"} → {h.to_state}
+                                          {labelFor(t.common.enums.lifecycle, h.from_state)} → {labelFor(t.common.enums.lifecycle, h.to_state)}
                                         </span>
                                         <span className="text-slate-400"> · {h.created_at.slice(0, 10)}</span>
                                         <span className="block text-slate-500">{h.reason}</span>
@@ -878,10 +913,10 @@ export function SageDashboard({
 
             {/* workers */}
             <Tile className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-2" maxH={H.workers}>
-              <TileTitle>Workers</TileTitle>
+              <TileTitle>{d.workers.title}</TileTitle>
               <div className="mt-3 space-y-2">
                 {workers.length === 0 ? (
-                  <Empty>No worker health data.</Empty>
+                  <Empty>{d.workers.empty}</Empty>
                 ) : (
                   workers.map((w) => {
                     const ok = w.active_state === "active" || w.status === "ok";
@@ -890,7 +925,7 @@ export function SageDashboard({
                         <span className="min-w-0 truncate text-sm text-slate-700" title={w.unit}>
                           {w.unit.replace(/\.service$/, "")}
                         </span>
-                        <Chip tone={ok ? "pos" : "neg"}>{w.active_state ?? w.status}</Chip>
+                        <Chip tone={ok ? "pos" : "neg"}>{labelFor(d.enums.worker, w.active_state ?? w.status)}</Chip>
                       </div>
                     );
                   })
@@ -899,19 +934,19 @@ export function SageDashboard({
               {capSummary && (
                 <div className="mt-4 grid grid-cols-2 gap-2">
                   <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>Needs decision</Label>
+                    <Label>{d.workers.needsDecision}</Label>
                     <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.needs_decision}</p>
                   </div>
                   <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>Needs def.</Label>
+                    <Label>{d.workers.needsDefinition}</Label>
                     <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.needs_definition}</p>
                   </div>
                   <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>Working</Label>
+                    <Label>{d.workers.working}</Label>
                     <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.system_working}</p>
                   </div>
                   <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>Done</Label>
+                    <Label>{d.workers.done}</Label>
                     <p className="text-sm font-semibold tabular-nums" style={{ color: POS }}>{capSummary.done}</p>
                   </div>
                 </div>
@@ -923,10 +958,10 @@ export function SageDashboard({
 
             {/* LIVE AI ROSTER */}
             <Tile className="md:col-span-3 xl:col-span-6 min-[1920px]:col-span-2" maxH={H.aiAgents}>
-              <TileTitle>AI agents</TileTitle>
+              <TileTitle>{d.aiAgents.title}</TileTitle>
               <div className="mt-3 space-y-2">
                 {aiAgents.length === 0 ? (
-                  <Empty>No AI agent data.</Empty>
+                  <Empty>{d.aiAgents.empty}</Empty>
                 ) : (
                   aiAgents.map((a, i) => {
                     const disabled = a.model === "kill-switch-v1" || a.model === "budget-guard-v1";
@@ -935,14 +970,14 @@ export function SageDashboard({
                     return (
                       <div key={`${a.role}-${a.created_at}-${i}`} className="flex items-center justify-between gap-2">
                         <span className="min-w-0">
-                          <span className="text-sm font-medium text-slate-700">{roleLabel(a.role)}</span>
+                          <span className="text-sm font-medium text-slate-700">{roleLabel(a.role, d.aiAgents.roles)}</span>
                           <span className="block text-xs text-slate-500">
                             {a.provider}/{a.model}
                           </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-2">
                           <span className="text-xs tabular-nums text-slate-500">{usd(num(a.estimated_cost_usd) ?? 0, 3)}</span>
-                          <Chip tone={tone}>{status}</Chip>
+                          <Chip tone={tone}>{t.common.enums.freshness[status]}</Chip>
                         </span>
                       </div>
                     );
@@ -953,10 +988,10 @@ export function SageDashboard({
 
             {/* DATA FRESHNESS */}
             <Tile className="md:col-span-6 xl:col-span-6 min-[1920px]:col-span-2" maxH={H.freshness}>
-              <TileTitle>Data freshness</TileTitle>
+              <TileTitle>{d.freshness.title}</TileTitle>
               <div className="mt-3 space-y-2">
                 {Object.keys(freshness).length === 0 ? (
-                  <Empty>No freshness data.</Empty>
+                  <Empty>{d.freshness.empty}</Empty>
                 ) : (
                   Object.entries(freshness).map(([name, f]) => {
                     const ageSec = f.age_seconds;
@@ -964,14 +999,14 @@ export function SageDashboard({
                       ageSec === null || ageSec === undefined
                         ? "—"
                         : ageSec >= 3600
-                        ? `${(ageSec / 3600).toFixed(1)}h`
+                        ? fill(d.units.h, { n: (ageSec / 3600).toFixed(1) })
                         : ageSec >= 60
-                        ? `${Math.round(ageSec / 60)}m`
-                        : `${Math.round(ageSec)}s`;
+                        ? fill(d.units.m, { n: Math.round(ageSec / 60) })
+                        : fill(d.units.s, { n: Math.round(ageSec) });
                     const tone = f.status === "healthy" ? "pos" : f.status === "stale" ? "neg" : "neutral";
                     return (
                       <div key={name} className="flex items-center justify-between gap-2">
-                        <span className="text-sm text-slate-700">{name.replace(/_/g, " ")}</span>
+                        <span className="text-sm text-slate-700">{labelFor(t.system.enums.freshnessSource, name)}</span>
                         <span className="flex shrink-0 items-center gap-2">
                           <span
                             className="text-xs tabular-nums"
@@ -979,7 +1014,7 @@ export function SageDashboard({
                           >
                             {age}
                           </span>
-                          <Chip tone={tone}>{f.status}</Chip>
+                          <Chip tone={tone}>{labelFor(d.enums.dataFreshness, f.status)}</Chip>
                         </span>
                       </div>
                     );

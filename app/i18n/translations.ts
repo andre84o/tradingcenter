@@ -1,7 +1,23 @@
+import { colony } from "./dashboard/colony";
+import { common } from "./dashboard/common";
+import { dashboard } from "./dashboard/dashboard";
+import { lab } from "./dashboard/lab";
+import { learning } from "./dashboard/learning";
+import { portfolio } from "./dashboard/portfolio";
+import { system } from "./dashboard/system";
+
 export type Lang = "sv" | "en";
 
 export const translations = {
   sv: {
+    colony: colony.sv,
+    common: common.sv,
+    dashboard: dashboard.sv,
+    lab: lab.sv,
+    learning: learning.sv,
+    portfolio: portfolio.sv,
+    system: system.sv,
+
     header: {
       paperMode: "Paper mode",
       signOut: "Logga ut",
@@ -746,7 +762,7 @@ export const translations = {
       backendUnavailable: "Backend-data är tillfälligt otillgänglig.",
       paperMode: "Paper mode",
       signOut: "Logga ut",
-      subtitle: "Autonomous Trading Colony",
+      subtitle: "Autonom trading-koloni",
     },
     advisor: {
       title: "Strategirådgivare",
@@ -806,9 +822,9 @@ export const translations = {
       blockers: "Blockerare",
       thresholdAnalysis: "Tröskelanalys",
       normalization: "Normalisering",
-      legacyMax: "Max score legacy-v1",
-      v2Max: "Max score v2",
-      gateEnforced: "Krävd-komponent-gate enforced under v2",
+      legacyMax: "Högsta score legacy-v1",
+      v2Max: "Högsta score v2",
+      gateEnforced: "Spärr för obligatoriska komponenter tillämpas under v2",
       v2UnlocksBuy: "v2 gör köp nåbara",
       nearMisses: "Nästan-träffar (0.05)",
       maxScore: "Högsta score",
@@ -851,7 +867,7 @@ export const translations = {
         statistically_supported: "statistiskt stödd",
       },
       rootCauses: {
-        execution_halted: "Haltad",
+        execution_halted: "Exekvering stoppad",
         lifecycle_no_new_entry: "Lifecycle tillåter inga köp",
         colony_not_deciding: "Kolonin fattar inga beslut",
         not_evaluated: "Utvärderas inte",
@@ -867,8 +883,8 @@ export const translations = {
       },
       domains: {
         signal: "signal",
-        entry: "entry",
-        exit: "exit",
+        entry: "ingång",
+        exit: "utgång",
         risk: "risk",
         regime: "regim",
         flow: "flöde",
@@ -877,7 +893,7 @@ export const translations = {
       mechanisms: {
         autonomous_parameter_track: "autonomt parameterspår",
         operator_config: "operatörsbeslut",
-        entry_failure_research: "entry-forskning",
+        entry_failure_research: "forskning om ingångar",
         exit_counterfactual_research: "exit-kontrafaktual",
         regime_filter_research: "regimforskning",
         none: "ingen",
@@ -954,7 +970,7 @@ export const translations = {
         bridge_blocked: "stoppad i bron",
         challenger: "challenger",
         shadow: "PAPER Shadow",
-        shadow_completed: "shadow klar",
+        shadow_completed: "PAPER Shadow klar",
         promotion_deferred: "promotion uppskjuten",
         promotion_invalidated: "promotion ogiltig",
         promotion_rejected: "promotion avslagen",
@@ -975,8 +991,8 @@ export const translations = {
       economicProblems: {
         flow_fault: "flödesfel",
         fees_and_slippage: "avgifter och slippage",
-        bad_entries: "dåliga entries",
-        bad_exits: "dåliga exits",
+        bad_entries: "dåliga ingångar",
+        bad_exits: "dåliga utgångar",
         stop_losses_dominate: "stop-loss dominerar",
         regime_mismatch: "fel marknadsregim",
         signal_adds_no_value: "signalen tillför inget",
@@ -1024,7 +1040,7 @@ export const translations = {
       autonomySubtitle: "Hypoteser köas bara via det befintliga parameterspåret med samma säkerhetskontroller. Inga genom, trösklar eller Risk Guard ändras automatiskt. Inga AI-anrop.",
       autoHypothesis: "Auto-hypotes",
       queue: "Kö",
-      runner: "Runner",
+      runner: "Körare",
       hypothesesTracked: "Spårade hypoteser",
       on: "på",
       off: "av",
@@ -1034,7 +1050,7 @@ export const translations = {
         buys: "Köpförsök",
         approved: "Godkända",
         orders: "Order",
-        fills: "Fills",
+        fills: "Fyllda",
         topBlock: "Vanligaste avslag",
         trades: "Affärer",
         winRate: "Vinstandel",
@@ -1045,6 +1061,14 @@ export const translations = {
   },
 
   en: {
+    colony: colony.en,
+    common: common.en,
+    dashboard: dashboard.en,
+    lab: lab.en,
+    learning: learning.en,
+    portfolio: portfolio.en,
+    system: system.en,
+
     header: {
       paperMode: "Paper mode",
       signOut: "Sign out",

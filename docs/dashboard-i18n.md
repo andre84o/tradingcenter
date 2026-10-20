@@ -1,0 +1,64 @@
+# Dashboard languages (Swedish / English)
+
+Status (2026-10-20): the live dashboard, the system panel, the Strategy
+Advisor and the sign-in page are translated into Swedish (default) and
+English. The language switch in the header changes every visible UI text
+on the dashboard; the choice is stored per browser in `localStorage`
+(`lang`). `<html lang>` follows the chosen language.
+
+## Where the texts live
+
+- `app/i18n/translations.ts` — the `sv` and `en` objects. Older sections
+  (`sidebar`, `advisor`, `overview`) sit directly in this file.
+- `app/i18n/dashboard/<area>.ts` — one file per dashboard area, each
+  exporting `{ sv: {...}, en: {...} } as const` and wired into
+  `translations.ts`:
+
+  | Key | File | Covers |
+  | --- | --- | --- |
+  | `t.common` | `common.ts` | loading/unavailable states, `ago`, shared enum maps (agent lifecycle, trade side, decision action, exit reasons, direction, freshness) |
+  | `t.lab` | `lab.ts` | trade blotter, Strategy Lab (A/B experiments, indicator stability), Champion & shadows, Challengers |
+  | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, Learning, cost-drag/return attribution, confidence calibration, Regime |
+  | `t.colony` | `colony.ts` | Champion health, correlated exposure, decision detail, Agent colony, agent popup and trade history |
+  | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Fleet, Open positions, Market intelligence, Edge & calibration, Utilization and roster, Workers, AI agents, Data freshness, Strategy Advisor leftovers |
+  | `t.portfolio` | `portfolio.ts` | period pills and calendar, P&L stat and period boxes, AI budgets, Market & executed trades chart |
+  | `t.system` | `system.ts` | system panel indicators, module names, language switch label, sign-in page (`t.system.login`) |
+
+- `app/i18n/labels.ts` — helpers:
+  - `fill(template, { n })` fills `{n}` placeholders; use it for sentences
+    with values instead of concatenating fragments.
+  - `labelFor(map, value)` translates a backend enum value through a map
+    and falls back to the value with `_` replaced by spaces.
+  - `useDateLocale()` returns `sv-SE` or `en-GB` for dates and times.
+    Number and currency formatting stays `en-US` in both languages.
+
+## Rules
+
+- `sv` and `en` must have exactly the same keys and nesting (the
+  `translations[lang]` union only exposes keys present in both).
+- Trading and technical terms stay English in both languages: Sharpe,
+  Drawdown, Expectancy, Champion, Challenger, PAPER, PAPER Shadow, Promotion
+  Gate, Strategy Lab, Risk Guard, MFE/MAE, PnL/P&L, R, Quant, Macro, Critic,
+  symbols and lineage names. Ordinary UI text gets real Swedish.
+- A label that is also a logic key keeps a stable key in code; only the
+  displayed label is translated (examples: Agent colony filters, research
+  source types, return-attribution rows, A/B experiment rows).
+- Backend free text (rationales, capability reasons, API error details) is
+  shown as received. Some backend texts exist only in Swedish
+  (`message_sv`, `feature_name_sv`, `explanation_sv`); translating them
+  needs an English field from the backend.
+- New UI text goes into the matching area file, not hardcoded in a
+  component.
+
+## Not translated
+
+- Dead code: `OverviewContent` in `app/dashboard/overview-content.tsx`,
+  `PaperMonitoringSection` and `MarketIntelligenceCard` are not rendered and
+  still contain hardcoded English.
+- About 420 keys in older `translations.ts` sections (`quant`, `decisions`,
+  `tradingChart`, `research`, `challenger`, `learningAnalysis`, …) are no
+  longer used by any rendered component.
+- The trading chart axis uses the chart library's default date formatting.
+- Open-ended backend codes without a fixed list (promotion-gate reason
+  codes and check names, lifecycle reason codes, setup rejection codes) are
+  shown readable but in English.

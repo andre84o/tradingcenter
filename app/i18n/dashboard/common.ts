@@ -1,0 +1,81 @@
+// Texts and backend enum labels shared by several dashboard areas. Area
+// files hold everything else. Trading/technical terms stay English in both
+// languages (see dashboard/lab.ts header).
+export const common = {
+  sv: {
+    loading: "Laddar…",
+    unavailable: "Ej tillgänglig",
+    unavailableWith: "Ej tillgänglig ({error}).",
+    none: "inga",
+    close: "Stäng",
+    ago: "{time} sedan",
+    enums: {
+      lifecycle: {
+        active: "aktiv",
+        probation: "probation",
+        paused: "pausad",
+        retired: "pensionerad",
+        dead: "död",
+        terminal: "avslutad",
+        unknown: "okänd",
+      },
+      side: { buy: "köp", sell: "sälj", BUY: "KÖP", SELL: "SÄLJ" },
+      action: { BUY: "BUY", SELL: "SELL", HOLD: "HOLD", CLOSE: "CLOSE" },
+      exitReason: {
+        signal_exit: "regel-exit",
+        stop_loss_exit: "stop loss",
+        take_profit_exit: "take profit",
+        maximum_holding_time_exit: "maxhålltid",
+        end_of_backtest: "slut på backtest",
+        research_atr_trailing_stop_exit: "ATR-trail",
+        research_trailing_stop_exit: "trailing stop",
+        research_breakeven_stop_exit: "breakeven-stopp",
+      },
+      direction: {
+        bullish: "bullish",
+        bearish: "bearish",
+        neutral: "neutral",
+        mixed: "blandad",
+      },
+      freshness: { fresh: "färsk", stale: "inaktuell", cached: "cachad", disabled: "avstängd" },
+    },
+  },
+  en: {
+    loading: "Loading…",
+    unavailable: "Unavailable",
+    unavailableWith: "Unavailable ({error}).",
+    none: "none",
+    close: "Close",
+    ago: "{time} ago",
+    enums: {
+      lifecycle: {
+        active: "active",
+        probation: "probation",
+        paused: "paused",
+        retired: "retired",
+        dead: "dead",
+        terminal: "terminal",
+        unknown: "unknown",
+      },
+      side: { buy: "buy", sell: "sell", BUY: "BUY", SELL: "SELL" },
+      action: { BUY: "BUY", SELL: "SELL", HOLD: "HOLD", CLOSE: "CLOSE" },
+      exitReason: {
+        signal_exit: "rule exit",
+        stop_loss_exit: "stop loss",
+        take_profit_exit: "take profit",
+        maximum_holding_time_exit: "max hold",
+        end_of_backtest: "end of backtest",
+        research_atr_trailing_stop_exit: "ATR trail",
+        research_trailing_stop_exit: "trailing stop",
+        research_breakeven_stop_exit: "breakeven stop",
+      },
+      direction: {
+        bullish: "bullish",
+        bearish: "bearish",
+        neutral: "neutral",
+        mixed: "mixed",
+      },
+      freshness: { fresh: "fresh", stale: "stale", cached: "cached", disabled: "disabled" },
+    },
+  },
+} as const;

@@ -13,42 +13,49 @@ import {
 
 const modules = [
   {
+    key: "marketData",
     name: "Market Data",
     description: "Kraken prices, order book and multi-timeframe candles",
     status: "Ready",
     code: "MD",
   },
   {
+    key: "aiIntelligence",
     name: "AI Intelligence",
     description: "DeepSeek Quant and Macro with a separate Claude Critic agent",
     status: "Ready",
     code: "AI",
   },
   {
+    key: "quantEngine",
     name: "Quant Engine",
     description: "1m, 5m, 15m and 60m deterministic indicators",
     status: "Ready",
     code: "QE",
   },
   {
+    key: "paperTrading",
     name: "Paper Trading",
     description: "Autonomous colony with simulated capital",
     status: "Ready",
     code: "PT",
   },
   {
+    key: "riskGuard",
     name: "Risk Guard",
     description: "Sizing, stops, drawdown and lifecycle protection",
     status: "Ready",
     code: "RG",
   },
   {
+    key: "researchLearning",
     name: "Research Learning",
     description: "Video-to-hypothesis learning with deterministic validation",
     status: "Building",
     code: "RL",
   },
   {
+    key: "liveExecution",
     name: "Live Execution",
     description: "Real-capital order execution",
     status: "Locked",

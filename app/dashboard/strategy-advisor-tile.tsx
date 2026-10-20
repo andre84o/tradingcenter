@@ -11,6 +11,7 @@ import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useLang } from "../i18n/context";
 import { useT } from "../i18n/useT";
+import { fill } from "../i18n/labels";
 import {
   Chip,
   Empty,
@@ -519,6 +520,7 @@ function RecommendationCard({
   onQueue?: (id: string) => Promise<string>;
 }) {
   const t = useT().advisor;
+  const da = useT().dashboard.advisor;
   const [queueState, setQueueState] = useState<{ busy: boolean; message: string | null; tone: ChipTone }>({
     busy: false,
     message: null,
@@ -557,7 +559,7 @@ function RecommendationCard({
         </p>
       )}
       {aiReason && (aiReason[lang] || aiReason.en) && (
-        <p className="mt-1 text-xs italic text-slate-500">AI: {aiReason[lang] || aiReason.en}</p>
+        <p className="mt-1 text-xs italic text-slate-500">{da.aiPrefix}: {aiReason[lang] || aiReason.en}</p>
       )}
       <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
         <div>
@@ -607,7 +609,7 @@ function RecommendationCard({
           {validation.blockers.length > 0 && (
             <p className="mt-1 text-slate-500">{t.blockers}: {validation.blockers.map(humanize).join("; ")}</p>
           )}
-          {validation.run_id && <p className="text-slate-500">run {validation.run_id.slice(0, 8)}</p>}
+          {validation.run_id && <p className="text-slate-500">{fill(da.run, { id: validation.run_id.slice(0, 8) })}</p>}
           {validation.follow_up && (
             <p className="mt-1 text-slate-600">
               {t.followUp}: <Chip tone={OUTCOME_TONE[validation.follow_up.outcome ?? ""] ?? "neutral"}>{label(t.followUpStages, validation.follow_up.stage)} · {label(t.outcomes, validation.follow_up.outcome)}</Chip>
@@ -765,6 +767,7 @@ function AgentCard({
   onQueue?: (id: string) => Promise<string>;
 }) {
   const t = useT().advisor;
+  const da = useT().dashboard.advisor;
   const cause = row.root_cause;
   const net = num(row.net_pnl_usd);
   const aiAgent = synthesis?.synthesis.agents.find((item) => item.agent_id === row.agent_id) ?? null;
@@ -882,7 +885,7 @@ function AgentCard({
             {row.inactivity.persisted && (
               <p className="mt-1 text-slate-500">
                 {t.handOff}: {humanize(row.inactivity.persisted.hand_off.status)}{row.inactivity.persisted.hand_off.reason ? ` (${humanize(row.inactivity.persisted.hand_off.reason)})` : ""}
-                {row.inactivity.persisted.hand_off.evolution_run_id ? ` · run ${row.inactivity.persisted.hand_off.evolution_run_id.slice(0, 8)}` : ""}
+                {row.inactivity.persisted.hand_off.evolution_run_id ? ` · ${fill(da.run, { id: row.inactivity.persisted.hand_off.evolution_run_id.slice(0, 8) })}` : ""}
                 {!row.inactivity.persisted.current_dataset ? ` · ${t.handOffStale}` : ""}
               </p>
             )}
@@ -972,7 +975,7 @@ function AgentTable({ rows }: { rows: AdvisorAgentRow[] }) {
   );
 }
 
-async function apiPost<T>(apiUrl: string, path: string, token: string): Promise<T> {
+async function apiPost<T>(apiUrl: string, path: string, token: string, httpError = "HTTP {status}"): Promise<T> {
   const res = await fetch(`${apiUrl}${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
@@ -980,7 +983,7 @@ async function apiPost<T>(apiUrl: string, path: string, token: string): Promise<
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
+    const detail = typeof body?.detail === "string" ? body.detail : fill(httpError, { status: res.status });
     throw new Error(detail);
   }
   return body as T;
@@ -988,6 +991,7 @@ async function apiPost<T>(apiUrl: string, path: string, token: string): Promise<
 
 export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: number }) {
   const supabase = useMemo(() => createClient(), []);
+  const httpError = useT().dashboard.advisor.httpError;
   const s = useLoad(
     [apiUrl],
     // A manual refresh asks the API to rebuild the report; polling reuses
@@ -998,8 +1002,8 @@ export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: n
   );
   const actions: AdvisorActions = {
     queueValidation: async (id) =>
-      apiPost(apiUrl, `/v1/advisor/recommendations/${encodeURIComponent(id)}/queue-validation`, await requireAccessToken(supabase)),
-    synthesize: async () => apiPost(apiUrl, "/v1/advisor/ai-synthesis", await requireAccessToken(supabase)),
+      apiPost(apiUrl, `/v1/advisor/recommendations/${encodeURIComponent(id)}/queue-validation`, await requireAccessToken(supabase), httpError),
+    synthesize: async () => apiPost(apiUrl, "/v1/advisor/ai-synthesis", await requireAccessToken(supabase), httpError),
   };
   return (
     <StrategyAdvisorView
@@ -1033,6 +1037,7 @@ export function StrategyAdvisorView({
   maxH?: number;
 }) {
   const t = useT().advisor;
+  const da = useT().dashboard.advisor;
   const { lang } = useLang();
   const [category, setCategory] = useState<Category | "all">("all");
   const [synthesis, setSynthesis] = useState<AiSynthesis | null>(null);
@@ -1074,7 +1079,7 @@ export function StrategyAdvisorView({
     ? async (id: string) => {
         const result = await actions.queueValidation(id);
         onRefresh();
-        return `${t.queuedOk} (${result.status}${result.evolution_run_id ? ` · run ${result.evolution_run_id.slice(0, 8)}` : ""})`;
+        return `${t.queuedOk} (${result.status}${result.evolution_run_id ? ` · ${fill(da.run, { id: result.evolution_run_id.slice(0, 8) })}` : ""})`;
       }
     : undefined;
 

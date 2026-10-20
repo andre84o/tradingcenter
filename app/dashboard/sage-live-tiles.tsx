@@ -20,6 +20,8 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sage-ui";
+import { useT } from "@/app/i18n/useT";
+import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -236,6 +238,9 @@ export function useLoad<T>(
   pollMs?: number,
 ): Loadable<T> & { reload: () => void; refreshing: boolean } {
   const getToken = useToken();
+  const t = useT();
+  const unavailableRef = useRef(t.common.unavailable);
+  unavailableRef.current = t.common.unavailable;
   const [state, setState] = useState<Loadable<T>>({ data: null, error: null, loading: true });
   const [tick, setTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -255,7 +260,7 @@ export function useLoad<T>(
         })
         .catch((e: unknown) => {
           if (!cancelled)
-            setState((s) => ({ ...s, error: e instanceof Error ? e.message : "Unavailable", loading: false }));
+            setState((s) => ({ ...s, error: e instanceof Error ? e.message : unavailableRef.current, loading: false }));
         })
         .finally(() => {
           // Only the latest manual run may clear the spinner.
@@ -275,8 +280,9 @@ export function useLoad<T>(
 }
 
 function Status({ s, empty }: { s: Loadable<unknown>; empty?: string }) {
-  if (s.loading) return <Empty>Loading…</Empty>;
-  if (s.error) return <Empty>Unavailable ({s.error}).</Empty>;
+  const t = useT();
+  if (s.loading) return <Empty>{t.common.loading}</Empty>;
+  if (s.error) return <Empty>{fill(t.common.unavailableWith, { error: s.error })}</Empty>;
   return empty ? <Empty>{empty}</Empty> : null;
 }
 
@@ -299,6 +305,7 @@ type EpisodeSummary = {
 };
 
 export function TradeBlotterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: number }) {
+  const t = useT();
   const s = useLoad([apiUrl], async (getToken, force) => {
     const token = await getToken();
     const res = await apiGet<{ episodes?: EpisodeSummary[] }>(apiUrl, "/v1/agent-replay/trades?limit=12", token, force);
@@ -308,38 +315,38 @@ export function TradeBlotterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: numb
   return (
     <Tile id="sg-blotter" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
       <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-        <TileTitle>Trade blotter — realized</TileTitle>
-        <Chip>{trades.length} recent round trips</Chip>
+        <TileTitle>{t.lab.blotter.title}</TileTitle>
+        <Chip>{fill(t.lab.blotter.roundTrips, { n: trades.length })}</Chip>
       </div>
       {trades.length === 0 ? (
-        <Status s={s} empty="No closed trades yet." />
+        <Status s={s} empty={t.lab.blotter.empty} />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-2 pr-3 text-left font-medium">Symbol</th>
-                <th className="px-3 py-2 text-left font-medium">Lineage</th>
-                <th className="px-3 py-2 text-right font-medium">Entry → Exit</th>
-                <th className="px-3 py-2 text-right font-medium">Realized</th>
-                <th className="px-3 py-2 text-right font-medium">Return</th>
-                <th className="px-3 py-2 text-right font-medium">Hold</th>
-                <th className="px-3 py-2 text-right font-medium">Closed</th>
-                <th className="pl-3 py-2 text-right font-medium">Exit</th>
+                <th className="py-2 pr-3 text-left font-medium">{t.lab.blotter.symbol}</th>
+                <th className="px-3 py-2 text-left font-medium">{t.lab.blotter.lineage}</th>
+                <th className="px-3 py-2 text-right font-medium">{t.lab.blotter.entryExit}</th>
+                <th className="px-3 py-2 text-right font-medium">{t.lab.blotter.realized}</th>
+                <th className="px-3 py-2 text-right font-medium">{t.lab.blotter.return}</th>
+                <th className="px-3 py-2 text-right font-medium">{t.lab.blotter.hold}</th>
+                <th className="px-3 py-2 text-right font-medium">{t.lab.blotter.closed}</th>
+                <th className="pl-3 py-2 text-right font-medium">{t.lab.blotter.exit}</th>
               </tr>
             </thead>
             <tbody>
-              {trades.map((t) => {
-                const pnl = num(t.net_trade_pnl_usd) ?? 0;
-                const ret = num(t.net_return_pct) ?? 0;
+              {trades.map((trade) => {
+                const pnl = num(trade.net_trade_pnl_usd) ?? 0;
+                const ret = num(trade.net_return_pct) ?? 0;
                 return (
-                  <tr key={t.id} className="border-t" style={{ borderColor: BORDER }}>
-                    <td className="py-2.5 pr-3 font-semibold text-slate-800">{t.symbol}</td>
+                  <tr key={trade.id} className="border-t" style={{ borderColor: BORDER }}>
+                    <td className="py-2.5 pr-3 font-semibold text-slate-800">{trade.symbol}</td>
                     <td className="px-3 py-2.5">
-                      <Chip>{t.lineage}</Chip>
+                      <Chip>{trade.lineage}</Chip>
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
-                      {plain(num(t.average_entry_price_usd) ?? 0, 2)} → {plain(num(t.average_exit_price_usd) ?? 0, 2)}
+                      {plain(num(trade.average_entry_price_usd) ?? 0, 2)} → {plain(num(trade.average_exit_price_usd) ?? 0, 2)}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums font-semibold" style={{ color: toneColor(pnl) }}>
                       {signUsd(pnl, 2)}
@@ -347,11 +354,11 @@ export function TradeBlotterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: numb
                     <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: toneColor(ret) }}>
                       {pct(ret, 2)}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{Math.round(t.holding_minutes)}m</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{t.closed_at.slice(0, 16).replace("T", " ")}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{fill(t.lab.minutes, { n: Math.round(trade.holding_minutes) })}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{trade.closed_at.slice(0, 16).replace("T", " ")}</td>
                     <td className="pl-3 py-2.5 text-right">
-                      <Chip tone={t.outcome === "win" ? "pos" : t.outcome === "loss" ? "neg" : "neutral"}>
-                        {humanize(t.exit_reason)}
+                      <Chip tone={trade.outcome === "win" ? "pos" : trade.outcome === "loss" ? "neg" : "neutral"}>
+                        {labelFor(t.common.enums.exitReason, trade.exit_reason)}
                       </Chip>
                     </td>
                   </tr>
@@ -563,11 +570,12 @@ function gateOf(c: ChallengerDetail) {
 }
 
 function StrategyDetail({ s }: { s: StrategyRow }) {
+  const t = useT();
   const b = s.summary;
   const bench = [
-    { k: "Strategy", d: b.strategy, adv: null as number | null },
-    { k: "Buy & hold", d: b.buy_and_hold, adv: null },
-    { k: "SMA", d: b.sma_trend, adv: null },
+    { k: "Strategy", label: t.lab.detail.bench.strategy, d: b.strategy, adv: null as number | null },
+    { k: "Buy & hold", label: t.lab.detail.bench.buyHold, d: b.buy_and_hold, adv: null },
+    { k: "SMA", label: t.lab.detail.bench.sma, d: b.sma_trend, adv: null },
   ].filter((r) => r.d);
   const diag =
     b.direction_entries || b.exit_reason_counts || b.setup_rejection_counts
@@ -575,7 +583,7 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
       : null;
   const sbe = b.selection_bias_evidence;
   if (s.windows.length === 0 && bench.length === 0 && !diag && !sbe) {
-    return <p className="text-xs text-slate-400">No walk-forward, benchmark or diagnostics detail.</p>;
+    return <p className="text-xs text-slate-400">{t.lab.detail.none}</p>;
   }
   const sharpeTone = (v: number | null) => (v === null ? "#cbd5e1" : v >= 0.95 ? POS : v >= 0.5 ? AMBER : NEG);
   const sharpeGauge = (label: string, v: number | null, hint: string) => (
@@ -597,43 +605,48 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
       {sbe && (
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
           <div className="mb-2 flex items-center justify-between">
-            <Label>Selection-bias check</Label>
-            <Chip tone={sbe.status === "READY" ? "neutral" : "warn"}>{humanize(sbe.status).toLowerCase()}</Chip>
+            <Label>{t.lab.detail.selectionBias}</Label>
+            <Chip tone={sbe.status === "READY" ? "neutral" : "warn"}>{labelFor(t.lab.enums.selectionBiasStatus, sbe.status).toLowerCase()}</Chip>
           </div>
           {sbe.status === "READY" ? (
             <div className="space-y-2">
               {sharpeGauge(
                 "Deflated Sharpe (DSR)",
                 num(sbe.deflated_sharpe_ratio ?? null),
-                "Probability the Sharpe is real after correcting for how many variants were tried",
+                t.lab.detail.dsrHint,
               )}
               {sharpeGauge(
                 "Probabilistic Sharpe (PSR)",
                 num(sbe.probabilistic_sharpe_ratio ?? null),
-                "Probability the true Sharpe is above zero",
+                t.lab.detail.psrHint,
               )}
               <p className="text-xs tabular-nums text-slate-500">
-                raw Sharpe {num(sbe.raw_sharpe_ratio ?? null)?.toFixed(2) ?? "—"} · {sbe.observation_count ?? 0} windows ·{" "}
-                {sbe.trial_count ?? 1} trial{(sbe.trial_count ?? 1) === 1 ? "" : "s"} · line = 0.95
+                {fill(t.lab.detail.sbeLine, {
+                  sharpe: num(sbe.raw_sharpe_ratio ?? null)?.toFixed(2) ?? "—",
+                  windows: sbe.observation_count ?? 0,
+                  trials: fill((sbe.trial_count ?? 1) === 1 ? t.lab.detail.trialOne : t.lab.detail.trialMany, {
+                    n: sbe.trial_count ?? 1,
+                  }),
+                })}
               </p>
             </div>
           ) : (
-            <p className="text-xs text-slate-500">Not enough out-of-sample windows to judge selection bias.</p>
+            <p className="text-xs text-slate-500">{t.lab.detail.notEnoughWindows}</p>
           )}
         </div>
       )}
       {s.windows.length > 0 && (
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-          <Label>Walk-forward windows</Label>
+          <Label>{t.lab.detail.walkForwardWindows}</Label>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-slate-500">
                   <th className="pb-1 text-left font-medium">#</th>
-                  <th className="pb-1 text-left font-medium">Date range</th>
-                  <th className="pb-1 text-right font-medium">Return</th>
-                  <th className="pb-1 text-right font-medium">Trades</th>
-                  <th className="pb-1 text-right font-medium">W / L</th>
+                  <th className="pb-1 text-left font-medium">{t.lab.detail.dateRange}</th>
+                  <th className="pb-1 text-right font-medium">{t.lab.detail.return}</th>
+                  <th className="pb-1 text-right font-medium">{t.lab.detail.trades}</th>
+                  <th className="pb-1 text-right font-medium">{t.lab.detail.winLoss}</th>
                 </tr>
               </thead>
               <tbody>
@@ -663,14 +676,14 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
 
       {bench.length > 1 && (
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-          <Label>Benchmark comparison</Label>
+          <Label>{t.lab.detail.benchmarkComparison}</Label>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-slate-500">
-                  <th className="pb-1 text-left font-medium">Model</th>
-                  <th className="pb-1 text-right font-medium">Return</th>
-                  <th className="pb-1 text-right font-medium">Win</th>
+                  <th className="pb-1 text-left font-medium">{t.lab.detail.model}</th>
+                  <th className="pb-1 text-right font-medium">{t.lab.detail.return}</th>
+                  <th className="pb-1 text-right font-medium">{t.lab.detail.win}</th>
                   <th className="pb-1 text-right font-medium">Max DD</th>
                 </tr>
               </thead>
@@ -681,7 +694,7 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
                   const dd = num(r.d?.worst_max_drawdown_pct);
                   return (
                     <tr key={r.k}>
-                      <td className="py-0.5 font-medium text-slate-700">{r.k}</td>
+                      <td className="py-0.5 font-medium text-slate-700">{r.label}</td>
                       <td className="py-0.5 text-right tabular-nums" style={{ color: ret !== null ? toneColor(ret) : "#94a3b8" }}>
                         {ret !== null ? pct(ret) : "—"}
                       </td>
@@ -698,10 +711,10 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
 
       {diag && (
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-          <Label>Experiment diagnostics</Label>
+          <Label>{t.lab.detail.diagnostics}</Label>
           <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <p className="text-xs text-slate-500">Entry directions</p>
+              <p className="text-xs text-slate-500">{t.lab.detail.entryDirections}</p>
               <div className="mt-1 flex gap-3 text-xs tabular-nums">
                 {Object.entries(diag.dir).map(([k, v]) => (
                   <span key={k} style={{ color: k === "short" ? NEG : POS }}>{k} {v}</span>
@@ -709,18 +722,18 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
               </div>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Exit reasons</p>
+              <p className="text-xs text-slate-500">{t.lab.detail.exitReasons}</p>
               <div className="mt-1 space-y-0.5">
                 {Object.entries(diag.exits).map(([k, v]) => (
                   <div key={k} className="flex items-center justify-between text-xs tabular-nums">
-                    <span className="text-slate-600">{humanize(k)}</span>
+                    <span className="text-slate-600">{labelFor(t.common.enums.exitReason, k)}</span>
                     <span className="text-slate-500">{v}</span>
                   </div>
                 ))}
               </div>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Setup rejections</p>
+              <p className="text-xs text-slate-500">{t.lab.detail.setupRejections}</p>
               <div className="mt-1 space-y-0.5">
                 {Object.entries(diag.rej).map(([k, v]) => (
                   <div key={k} className="flex items-center justify-between text-xs tabular-nums">
@@ -745,6 +758,7 @@ export function ResearchTiles({
   apiUrl: string;
   maxH: { strategy?: number; champion?: number; challengers?: number };
 }) {
+  const t = useT();
   const strategies = useLoad([apiUrl], async (getToken, force) => {
     const token = await getToken();
     const res = await apiGet<{ experiments: ResearchExperiment[] }>(
@@ -793,6 +807,8 @@ export function ResearchTiles({
   const latestChampion = ch.data?.history?.[0] ?? null;
   const challengers = ch.data?.challengers ?? [];
   const shadowed = challengers.filter((c) => c.paper_shadow_runs?.length > 0);
+  // Display labels for gate decisions and challenger statuses (lower-case keys).
+  const statusLabels: Record<string, string> = { ...t.lab.enums.challengerEvent, ...t.lab.enums.gateDecision };
 
   return (
     <>
@@ -808,7 +824,7 @@ export function ResearchTiles({
         </div>
         <div className="space-y-2">
           {(strategies.data ?? []).length === 0 ? (
-            <Status s={strategies} empty="No walk-forward experiments yet." />
+            <Status s={strategies} empty={t.lab.strategy.empty} />
           ) : (
             (strategies.data ?? []).map((s) => {
               const m = s.summary.strategy ?? {};
@@ -837,15 +853,15 @@ export function ResearchTiles({
                   right={
                     <span className="hidden flex-wrap gap-x-3 text-xs tabular-nums text-slate-500 sm:flex">
                       <span style={{ color: toneColor(ret) }}>{pct(ret)}</span>
-                      {win !== null && <span>win {win.toFixed(0)}%</span>}
+                      {win !== null && <span>{fill(t.lab.strategy.win, { n: win.toFixed(0) })}</span>}
                       {pf !== null && <span>PF {pf.toFixed(2)}</span>}
                       {dd !== null && <span style={{ color: NEG }}>{dd.toFixed(1)}%</span>}
-                      {trades !== undefined && <span>{trades}t</span>}
+                      {trades !== undefined && <span>{fill(t.lab.strategy.trades, { n: trades })}</span>}
                       {bmk !== null && <span style={{ color: toneColor(bmk) }}>bmk {pct(bmk)}</span>}
                       {dsr !== null && (
                         <span
                           style={{ color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG }}
-                          title="Deflated Sharpe: probability the edge is real after correcting for the number of variants tried"
+                          title={t.lab.strategy.dsrHint}
                         >
                           DSR {dsr.toFixed(2)}
                         </span>
@@ -863,12 +879,12 @@ export function ResearchTiles({
         {/* A/B experiments */}
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between">
-            <Label>A/B experiments</Label>
-            <Chip tone="neutral">observation only</Chip>
+            <Label>{t.lab.ab.title}</Label>
+            <Chip tone="neutral">{t.lab.ab.observationOnly}</Chip>
           </div>
           <div className="space-y-3">
             {(ab.data ?? []).length === 0 ? (
-              <Status s={ab} empty="No paper experiments." />
+              <Status s={ab} empty={t.lab.ab.empty} />
             ) : (
               (ab.data ?? []).map((ex) => {
                 const vm = (k: string) => ex.variant_metrics.find((v) => v.variant_key === k);
@@ -881,12 +897,12 @@ export function ResearchTiles({
                 if (!control || !treatment) return null;
                 const n = (v: number | string | null) => num(v) ?? 0;
                 const rows = [
-                  { k: "Trading PnL", c: usd(n(control.net_trade_pnl_usd), 1), t: usd(n(treatment.net_trade_pnl_usd), 1), cv: n(control.net_trade_pnl_usd), tv: n(treatment.net_trade_pnl_usd) },
-                  { k: "Win rate", c: `${n(control.win_rate_pct).toFixed(1)}%`, t: `${n(treatment.win_rate_pct).toFixed(1)}%`, cv: 0, tv: 0 },
-                  { k: "Mean net", c: pct(n(control.mean_net_return_pct), 2), t: pct(n(treatment.mean_net_return_pct), 2), cv: 0, tv: 0 },
-                  { k: "Fees / slip", c: `${usd(n(control.exchange_fee_usd), 1)} / ${usd(n(control.slippage_cost_usd), 1)}`, t: `${usd(n(treatment.exchange_fee_usd), 1)} / ${usd(n(treatment.slippage_cost_usd), 1)}`, cv: 0, tv: 0 },
-                  { k: "MFE / MAE", c: `${pct(n(control.mean_mfe_pct), 2)} / ${pct(n(control.mean_mae_pct), 2)}`, t: `${pct(n(treatment.mean_mfe_pct), 2)} / ${pct(n(treatment.mean_mae_pct), 2)}`, cv: 0, tv: 0 },
-                  { k: "Assign / expo / out", c: `${control.assignments}/${control.exposures}/${control.outcomes}`, t: `${treatment.assignments}/${treatment.exposures}/${treatment.outcomes}`, cv: 0, tv: 0 },
+                  { k: "Trading PnL", label: t.lab.ab.rows.tradingPnl, c:usd(n(control.net_trade_pnl_usd), 1), t: usd(n(treatment.net_trade_pnl_usd), 1), cv: n(control.net_trade_pnl_usd), tv: n(treatment.net_trade_pnl_usd) },
+                  { k: "Win rate", label: t.lab.ab.rows.winRate, c:`${n(control.win_rate_pct).toFixed(1)}%`, t: `${n(treatment.win_rate_pct).toFixed(1)}%`, cv: 0, tv: 0 },
+                  { k: "Mean net", label: t.lab.ab.rows.meanNet, c:pct(n(control.mean_net_return_pct), 2), t: pct(n(treatment.mean_net_return_pct), 2), cv: 0, tv: 0 },
+                  { k: "Fees / slip", label: t.lab.ab.rows.feesSlip, c:`${usd(n(control.exchange_fee_usd), 1)} / ${usd(n(control.slippage_cost_usd), 1)}`, t: `${usd(n(treatment.exchange_fee_usd), 1)} / ${usd(n(treatment.slippage_cost_usd), 1)}`, cv: 0, tv: 0 },
+                  { k: "MFE / MAE", label: t.lab.ab.rows.mfeMae, c:`${pct(n(control.mean_mfe_pct), 2)} / ${pct(n(control.mean_mae_pct), 2)}`, t: `${pct(n(treatment.mean_mfe_pct), 2)} / ${pct(n(treatment.mean_mae_pct), 2)}`, cv: 0, tv: 0 },
+                  { k: "Assign / expo / out", label: t.lab.ab.rows.assignExpoOut, c:`${control.assignments}/${control.exposures}/${control.outcomes}`, t: `${treatment.assignments}/${treatment.exposures}/${treatment.outcomes}`, cv: 0, tv: 0 },
                 ];
                 return (
                   <div key={ex.id} className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
@@ -895,13 +911,13 @@ export function ResearchTiles({
                       <Chip tone={ex.status.toUpperCase() === "RUNNING" ? "accent" : "neutral"}>{ex.status.toLowerCase()}</Chip>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">{ex.hypothesis}</p>
-                    <p className="mt-0.5 text-xs text-slate-400">observation only · fp {ex.definition_fingerprint.slice(0, 8)}</p>
+                    <p className="mt-0.5 text-xs text-slate-400">{fill(t.lab.ab.fingerprint, { fp: ex.definition_fingerprint.slice(0, 8) })}</p>
                     <table className="mt-2 w-full text-xs">
                       <thead>
                         <tr className="text-slate-500">
-                          <th className="pb-1 text-left font-medium">Metric</th>
-                          <th className="pb-1 text-right font-medium">Control ({params(control.variant_key)})</th>
-                          <th className="pb-1 text-right font-medium">Treatment ({params(treatment.variant_key)})</th>
+                          <th className="pb-1 text-left font-medium">{t.lab.ab.metric}</th>
+                          <th className="pb-1 text-right font-medium">{fill(t.lab.ab.control, { p: params(control.variant_key) })}</th>
+                          <th className="pb-1 text-right font-medium">{fill(t.lab.ab.treatment, { p: params(treatment.variant_key) })}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -910,7 +926,7 @@ export function ResearchTiles({
                           const winner = m.cv === m.tv ? null : m.tv > m.cv ? "t" : "c";
                           return (
                             <tr key={m.k} className={primary ? "font-semibold" : ""}>
-                              <td className="py-0.5 text-slate-700">{m.k}</td>
+                              <td className="py-0.5 text-slate-700">{m.label}</td>
                               <td className="py-0.5 text-right tabular-nums" style={{ color: primary && winner === "c" ? POS : "#64748b" }}>{m.c}</td>
                               <td className="py-0.5 text-right tabular-nums" style={{ color: primary ? (winner === "t" ? POS : "#64748b") : "#475569" }}>{m.t}</td>
                             </tr>
@@ -927,11 +943,11 @@ export function ResearchTiles({
 
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between">
-            <Label>Indicator stability</Label>
-            <Chip tone="neutral">observational</Chip>
+            <Label>{t.lab.stability.title}</Label>
+            <Chip tone="neutral">{t.lab.observational}</Chip>
           </div>
           {(stability.data ?? []).length === 0 ? (
-            <Status s={stability} empty="Indicator stability is unavailable." />
+            <Status s={stability} empty={t.lab.stability.empty} />
           ) : (
             <div className="space-y-2">
               {(stability.data ?? []).map((row) => {
@@ -946,13 +962,13 @@ export function ResearchTiles({
                     key={`${row.symbol}-${row.interval_minutes}`}
                     title={
                       <>
-                        <span className="text-sm font-medium text-slate-800">{row.symbol} · {row.interval_minutes}m</span>
-                        <Chip tone={tone}>{row.status.toLowerCase()}</Chip>
+                        <span className="text-sm font-medium text-slate-800">{row.symbol} · {fill(t.lab.minutes, { n: row.interval_minutes })}</span>
+                        <Chip tone={tone}>{labelFor(t.lab.enums.stabilityStatus, row.status).toLowerCase()}</Chip>
                       </>
                     }
                     right={
                       <span className="text-xs tabular-nums text-slate-500">
-                        {worst ? `max ${worst.indicator} ${worst.max_drift.toFixed(3)}` : "—"}
+                        {worst ? fill(t.lab.stability.max, { indicator: worst.indicator, drift: worst.max_drift.toFixed(3) }) : "—"}
                       </span>
                     }
                   >
@@ -962,16 +978,19 @@ export function ResearchTiles({
                           <span className="text-slate-600">{item.indicator}</span>
                           <span className="flex items-center gap-2">
                             <span className="tabular-nums text-slate-500">
-                              drift {item.max_drift.toFixed(4)} {item.scale === "points" ? "pt" : "% px"}
+                              {fill(t.lab.stability.drift, {
+                                drift: item.max_drift.toFixed(4),
+                                unit: item.scale === "points" ? t.lab.stability.points : t.lab.stability.pctPx,
+                              })}
                             </span>
                             <Chip tone={item.status === "PASS" ? "pos" : item.status === "FAIL" ? "neg" : "warn"}>
-                              {item.status.toLowerCase()}
+                              {labelFor(t.lab.enums.stabilityStatus, item.status).toLowerCase()}
                             </Chip>
                           </span>
                         </div>
                       ))}
                       <p className="pt-1 text-xs text-slate-400">
-                        same Quant implementation · trailing 60/120/250/500/1000-candle histories · no execution authority
+                        {t.lab.stability.footer}
                       </p>
                     </div>
                   </Expandable>
@@ -988,17 +1007,17 @@ export function ResearchTiles({
         <ChampionHealthPanel apiUrl={apiUrl} />
         {latestChampion ? (
           <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-            <Label>Latest champion event</Label>
+            <Label>{t.lab.champion.latestEvent}</Label>
             <p className="break-all text-sm font-semibold text-slate-800">
               {latestChampion.lineage} {latestChampion.strategy_version}
             </p>
             <p className="text-xs text-slate-500">
-              {humanize(latestChampion.action)} · {latestChampion.created_at.slice(0, 10)}
+              {labelFor(t.lab.enums.championAction, latestChampion.action)} · {latestChampion.created_at.slice(0, 10)}
             </p>
           </div>
         ) : (
           <div className="mt-3">
-            <Status s={ch} empty="No champion history." />
+            <Status s={ch} empty={t.lab.champion.empty} />
           </div>
         )}
         <div className="mt-3 space-y-2">
@@ -1011,14 +1030,16 @@ export function ResearchTiles({
               <div key={c.id}>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-slate-700">{c.strategy_version}</span>
-                  <Chip tone={decision === "rejected" ? "neg" : decision === "promoted" ? "pos" : "neutral"}>{decision}</Chip>
+                  <Chip tone={decision === "rejected" ? "neg" : decision === "promoted" ? "pos" : "neutral"}>
+                    {labelFor(statusLabels, decision, "")}
+                  </Chip>
                 </div>
                 <p className="text-xs tabular-nums text-slate-500">
-                  champ {sh.champ !== null ? `${sh.champ.toFixed(0)}%` : "—"} · chal{" "}
+                  {fill(t.lab.champion.champ, { v: sh.champ !== null ? `${sh.champ.toFixed(0)}%` : "—" })} · {t.lab.champion.chal}{" "}
                   <span style={{ color: sh.chal !== null && sh.champ !== null ? toneColor(sh.chal - sh.champ) : undefined }}>
                     {sh.chal !== null ? `${sh.chal.toFixed(0)}%` : "—"}
                   </span>{" "}
-                  · {sh.signals ?? "—"} signals
+                  · {fill(t.lab.signals, { n: sh.signals ?? "—" })}
                 </p>
               </div>
             );
@@ -1030,12 +1051,12 @@ export function ResearchTiles({
       <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={maxH.challengers}>
         <div className="mb-3 flex items-center justify-between">
           <TileTitle>Challengers</TileTitle>
-          <Chip tone="neutral">observational</Chip>
+          <Chip tone="neutral">{t.lab.observational}</Chip>
         </div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-2">
             {challengers.length === 0 ? (
-              <Status s={ch} empty="No challengers." />
+              <Status s={ch} empty={t.lab.challengers.empty} />
             ) : (
               challengers.map((c) => {
                 const sh = shadowOf(c);
@@ -1052,24 +1073,27 @@ export function ResearchTiles({
                         <Chip tone="neutral">{c.lineage}</Chip>
                       </>
                     }
-                    right={<Chip tone={gateTone}>{(decision || c.current_status).toLowerCase()}</Chip>}
+                    right={<Chip tone={gateTone}>{labelFor(statusLabels, (decision || c.current_status).toLowerCase(), "").toLowerCase()}</Chip>}
                   >
                     <div className="space-y-3">
                       <p className="text-xs text-slate-500">
-                        {humanize(c.source_kind)} · status {humanize(c.current_status)}
+                        {fill(t.lab.challengers.sourceStatus, {
+                          source: labelFor(t.lab.enums.sourceKind, c.source_kind),
+                          status: labelFor(statusLabels, c.current_status),
+                        })}
                       </p>
                       {sh && (
                         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
                           <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600">
-                            <span>champ {sh.champ !== null ? `${sh.champ.toFixed(1)}%` : "—"}</span>
+                            <span>{fill(t.lab.champion.champ, { v: sh.champ !== null ? `${sh.champ.toFixed(1)}%` : "—" })}</span>
                             <span style={{ color: qDelta !== null ? toneColor(qDelta) : undefined }}>
-                              chal {sh.chal !== null ? `${sh.chal.toFixed(1)}%` : "—"}
+                              {t.lab.champion.chal} {sh.chal !== null ? `${sh.chal.toFixed(1)}%` : "—"}
                               {qDelta !== null ? ` (${signPp(qDelta)})` : ""}
                             </span>
                             {sh.positive !== null && (
-                              <span style={{ color: toneColor(sh.positive - 50) }}>positive {sh.positive.toFixed(1)}%</span>
+                              <span style={{ color: toneColor(sh.positive - 50) }}>{fill(t.lab.challengers.positive, { n: sh.positive.toFixed(1) })}</span>
                             )}
-                            <span>{sh.signals ?? "—"} signals</span>
+                            <span>{fill(t.lab.signals, { n: sh.signals ?? "—" })}</span>
                           </div>
                           <div className="flex items-center gap-2">
                             <Bar value={sh.progress} tone={sh.progress >= 100 ? POS : ACCENT} />
@@ -1099,12 +1123,12 @@ export function ResearchTiles({
                       )}
                       {c.events?.length > 0 && (
                         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-                          <Label>Lifecycle</Label>
+                          <Label>{t.lab.challengers.lifecycle}</Label>
                           <div className="mt-2">
                             <LifecycleTimeline
                               rows={c.events.slice(0, 6).map((e) => ({
-                                label: humanize(e.event_type),
-                                reason: humanize(e.reason_code ?? ""),
+                                label: labelFor(t.lab.enums.challengerEvent, e.event_type),
+                                reason: labelFor(t.lab.enums.challengerReason, e.reason_code ?? ""),
                                 at: e.created_at,
                               }))}
                             />
@@ -1119,15 +1143,15 @@ export function ResearchTiles({
           </div>
 
           <div className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-            <Label>Champion history</Label>
+            <Label>{t.lab.challengers.history}</Label>
             <div className="mt-2 overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-slate-500">
-                    <th className="pb-1 text-left font-medium">Version</th>
-                    <th className="pb-1 text-left font-medium">Event</th>
-                    <th className="pb-1 text-left font-medium">At</th>
-                    <th className="pb-1 text-left font-medium">Reason</th>
+                    <th className="pb-1 text-left font-medium">{t.lab.challengers.version}</th>
+                    <th className="pb-1 text-left font-medium">{t.lab.challengers.event}</th>
+                    <th className="pb-1 text-left font-medium">{t.lab.challengers.at}</th>
+                    <th className="pb-1 text-left font-medium">{t.lab.challengers.reason}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1135,7 +1159,7 @@ export function ResearchTiles({
                     <tr key={h.id}>
                       <td className="py-0.5 font-medium text-slate-700 tabular-nums">{h.strategy_version}</td>
                       <td className="py-0.5">
-                        <span style={{ color: h.action.includes("rollback") ? NEG : POS }}>{humanize(h.action)}</span>
+                        <span style={{ color: h.action.includes("rollback") ? NEG : POS }}>{labelFor(t.lab.enums.championAction, h.action)}</span>
                       </td>
                       <td className="py-0.5 text-slate-500 tabular-nums">{h.created_at.slice(0, 10)}</td>
                       <td className="py-0.5 text-slate-500">{humanize(h.reason_code ?? "")}</td>
@@ -1252,12 +1276,12 @@ type CapabilityNotice = {
 };
 
 /** Swedish 24h date + time, e.g. "7 okt 14:32" (adds the year when not current). */
-function svDateTime(iso: string | null | undefined) {
+function svDateTime(iso: string | null | undefined, locale: string = "sv-SE") {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   const sameYear = d.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat("sv-SE", {
+  return new Intl.DateTimeFormat(locale, {
     day: "numeric",
     month: "short",
     ...(sameYear ? {} : { year: "numeric" }),
@@ -1279,7 +1303,8 @@ type CapabilityPayload = {
   };
 };
 
-const STAGES = ["ingest", "transcribe", "detect scenes", "analyze visuals", "extract rules", "backtest", "validate"];
+// Stage keys in pipeline order; labels come from t.learning.ingestion.stages.
+const STAGES = ["ingest", "transcribe", "detect_scenes", "analyze_visuals", "extract_rules", "backtest", "validate"] as const;
 const STAGE_INDEX: Record<string, number> = {
   ingest: 0,
   transcribe: 1,
@@ -1293,16 +1318,17 @@ const STAGE_INDEX: Record<string, number> = {
 };
 const DONE_STATUSES = ["completed", "done", "ready", "succeeded"];
 
-/** Per-state colours for capability notices: bg tint, accent, and message text. */
-const NOTICE_STYLE: Record<CapabilityNotice["state"], { label: string; bg: string; fg: string; text: string }> = {
-  decision: { label: "Behöver beslut", bg: "#f7f0df", fg: AMBER, text: "#7a5b12" },
-  definition: { label: "Behöver definition", bg: "#e6eef6", fg: "#3f6f99", text: "#365e82" },
-  working: { label: "Systemet arbetar", bg: "#e2f1ea", fg: ACCENT, text: "#2f6b55" },
-  internal: { label: "Internt fel", bg: "#f6e8e8", fg: NEG, text: "#8e3b3d" },
-  done: { label: "Klar", bg: "#e4f0ea", fg: POS, text: "#2f6b55" },
+/** Per-state colours for capability notices: bg tint, accent, and message text.
+ *  Labels come from t.learning.capability.states. */
+const NOTICE_STYLE: Record<CapabilityNotice["state"], { bg: string; fg: string; text: string }> = {
+  decision: { bg: "#f7f0df", fg: AMBER, text: "#7a5b12" },
+  definition: { bg: "#e6eef6", fg: "#3f6f99", text: "#365e82" },
+  working: { bg: "#e2f1ea", fg: ACCENT, text: "#2f6b55" },
+  internal: { bg: "#f6e8e8", fg: NEG, text: "#8e3b3d" },
+  done: { bg: "#e4f0ea", fg: POS, text: "#2f6b55" },
 };
 
-const jobTitle = (j: ResearchJob) => j.title || j.original_filename || j.source_url || "Research source";
+const jobTitle = (j: ResearchJob, fallback: string) => j.title || j.original_filename || j.source_url || fallback;
 
 export function useCapabilities(apiUrl: string) {
   return useLoad(
@@ -1325,6 +1351,8 @@ function useJobs(apiUrl: string) {
 }
 
 function IngestionJob({ job }: { job: ResearchJob }) {
+  const t = useT();
+  const dateLocale = useDateLocale();
   const idx = STAGE_INDEX[job.stage] ?? -1;
   const finished = DONE_STATUSES.includes(job.status) || job.progress_pct >= 100;
   const stageColor = (i: number) => (finished || i < idx ? POS : i === idx ? ACCENT : "#cbd5e1");
@@ -1338,24 +1366,27 @@ function IngestionJob({ job }: { job: ResearchJob }) {
   const candTone: ChipTone = cand?.status === "blocked" || cand?.status === "rejected" ? "neg" : cand?.status === "pending" ? "neutral" : "pos";
   const [open, setOpen] = useState(false);
   const st = jobStatusStyle(job.status, finished);
+  const stLabel = st.kind === "other" ? labelFor(t.learning.enums.jobStatus, job.status) : t.learning.ingestion.jobStatus[st.kind];
   const src = sourceStyle(job.source_type);
-  const when = svDateTime(job.created_at);
+  const srcLabel =
+    src.kind === "other" ? (job.source_type ? humanize(job.source_type) : t.learning.ingestion.sourceTypes.other) : t.learning.ingestion.sourceTypes[src.kind];
+  const when = svDateTime(job.created_at, dateLocale);
   return (
     <div className="overflow-hidden rounded-xl border-l-4" style={{ background: SURFACE_ALT, borderLeftColor: src.fg }}>
       <button type="button" onClick={() => setOpen((o) => !o)} className="w-full p-3 text-left">
         <div className="flex items-start justify-between gap-2">
           <span className="flex min-w-0 items-start gap-2">
             <span className="min-w-0">
-              <span className="block break-words text-sm font-medium text-slate-800">{jobTitle(job)}</span>
+              <span className="block break-words text-sm font-medium text-slate-800">{jobTitle(job, t.learning.ingestion.sourceFallback)}</span>
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                <span style={{ color: src.fg }}>{src.label}</span>
+                <span style={{ color: src.fg }}>{srcLabel}</span>
                 {when && <span className="tabular-nums">{when}</span>}
               </span>
             </span>
           </span>
           <span className="flex shrink-0 items-center gap-2">
             <span className="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style={{ background: st.bg, color: st.fg }}>
-              {st.label}
+              {stLabel}
             </span>
             <span className="text-sm text-slate-500">{open ? "–" : "+"}</span>
           </span>
@@ -1373,7 +1404,7 @@ function IngestionJob({ job }: { job: ResearchJob }) {
           {STAGES.map((st, i) => (
             <span key={st} className="inline-flex items-center gap-1 text-xs text-slate-600">
               <span className="inline-block h-2 w-2 rounded-full" style={{ background: stageColor(i) }} aria-hidden />
-              {st}
+              {t.learning.ingestion.stages[st]}
             </span>
           ))}
         </div>
@@ -1381,9 +1412,11 @@ function IngestionJob({ job }: { job: ResearchJob }) {
         {cand && (
           <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
             <div className="mb-1 flex flex-wrap items-center gap-2">
-              <Label>Candidate</Label>
-              <Chip tone={candTone}>{cand.status}</Chip>
-              {vs?.feature_builder?.status && <Chip tone="neutral">builder {humanize(vs.feature_builder.status)}</Chip>}
+              <Label>{t.learning.ingestion.candidate}</Label>
+              <Chip tone={candTone}>{labelFor(t.learning.enums.candidateStatus, cand.status, "")}</Chip>
+              {vs?.feature_builder?.status && (
+                <Chip tone="neutral">{fill(t.learning.ingestion.builder, { status: humanize(vs.feature_builder.status) })}</Chip>
+              )}
             </div>
             <p className="text-xs text-slate-600 tabular-nums">
               {humanize(cand.strategy_type)} · {cand.genome?.rule_spec?.direction ?? "—"}
@@ -1407,7 +1440,7 @@ function IngestionJob({ job }: { job: ResearchJob }) {
             )}
             {failed.length > 0 && (
               <p className="mt-2 text-xs" style={{ color: NEG }}>
-                failed: {failed.map(humanize).join(", ")}
+                {fill(t.learning.ingestion.failedChecks, { checks: failed.map(humanize).join(", ") })}
               </p>
             )}
           </div>
@@ -1421,31 +1454,33 @@ function IngestionJob({ job }: { job: ResearchJob }) {
 /** Status colours for ingestion jobs: done green, running blue, failed red, queued grey. */
 function jobStatusStyle(status: string, finished: boolean) {
   const v = status.toLowerCase();
-  if (finished || DONE_STATUSES.includes(v)) return { label: "Klar", bg: "#e4f0ea", fg: POS };
-  if (v === "failed" || v === "error" || v === "rejected") return { label: "Fel", bg: "#f6e8e8", fg: NEG };
-  if (v === "queued" || v === "pending") return { label: "I kö", bg: "#eef1f4", fg: "#64748b" };
-  return { label: humanize(status), bg: "#e6eef6", fg: "#3f6f99" };
+  if (finished || DONE_STATUSES.includes(v)) return { kind: "done" as const, bg: "#e4f0ea", fg: POS };
+  if (v === "failed" || v === "error" || v === "rejected") return { kind: "failed" as const, bg: "#f6e8e8", fg: NEG };
+  if (v === "queued" || v === "pending") return { kind: "queued" as const, bg: "#eef1f4", fg: "#64748b" };
+  return { kind: "other" as const, bg: "#e6eef6", fg: "#3f6f99" };
 }
 
 /** Source-type badge colours and icons. */
 function sourceStyle(type: string | undefined) {
   const v = (type ?? "").toLowerCase();
-  if (v.includes("youtube")) return { label: "YouTube", icon: "▶", bg: "#f6e8e8", fg: "#b4473f" };
-  if (v.includes("image")) return { label: "Bild", icon: "🖼", bg: "#efe8f6", fg: "#7a4fa3" };
-  if (v.includes("text")) return { label: "Text", icon: "✎", bg: "#e8edf2", fg: "#475569" };
-  if (v.includes("url")) return { label: "URL", icon: "🔗", bg: "#e2f1ef", fg: "#2f7a72" };
-  if (v.includes("upload") || v.includes("video")) return { label: "Video", icon: "🎬", bg: "#e6eef6", fg: "#3f6f99" };
-  return { label: type ? humanize(type) : "Källa", icon: "•", bg: "#eef1f4", fg: "#64748b" };
+  if (v.includes("youtube")) return { kind: "youtube" as const, icon: "▶", bg: "#f6e8e8", fg: "#b4473f" };
+  if (v.includes("image")) return { kind: "image" as const, icon: "🖼", bg: "#efe8f6", fg: "#7a4fa3" };
+  if (v.includes("text")) return { kind: "text" as const, icon: "✎", bg: "#e8edf2", fg: "#475569" };
+  if (v.includes("url")) return { kind: "url" as const, icon: "🔗", bg: "#e2f1ef", fg: "#2f7a72" };
+  if (v.includes("upload") || v.includes("video")) return { kind: "video" as const, icon: "🎬", bg: "#e6eef6", fg: "#3f6f99" };
+  return { kind: "other" as const, icon: "•", bg: "#eef1f4", fg: "#64748b" };
 }
 
-const SOURCE_TYPES = ["YouTube", "URL", "Fil", "Text"] as const;
+// Stable form keys; labels come from t.learning.ingestion.sourceTypes.
+const SOURCE_TYPES = ["youtube", "url", "file", "text"] as const;
 type SourceType = (typeof SOURCE_TYPES)[number];
 
 /** Compact add-source form wired to the real upload / url endpoints. */
 function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void }) {
   const getToken = useToken();
+  const t = useT();
   const [open, setOpen] = useState(false);
-  const [type, setType] = useState<SourceType>("YouTube");
+  const [type, setType] = useState<SourceType>("youtube");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
@@ -1454,9 +1489,9 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
   const fileRef = useRef<HTMLInputElement>(null);
 
   const ready =
-    type === "Fil"
+    type === "file"
       ? Boolean(file) || notes.trim().length > 0
-      : type === "Text"
+      : type === "text"
       ? notes.trim().length > 0
       : url.trim().length > 0;
 
@@ -1467,9 +1502,9 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
     try {
       const token = await getToken();
       let res: Response;
-      if (type === "Fil" || type === "Text") {
+      if (type === "file" || type === "text") {
         const body = new FormData();
-        if (type === "Fil" && file) body.append("file", file);
+        if (type === "file" && file) body.append("file", file);
         if (notes.trim()) body.append("notes", notes.trim());
         res = await fetch(`${apiUrl}/v1/research/sources/upload`, {
           method: "POST",
@@ -1484,20 +1519,20 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
         });
       }
       const payload = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(payload?.detail || "Kunde inte lägga till källan");
+      if (!res.ok) throw new Error(payload?.detail || t.learning.addSource.addFailed);
       setUrl("");
       setFile(null);
       setNotes("");
-      setMsg({ ok: true, text: "Källan är köad." });
+      setMsg({ ok: true, text: t.learning.addSource.queued });
       onQueued();
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : "Kunde inte lägga till källan" });
+      setMsg({ ok: false, text: e instanceof Error ? e.message : t.learning.addSource.addFailed });
     } finally {
       setBusy(false);
     }
   }
 
-  const placeholder = type === "YouTube" ? "Klistra in YouTube-länk…" : "https://…";
+  const placeholder = type === "youtube" ? t.learning.addSource.youtubePlaceholder : "https://…";
 
   return (
     <div className="mb-3 border-b pb-3" style={{ borderColor: BORDER }}>
@@ -1508,39 +1543,39 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
         style={{ color: ACCENT }}
         aria-expanded={open}
       >
-        <span className="font-medium">+ Lägg till källa</span>
+        <span className="font-medium">{t.learning.addSource.toggle}</span>
         <span className="text-xs" style={{ color: "#64748b" }}>{open ? "▾" : "▸"}</span>
       </button>
 
       {open && (
         <div className="mt-2 space-y-2 rounded-lg border p-2.5" style={{ background: SURFACE_ALT, borderColor: BORDER }}>
           <div className="flex items-center gap-1">
-            {SOURCE_TYPES.map((t) => {
-              const on = t === type;
+            {SOURCE_TYPES.map((key) => {
+              const on = key === type;
               return (
                 <button
-                  key={t}
+                  key={key}
                   type="button"
-                  onClick={() => setType(t)}
+                  onClick={() => setType(key)}
                   className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
                   style={{ background: on ? ACCENT : SURFACE, color: on ? "#ffffff" : "#64748b" }}
                 >
-                  {t}
+                  {t.learning.ingestion.sourceTypes[key]}
                 </button>
               );
             })}
           </div>
 
-          {type === "Text" ? (
+          {type === "text" ? (
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={4}
-              placeholder="Beskriv strategin eller klistra in text…"
+              placeholder={t.learning.addSource.textPlaceholder}
               className="w-full resize-y rounded-md border px-2.5 py-1.5 text-sm outline-none"
               style={{ background: SURFACE, borderColor: BORDER, color: "#334155" }}
             />
-          ) : type === "Fil" ? (
+          ) : type === "file" ? (
             <>
               <input ref={fileRef} type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               <button
@@ -1549,13 +1584,13 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
                 className="rounded-md border px-2.5 py-1.5 text-sm transition-colors hover:bg-black/[0.03]"
                 style={{ background: SURFACE, borderColor: BORDER, color: "#475569" }}
               >
-                📎 {file ? file.name : "Välj fil"}
+                📎 {file ? file.name : t.learning.addSource.chooseFile}
               </button>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={4}
-                placeholder="✎ Beskriv vad bilden/videon visar (valfritt)…"
+                placeholder={t.learning.addSource.filePlaceholder}
                 className="w-full resize-y rounded-md border px-2.5 py-1.5 text-sm outline-none"
                 style={{ background: SURFACE, borderColor: BORDER, color: "#334155" }}
               />
@@ -1579,7 +1614,7 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
               className="rounded-md px-3 py-1.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               style={{ background: ACCENT }}
             >
-              {busy ? "Lägger till…" : "Lägg till"}
+              {busy ? t.learning.addSource.adding : t.learning.addSource.add}
             </button>
           </div>
           {msg && (
@@ -1595,13 +1630,14 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
 
 /** Centred rank-IC bar (−0.3 … 0 … +0.3) with ICIR; hidden for pre-v1.3 runs. */
 function RankIcBar({ finding }: { finding: Finding }) {
+  const t = useT();
   const eff = finding.result_json?.effectiveness;
   const ic = eff?.status === "available" ? num(eff.rank_ic ?? null) : null;
   const icir = eff?.status === "available" ? num(eff.icir ?? null) : null;
   if (ic === null) return null;
   const w = Math.min(1, Math.abs(ic) / 0.3) * 50;
   return (
-    <div className="mt-2" title="Rank IC: Spearman correlation between the feature and trade return">
+    <div className="mt-2" title={t.learning.findings.rankIcTitle}>
       <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
         <span className="text-slate-500">rank IC</span>
         <span>
@@ -1631,6 +1667,8 @@ export function LearningTiles({
   apiUrl: string;
   maxH: { learning?: number; costDrag?: number; ingestion?: number; capability?: number };
 }) {
+  const t = useT();
+  const dateLocale = useDateLocale();
   const analysis = useLoad([apiUrl], async (getToken, force) => {
     const token = await getToken();
     const list = await apiGet<{ analyses: AnalysisSummary[] }>(apiUrl, "/v1/learning/analyses?limit=20", token, force);
@@ -1682,11 +1720,11 @@ export function LearningTiles({
   const cd = (k: string) => num(cdRaw?.[k] ?? null);
   const ra = (k: string) => num(raRaw?.[k] ?? null);
   const dragSteps = [
-    { k: "Market ref", v: cd("mean_market_reference_return_pct") },
-    { k: "Slippage", v: cd("mean_slippage_drag_pct") },
-    { k: "Fees", v: cd("mean_fee_drag_pct") },
-    { k: "AI cost", v: cd("mean_ai_drag_pct") },
-    { k: "Economic", v: cd("mean_economic_return_pct") },
+    { k: "market", label: t.learning.costDrag.steps.market, v: cd("mean_market_reference_return_pct") },
+    { k: "slippage", label: t.learning.costDrag.steps.slippage, v: cd("mean_slippage_drag_pct") },
+    { k: "fees", label: t.learning.costDrag.steps.fees, v: cd("mean_fee_drag_pct") },
+    { k: "ai", label: t.learning.costDrag.steps.ai, v: cd("mean_ai_drag_pct") },
+    { k: "economic", label: t.learning.costDrag.steps.economic, v: cd("mean_economic_return_pct") },
   ];
   const hasDrag = dragSteps.some((s) => s.v !== null);
   const evidence = a?.policy?.status ?? null;
@@ -1709,40 +1747,45 @@ export function LearningTiles({
         {/* fixed header: title + which run is shown stay visible while findings scroll */}
         <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-1 pt-5" style={{ background: SURFACE }}>
           <div className="mb-2 flex items-center justify-between">
-            <TileTitle>Learning — feature findings</TileTitle>
+            <TileTitle>{t.learning.findings.title}</TileTitle>
             {evidence && (
               <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
-                {humanize(evidence).toLowerCase()}
+                {labelFor(t.learning.enums.evidencePolicy, evidence).toLowerCase()}
               </Chip>
             )}
           </div>
           {a && (
             <>
               <p className="mb-2 text-xs tabular-nums text-slate-500">
-                run {a.run.created_at?.slice(0, 16).replace("T", " ") ?? "—"} · {humanize(a.run.data_source)}
+                {fill(t.learning.findings.run, {
+                  at: a.run.created_at?.slice(0, 16).replace("T", " ") ?? "—",
+                  source: humanize(a.run.data_source),
+                })}
                 {a.run.symbol ? ` · ${a.run.symbol}` : ""}
                 {a.run.lineage ? ` · ${a.run.lineage}` : ""} · n={a.run.sample_size}
               </p>
               {a.run.id !== a.latest.id && (
                 <p className="mb-3 rounded-lg px-2.5 py-1.5 text-xs" style={{ background: "#f7f0df", color: "#7a5b12" }}>
-                  Senaste analysen ({a.latest.created_at?.slice(0, 16).replace("T", " ") ?? "—"}) har inga sparade fynd — visar
-                  senaste analys med fynd.
+                  {fill(t.learning.findings.olderRunNotice, { at: a.latest.created_at?.slice(0, 16).replace("T", " ") ?? "—" })}
                 </p>
               )}
             </>
           )}
         </div>
         {!a ? (
-          <Status s={analysis} empty="No learning analysis yet." />
+          <Status s={analysis} empty={t.learning.findings.noAnalysis} />
         ) : (
           <>
             {metrics && (
               <p className="mb-3 text-xs text-slate-500 tabular-nums">
-                {metrics.supported_feature_count ?? 0} supported · {metrics.same_symbol_replications ?? 0} same-symbol ·{" "}
-                {metrics.cross_symbol_confirmations ?? 0} cross-symbol
+                {fill(t.learning.findings.metrics, {
+                  supported: metrics.supported_feature_count ?? 0,
+                  same: metrics.same_symbol_replications ?? 0,
+                  cross: metrics.cross_symbol_confirmations ?? 0,
+                })}
               </p>
             )}
-            {features.length === 0 && <Empty>No feature findings in recent analyses.</Empty>}
+            {features.length === 0 && <Empty>{t.learning.findings.empty}</Empty>}
             <div className="space-y-2">
               {features.map((f) => {
                 const effect = num(f.effect_size);
@@ -1753,22 +1796,21 @@ export function LearningTiles({
                   <div key={f.id} className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium text-slate-800">{humanize(f.feature_name)}</span>
-                      <Chip tone={f.status === "signal" ? "pos" : "neutral"}>{humanize(f.status)}</Chip>
+                      <Chip tone={f.status === "signal" ? "pos" : "neutral"}>{labelFor(t.learning.enums.featureStatus, f.status)}</Chip>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-500">
                       {effect !== null && (
                         <span style={{ color: toneColor(effect) }}>
-                          effect {effect >= 0 ? "+" : ""}
-                          {effect.toFixed(2)}
+                          {fill(t.learning.findings.effect, { v: `${effect >= 0 ? "+" : ""}${effect.toFixed(2)}` })}
                         </span>
                       )}
-                      <span>{consistency.toFixed(0)}% consistent</span>
-                      {coverage !== null && <span>coverage {coverage.toFixed(0)}%</span>}
+                      <span>{fill(t.learning.findings.consistent, { n: consistency.toFixed(0) })}</span>
+                      {coverage !== null && <span>{fill(t.learning.findings.coverage, { n: coverage.toFixed(0) })}</span>}
                       <span>n={n}</span>
                     </div>
                     {supported.has(f.feature_name) && (
                       <div className="mt-1 flex flex-wrap gap-1.5">
-                        <Chip tone="pos">✓ evidence supported</Chip>
+                        <Chip tone="pos">{t.learning.findings.evidenceSupported}</Chip>
                       </div>
                     )}
                     <div className="mt-1.5">
@@ -1782,14 +1824,14 @@ export function LearningTiles({
 
             {regimes.length > 0 && (
               <div className="mt-5">
-                <Label>Performance by regime</Label>
+                <Label>{t.learning.regimePerf.title}</Label>
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="text-slate-500">
-                        <th className="pb-1 text-left font-medium">Regime · vol</th>
-                        <th className="pb-1 text-right font-medium">Win</th>
-                        <th className="pb-1 text-right font-medium">Mean</th>
+                        <th className="pb-1 text-left font-medium">{t.learning.regimePerf.regimeVol}</th>
+                        <th className="pb-1 text-right font-medium">{t.learning.regimePerf.win}</th>
+                        <th className="pb-1 text-right font-medium">{t.learning.regimePerf.mean}</th>
                         <th className="pb-1 text-right font-medium">MFE / MAE</th>
                         <th className="pb-1 text-right font-medium">n</th>
                       </tr>
@@ -1800,7 +1842,7 @@ export function LearningTiles({
                         return (
                           <tr key={i}>
                             <td className="py-0.5 text-slate-700">
-                              {humanize(r.primary_regime)} · {humanize(r.volatility_state)}
+                              {humanize(r.primary_regime)} · {labelFor(t.learning.enums.volatility, r.volatility_state)}
                             </td>
                             <td className="py-0.5 text-right tabular-nums text-slate-600">{(num(r.win_rate_pct) ?? 0).toFixed(1)}%</td>
                             <td className="py-0.5 text-right tabular-nums" style={{ color: toneColor(mean) }}>{pct(mean, 2)}</td>
@@ -1821,15 +1863,16 @@ export function LearningTiles({
 
             {failures.length > 0 && (
               <div className="mt-4 rounded-xl p-3" style={{ background: "#f6e8e8" }}>
-                <Label>Where it loses</Label>
+                <Label>{t.learning.regimePerf.whereItLoses}</Label>
                 <div className="mt-1.5 space-y-1">
                   {failures.map((fm, i) => (
                     <div key={i} className="flex items-center justify-between text-xs tabular-nums">
                       <span className="text-slate-700">
-                        {humanize(fm.primary_regime)} · {humanize(fm.volatility_state)}
+                        {humanize(fm.primary_regime)} · {labelFor(t.learning.enums.volatility, fm.volatility_state)}
                       </span>
                       <span style={{ color: NEG }}>
-                        {pct(num(fm.mean_return_pct) ?? 0, 2)} · {fm.wins ?? 0}W / {fm.losses ?? 0}L
+                        {pct(num(fm.mean_return_pct) ?? 0, 2)} ·{" "}
+                        {fill(t.learning.regimePerf.winLoss, { wins: fm.wins ?? 0, losses: fm.losses ?? 0 })}
                       </span>
                     </div>
                   ))}
@@ -1842,10 +1885,10 @@ export function LearningTiles({
 
       {/* COST-DRAG ATTRIBUTION + sources */}
       <Tile className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.costDrag}>
-        <TileTitle>Cost-drag attribution</TileTitle>
+        <TileTitle>{t.learning.costDrag.title}</TileTitle>
         {!hasDrag ? (
           <div className="mt-3">
-            <Status s={analysis} empty="No cost-drag attribution in the latest analysis." />
+            <Status s={analysis} empty={t.learning.costDrag.empty} />
           </div>
         ) : (
           <>
@@ -1866,18 +1909,18 @@ export function LearningTiles({
                         {v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`}
                       </span>
                     </div>
-                    <span className="mt-1 text-center text-xs text-slate-500">{step.k}</span>
+                    <span className="mt-1 text-center text-xs text-slate-500">{step.label}</span>
                   </div>
                 );
               })}
             </div>
             {dragSteps[0].v !== null && dragSteps[4].v !== null && (
               <p className="mt-2 text-xs text-slate-500">
-                Market reference {dragSteps[0].v.toFixed(2)}% net of slippage, fees and AI cost leaves an economic return of{" "}
+                {fill(t.learning.costDrag.summaryPrefix, { market: dragSteps[0].v.toFixed(2) })}
                 <span className="font-semibold" style={{ color: ACCENT }}>
                   {dragSteps[4].v.toFixed(2)}%
                 </span>
-                .
+                {t.learning.costDrag.summarySuffix}
               </p>
             )}
           </>
@@ -1886,20 +1929,22 @@ export function LearningTiles({
         {raRaw && (
           <div className="mt-4">
             <div className="mb-2 flex items-center justify-between">
-              <Label>Return attribution</Label>
+              <Label>{t.learning.costDrag.returnAttribution}</Label>
               {ra("coverage_pct") !== null && (
-                <span className="text-xs tabular-nums text-slate-500">coverage {ra("coverage_pct")!.toFixed(0)}%</span>
+                <span className="text-xs tabular-nums text-slate-500">
+                  {fill(t.learning.costDrag.coverage, { n: ra("coverage_pct")!.toFixed(0) })}
+                </span>
               )}
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {[
-                { k: "Raw", v: ra("mean_raw_return_pct") },
-                { k: "Net", v: ra("mean_net_return_pct") },
-                { k: "Benchmark", v: ra("mean_benchmark_return_pct") },
-                { k: "Excess", v: ra("mean_excess_return_pct") },
+                { k: "Raw", label: t.learning.costDrag.returns.raw, v: ra("mean_raw_return_pct") },
+                { k: "Net", label: t.learning.costDrag.returns.net, v: ra("mean_net_return_pct") },
+                { k: "Benchmark", label: t.learning.costDrag.returns.benchmark, v: ra("mean_benchmark_return_pct") },
+                { k: "Excess", label: t.learning.costDrag.returns.excess, v: ra("mean_excess_return_pct") },
               ].map((x) => (
                 <div key={x.k} className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                  <Label>{x.k}</Label>
+                  <Label>{x.label}</Label>
                   <p
                     className="text-sm font-semibold tabular-nums"
                     style={{ color: x.v !== null && (x.k === "Excess" || x.k === "Net") ? toneColor(x.v) : "#334155" }}
@@ -1911,7 +1956,7 @@ export function LearningTiles({
             </div>
             {ra("positive_excess_rate_pct") !== null && (
               <p className="mt-2 text-xs text-slate-500 tabular-nums">
-                positive-excess rate{" "}
+                {t.learning.costDrag.positiveExcessRate}{" "}
                 <span className="font-semibold" style={{ color: toneColor(ra("positive_excess_rate_pct")! - 50) }}>
                   {ra("positive_excess_rate_pct")!.toFixed(1)}%
                 </span>
@@ -1921,15 +1966,15 @@ export function LearningTiles({
         )}
 
         <div className="mt-4">
-          <Label>Research sources</Label>
+          <Label>{t.learning.costDrag.researchSources}</Label>
           <div className="mt-2 space-y-2">
             {(jobs.data ?? []).length === 0 ? (
-              <Status s={jobs} empty="No research sources." />
+              <Status s={jobs} empty={t.learning.costDrag.noResearchSources} />
             ) : (
               (jobs.data ?? []).slice(0, 4).map((j) => (
                 <div key={j.id}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm text-slate-700">{jobTitle(j)}</span>
+                    <span className="truncate text-sm text-slate-700">{jobTitle(j, t.learning.ingestion.sourceFallback)}</span>
                     <span className="shrink-0 text-xs text-slate-500">{j.source_type ?? ""}</span>
                   </div>
                   <div className="mt-1 flex items-center gap-2">
@@ -1948,14 +1993,14 @@ export function LearningTiles({
         {/* fixed header: title + add-source stay visible while the jobs scroll */}
         <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pt-5" style={{ background: SURFACE }}>
           <div className="mb-3 flex items-center justify-between">
-            <TileTitle>Research ingestion</TileTitle>
-            <Chip tone="neutral">{(jobs.data ?? []).length} jobs</Chip>
+            <TileTitle>{t.learning.ingestion.title}</TileTitle>
+            <Chip tone="neutral">{fill(t.learning.ingestion.jobs, { n: (jobs.data ?? []).length })}</Chip>
           </div>
           <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />
         </div>
         <div className="space-y-2">
           {(jobs.data ?? []).length === 0 ? (
-            <Status s={jobs} empty="No ingestion jobs." />
+            <Status s={jobs} empty={t.learning.ingestion.empty} />
           ) : (
             (jobs.data ?? []).map((job) => <IngestionJob key={job.id} job={job} />)
           )}
@@ -1967,8 +2012,10 @@ export function LearningTiles({
         {/* fixed header: title + status filters stay visible while the notices scroll */}
         <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
           <div className="mb-3 flex items-center justify-between">
-            <TileTitle>Capability center</TileTitle>
-            {capSum && <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{capSum.done} klara</Chip>}
+            <TileTitle>{t.learning.capability.title}</TileTitle>
+            {capSum && (
+              <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{fill(t.learning.capability.doneCount, { n: capSum.done })}</Chip>
+            )}
           </div>
           {!capSum ? (
             <Status s={caps} />
@@ -1976,23 +2023,29 @@ export function LearningTiles({
             <div className="grid grid-cols-5 gap-1.5">
               {(
                 [
-                  { k: "Beslut", full: "Needs decision", v: capSum.needs_decision, state: "decision" },
-                  { k: "Definition", full: "Needs definition", v: capSum.needs_definition, state: "definition" },
-                  { k: "Pågår", full: "System working", v: capSum.system_working, state: "working" },
-                  { k: "Fel", full: "Internal error", v: capSum.internal_error, state: "internal" },
-                  { k: "Klar", full: "Done", v: capSum.done, state: "done" },
+                  { v: capSum.needs_decision, state: "decision" },
+                  { v: capSum.needs_definition, state: "definition" },
+                  { v: capSum.system_working, state: "working" },
+                  { v: capSum.internal_error, state: "internal" },
+                  { v: capSum.done, state: "done" },
                 ] as const
               ).map((c) => {
                 const st = NOTICE_STYLE[c.state];
+                const short = t.learning.capability.short[c.state];
+                const full = t.learning.capability.states[c.state];
                 const active = capFilter === c.state;
                 const dimmed = capFilter !== null && !active;
                 return (
                   <button
-                    key={c.k}
+                    key={c.state}
                     type="button"
                     onClick={() => toggleCapFilter(c.state)}
                     aria-pressed={active}
-                    title={active ? `${c.full} — klicka igen för att visa alla` : `${c.full}: ${c.v} — klicka för att filtrera`}
+                    title={
+                      active
+                        ? fill(t.learning.capability.filterOn, { state: full })
+                        : fill(t.learning.capability.filterOff, { state: full, n: c.v })
+                    }
                     className="flex min-w-0 flex-col items-center justify-center rounded-lg px-1 py-2 text-center transition-opacity"
                     style={{
                       background: c.v > 0 || active ? st.bg : SURFACE_ALT,
@@ -2006,7 +2059,7 @@ export function LearningTiles({
                     >
                       {c.v}
                     </span>
-                    <span className="mt-1 w-full truncate text-xs text-slate-600">{c.k}</span>
+                    <span className="mt-1 w-full truncate text-xs text-slate-600">{short}</span>
                   </button>
                 );
               })}
@@ -2022,23 +2075,27 @@ export function LearningTiles({
                 title={
                   <>
                     <Label>
-                      Notiser ({capFilter ? `${shownNotices.length} av ${notices.length}` : notices.length})
+                      {capFilter
+                        ? fill(t.learning.capability.noticesFiltered, { shown: shownNotices.length, total: notices.length })
+                        : fill(t.learning.capability.notices, { n: notices.length })}
                     </Label>
                     {capFilter && (
                       <span
                         className="rounded-full px-2 py-0.5 text-xs font-medium"
                         style={{ background: NOTICE_STYLE[capFilter].bg, color: NOTICE_STYLE[capFilter].fg }}
                       >
-                        {NOTICE_STYLE[capFilter].label}
+                        {t.learning.capability.states[capFilter]}
                       </span>
                     )}
                   </>
                 }
               >
                 <div className="space-y-2">
-                  {shownNotices.length === 0 && <Empty>Inga notiser med den statusen.</Empty>}
+                  {shownNotices.length === 0 && <Empty>{t.learning.capability.noNotices}</Empty>}
                   {shownNotices.map((n) => {
                     const st = NOTICE_STYLE[n.state] ?? NOTICE_STYLE.definition;
+                    const stLabel = t.learning.capability.states[n.state] ?? t.learning.capability.states.definition;
+                    const updated = svDateTime(n.updated_at, dateLocale);
                     const sources = n.source_labels?.length ? n.source_labels : n.source_label ? [n.source_label] : [];
                     return (
                       <div
@@ -2054,7 +2111,7 @@ export function LearningTiles({
                             className="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
                             style={{ background: st.bg, color: st.fg }}
                           >
-                            {st.label}
+                            {stLabel}
                           </span>
                         </div>
                         <p className="mt-1 break-words text-xs" style={{ color: st.text }}>
@@ -2065,9 +2122,12 @@ export function LearningTiles({
                             {sources.join(", ")}
                             {n.occurrence_count ? `${sources.length ? " · " : ""}${n.occurrence_count}×` : ""}
                           </span>
-                          {svDateTime(n.updated_at) && (
-                            <span className="shrink-0 whitespace-nowrap text-slate-400" title={`Uppdaterad ${n.updated_at}`}>
-                              {svDateTime(n.updated_at)}
+                          {updated && (
+                            <span
+                              className="shrink-0 whitespace-nowrap text-slate-400"
+                              title={fill(t.learning.capability.updated, { at: n.updated_at ?? "" })}
+                            >
+                              {updated}
                             </span>
                           )}
                         </div>
@@ -2091,8 +2151,8 @@ const actionKind = (action: string): "buy" | "sell" | "hold" => {
   const normalized = action.toLowerCase();
   return normalized === "buy" || normalized === "sell" ? normalized : "hold";
 };
-const hhmm = (iso: string) =>
-  new Date(iso).toLocaleString("sv-SE", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+const hhmm = (iso: string, locale = "sv-SE") =>
+  new Date(iso).toLocaleString(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 /* ====================== calibration + market regime ====================== */
 
@@ -2143,8 +2203,8 @@ function Reliability({ bins }: { bins: ReliabilityBin[] }) {
   );
 }
 
-const scopeLabel = (s: CalibrationScope) => {
-  if (!s.scope_type) return "All agents";
+const scopeLabel = (s: CalibrationScope, allLabel: string) => {
+  if (!s.scope_type) return allLabel;
   const key = s.scope_key ?? {};
   if (s.scope_type === "lineage") return key.lineage ?? "—";
   if (s.scope_type === "symbol") return key.symbol ?? "—";
@@ -2154,6 +2214,7 @@ const scopeLabel = (s: CalibrationScope) => {
 
 /** Calibration table for the Edge & calibration tile (lineage + global scopes). */
 export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
   const s = useLoad([apiUrl], async (getToken, force) =>
     apiGet<CalibrationRun>(apiUrl, "/v1/learning/confidence-calibration/latest", await getToken(), force),
   );
@@ -2162,10 +2223,12 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
     return (
       <Empty>
         {s.loading
-          ? "Loading calibration…"
+          ? t.learning.calibration.loading
           : s.error === "HTTP 404"
-          ? "No confidence calibration run yet."
-          : `Calibration unavailable${s.error ? ` (${s.error})` : ""}.`}
+          ? t.learning.calibration.none
+          : s.error
+          ? fill(t.learning.calibration.unavailableWith, { error: s.error })
+          : t.learning.calibration.unavailable}
       </Empty>
     );
   }
@@ -2181,16 +2244,16 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="text-xs uppercase tracking-wide text-slate-500">
-              <th className="py-2 pr-3 text-left font-medium">Scope</th>
-              <th className="px-3 py-2 text-right font-medium">Samples</th>
-              <th className="px-3 py-2 text-right font-medium">Hit rate</th>
-              <th className="px-3 py-2 text-right font-medium">Mean conf</th>
-              <th className="px-3 py-2 text-right font-medium">Conf gap</th>
-              <th className="px-3 py-2 text-right font-medium">Class support</th>
-              <th className="px-3 py-2 text-right font-medium">Brier</th>
-              <th className="px-3 py-2 text-right font-medium">ECE</th>
-              <th className="px-3 py-2 text-center font-medium">Reliability</th>
-              <th className="pl-3 py-2 text-right font-medium">Evidence</th>
+              <th className="py-2 pr-3 text-left font-medium">{t.learning.calibration.cols.scope}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.samples}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.hitRate}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.meanConf}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.confGap}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.classSupport}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.brier}</th>
+              <th className="px-3 py-2 text-right font-medium">{t.learning.calibration.cols.ece}</th>
+              <th className="px-3 py-2 text-center font-medium">{t.learning.calibration.cols.reliability}</th>
+              <th className="pl-3 py-2 text-right font-medium">{t.learning.calibration.cols.evidence}</th>
             </tr>
           </thead>
           <tbody>
@@ -2203,9 +2266,11 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
               return (
                 <tr key={i} className="border-t" style={{ borderColor: BORDER }}>
                   <td className="py-2.5 pr-3 font-semibold text-slate-800">
-                    {scopeLabel(r)}
+                    {scopeLabel(r, t.learning.calibration.allAgents)}
                     {r.scope_type && r.scope_type !== "lineage" && (
-                      <span className="block text-xs font-normal text-slate-500">{r.scope_type}</span>
+                      <span className="block text-xs font-normal text-slate-500">
+                        {labelFor(t.learning.enums.scopeType, r.scope_type)}
+                      </span>
                     )}
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{r.sample_size}</td>
@@ -2218,13 +2283,15 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
                   <td
                     className="px-3 py-2.5 text-right tabular-nums"
                     style={{ color: gap === null ? "#94a3b8" : gap > 0 ? AMBER : POS }}
-                    title={gap !== null ? (gap > 0 ? "over-confident" : "under-confident") : undefined}
+                    title={
+                      gap !== null ? (gap > 0 ? t.learning.calibration.overConfident : t.learning.calibration.underConfident) : undefined
+                    }
                   >
                     {gap !== null ? signPp(gap) : "—"}
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-xs">
                     <span style={{ color: r.class_support_sufficient ? POS : AMBER }}>
-                      {r.class_support_sufficient ? "ok" : "thin"}
+                      {r.class_support_sufficient ? t.learning.calibration.supportOk : t.learning.calibration.supportThin}
                     </span>
                     <span className="block text-slate-400">
                       <span style={{ color: POS }}>{r.success_count}</span>/<span style={{ color: NEG }}>{r.failure_count}</span>
@@ -2241,7 +2308,7 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
                   </td>
                   <td className="pl-3 py-2.5 text-right">
                     <Chip tone={r.evidence_status === "OBSERVATIONAL" ? "neutral" : "neg"}>
-                      {humanize(r.evidence_status).toLowerCase()}
+                      {labelFor(t.learning.enums.calibrationEvidence, r.evidence_status).toLowerCase()}
                     </Chip>
                   </td>
                 </tr>
@@ -2251,8 +2318,7 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
         </table>
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        Reliability bars show mean predicted confidence; dots show observed rate (green above / red below). Observational
-        only · {run.observation_count} closed trades · {run.created_at.slice(0, 10)}.
+        {fill(t.learning.calibration.footnote, { n: run.observation_count, date: run.created_at.slice(0, 10) })}
       </p>
     </>
   );
@@ -2289,6 +2355,7 @@ export function RegimeTile({
   newsRegime?: string | null;
   maxH?: number;
 }) {
+  const t = useT();
   const s = useLoad(
     [apiUrl, symbol],
     async (getToken, force) =>
@@ -2326,36 +2393,38 @@ export function RegimeTile({
 
   return (
     <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={maxH}>
-      <TileTitle>Regime</TileTitle>
+      <TileTitle>{t.learning.regime.title}</TileTitle>
       {!symbol ? (
         <div className="mt-3">
-          <Empty>No market data.</Empty>
+          <Empty>{t.learning.regime.noMarketData}</Empty>
         </div>
       ) : r ? (
         <div className="mt-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">Primary</span>
+            <span className="text-sm text-slate-600">{t.learning.regime.primary}</span>
             <Chip tone="accent">{humanize(r.primary_regime)}</Chip>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">Direction</span>
+            <span className="text-sm text-slate-600">{t.learning.regime.direction}</span>
             <Chip tone={dirTone(r.directional_state)}>{humanize(r.directional_state)}</Chip>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">Volatility</span>
+            <span className="text-sm text-slate-600">{t.learning.regime.volatility}</span>
             <Chip>
-              {humanize(r.volatility_state)}
+              {labelFor(t.learning.enums.volatility, r.volatility_state)}
               {num(r.volatility_ratio ?? null) !== null ? ` · ×${num(r.volatility_ratio ?? null)!.toFixed(2)}` : ""}
             </Chip>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">Trend agreement</span>
+            <span className="text-sm text-slate-600">{t.learning.regime.trendAgreement}</span>
             <Chip tone={r.trend_agreement ? "pos" : "warn"}>
-              {r.trend_agreement ? "local = macro" : `${r.local_consensus ?? "—"} / ${r.macro_consensus ?? "—"}`}
+              {r.trend_agreement
+                ? t.learning.regime.localEqualsMacro
+                : `${labelFor(t.common.enums.direction, r.local_consensus)} / ${labelFor(t.common.enums.direction, r.macro_consensus)}`}
             </Chip>
           </div>
-          {biasBar("Local bias", num(r.local_bias ?? null))}
-          {biasBar("Macro bias", num(r.macro_bias ?? null))}
+          {biasBar(t.learning.regime.localBias, num(r.local_bias ?? null))}
+          {biasBar(t.learning.regime.macroBias, num(r.macro_bias ?? null))}
           <p className="text-xs text-slate-500 tabular-nums">
             {s.data?.symbol} · {s.data?.observed_at.slice(11, 16)} UTC
           </p>
@@ -2363,27 +2432,28 @@ export function RegimeTile({
       ) : (
         <div className="mt-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">Symbol</span>
+            <span className="text-sm text-slate-600">{t.learning.regime.symbol}</span>
             <Chip tone="accent">{symbol}</Chip>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">Direction</span>
-            <Chip tone={dirTone(fallback.direction)}>{fallback.direction}</Chip>
+            <span className="text-sm text-slate-600">{t.learning.regime.direction}</span>
+            <Chip tone={dirTone(fallback.direction)}>{labelFor(t.common.enums.direction, fallback.direction, "")}</Chip>
           </div>
           {newsRegime && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm text-slate-600">News regime</span>
+              <span className="text-sm text-slate-600">{t.learning.regime.newsRegime}</span>
               <Chip>{humanize(newsRegime)}</Chip>
             </div>
           )}
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-sm text-slate-600">Trend agreement</span>
+              <span className="text-sm text-slate-600">{t.learning.regime.trendAgreement}</span>
               <span className="text-sm font-semibold tabular-nums text-slate-800">{Math.round(fallback.agreement * 100)}%</span>
             </div>
             <Bar value={fallback.agreement * 100} tone={ACCENT} />
             <p className="mt-1 text-xs text-slate-500">
-              {fallback.timeframes} timeframes · quant bias{s.loading ? "" : " (regime endpoint unavailable)"}
+              {fill(t.learning.regime.timeframes, { n: fallback.timeframes })}
+              {s.loading ? "" : t.learning.regime.endpointUnavailable}
             </p>
           </div>
         </div>
@@ -2430,13 +2500,15 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
     async (getToken, force) => apiGet<ChampionHealth>(apiUrl, "/v1/champion-health/current", await getToken(), force),
     60_000,
   );
+  const t = useT();
+  const tc = t.colony;
   const h = s.data;
   if (!h) {
     return (
       <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-        <Label>Champion health</Label>
+        <Label>{tc.health.title}</Label>
         <p className="mt-1 text-xs text-slate-500">
-          {s.loading ? "Loading…" : `Unavailable${s.error ? ` (${s.error})` : ""}.`}
+          {s.loading ? t.common.loading : s.error ? fill(t.common.unavailableWith, { error: s.error }) : `${t.common.unavailable}.`}
         </p>
       </div>
     );
@@ -2454,11 +2526,11 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
       <div className="flex items-center justify-between gap-2">
-        <Label>Champion health</Label>
-        <Chip tone={HEALTH_TONE[h.status] ?? "neutral"}>{humanize(h.status).toLowerCase()}</Chip>
+        <Label>{tc.health.title}</Label>
+        <Chip tone={HEALTH_TONE[h.status] ?? "neutral"}>{labelFor(tc.enums.healthStatus, h.status).toLowerCase()}</Chip>
       </div>
       <p className="mt-1 text-xs tabular-nums text-slate-500">
-        last {h.recent_sample_size} of {h.recent_window} forward trades vs {h.prior_sample_size} before
+        {fill(tc.health.window, { recent: h.recent_sample_size, window: h.recent_window, prior: h.prior_sample_size })}
       </p>
 
       {h.status === "INSUFFICIENT_EVIDENCE" && (
@@ -2471,18 +2543,18 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
       )}
 
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <Stat k="recent mean" v={recent !== null ? pct(recent, 2) : "—"} tone={recent !== null ? toneColor(recent) : undefined} />
-        <Stat k="prior mean" v={prior !== null ? pct(prior, 2) : "—"} />
-        <Stat k="Δ vs prior" v={delta !== null ? signPp(delta, 2) : "—"} tone={delta !== null ? toneColor(delta) : undefined} />
-        <Stat k="excess" v={excess !== null ? pct(excess, 2) : "—"} tone={excess !== null ? toneColor(excess) : undefined} />
-        <Stat k="trade PnL" v={tradePnl !== null ? signUsd(tradePnl, 2) : "—"} tone={tradePnl !== null ? toneColor(tradePnl) : undefined} />
-        <Stat k="loss streak" v={streak ?? "—"} tone={streak !== null && streak >= 5 ? NEG : undefined} />
+        <Stat k={tc.health.recentMean} v={recent !== null ? pct(recent, 2) : "—"} tone={recent !== null ? toneColor(recent) : undefined} />
+        <Stat k={tc.health.priorMean} v={prior !== null ? pct(prior, 2) : "—"} />
+        <Stat k={tc.health.deltaVsPrior} v={delta !== null ? signPp(delta, 2) : "—"} tone={delta !== null ? toneColor(delta) : undefined} />
+        <Stat k={tc.health.excess} v={excess !== null ? pct(excess, 2) : "—"} tone={excess !== null ? toneColor(excess) : undefined} />
+        <Stat k={tc.health.tradePnl} v={tradePnl !== null ? signUsd(tradePnl, 2) : "—"} tone={tradePnl !== null ? toneColor(tradePnl) : undefined} />
+        <Stat k={tc.health.lossStreak} v={streak ?? "—"} tone={streak !== null && streak >= 5 ? NEG : undefined} />
       </div>
 
       {posRate !== null && (
         <div className="mt-2">
           <div className="mb-1 flex items-center justify-between text-xs">
-            <span className="text-slate-500">positive trades</span>
+            <span className="text-slate-500">{tc.health.positiveTrades}</span>
             <span className="tabular-nums text-slate-700">{Math.round(posRate * 100)}%</span>
           </div>
           <Bar value={posRate * 100} tone={posRate >= 0.5 ? POS : AMBER} />
@@ -2493,12 +2565,12 @@ function ChampionHealthPanel({ apiUrl }: { apiUrl: string }) {
         <div className="mt-2 flex flex-wrap gap-1.5">
           {(h.reasons ?? []).map((r) => (
             <Chip key={r} tone={r === "forward_metrics_stable" ? "pos" : "neutral"}>
-              {humanize(r)}
+              {labelFor(tc.enums.healthReason, r)}
             </Chip>
           ))}
         </div>
       )}
-      <p className="mt-2 text-xs text-slate-400">advisory only · no automatic rollback</p>
+      <p className="mt-2 text-xs text-slate-400">{tc.health.advisory}</p>
     </div>
   );
 }
@@ -2528,17 +2600,21 @@ export function CorrelatedExposurePanel({ apiUrl }: { apiUrl: string }) {
       apiGet<CorrelatedExposure>(apiUrl, "/v1/risk/correlated-exposure/latest", await getToken(), force),
     60_000,
   );
+  const t = useT();
+  const tc = t.colony;
   const d = s.data;
   if (!d) {
     return (
       <div className="mt-4 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-        <Label>Correlated exposure</Label>
+        <Label>{tc.exposure.title}</Label>
         <p className="mt-1 text-xs text-slate-500">
           {s.loading
-            ? "Loading…"
+            ? t.common.loading
             : s.error === "HTTP 404"
-            ? "Not evaluated yet — computed on BUY decisions with open exposure."
-            : `Unavailable${s.error ? ` (${s.error})` : ""}.`}
+            ? tc.exposure.notEvaluated
+            : s.error
+            ? fill(t.common.unavailableWith, { error: s.error })
+            : `${t.common.unavailable}.`}
         </p>
       </div>
     );
@@ -2553,18 +2629,18 @@ export function CorrelatedExposurePanel({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="mt-4 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
       <div className="flex items-center justify-between">
-        <Label>Correlated exposure</Label>
+        <Label>{tc.exposure.title}</Label>
         <span className="flex items-center gap-2">
           <span className="text-xs tabular-nums text-slate-500">{d.evaluated_at.slice(0, 16).replace("T", " ")}</span>
-          <Chip tone={ready ? "neutral" : "warn"}>{humanize(c.status).toLowerCase()}</Chip>
+          <Chip tone={ready ? "neutral" : "warn"}>{labelFor(tc.enums.exposureStatus, c.status).toLowerCase()}</Chip>
         </span>
       </div>
       {ready ? (
         <div className="mt-2 grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-2">
             {[
-              { k: "Raw exposure", v: raw, tone: ACCENT },
-              { k: "Effective (correlation-adjusted)", v: eff, tone: eff !== null && raw !== null && eff > raw * 1.25 ? AMBER : ACCENT },
+              { k: tc.exposure.raw, v: raw, tone: ACCENT },
+              { k: tc.exposure.effective, v: eff, tone: eff !== null && raw !== null && eff > raw * 1.25 ? AMBER : ACCENT },
             ].map((r) => (
               <div key={r.k}>
                 <div className="mb-1 flex items-center justify-between text-xs">
@@ -2576,7 +2652,7 @@ export function CorrelatedExposurePanel({ apiUrl }: { apiUrl: string }) {
             ))}
             {cluster.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-xs text-slate-500">largest cluster</span>
+                <span className="text-xs text-slate-500">{tc.exposure.largestCluster}</span>
                 {cluster.map((sym) => (
                   <Chip key={sym} tone="accent">
                     {sym}
@@ -2588,7 +2664,7 @@ export function CorrelatedExposurePanel({ apiUrl }: { apiUrl: string }) {
           </div>
           <div>
             <p className="mb-1 text-xs text-slate-500">
-              1h return correlation · cluster at ≥ {num(c.correlation_threshold ?? null)?.toFixed(2) ?? "0.70"}
+              {fill(tc.exposure.correlationNote, { threshold: num(c.correlation_threshold ?? null)?.toFixed(2) ?? "0.70" })}
             </p>
             <div className="space-y-1.5">
               {(c.pairwise_correlations ?? []).map((p) => {
@@ -2616,9 +2692,9 @@ export function CorrelatedExposurePanel({ apiUrl }: { apiUrl: string }) {
       ) : (
         <p className="mt-1 text-xs text-slate-500">
           {c.status === "INSUFFICIENT_SYMBOLS"
-            ? "Only one symbol with exposure — nothing to correlate."
-            : "Not enough overlapping price history to correlate."}
-          {raw !== null ? ` Raw exposure ${usd(raw, 2)}.` : ""}
+            ? tc.exposure.onlyOneSymbol
+            : tc.exposure.notEnoughHistory}
+          {raw !== null ? fill(tc.exposure.rawSuffix, { usd: usd(raw, 2) }) : ""}
         </p>
       )}
     </div>
@@ -2675,7 +2751,8 @@ type Provenance = {
   integrity?: Record<string, boolean>;
 };
 
-const INTEGRITY_LABELS: [string, string][] = [
+// Second element is a key into t.colony.decision.integrity (resolved in the component).
+const INTEGRITY_LABELS: [string, "intel" | "grounding" | "risk" | "recall" | "order" | "fill" | "trade" | "outcome"][] = [
   ["runtime_intelligence_linked", "intel"],
   ["ai_grounding_linked", "grounding"],
   ["risk_evaluation_linked", "risk"],
@@ -2691,17 +2768,20 @@ export function DecisionDetail({ apiUrl, decisionId, onClose }: { apiUrl: string
   const s = useLoad([apiUrl, decisionId], async (getToken, force) =>
     apiGet<Provenance>(apiUrl, `/v1/decision-provenance/${decisionId}`, await getToken(), force),
   );
+  const t = useT();
   const p = s.data;
   return (
     <div>
       <div className="flex items-center justify-between">
-        <span className="text-lg font-semibold text-slate-800">Decision detail</span>
+        <span className="text-lg font-semibold text-slate-800">{t.colony.decision.title}</span>
         <button onClick={onClose} className="rounded-md px-2 py-0.5 text-xs text-slate-500 hover:bg-black/[0.04]">
-          stäng ✕
+          {t.colony.decision.close}
         </button>
       </div>
       {!p ? (
-        <p className="mt-1 text-xs text-slate-500">{s.loading ? "Loading…" : `Unavailable${s.error ? ` (${s.error})` : ""}.`}</p>
+        <p className="mt-1 text-xs text-slate-500">
+          {s.loading ? t.common.loading : s.error ? fill(t.common.unavailableWith, { error: s.error }) : `${t.common.unavailable}.`}
+        </p>
       ) : (
         <DecisionDetailBody p={p} />
       )}
@@ -2710,6 +2790,10 @@ export function DecisionDetail({ apiUrl, decisionId, onClose }: { apiUrl: string
 }
 
 function DecisionDetailBody({ p }: { p: Provenance }) {
+  const t = useT();
+  const td = t.colony.decision;
+  const te = t.colony.enums;
+  const dateLocale = useDateLocale();
   const d = p.decision;
   const kind = actionKind(d.action);
   const conf = num(d.confidence ?? null);
@@ -2741,26 +2825,25 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
         <span className="text-sm font-semibold text-slate-800">{d.symbol}</span>
         <span className="text-xs tabular-nums text-slate-500">
           {d.lineage ?? "—"}
-          {d.agent_number ? ` #${d.agent_number}` : ""} · {hhmm(d.created_at)}
+          {d.agent_number ? ` #${d.agent_number}` : ""} · {hhmm(d.created_at, dateLocale)}
         </span>
         {score !== null && (
           <span className="text-xs font-semibold tabular-nums" style={{ color: toneColor(score) }}>
-            score {score >= 0 ? "+" : ""}
-            {score.toFixed(2)}
+            {fill(td.score, { score: `${score >= 0 ? "+" : ""}${score.toFixed(2)}` })}
           </span>
         )}
-        {conf !== null && <span className="text-xs tabular-nums text-slate-500">conf {Math.round(conf * 100)}%</span>}
+        {conf !== null && <span className="text-xs tabular-nums text-slate-500">{fill(td.conf, { n: Math.round(conf * 100) })}</span>}
       </div>
       {d.rationale_summary && <p className="text-xs text-slate-500">{d.rationale_summary}</p>}
 
       {/* integrity checklist */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <Chip tone={linked >= 4 ? "pos" : "neutral"}>
-          {linked}/{INTEGRITY_LABELS.length} linked
+          {fill(td.linked, { n: linked, total: INTEGRITY_LABELS.length })}
         </Chip>
         {INTEGRITY_LABELS.map(([k, label]) => (
           <span key={k} className="tabular-nums" style={{ color: integ[k] ? POS : "#94a3b8" }}>
-            {integ[k] ? "✓" : "—"} {label}
+            {integ[k] ? "✓" : "—"} {td.integrity[label]}
           </span>
         ))}
       </div>
@@ -2768,19 +2851,19 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         {/* risk + freshness gate */}
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
-          <Label>Risk gate</Label>
+          <Label>{td.riskGate}</Label>
           {risk ? (
             <>
               <p className="mt-1 text-xs tabular-nums text-slate-700">
                 {req !== null ? usd(req, 2) : "—"} → <span className="font-semibold">{appr !== null ? usd(appr, 2) : "—"}</span>
               </p>
               <p className="text-xs" style={{ color: risk.approved ? POS : NEG }}>
-                {risk.approved ? "approved" : "blocked"} · {humanize(risk.reason)}
+                {risk.approved ? td.approved : td.blocked} · {labelFor(te.riskReason, risk.reason)}
               </p>
               {age !== null && (
                 <div className="mt-2">
                   <div className="mb-1 flex items-center justify-between text-xs">
-                    <span className="text-slate-500">quote age</span>
+                    <span className="text-slate-500">{td.quoteAge}</span>
                     <span className="tabular-nums" style={{ color: maxAge !== null && age > maxAge ? NEG : "#334155" }}>
                       {age.toFixed(1)}s{maxAge !== null ? ` / ${maxAge}s` : ""}
                     </span>
@@ -2790,15 +2873,15 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
               )}
             </>
           ) : (
-            <p className="mt-1 text-xs text-slate-500">No risk evaluation.</p>
+            <p className="mt-1 text-xs text-slate-500">{td.noRisk}</p>
           )}
         </div>
 
         {/* experience recall */}
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
           <div className="flex items-center justify-between">
-            <Label>Experience recall</Label>
-            <span className="text-xs text-slate-500">{humanize(rec?.status)}</span>
+            <Label>{td.experienceRecall}</Label>
+            <span className="text-xs text-slate-500">{labelFor(te.recallStatus, rec?.status)}</span>
           </div>
           {(rec?.recalled_count ?? 0) > 0 ? (
             <>
@@ -2808,9 +2891,9 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
                 <div style={{ width: `${(losses / tot) * 100}%`, background: NEG }} />
               </div>
               <p className="mt-1 text-xs tabular-nums text-slate-500">
-                <span style={{ color: POS }}>{wins}W</span> · {flats}F · <span style={{ color: NEG }}>{losses}L</span>
+                <span style={{ color: POS }}>{wins}{td.winAbbr}</span> · {flats}{td.flatAbbr} · <span style={{ color: NEG }}>{losses}{td.lossAbbr}</span>
                 {num(sum.mean_net_return_pct ?? null) !== null && (
-                  <> · mean {pct(num(sum.mean_net_return_pct ?? null)!, 2)}</>
+                  <> · {fill(td.mean, { v: pct(num(sum.mean_net_return_pct ?? null)!, 2) })}</>
                 )}
               </p>
               <div className="mt-1.5 space-y-0.5">
@@ -2820,7 +2903,7 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
                     <div key={o.outcome_id} className="flex items-center justify-between text-xs tabular-nums">
                       <span className="text-slate-600">
                         {o.closed_at?.slice(5, 10) ?? "—"} · {humanize(o.entry_primary_regime)}
-                        {o.matches?.strategy_version ? " · same ver." : ""}
+                        {o.matches?.strategy_version ? td.sameVersion : ""}
                       </span>
                       <span style={{ color: r !== null ? toneColor(r) : "#94a3b8" }}>{r !== null ? pct(r, 2) : "—"}</span>
                     </div>
@@ -2829,14 +2912,14 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
               </div>
             </>
           ) : (
-            <p className="mt-1 text-xs text-slate-500">No similar closed trades recalled.</p>
+            <p className="mt-1 text-xs text-slate-500">{td.noRecall}</p>
           )}
         </div>
 
         {/* AI grounding + order lifecycle */}
         <div className="rounded-lg p-2.5" style={{ background: SURFACE }}>
           <div className="flex items-center justify-between">
-            <Label>AI grounding</Label>
+            <Label>{td.aiGrounding}</Label>
             {gTotal > 0 && (
               <span className="text-xs font-semibold tabular-nums" style={{ color: gLinked === gTotal ? POS : AMBER }}>
                 {gLinked}/{gTotal}
@@ -2851,24 +2934,24 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
               <div className="mt-1.5 space-y-0.5">
                 {(g?.outputs ?? []).map((o, i) => (
                   <div key={`${o.role}-${i}`} className="flex items-center justify-between gap-2 text-xs" title={o.explanation_sv ?? undefined}>
-                    <span className="truncate text-slate-600">{roleName(o.role)}</span>
-                    <span style={{ color: o.status === "NOT_VERIFIABLE" ? AMBER : POS }}>{humanize(o.status).toLowerCase()}</span>
+                    <span className="truncate text-slate-600">{labelFor(te.role, o.role)}</span>
+                    <span style={{ color: o.status === "NOT_VERIFIABLE" ? AMBER : POS }}>{labelFor(te.groundingStatus, o.status).toLowerCase()}</span>
                   </div>
                 ))}
               </div>
             </>
           ) : (
-            <p className="mt-1 text-xs text-slate-500">No AI outputs on this decision.</p>
+            <p className="mt-1 text-xs text-slate-500">{td.noAi}</p>
           )}
           {(p.execution_order_events ?? []).length > 0 && (
             <div className="mt-2 border-t pt-2" style={{ borderColor: BORDER }}>
-              <Label>Order lifecycle</Label>
+              <Label>{td.orderLifecycle}</Label>
               <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
                 {(p.execution_order_events ?? []).map((e, i) => (
                   <span key={i} className="inline-flex items-center gap-1">
                     {i > 0 && <span className="text-slate-400">→</span>}
                     <Chip tone={e.status === "filled" ? "pos" : e.status === "rejected" || e.status === "cancelled" ? "neg" : "neutral"}>
-                      {e.status}
+                      {labelFor(te.orderStatus, e.status)}
                     </Chip>
                   </span>
                 ))}
@@ -2877,13 +2960,10 @@ function DecisionDetailBody({ p }: { p: Provenance }) {
           )}
         </div>
       </div>
-      <p className="text-xs text-slate-400">Read-only provenance · recall and grounding have no effect on the decision.</p>
+      <p className="text-xs text-slate-400">{td.footer}</p>
     </div>
   );
 }
-
-const roleName = (r: string) =>
-  r === "quant" ? "Quant" : r === "macro" ? "Macro" : r === "critic" ? "Critic" : r === "synthesis" ? "Synthesis" : humanize(r);
 
 /* ============================== agent colony ============================= */
 
@@ -2952,10 +3032,11 @@ const isRetired = (a: ColonyAgent) =>
 
 /** Capability lamps use clear traffic-light colours (not the muted text tones). */
 const LAMP = { green: "#22c55e", yellow: "#facc15", red: "#ef4444", off: "#cbd5e1" };
-const CAP_STYLE: Record<string, { color: string; label: string }> = {
-  READY: { color: LAMP.green, label: "Ready" },
-  CURRENTLY_UNREACHABLE: { color: LAMP.yellow, label: "Currently unreachable" },
-  INCOMPATIBLE_WITH_RUNTIME: { color: LAMP.red, label: "Incompatible with runtime" },
+// Labels are resolved in the components via t.colony.enums.capability.
+const CAP_STYLE: Record<string, { color: string }> = {
+  READY: { color: LAMP.green },
+  CURRENTLY_UNREACHABLE: { color: LAMP.yellow },
+  INCOMPATIBLE_WITH_RUNTIME: { color: LAMP.red },
 };
 
 function Lamp({ color, title, className = "" }: { color: string; title?: string; className?: string }) {
@@ -2968,12 +3049,16 @@ function Lamp({ color, title, className = "" }: { color: string; title?: string;
   );
 }
 
-function relTime(iso: string | null | undefined, nowMs: number | null) {
+function relTime(
+  iso: string | null | undefined,
+  nowMs: number | null,
+  units: { relMin: string; relHour: string; relDay: string },
+) {
   if (!iso || nowMs === null) return "—";
   const m = Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 60000));
-  if (m < 60) return `${m}m`;
+  if (m < 60) return fill(units.relMin, { n: m });
   const h = Math.round(m / 60);
-  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+  return h < 48 ? fill(units.relHour, { n: h }) : fill(units.relDay, { n: Math.round(h / 24) });
 }
 
 /** Agent colony: one card per agent (equity, P&L, risk, capability), click for lifecycle. */
@@ -2988,6 +3073,10 @@ export function ColonyTile({
   capabilities: ColonyCapability[];
   maxH?: number;
 }) {
+  const t = useT();
+  const tt = t.colony.tile;
+  const te = t.colony.enums;
+  const dateLocale = useDateLocale();
   const [filter, setFilter] = useState<ColonyFilter>("active");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Soft refresh: re-fetch server data (overview) without reloading the page or losing UI state.
@@ -3021,23 +3110,23 @@ export function ColonyTile({
   const selected = agents.find((a) => a.id === selectedId) ?? null;
 
   const filters: { k: ColonyFilter; label: string }[] = [
-    { k: "all", label: "Alla" },
-    { k: "active", label: "Aktiva" },
-    { k: "probation", label: "Probation" },
-    { k: "retired", label: "Pensionerade" },
+    { k: "all", label: tt.filters.all },
+    { k: "active", label: tt.filters.active },
+    { k: "probation", label: tt.filters.probation },
+    { k: "retired", label: tt.filters.retired },
   ];
 
   return (
     <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2">
-          <TileTitle>Agent colony</TileTitle>
+          <TileTitle>{tt.title}</TileTitle>
           <button
             type="button"
             onClick={refresh}
             disabled={refreshing}
-            title="Uppdatera agentdata"
-            aria-label="Uppdatera agentdata"
+            title={tt.refresh}
+            aria-label={tt.refresh}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-black/[0.05] disabled:opacity-60"
             style={{ color: ACCENT }}
           >
@@ -3057,7 +3146,7 @@ export function ColonyTile({
           </button>
           {refreshedAt !== null && !refreshing && (
             <span className="text-xs tabular-nums text-slate-400">
-              {new Date(refreshedAt).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+              {new Date(refreshedAt).toLocaleTimeString(dateLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
             </span>
           )}
         </span>
@@ -3077,7 +3166,7 @@ export function ColonyTile({
       </div>
 
       {agents.length === 0 ? (
-        <Empty>No agents in the colony.</Empty>
+        <Empty>{tt.noAgents}</Empty>
       ) : (
         <>
           {selected && (
@@ -3097,7 +3186,9 @@ export function ColonyTile({
               const st = agentState(a);
               const retired = isRetired(a);
               const cap = capBy.get(a.lineage);
-              const capStyle = cap ? CAP_STYLE[cap.status] ?? { color: "#94a3b8", label: humanize(cap.status) } : null;
+              const capStyle = cap
+                ? { color: CAP_STYLE[cap.status]?.color ?? "#94a3b8", label: labelFor(te.capability, cap.status) }
+                : null;
               const side = a.last_trade_side?.toLowerCase();
               const active = selectedId === a.id;
               return (
@@ -3117,16 +3208,18 @@ export function ColonyTile({
                     <span className="flex min-w-0 items-center gap-2">
                       <Lamp
                         color={capStyle?.color ?? LAMP.off}
-                        title={cap ? `${capStyle?.label}: ${cap.reason}` : "Capability status unavailable"}
+                        title={cap ? fill(tt.capTitle, { label: capStyle?.label ?? "", reason: cap.reason }) : tt.capUnavailable}
                       />
                       <span className="truncate text-sm font-semibold text-slate-800">{a.lineage}</span>
                     </span>
-                    <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : retired ? "neg" : "neutral"}>{st}</Chip>
+                    <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : retired ? "neg" : "neutral"}>
+                      {labelFor(t.common.enums.lifecycle, st)}
+                    </Chip>
                   </div>
                   <p className="mt-0.5 text-[11px] tabular-nums text-slate-400">
                     #{a.agent_number} · G{a.generation ?? 0}
-                    {a.trading_style ? ` · ${humanize(a.trading_style)}` : ""}
-                    {a.reproduction_count ? ` · ${a.reproduction_count} births` : ""}
+                    {a.trading_style ? ` · ${labelFor(te.tradingStyle, a.trading_style)}` : ""}
+                    {a.reproduction_count ? ` · ${fill(tt.births, { n: a.reproduction_count })}` : ""}
                   </p>
 
                   {/* equity */}
@@ -3135,39 +3228,42 @@ export function ColonyTile({
                     <p className="mt-1 text-xs tabular-nums" style={{ color: toneColor(pnl) }}>
                       {signUsd(pnl, 2)}
                       {pnlPct !== null ? ` (${pct(pnlPct, 1)})` : ""}
-                      <span className="text-slate-400"> since birth</span>
+                      <span className="text-slate-400">{tt.sinceBirth}</span>
                     </p>
                   </div>
 
                   {/* key figures */}
                   <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5 border-t pt-3" style={{ borderColor: BORDER }}>
                     <div>
-                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Expectancy</dt>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{tt.expectancy}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: er !== null ? toneColor(er) : "#64748b" }}>
                         {er !== null ? `${er >= 0 ? "+" : ""}${er.toFixed(2)}R` : "—"}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Episodes</dt>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{tt.episodes}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">{a.completed_episodes ?? 0}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Drawdown</dt>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{tt.drawdown}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: dd !== null && dd > 10 ? NEG : "#1f2937" }}>
                         {dd !== null ? `${dd.toFixed(1)}%` : "—"}
                         {rm !== null && <span className="text-xs font-normal text-slate-400"> ×{rm.toFixed(2)}</span>}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Last trade</dt>
+                      <dt className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{tt.lastTrade}</dt>
                       <dd className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: side === "buy" ? POS : side === "sell" ? NEG : "#64748b" }}>
                         {side ? (
                           <>
-                            {side}
-                            <span className="text-xs font-normal text-slate-400"> {relTime(a.last_trade_at, nowMs)} ago</span>
+                            {labelFor(t.common.enums.side, side)}
+                            <span className="text-xs font-normal text-slate-400">
+                              {" "}
+                              {fill(t.common.ago, { time: relTime(a.last_trade_at, nowMs, tt) })}
+                            </span>
                           </>
                         ) : (
-                          <span className="font-normal text-slate-400">none yet</span>
+                          <span className="font-normal text-slate-400">{tt.noneYet}</span>
                         )}
                       </dd>
                     </div>
@@ -3181,8 +3277,8 @@ export function ColonyTile({
                   {/* footer: flags and model */}
                   {(a.stalled || a.execution_halted || a.provider || a.model) && (
                     <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t pt-2 text-[11px]" style={{ borderColor: BORDER, marginTop: "auto" }}>
-                      {a.stalled && <Chip tone="warn">stalled</Chip>}
-                      {a.execution_halted && <Chip tone="neg">halted</Chip>}
+                      {a.stalled && <Chip tone="warn">{tt.stalled}</Chip>}
+                      {a.execution_halted && <Chip tone="neg">{tt.halted}</Chip>}
                       {(a.provider || a.model) && (
                         <span className="truncate text-slate-400">{[a.provider, a.model].filter(Boolean).join("/")}</span>
                       )}
@@ -3192,7 +3288,7 @@ export function ColonyTile({
               );
             })}
           </div>
-          {shown.length === 0 && <Empty>No agents match this filter.</Empty>}
+          {shown.length === 0 && <Empty>{tt.noMatch}</Empty>}
         </>
       )}
     </Tile>
@@ -3249,6 +3345,11 @@ function ColonyAgentDetail({
   capability?: ColonyCapability;
   onClose: () => void;
 }) {
+  const t = useT();
+  const ta = t.colony.agent;
+  const tt = t.colony.tile;
+  const te = t.colony.enums;
+  const lc = t.common.enums.lifecycle;
   const [tab, setTab] = useState<"overview" | "trades">("overview");
   const equity = num(a.net_equity_usd) ?? 0;
   const birth = num(a.birth_capital_usd) ?? 0;
@@ -3260,7 +3361,9 @@ function ColonyAgentDetail({
   const e20 = num(a.expectancy_r_20 ?? null);
   const e40 = num(a.expectancy_r_40 ?? null);
   const st = agentState(a);
-  const capStyle = capability ? CAP_STYLE[capability.status] ?? { color: "#94a3b8", label: humanize(capability.status) } : null;
+  const capStyle = capability
+    ? { color: CAP_STYLE[capability.status]?.color ?? "#94a3b8", label: labelFor(te.capability, capability.status) }
+    : null;
   const fmtR = (v: number | null) => (v !== null ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}R` : "—");
   const modelLabel = [a.provider, a.model].filter(Boolean).join("/");
 
@@ -3271,21 +3374,23 @@ function ColonyAgentDetail({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-semibold text-slate-900">{a.lineage}</span>
-            <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : isRetired(a) ? "neg" : "neutral"}>{st}</Chip>
-            {a.execution_halted && <Chip tone="neg">halted</Chip>}
-            {a.stalled && <Chip tone="warn">stalled</Chip>}
+            <Chip tone={st === "active" ? "pos" : st === "probation" ? "warn" : isRetired(a) ? "neg" : "neutral"}>
+              {labelFor(lc, st)}
+            </Chip>
+            {a.execution_halted && <Chip tone="neg">{tt.halted}</Chip>}
+            {a.stalled && <Chip tone="warn">{tt.stalled}</Chip>}
           </div>
           <p className="mt-0.5 text-xs tabular-nums text-slate-400">
             #{a.agent_number} · G{a.generation ?? 0}
-            {a.trading_style ? ` · ${humanize(a.trading_style)}` : ""}
-            {a.born_at ? ` · born ${a.born_at.slice(0, 10)}` : ""}
+            {a.trading_style ? ` · ${labelFor(te.tradingStyle, a.trading_style)}` : ""}
+            {a.born_at ? fill(ta.born, { date: a.born_at.slice(0, 10) }) : ""}
             {modelLabel ? ` · ${modelLabel}` : ""}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Stäng"
+          aria-label={t.common.close}
           className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-black/[0.05]"
         >
           ✕
@@ -3293,10 +3398,10 @@ function ColonyAgentDetail({
       </div>
 
       {/* Same popup, two views. Existing agent metrics remain unchanged. */}
-      <div className="flex shrink-0 gap-1 rounded-lg p-1" style={{ background: SURFACE_ALT }} role="tablist" aria-label="Agentinformation">
+      <div className="flex shrink-0 gap-1 rounded-lg p-1" style={{ background: SURFACE_ALT }} role="tablist" aria-label={ta.tabsAria}>
         {([
-          { key: "overview", label: "Översikt" },
-          { key: "trades", label: "Handelshistorik" },
+          { key: "overview", label: ta.overview },
+          { key: "trades", label: ta.trades },
         ] as const).map((item) => (
           <button
             key={item.key}
@@ -3337,7 +3442,10 @@ function ColonyAgentDetail({
             <p className="text-slate-600">{capability.reason}</p>
             {capability.current_state_max_score != null && capability.entry_threshold != null && (
               <p className="mt-0.5 tabular-nums text-slate-500">
-                max reachable score {capability.current_state_max_score.toFixed(2)} vs entry threshold {capability.entry_threshold.toFixed(2)}
+                {fill(ta.maxScore, {
+                  score: capability.current_state_max_score.toFixed(2),
+                  threshold: capability.entry_threshold.toFixed(2),
+                })}
               </p>
             )}
           </div>
@@ -3346,70 +3454,70 @@ function ColonyAgentDetail({
 
       {/* capital + risk side by side */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <DetailSection title="Capital">
+        <DetailSection title={ta.capital}>
           <p className="text-2xl font-bold leading-none tracking-tight tabular-nums text-slate-900">{usd(equity, 2)}</p>
           <p className="mt-1 text-xs tabular-nums" style={{ color: toneColor(pnl) }}>
             {signUsd(pnl, 2)}
             {pnlPct !== null ? ` (${pct(pnlPct, 1)})` : ""}
-            <span className="text-slate-400"> since birth</span>
+            <span className="text-slate-400">{tt.sinceBirth}</span>
           </p>
           <div className="mt-3 grid grid-cols-3 gap-2">
-            <DetailFigure label="Birth" value={usd(birth, 2)} />
-            <DetailFigure label="Peak" value={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0, 2) : "—"} />
-            <DetailFigure label="AI cost" value={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} color="#64748b" />
+            <DetailFigure label={ta.birth} value={usd(birth, 2)} />
+            <DetailFigure label={ta.peak} value={a.peak_net_equity_usd ? usd(num(a.peak_net_equity_usd) ?? 0, 2) : "—"} />
+            <DetailFigure label={ta.aiCost} value={usd(num(a.cumulative_ai_cost_usd ?? null) ?? 0, 2)} color="#64748b" />
           </div>
-          <p className="mt-2 text-[11px] text-slate-400">AI cost is tracked separately and not deducted from equity.</p>
+          <p className="mt-2 text-[11px] text-slate-400">{ta.aiCostNote}</p>
         </DetailSection>
 
-        <DetailSection title="Risk & edge">
+        <DetailSection title={ta.riskEdge}>
           <div className="grid grid-cols-3 gap-2">
-            <DetailFigure label="Drawdown" value={dd !== null ? `${dd.toFixed(1)}%` : "—"} color={dd !== null && dd > 10 ? NEG : undefined} />
-            <DetailFigure label="Risk ×" value={rm !== null ? rm.toFixed(2) : "—"} />
-            <DetailFigure label="Episodes" value={`${a.completed_episodes ?? 0}`} />
+            <DetailFigure label={tt.drawdown} value={dd !== null ? `${dd.toFixed(1)}%` : "—"} color={dd !== null && dd > 10 ? NEG : undefined} />
+            <DetailFigure label={ta.riskX} value={rm !== null ? rm.toFixed(2) : "—"} />
+            <DetailFigure label={tt.episodes} value={`${a.completed_episodes ?? 0}`} />
           </div>
           {dd !== null && (
             <div className="mt-2">
               <Bar value={Math.min(100, dd * 4)} tone={dd > 10 ? NEG : dd > 5 ? AMBER : ACCENT} />
             </div>
           )}
-          <p className="mt-3 text-[10px] font-medium uppercase tracking-wider text-slate-400">Expectancy</p>
+          <p className="mt-3 text-[10px] font-medium uppercase tracking-wider text-slate-400">{tt.expectancy}</p>
           <div className="mt-0.5 grid grid-cols-3 gap-2">
-            <DetailFigure label="Last 10" value={fmtR(e10)} color={e10 !== null ? toneColor(e10) : undefined} />
-            <DetailFigure label="Last 20" value={fmtR(e20)} color={e20 !== null ? toneColor(e20) : undefined} />
-            <DetailFigure label="Last 40" value={fmtR(e40)} color={e40 !== null ? toneColor(e40) : undefined} />
+            <DetailFigure label={fill(ta.lastN, { n: 10 })} value={fmtR(e10)} color={e10 !== null ? toneColor(e10) : undefined} />
+            <DetailFigure label={fill(ta.lastN, { n: 20 })} value={fmtR(e20)} color={e20 !== null ? toneColor(e20) : undefined} />
+            <DetailFigure label={fill(ta.lastN, { n: 40 })} value={fmtR(e40)} color={e40 !== null ? toneColor(e40) : undefined} />
           </div>
           <p className="mt-2 text-[11px] text-slate-400">
-            {a.reliable_lifecycle_episodes ?? 0} of {a.completed_episodes ?? 0} episodes count as reliable evidence.
+            {fill(ta.reliable, { reliable: a.reliable_lifecycle_episodes ?? 0, total: a.completed_episodes ?? 0 })}
           </p>
         </DetailSection>
       </div>
 
       {/* lifecycle */}
-      <DetailSection title="Lifecycle">
+      <DetailSection title={ta.lifecycle}>
         <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-          <DetailRow label="Lifecycle policy" value={a.lifecycle_policy_version ?? "legacy"} />
-          <DetailRow label="Risk policy" value={a.risk_policy_version ?? "legacy"} />
+          <DetailRow label={ta.lifecyclePolicy} value={a.lifecycle_policy_version ?? ta.legacy} />
+          <DetailRow label={ta.riskPolicy} value={a.risk_policy_version ?? ta.legacy} />
           {a.last_trade_at && (
             <DetailRow
-              label="Last trade"
-              value={`${a.last_trade_side ?? ""} ${a.last_trade_at.slice(0, 16).replace("T", " ")}`.trim()}
+              label={tt.lastTrade}
+              value={`${a.last_trade_side ? labelFor(t.common.enums.side, a.last_trade_side) : ""} ${a.last_trade_at.slice(0, 16).replace("T", " ")}`.trim()}
               color={a.last_trade_side === "buy" ? POS : a.last_trade_side === "sell" ? NEG : undefined}
             />
           )}
-          {a.probation_started_at && <DetailRow label="Probation since" value={a.probation_started_at.slice(0, 10)} color={AMBER} />}
-          {a.reactivated_at && <DetailRow label="Reactivated" value={a.reactivated_at.slice(0, 10)} color={POS} />}
-          {a.retired_at && <DetailRow label="Retired" value={a.retired_at.slice(0, 10)} color={NEG} />}
-          {a.latest_lifecycle_reason && <DetailRow label="Latest reason" value={humanize(a.latest_lifecycle_reason)} />}
-          {a.execution_halt_reason && <DetailRow label="Halt reason" value={a.execution_halt_reason} color={NEG} />}
-          {a.death_reason && <DetailRow label="Death reason" value={a.death_reason} color={NEG} />}
+          {a.probation_started_at && <DetailRow label={ta.probationSince} value={a.probation_started_at.slice(0, 10)} color={AMBER} />}
+          {a.reactivated_at && <DetailRow label={ta.reactivated} value={a.reactivated_at.slice(0, 10)} color={POS} />}
+          {a.retired_at && <DetailRow label={ta.retired} value={a.retired_at.slice(0, 10)} color={NEG} />}
+          {a.latest_lifecycle_reason && <DetailRow label={ta.latestReason} value={humanize(a.latest_lifecycle_reason)} />}
+          {a.execution_halt_reason && <DetailRow label={ta.haltReason} value={a.execution_halt_reason} color={NEG} />}
+          {a.death_reason && <DetailRow label={ta.deathReason} value={a.death_reason} color={NEG} />}
         </div>
         {(a.lifecycle_history ?? []).length > 0 && (
           <div className="mt-3 border-t pt-3" style={{ borderColor: BORDER }}>
-            <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">History</p>
+            <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{ta.history}</p>
             <div className="mt-2">
               <LifecycleTimeline
                 rows={(a.lifecycle_history ?? []).slice(0, 12).map((h) => ({
-                  label: `${h.from_state ?? "—"} → ${h.to_state}`,
+                  label: `${labelFor(lc, h.from_state)} → ${labelFor(lc, h.to_state)}`,
                   reason: h.reason,
                   at: h.created_at,
                 }))}
@@ -3434,6 +3542,9 @@ function ColonyAgentHistory({
   agentId: string;
   lineage: string;
 }) {
+  const t = useT();
+  const th = t.colony.history;
+  const dateLocale = useDateLocale();
   const result = useLoad(
     [apiUrl, agentId, lineage],
     async (getToken, force) => {
@@ -3453,18 +3564,18 @@ function ColonyAgentHistory({
     },
   );
   if (result.loading && !result.data) {
-    return <p className="py-6 text-sm text-slate-500">Laddar agentens avslutade affärer…</p>;
+    return <p className="py-6 text-sm text-slate-500">{th.loading}</p>;
   }
   if (result.error) {
-    return <p role="alert" className="py-6 text-sm text-rose-700">Handelshistoriken kunde inte hämtas ({result.error}).</p>;
+    return <p role="alert" className="py-6 text-sm text-rose-700">{fill(th.error, { error: result.error })}</p>;
   }
   const episodes = result.data?.episodes ?? [];
   if (episodes.length === 0) {
     return (
       <p className="py-6 text-sm text-slate-500">
         {result.data?.rejectedForeignRows
-          ? "Inga verifierade affärer för denna agent. Backend returnerade andra agenters historik och resultatet har därför dolts."
-          : "Agenten har inga avslutade affärer ännu."}
+          ? th.foreignHidden
+          : th.noTrades}
       </p>
     );
   }
@@ -3472,38 +3583,42 @@ function ColonyAgentHistory({
   const wins = episodes.filter((trade) => trade.outcome === "win").length;
   const totalPnl = episodes.reduce((sum, trade) => sum + (num(trade.net_trade_pnl_usd) ?? 0), 0);
   const fmtClosed = (iso: string) =>
-    new Date(iso).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    new Date(iso).toLocaleString(dateLocale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const fmtHold = (minutes: number) => {
     const m = Math.round(minutes);
-    if (m < 60) return `${m} min`;
+    if (m < 60) return fill(th.holdMin, { m });
     const h = Math.floor(m / 60);
-    return h < 48 ? `${h} h ${m % 60} min` : `${Math.round(h / 24)} d`;
+    return h < 48 ? fill(th.holdHours, { h, m: m % 60 }) : fill(th.holdDays, { d: Math.round(h / 24) });
   };
 
   return (
-    <section aria-label="Agentens avslutade affärer" className="space-y-2">
+    <section aria-label={th.sectionAria} className="space-y-2">
       {result.data?.rejectedForeignRows && (
         <p role="status" className="text-xs text-amber-700">
-          Backend returnerade även andra agenters affärer. De har filtrerats bort. Kontrollera att senaste API-versionen är driftsatt.
+          {th.foreignFiltered}
         </p>
       )}
 
       {/* summary strip */}
       <div className="grid grid-cols-3 gap-2 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
         <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Affärer</p>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{th.trades}</p>
           <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">{episodes.length}</p>
-          <p className="text-[11px] text-slate-400">{episodes.length === 100 ? "de 100 senaste" : "avslutade"}</p>
+          <p className="text-[11px] text-slate-400">{episodes.length === 100 ? th.latest100 : th.closed}</p>
         </div>
         <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Vinstandel</p>
-          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">{Math.round((100 * wins) / episodes.length)} %</p>
-          <p className="text-[11px] tabular-nums text-slate-400">{wins} {wins === 1 ? "vinst" : "vinster"} av {episodes.length}</p>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{th.winRate}</p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900">
+            {fill(th.winRatePct, { n: Math.round((100 * wins) / episodes.length) })}
+          </p>
+          <p className="text-[11px] tabular-nums text-slate-400">
+            {fill(wins === 1 ? th.winOne : th.winMany, { wins, n: episodes.length })}
+          </p>
         </div>
         <div>
-          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Netto efter avgifter</p>
+          <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">{th.netAfterFees}</p>
           <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: toneColor(totalPnl) }}>{signUsd(totalPnl, 2)}</p>
-          <p className="text-[11px] text-slate-400">summa för listan</p>
+          <p className="text-[11px] text-slate-400">{th.listSum}</p>
         </div>
       </div>
 
@@ -3521,7 +3636,7 @@ function ColonyAgentHistory({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-slate-900">{trade.symbol}</span>
-                  <span className="truncate text-xs text-slate-500">{humanize(trade.exit_reason)}</span>
+                  <span className="truncate text-xs text-slate-500">{labelFor(t.common.enums.exitReason, trade.exit_reason)}</span>
                 </div>
                 <p className="mt-0.5 truncate text-xs tabular-nums text-slate-500">
                   {entry !== null && exit !== null ? `${plain(entry, 2)} → ${plain(exit, 2)}` : "—"}

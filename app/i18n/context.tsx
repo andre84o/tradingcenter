@@ -20,6 +20,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Keep <html lang> in step with the UI language (the layout renders "en").
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
 
   function handleSetLang(l: Lang) {
     setLang(l);

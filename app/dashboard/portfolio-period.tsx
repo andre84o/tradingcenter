@@ -5,6 +5,10 @@ import { CalendarIcon } from "lucide-react";
 import type { DateRange } from "react-day-picker";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { enUS, sv } from "react-day-picker/locale";
+import { useLang } from "@/app/i18n/context";
+import { fill, useDateLocale } from "@/app/i18n/labels";
+import { useT } from "@/app/i18n/useT";
 import { SAGE, pct, signUsd, toneColor, usd } from "./sage-ui";
 import { Bar, Label, apiGet, useLoad } from "./sage-live-tiles";
 
@@ -16,11 +20,7 @@ import { Bar, Label, apiGet, useLoad } from "./sage-live-tiles";
 export type PeriodKind = "day" | "week" | "month" | "custom";
 export type Period = { kind: PeriodKind; start: string; end: string };
 
-const PRESETS: { kind: Exclude<PeriodKind, "custom">; label: string }[] = [
-  { kind: "day", label: "Day" },
-  { kind: "week", label: "Week" },
-  { kind: "month", label: "Month" },
-];
+const PRESETS: { kind: Exclude<PeriodKind, "custom"> }[] = [{ kind: "day" }, { kind: "week" }, { kind: "month" }];
 
 const isoUtc = (d: Date) => d.toISOString().slice(0, 10);
 const isoLocal = (d: Date) =>
@@ -40,16 +40,16 @@ export function presetPeriod(kind: Exclude<PeriodKind, "custom">, now = new Date
   return { kind, start: isoUtc(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))), end };
 }
 
-const fmtDay = (iso: string) => {
+const fmtDay = (iso: string, locale: string = "en-GB") => {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(locale, { day: "numeric", month: "short", timeZone: "UTC" });
 };
 
 /** Short human range: "19 Oct", "13–19 Oct", "28 Sep – 4 Oct". */
-export function periodRangeLabel(p: Period): string {
-  if (p.start === p.end) return fmtDay(p.start);
-  const a = fmtDay(p.start);
-  const b = fmtDay(p.end);
+export function periodRangeLabel(p: Period, locale: string = "en-GB"): string {
+  if (p.start === p.end) return fmtDay(p.start, locale);
+  const a = fmtDay(p.start, locale);
+  const b = fmtDay(p.end, locale);
   const sameMonth = p.start.slice(0, 7) === p.end.slice(0, 7);
   return sameMonth ? `${a.split(" ")[0]}–${b}` : `${a} – ${b}`;
 }
@@ -148,6 +148,9 @@ export function PortfolioPeriodControl({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<DateRange | undefined>(undefined);
   const today = useMemo(() => new Date(), []);
+  const t = useT().portfolio.period;
+  const { lang } = useLang();
+  const dateLocale = useDateLocale();
 
   const apply = () => {
     if (!draft?.from) return;
@@ -171,7 +174,7 @@ export function PortfolioPeriodControl({
             className={pill(active)}
             style={active ? { background: "#e2f1ea", color: SAGE.ACCENT } : undefined}
           >
-            {p.label}
+            {t.presets[p.kind]}
           </button>
         );
       })}
@@ -183,15 +186,15 @@ export function PortfolioPeriodControl({
         }}
       >
         <PopoverTrigger
-          aria-label="Choose period"
-          title={period.kind === "custom" ? periodRangeLabel(period) : "Choose period"}
+          aria-label={t.choose}
+          title={period.kind === "custom" ? periodRangeLabel(period, dateLocale) : t.choose}
           className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors ${
             period.kind === "custom" ? "" : "text-slate-600 hover:bg-black/[0.04]"
           }`}
           style={period.kind === "custom" ? { background: "#e2f1ea", color: SAGE.ACCENT } : undefined}
         >
           <CalendarIcon className="size-3.5" aria-hidden />
-          {period.kind === "custom" && <span className="tabular-nums">{periodRangeLabel(period)}</span>}
+          {period.kind === "custom" && <span className="tabular-nums">{periodRangeLabel(period, dateLocale)}</span>}
         </PopoverTrigger>
         <PopoverContent
           align="end"
@@ -201,6 +204,7 @@ export function PortfolioPeriodControl({
         >
           <Calendar
             mode="range"
+            locale={lang === "sv" ? sv : enUS}
             selected={draft}
             onSelect={setDraft}
             defaultMonth={draft?.from ?? today}
@@ -214,7 +218,7 @@ export function PortfolioPeriodControl({
             <span className="text-xs tabular-nums text-slate-600">
               {draft?.from
                 ? `${isoLocal(draft.from)}${draft.to ? ` → ${isoLocal(draft.to)}` : ""}`
-                : "Pick a start and end day"}
+                : t.pickRange}
             </span>
             <div className="flex gap-1.5">
               <button
@@ -223,7 +227,7 @@ export function PortfolioPeriodControl({
                 className="rounded-lg border px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
                 style={{ borderColor: SAGE.BORDER }}
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="button"
@@ -232,7 +236,7 @@ export function PortfolioPeriodControl({
                 className="rounded-lg px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
                 style={{ background: SAGE.ACCENT }}
               >
-                Apply
+                {t.apply}
               </button>
             </div>
           </div>
@@ -251,8 +255,6 @@ function fromIso(iso: string): Date {
  * Headline P&L for the period.
  * ------------------------------------------------------------------------- */
 
-const PERIOD_TITLE: Record<PeriodKind, string> = { day: "Day P&L", week: "Week P&L", month: "Month P&L", custom: "Period P&L" };
-
 const n = (v: string | null | undefined): number | null => {
   if (v === null || v === undefined || v === "") return null;
   const x = Number(v);
@@ -264,7 +266,8 @@ const n = (v: string | null | undefined): number | null => {
 const BAR_TRACK = "#d9e5db";
 
 function Suffix({ period }: { period: Period }) {
-  return <span className="normal-case tracking-normal text-slate-400"> · {periodRangeLabel(period)}</span>;
+  const dateLocale = useDateLocale();
+  return <span className="normal-case tracking-normal text-slate-400"> · {periodRangeLabel(period, dateLocale)}</span>;
 }
 
 export function PortfolioPnlStat({
@@ -277,27 +280,30 @@ export function PortfolioPnlStat({
   dayPnlPct: number | null;
 }) {
   const { period, remote, data, loading, error } = state;
+  const tr = useT();
+  const t = tr.portfolio.period;
+  const dateLocale = useDateLocale();
   let value: number | null = dayPnl;
   let valuePct: number | null = dayPnlPct;
   let note: string | null = null;
   if (remote) {
     if (loading || !data) {
       value = null;
-      note = error ? `Unavailable (${error})` : null;
+      note = error ? fill(tr.common.unavailableWith, { error }) : null;
     } else if (data.status !== "ok" || data.pnl_usd === null) {
       value = null;
-      note = data.reason === "no_baseline_on_or_after_start" ? "No equity history yet for this period" : "Not enough equity history";
+      note = data.reason === "no_baseline_on_or_after_start" ? t.noHistoryForPeriod : t.notEnoughHistory;
     } else {
       value = n(data.pnl_usd);
       valuePct = n(data.pnl_pct);
-      if (data.used.start && data.used.start !== period.start) note = `from ${fmtDay(data.used.start)} (first recorded day)`;
+      if (data.used.start && data.used.start !== period.start) note = fill(t.fromFirstDay, { date: fmtDay(data.used.start, dateLocale) });
     }
   }
 
   return (
     <div>
       <Label>
-        {PERIOD_TITLE[period.kind]}
+        {t.title[period.kind]}
         <Suffix period={period} />
       </Label>
       {value !== null ? (
@@ -335,6 +341,9 @@ export type LiveBoxValues = {
 
 export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live: LiveBoxValues }) {
   const { period, remote, data, loading, error } = state;
+  const tr = useT();
+  const t = tr.portfolio.period;
+  const dateLocale = useDateLocale();
   const box = "rounded-xl p-3";
   const boxStyle = { background: SAGE.SURFACE_ALT };
   const pending = remote && (loading || (!data && !error));
@@ -349,7 +358,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
     return (
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <div className={box} style={boxStyle}>
-          <Label>Exposure</Label>
+          <Label>{t.exposure}</Label>
           <p className="text-sm font-semibold tabular-nums text-slate-800">
             {live.exposure !== null ? usd(live.exposure, 0) : "—"}
             {live.exposureLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.exposureLimit, 0)}</span>}
@@ -358,13 +367,13 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
             <Bar value={live.exposureUtil ?? 0} tone={SAGE.ACCENT} track={BAR_TRACK} />
           </div>
           <p className="mt-1 text-xs tabular-nums text-slate-500">
-            {live.exposureUtil !== null ? `${live.exposureUtil.toFixed(1)}% of limit` : "—"}
+            {live.exposureUtil !== null ? fill(t.ofLimit, { pct: live.exposureUtil.toFixed(1) }) : "—"}
           </p>
           <p className="mt-1 text-xs tabular-nums text-slate-500">{live.heatLine}</p>
         </div>
 
         <div className={box} style={boxStyle}>
-          <Label>Daily loss</Label>
+          <Label>{t.dailyLoss}</Label>
           <p className="text-sm font-semibold tabular-nums" style={{ color: live.dailyLoss !== null ? toneColor(-Math.abs(live.dailyLoss)) : "#334155" }}>
             {live.dailyLoss !== null ? usd(live.dailyLoss, 0) : "—"}
             {live.dailyLossLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.dailyLossLimit, 0)}</span>}
@@ -373,12 +382,12 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
             <Bar value={live.dailyLossUtil ?? 0} tone={SAGE.NEG} track={BAR_TRACK} />
           </div>
           <p className="mt-1 text-xs tabular-nums text-slate-500">
-            {live.dailyLossUtil !== null ? `${live.dailyLossUtil.toFixed(1)}% of cap` : "—"}
+            {live.dailyLossUtil !== null ? fill(t.ofCap, { pct: live.dailyLossUtil.toFixed(1) }) : "—"}
           </p>
         </div>
 
         <div className={box} style={boxStyle}>
-          <Label>AI cost / day</Label>
+          <Label>{t.aiCostDay}</Label>
           <p className="text-sm font-semibold tabular-nums text-slate-800">{live.aiDay !== null ? usd(live.aiDay, 2) : "—"}</p>
           <p className="mt-2 text-xs text-slate-500 tabular-nums">{live.footer}</p>
         </div>
@@ -390,7 +399,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
   const exposure = data?.exposure;
   const loss = data?.loss;
   const ai = data?.ai_cost;
-  const errTitle = error ? `Unavailable (${error})` : undefined;
+  const errTitle = error ? fill(tr.common.unavailableWith, { error }) : undefined;
 
   const peak = exposure?.available ? n(exposure.peak_usd) : null;
   const expLimit = exposure?.available ? n(exposure.limit_usd ?? null) : null;
@@ -410,11 +419,11 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
       <div className={box} style={boxStyle}>
         <Label>
-          Peak exposure
+          {t.peakExposure}
           <Suffix period={period} />
         </Label>
         {peak !== null ? (
-          <p className="text-sm font-semibold tabular-nums text-slate-800" title={exposure?.available && exposure.peak_at ? `Peak at ${new Date(exposure.peak_at).toLocaleString("en-GB")}` : undefined}>
+          <p className="text-sm font-semibold tabular-nums text-slate-800" title={exposure?.available && exposure.peak_at ? fill(t.peakAt, { time: new Date(exposure.peak_at).toLocaleString(dateLocale) }) : undefined}>
             {usd(peak, 0)}
             {expLimit !== null && <span className="font-medium text-slate-500"> / {usd(expLimit, 0)}</span>}
           </p>
@@ -425,23 +434,23 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
           <Bar value={peakUtil ?? 0} tone={SAGE.ACCENT} track={BAR_TRACK} />
         </div>
         <p className="mt-1 text-xs tabular-nums text-slate-500">
-          {peakUtil !== null ? `${peakUtil.toFixed(1)}% of current limit` : exposure?.available ? "at entry cost" : "—"}
+          {peakUtil !== null ? fill(t.ofCurrentLimit, { pct: peakUtil.toFixed(1) }) : exposure?.available ? t.atEntryCost : "—"}
         </p>
         <p className="mt-1 text-xs tabular-nums text-slate-500">
           {exposure?.available
-            ? `${expCurrent !== null ? `now ${usd(expCurrent, 0)} · ` : ""}${exposure.fills_in_period} fills`
+            ? `${expCurrent !== null ? `${fill(t.now, { value: usd(expCurrent, 0) })} · ` : ""}${fill(exposure.fills_in_period === 1 ? t.fillsOne : t.fillsMany, { n: exposure.fills_in_period })}`
             : "—"}
         </p>
       </div>
 
       <div className={box} style={boxStyle}>
         <Label>
-          Worst day
+          {t.worstDay}
           <Suffix period={period} />
         </Label>
         {worstLoss !== null ? (
-          <p className="text-sm font-semibold tabular-nums" style={{ color: worstLoss > 0 ? SAGE.NEG : SAGE.POS }} title={worst ? `${fmtDay(worst.date)}${worst.is_live ? " (today, live)" : ""}` : undefined}>
-            {worstLoss > 0 ? `−${usd(worstLoss, 0)}` : "no losing day"}
+          <p className="text-sm font-semibold tabular-nums" style={{ color: worstLoss > 0 ? SAGE.NEG : SAGE.POS }} title={worst ? `${fmtDay(worst.date, dateLocale)}${worst.is_live ? t.todayLive : ""}` : undefined}>
+            {worstLoss > 0 ? `−${usd(worstLoss, 0)}` : t.noLosingDay}
             {worstCap !== null && worstCap > 0 && <span className="font-medium text-slate-500"> / {usd(worstCap, 0)}</span>}
           </p>
         ) : (
@@ -451,18 +460,18 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
           <Bar value={worstUtil ?? 0} tone={SAGE.NEG} track={BAR_TRACK} />
         </div>
         <p className="mt-1 text-xs tabular-nums text-slate-500">
-          {worst ? `${fmtDay(worst.date)}${worstUtil !== null ? ` · ${worstUtil.toFixed(1)}% of cap` : ""}` : "—"}
+          {worst ? `${fmtDay(worst.date, dateLocale)}${worstUtil !== null ? ` · ${fill(t.ofCap, { pct: worstUtil.toFixed(1) })}` : ""}` : "—"}
         </p>
         <p className="mt-1 text-xs tabular-nums" style={{ color: maxDd && maxDd > 0 ? SAGE.NEG : "#64748b" }}>
           {maxDd !== null
-            ? `Max drawdown −${usd(maxDd, 0)}${maxDdPct !== null ? ` (−${maxDdPct.toFixed(2)}%)` : ""}`
+            ? `${fill(t.maxDrawdown, { value: usd(maxDd, 0) })}${maxDdPct !== null ? ` (−${maxDdPct.toFixed(2)}%)` : ""}`
             : "—"}
         </p>
       </div>
 
       <div className={box} style={boxStyle}>
         <Label>
-          AI cost
+          {t.aiCost}
           <Suffix period={period} />
         </Label>
         {cost !== null ? (
