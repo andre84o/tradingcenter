@@ -6,12 +6,23 @@ systemd services run from immutable per-commit release directories under
 `.venv`. Nothing runs from `/opt/tradingcenter/app` any more; that checkout
 is the staging source and the place `git pull` lands, not the running code.
 
-Verified on the VPS on 2026-10-20 (after step 5, PR #332): every service
-runs release `2e42860`.
+Verified on the VPS on 2026-10-20 (after PRs #334–#337: research exit
+fields, research max hold, challenger-eligibility-v2, per-symbol validation
+results): every service runs release `af57b86`.
 
 | Service | Release |
 | --- | --- |
-| api, colony, quant, intelligence, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `2e42860` |
+| api, colony, quant, intelligence, learning, research, research-runner, paper-shadow, realtime-execution, market-data, market-intel | `af57b86` |
+
+All moved from `2e42860` the same day, research and research-runner with no
+active leases; the API through `deploy/api_release_switch.py`
+(`API_RELEASE_VERIFIED`). No unit restarted on its own and the colony,
+research, research-runner and learning journals showed no errors. The
+release changes research validation and replay only; PAPER behaviour is the
+step 5 behaviour from `2e42860`.
+
+Earlier the same day (after step 5, PR #332) every service was moved to
+`2e42860`:
 
 Moved the same day from: colony and api `5a02f17`; intelligence `3333d82`
 (Macro on DeepSeek Flash, contained in `2e42860`); learning `db7f924`; all

@@ -962,7 +962,9 @@ subject och scope som experimentets `STRATEGY_HISTORICAL_VALIDATION`-post. De
 fem observationerna kopplas till den med relationen `SUPPORTS`, inte
 `SUPERSEDES`: en ersatt post döljs i sökning och listning
 (`knowledge_repository.py`), och då skulle själva resultaten försvinna ur
-kunskapsbanken.
+kunskapsbanken. **Verifierat på VPS:en 2026-10-20 (release `af57b86`):**
+avvisningen `b20fd8c8-8bab-417f-8b77-42545ad3959d` på experiment
+`e5098bfb-a505-4f83-92fe-f30173f3a9ff`, med 5 `SUPPORTS`-relationer.
 
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
@@ -1277,6 +1279,13 @@ igen med samma entry och samma exits.
 `SUPPORTS`-relationer till experimentens `OBSERVED`-poster; den refererar
 kandidaterna i `provenance.candidate_ids`.
 
+Tidigare, för v2 ensam: verdict-posten `ac9f193e-7b84-461c-8089-e077c415beff` (`TESTED_NOT_SUPPORTED`,
+`operator-verdict`) skapades för v2:s experiment
+`6bfd992b-353b-4342-bdb9-62b838aa2f4f` och har 5 `SUPPORTS`-relationer från
+dess `OBSERVED`-poster. **Verifierat på VPS:en 2026-10-20 (release
+`af57b86`).** Familjeposten ovan ersätter den inte; Knowledge Bank är
+append-only.
+
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
 
@@ -1310,8 +1319,11 @@ sweep-idén igen är MACD-villkoret det som ska ändras först, och det är ett
 beslut, inte en tröskeljustering.
 
 **Knowledge Bank:** registreras som `TESTED_NOT_SUPPORTED` med
-`projector_name = operator-verdict`, som de tidigare avvisningarna, om
-experimentets poster finns. Verifieringen läggs in här när den är gjord.
+`projector_name = operator-verdict`, som de tidigare avvisningarna.
+**Verifierat på VPS:en 2026-10-20 (release `af57b86`):** v2 kandidat A
+sparades först (experiment `1b0aa524-5a3c-473d-aa58-c421ed98f9bc`, 5
+observationer trots 0 trades); avvisningen
+`8f469d9f-2577-44ce-b04b-950241fa7cc2` har 5 `SUPPORTS`-relationer.
 
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME`,
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
@@ -1534,7 +1546,14 @@ trendvillkoret, ATR-trail i stället för procenttrail, 90 dagars hålltid).
 
 **Knowledge Bank:** registreras som `TESTED_NOT_SUPPORTED` med
 `projector_name = operator-verdict` på v2:s experiment, kopplad med
-`SUPPORTS` från observationerna. Verifieringen läggs in här när den är gjord.
+`SUPPORTS` från observationerna. **Verifierat på VPS:en 2026-10-20 (release
+`af57b86`):** v2 sparades först (experiment
+`abcfb214-ed4e-4f8a-9c82-83e6c7edbf7c`, 5 observationer); avvisningen
+`5404393d-5454-4b35-9607-335f9bb54bd5` har 5 `SUPPORTS`-relationer. v3 är
+inte avvisad och sparades som två experiment med observationer (BTC/USD
+`91b3b070-fda9-4dad-abb2-59ab56b6deea`, 6 poster; ETH/USD
+`54853c4d-8389-4132-bf45-722c83d73a90`, 7 poster), så den kan gå vidare till
+Evidence Policy.
 
 **Relaterade gap:** `MISSING_ATR_STOP_IN_GENOME` (strukturstopp kvar),
 `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`.
