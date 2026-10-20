@@ -592,6 +592,52 @@ egen stoppmodell (se "Kända begränsningar i replay").
 **Följd tills gapet är löst:** `breakout_trend`-resultat från walk-forward är
 en förenklad variant av profilen, inte profilen själv.
 
+#### `RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR`
+
+**Status:** Öppen. Registrerad i steg 5b. Kringgås med fyra kandidater och är
+inte åtgärdad.
+
+**Beskrivning:** `research_rule_spec_v1` utvärderar entry-regler med
+`entry_logic=all` (alla måste gälla) och exit-regler med `exit_logic=any`.
+Språket kan inte uttrycka antingen–eller i en entry. `_momentum_gate`
+(`breakout_trend`, `momentum-day`) har två sådana val: 5m eller 15m, och
+Bollinger-breakout eller breakout-retest. Gaten kan därför inte vara en enda
+kandidat.
+
+**Workaround i steg 5b:** `backend/scripts/run_breakout_trend_candidates.py`
+fryser en kandidat per gren (A 5m/Bollinger, B 5m/retest, C 15m/Bollinger,
+D 15m/retest). Varje kandidat kräver alla sju villkoren på sin tidsram.
+`tests/test_breakout_trend_candidates.py` visar att de fyra tillsammans ger
+samma beslut som `_momentum_gate`. Kandidaterna valideras var för sig.
+Profilens samlade beslut, där vilken gren som helst får trigga, valideras
+därför aldrig som en strategi. Fyra separata tester ökar också risken för
+selektionsbias (multipla jämförelser).
+
+**Vad som krävs för att lösa det (eget beslut):**
+- En versionerad utökning av regelspråket, t.ex. `entry_logic` som ett
+  booleskt uttrycksträd (`any`/`all` i nivåer) eller namngivna
+  regelgrupper.
+- Utökningen måste ingå i checkpoint-identiteten (exekveringssemantik) och i
+  Feature Builder/extraktionsschemat.
+- Befintliga kandidater ska bete sig byte-identiskt.
+
+**Kända avvikelser mellan körningskonfigurationen och kontrakten i steg 5b:**
+- `strategy_candidates.origin_type` tillåter bara `research_source`,
+  `post_trade` och `manual` (DB-constraint). Kandidaterna sparas därför som
+  `manual`, med `evidence.origin=system_hypothesis` och provenance till
+  profilen. Ett eget `system_hypothesis`-värde kräver en migration.
+- Knowledge Bank lagrar `evidence_quality` (`insufficient` / `weak` /
+  `medium` / `strong` / `unknown`). Evidence Policy v1 använder
+  `NOT_ENOUGH_EVIDENCE` / `EVIDENCE_SUPPORTED` / `DATA_QUALITY_BLOCKED`.
+  Steg 5b:s beskrivande etikett (`breakout-trend-evidence-label-v1`:
+  `REJECTED` / `EXPLORATORY_SIGNAL` / `REGIME_CONDITIONAL`) sparas därför i
+  experimentets sammanfattning och i kandidatens valideringssammanfattning.
+  `REPLICATED_SIGNAL` och `SUPPORTED` sätts aldrig, eftersom körningen saknar
+  oberoende fönster.
+- Den isolerade runnern köar bara validering för kandidater med research
+  source. Skriptet anropar därför `validate_strategy_candidate` direkt, med
+  samma PostgreSQL-checkpoints. Det ska köras när runnern är idle.
+
 ### Differentiated seed-agent research profiles v1
 
 The five seed lineages now also have frozen research-only strategy hypotheses.
