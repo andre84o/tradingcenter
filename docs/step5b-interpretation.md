@@ -9,6 +9,24 @@ Reglerna nedan är förslag som användaren kan justera. Justeringar ska då gö
 och committas **innan** `report.json` läses, annars är de inte längre
 förhandsbeslut.
 
+## Status 2026-10-20: körningen avbruten och arkiverad
+
+Den första körningen (40 bps, upplägg enligt `run_breakout_trend_candidates.py`
+i commit `cd60e4c`) avbröts av operatören under kandidat D, eftersom upplägget
+ska rättas före en ny körning. `persist`, `baseline` och `report` kördes aldrig,
+så inget hamnade i `research_experiments` eller Knowledge Bank. De fyra
+kandidaterna (A `d6b56820…`, B `8098d47d…`, C `766c2174…`, D `067d60ed…`)
+sattes till `status = archived` med `validation_summary.invalidated.reason =
+step5b_run_misconfigured`. Verifierat på VPS:en 2026-10-20 med release
+`adf716d` (fyra rader `rejected`/`backtesting` → `archived`). Checkpoints och
+preflight-rader i `backtest_runs` finns kvar och är inte evidens.
+
+**Inför en rättad körning:** operatören har sett valideringsloggen för A–C
+(negativa i alla regimer). Beslutsreglerna nedan skrevs före det, men en ny
+körning är inte längre blind mot de resultaten. Ändras reglerna ska det ske och
+committas innan den nya körningen startar, och det som redan setts ska
+redovisas här.
+
 ## Förhandsstatus
 
 | | |
