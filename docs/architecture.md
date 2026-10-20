@@ -1105,8 +1105,9 @@ experiments, Knowledge Bank).
   savepoint: a naming failure (for example before migration 090) is logged
   and leaves the candidate unnamed, it never blocks a candidate. Research-
   source drafts that extraction replaces are deleted with their names.
-- **Existing strategies.** `backend/scripts/backfill_strategy_names.py`
-  (dry run by default, `--apply` writes) names every candidate without a
+- **Existing strategies.** `backend/scripts/backfill_strategy_names.py`,
+  run from a release's `backend/` as `PYTHONPATH=$PWD .venv/bin/python
+  scripts/…` (dry run by default, `--apply` writes) names every candidate without a
   name with the same rules; existing names are kept.
 - **Strategy Lab.** `GET /v1/research/experiments` joins the experiment's
   candidate and returns `strategy_full_name` and `strategy_last_name` (null
