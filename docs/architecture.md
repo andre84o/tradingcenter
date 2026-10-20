@@ -1096,11 +1096,20 @@ experiments, Knowledge Bank).
   and test periods of `trend-following-1d`); A and B variants with different
   lineages (`breakout-trend-v2-1h`, `breakout-trend-v2-1h-adx`) are separate
   families. A new lineage, or a candidate without one, starts a new family
-  and prefers a last name that no strategy and no agent carries yet, so a
-  strategy family is not mistaken for an agent family while names remain.
+  with the least used last name, counting strategy and agent families: an
+  unused one while any remain, and once all 55 are taken the one the fewest
+  families share.
 - **First name reuse gap.** As for agents: `FIRST_NAME_REUSE_GAP = 20`
   candidates on either side in `(created_at, id)` order. Seeded by the
   candidate id, so a dry run shows what `--apply` writes.
+- **No duplicate full names** (added 2026-10-20 after the first backfill
+  gave three strategies the same name: research-video lineages are one
+  family each, so families share last names and the 20-candidate first-name
+  gap alone allowed a repeat). A first name already used with the
+  candidate's last name is never drawn while the family has a free one
+  (110 first names × 55 last names). Only a family that used all 110 may
+  repeat a full name, and never within `FULL_NAME_REUSE_GAP = 30`
+  candidates.
 - **At creation.** All four `strategy_candidates` inserts
   (`create_manual_research_candidate`, `create_post_trade_candidate`,
   `create_advisor_candidate` and research-source extraction in
@@ -1111,7 +1120,9 @@ experiments, Knowledge Bank).
   source drafts that extraction replaces are deleted with their names.
 - **Existing strategies.** `backend/scripts/backfill_strategy_names.py`,
   run from a release's `backend/` as `PYTHONPATH=$PWD .venv/bin/python
-  scripts/…` (dry run by default, `--apply` writes) names every candidate without a
+  scripts/…` (dry run by default, `--apply` writes; `--rename-duplicates`
+  also gives every candidate whose full name an earlier one carries a new
+  first name, the oldest keeps it and the family is unchanged) names every candidate without a
   name with the same rules; existing names are kept.
 - **Strategy Lab.** `GET /v1/research/experiments` joins the experiment's
   candidate and returns `strategy_full_name` and `strategy_last_name` (null
