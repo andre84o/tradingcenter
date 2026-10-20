@@ -987,6 +987,8 @@ def _replay_strategy_state_at_time(
         )
         snapshots[interval] = compute_quant_snapshot(
             candles=candles[start:end],
+            # No historical order book: see docs/architecture.md,
+            # "Kända begränsningar i replay".
             order_book_imbalance=0.0,
             exchange="backtest",
             symbol=prepared.symbol,
@@ -1291,6 +1293,9 @@ def prepare_multitimeframe_backtest(
                     snapshot = (
                         compute_quant_snapshot_from_prepared_frame(
                             frame=prepared_frame.iloc[start:end],
+                            # No historical order book: see
+                            # docs/architecture.md, "Kända
+                            # begränsningar i replay".
                             order_book_imbalance=0.0,
                             exchange="backtest",
                             symbol=symbol,
@@ -1309,6 +1314,8 @@ def prepare_multitimeframe_backtest(
                 else:
                     snapshot = compute_quant_snapshot(
                         candles=candles[start:end],
+                        # No historical order book: see docs/architecture.md,
+                        # "Kända begränsningar i replay".
                         order_book_imbalance=0.0,
                         exchange="backtest",
                         symbol=symbol,

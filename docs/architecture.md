@@ -553,6 +553,45 @@ faktiskt är skadlig. **Utred innan beslut.**
 **Följd om gapet lösas:** `macro-swing`s genom-fingerprint ändras. Autonom
 evolution och parent-kohorter behöver nya PAPER-utfall.
 
+#### `MISSING_ATR_STOP_IN_GENOME`
+
+**Status:** Öppen. Registrerad i steg 5a; inte åtgärdad.
+
+**Beskrivning:** Forskningsprofilen för `momentum-day` (`breakout_trend` i
+`agent_strategy_research.py`) anger stopp som ATR×[1,5; 2,0; 2,5] på 5m eller
+under en bekräftad breakout/retest-struktur. Genomet har bara `stop_loss_pct`
+och `take_profit_rr`. ATR- och strukturstopp finns endast som `EntryRiskPlan`
+i `backtest_analysis.py` (`build_atr_entry_risk_plan` m.fl.), och de används
+bara av `scripts/analyze_structure_risk_reward.py`. Walk-forward-runnern och
+Research candidate validation skickar ingen `entry_risk_plan`. Live-stoppet och
+positionsstorleken beräknas i Risk Guard (`risk.py`) från `stop_loss_pct`.
+Därför replayas och handlas profilen med ett fast procentstopp, inte med sin
+egen stoppmodell (se "Kända begränsningar i replay").
+
+**Vad som krävs för att lösa det (eget projekt, eget beslut):**
+- Ett nytt, versionerat genomfält för stoppmodellen, t.ex. modell
+  (`fixed_pct` | `atr` | `structure`), ATR-multipel, ATR-tidsram och
+  strukturbuffert. `stop_loss_pct` ska vara fallback eller default så att
+  befintliga genom är oförändrade.
+- ATR-beräkning vid signaltillfället i `evaluate_agent_signal`, så att signalen
+  bär stoppavståndet. Risk Guard (`risk.py`) måste använda det för storlek och
+  stopp-/målpris i stället för `stop_loss_pct`. Det är en ändring av Risk Guard-
+  och PAPER-beteende och kräver ett separat, uttryckligt beslut.
+- Samma stoppmodell i replay, genom `run_multitimeframe_backtest`,
+  walk-forward-runnern och candidate validation. Det ska ske via den befintliga
+  `EntryRiskPlan`-kroken, inte via en parallell implementation, och den måste
+  fail-closed när ATR saknas.
+- Fältet måste ingå i genom-fingerprint, checkpoint-identitet och
+  parameterregistret.
+- Nya golden values och en ny baseline för poäng och riskplan.
+- Påverkan på alla seeds måste prövas. Även om bara `momentum-day` byter modell
+  ändras genom-schemat för alla, och autonom evolution och mutation måste
+  hantera fältet. Seeds som byter modell får nya genom-fingerprints och behöver
+  nya PAPER-utfall.
+
+**Följd tills gapet är löst:** `breakout_trend`-resultat från walk-forward är
+en förenklad variant av profilen, inte profilen själv.
+
 ### Differentiated seed-agent research profiles v1
 
 The five seed lineages now also have frozen research-only strategy hypotheses.
@@ -582,6 +621,8 @@ separate activation decision.
 
 Full profile research uses at least 200 closed candles for EMA200 readiness and
 a 240-candle research history window. Runtime Quant history remains unchanged.
+Walk-forward reaches that window through the genome field
+`research_history_candles` (see "Walk-forward evaluation contract").
 
 ### Directional support/resistance swing research v1.1
 
@@ -1102,6 +1143,34 @@ This mode is for:
 
 It must not be presented as the performance of the full live strategy.
 
+### Kända begränsningar i replay
+
+Följande skillnader mot live är kända och inte åtgärdade. Replay-resultat som
+berörs ska redovisas med begränsningen.
+
+- **Orderbokens obalans är 0 i historiken.** `historical_candles` saknar
+  orderboksdata, så replay anropar Quant med `order_book_imbalance=0.0`
+  (`backtest.py`). I live bidrar orderbokstermen med upp till ±0,2 till varje
+  tidsrams Quant-score (`clip(imbalance)/5` i `quant.py`), och
+  `order_book_imbalance` är en uttalad indikator i `breakout_trend`-profilen
+  (`momentum-day`). `breakout_trend`-resultat i replay är därför **inte
+  jämförbara med live på orderbokstermen**. Termen går inte att rekonstruera
+  förrän historisk orderboksdata finns. Detsamma gäller i mindre grad alla
+  genom som läser Quant-scoren.
+- **`breakout_trend` replayas med `stop_loss_pct`, inte ATR-stopp.** Profilens
+  stoppmodell (ATR×1,5/2,0/2,5 på 5m eller breakout-struktur) finns inte i
+  genomet. Walk-forward-körningar av `breakout_trend` använder genomets fasta
+  `stop_loss_pct` och `take_profit_rr`. Resultatet är därför en **förenklad
+  variant av profilen, inte profilen själv**. Se gapet
+  `MISSING_ATR_STOP_IN_GENOME` under "Agent strategy" → "Registrerade gap".
+- **Profilens entry-gate körs inte i walk-forward.** `_momentum_gate`
+  (`agent_strategy_research_gates.py`) anropas i dag bara från
+  `scripts/analyze_structure_risk_reward.py --agent-strategy-profile`.
+  Walk-forward-runnern och candidate validation har ingen koppling till
+  profilgaterna. En walk-forward-körning av `breakout_trend` kräver därför att
+  gaten först uttrycks som kandidat (till exempel `research_rule_spec_v1` eller
+  `research_entry_gate_spec`). Det är ett separat beslut.
+
 ### Diagnostics
 
 Backtest output includes:
@@ -1306,6 +1375,12 @@ Benchmark rules are fixed before results are inspected:
 - high-volatility labels require at least four test windows and use the top quartile of observed test-window volatility.
 
 The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
+
+### Research history window (`research_history_candles`)
+
+Each replay Quant snapshot is computed from the last `history_candles` closed candles per timeframe. The execution protocol freezes that value, and by default it equals the runtime `QUANT_HISTORY_CANDLES` (120). At 120 candles `ema_200_warmup_complete` is always false, so EMA200-dependent research can never pass a warm-up gate through the standard protocol. A genome may set the research-only field `research_history_candles` (an integer from the runtime value up to 1000; anything else is rejected as `invalid_research_history_candles`). `build_walk_forward_execution_protocol(settings, genome=...)` freezes it, candidate validation uses it for warm-up loading, preflight and every window, and the checkpoint identity records the effective value. Genomes without the field keep byte-identical protocols and checkpoints. `execute_walk_forward` fails closed when a genome's override does not match the frozen protocol. The window changes only how much closed history precedes each test bar; window count, purge and embargo are unchanged (24 windows for 2019-01-01 -> 2026-06-30 with 365/90-day train/test). PAPER/LIVE ignore the field and keep the runtime setting.
+
+`breakout_trend` (`momentum-day` profile) uses 240: EMA200 then completes its warm-up flag (>= 200 candles) at every step. Numerically, the EMA seed still carries about 9% weight at 240 candles (0.7% at 500); Indicator Stability evaluates EMA200 only from 500 candles.
 
 ## Roadmap
 

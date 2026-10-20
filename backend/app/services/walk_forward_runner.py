@@ -52,6 +52,7 @@ from app.services.research_entry_gate import (
 from app.services.strategy_registry import (
     get_strategy_definition,
     required_timeframes_for_genome,
+    research_history_candles_for_genome,
 )
 from app.services.research_timeframe_synthesis import (
     TIMEFRAME_SYNTHESIS_VERSION,
@@ -96,6 +97,8 @@ def parse_utc_datetime(value: str | datetime) -> datetime:
 
 def build_walk_forward_execution_protocol(
     settings: Settings,
+    *,
+    genome: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "execution_version": WALK_FORWARD_EXECUTION_VERSION,
@@ -110,7 +113,10 @@ def build_walk_forward_execution_protocol(
             1,
             settings.intelligence_poll_seconds // 60,
         ),
-        "history_candles": int(settings.quant_history_candles),
+        "history_candles": research_history_candles_for_genome(
+            genome or {},
+            default=int(settings.quant_history_candles),
+        ),
         "min_candles": int(settings.quant_min_candles),
         "initial_capital_usd": "100",
         "fee_bps": str(settings.paper_fee_bps),
@@ -764,6 +770,16 @@ async def execute_walk_forward(
             "Unsupported timeframe synthesis protocol version"
         )
     replay_semantics = replay_semantics_for_protocol(protocol)
+    if frozen_genome.get("research_history_candles") is not None:
+        expected_history = research_history_candles_for_genome(
+            frozen_genome,
+            default=int(settings.quant_history_candles),
+        )
+        if int(protocol["history_candles"]) != expected_history:
+            raise ValueError(
+                "Execution protocol history_candles does not match "
+                "the genome research_history_candles"
+            )
 
     start = parse_utc_datetime(evaluation_start)
     end = parse_utc_datetime(evaluation_end)

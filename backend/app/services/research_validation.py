@@ -19,7 +19,10 @@ from app.services.research_validation_checkpoint import (
     validation_checkpoint_fingerprint,
     walk_forward_checkpoint_matches,
 )
-from app.services.strategy_registry import required_timeframes_for_genome
+from app.services.strategy_registry import (
+    required_timeframes_for_genome,
+    research_history_candles_for_genome,
+)
 from app.services.research_timeframe_synthesis import (
     SYNTHETIC_TIMEFRAME_SOURCES,
     aggregate_synthetic_candles,
@@ -625,10 +628,15 @@ async def _load_candle_sets(
     settings: Settings,
     benchmark_sma_lookback: int = 20,
     benchmark_interval: int = 240,
+    history_candles: int | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
     candle_sets: dict[int, list[dict[str, Any]]] = {}
     for interval in sorted(timeframes):
-        warmup_bars = settings.quant_history_candles + 2
+        warmup_bars = (
+            history_candles
+            if history_candles is not None
+            else settings.quant_history_candles
+        ) + 2
         if interval == benchmark_interval:
             warmup_bars = max(
                 warmup_bars,
@@ -712,6 +720,14 @@ async def validate_strategy_candidate(
     )
     if not required_timeframes and not required_features:
         hard_blockers.append("no_required_timeframes")
+    try:
+        history_candles = research_history_candles_for_genome(
+            genome,
+            default=settings.quant_history_candles,
+        )
+    except ValueError:
+        history_candles = settings.quant_history_candles
+        hard_blockers.append("invalid_research_history_candles")
 
     evidence = (
         candidate.get("evidence")
@@ -1108,6 +1124,7 @@ async def validate_strategy_candidate(
                 start=preflight_start,
                 end=history_end,
                 settings=settings,
+                history_candles=history_candles,
             )
 
             preflight = await _run_preflight_with_progress(
@@ -1125,7 +1142,7 @@ async def validate_strategy_candidate(
                         1,
                         settings.intelligence_poll_seconds // 60,
                     ),
-                    "history_candles": settings.quant_history_candles,
+                    "history_candles": history_candles,
                     "min_candles": settings.quant_min_candles,
                     "evaluation_start": preflight_start,
                     "evaluation_end": history_end,
@@ -1294,7 +1311,8 @@ async def validate_strategy_candidate(
                 )
 
             execution_protocol = build_walk_forward_execution_protocol(
-                settings
+                settings,
+                genome=genome,
             )
             execution_protocol["base_interval_minutes"] = (
                 base_interval
@@ -1367,6 +1385,7 @@ async def validate_strategy_candidate(
                     end=window.test_end,
                     settings=settings,
                     benchmark_interval=benchmark_interval,
+                    history_candles=history_candles,
                 )
                 window_result = await asyncio.to_thread(
                     evaluate_walk_forward_window,
@@ -1384,9 +1403,7 @@ async def validate_strategy_candidate(
                         settings.intelligence_poll_seconds
                         // 60,
                     ),
-                    history_candles=(
-                        settings.quant_history_candles
-                    ),
+                    history_candles=history_candles,
                     min_candles=(
                         settings.quant_min_candles
                     ),
