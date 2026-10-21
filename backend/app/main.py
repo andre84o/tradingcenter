@@ -44,6 +44,7 @@ from app.domain.research import (
     ResearchExperimentListResponse,
     ResearchExplainRequest,
     ResearchHubCardRequest,
+    ResearchQueueAddRequest,
     ResearchExperimentStatus,
     ResearchExperimentType,
     ResearchExperimentWindowsResponse,
@@ -73,6 +74,20 @@ from app.services.research_explain import (
     summary_payload,
 )
 from app.services.research_ai_proposals import PostgresResearchProposalRepository
+from app.services.research_hub_queue import (
+    HubQueueConflict,
+    add_profile_test,
+    check_rerun_possible,
+    parent_entry,
+    queue_approved_rerun,
+    queue_jobs,
+)
+from app.services.research_queue import Queue as ResearchQueue, QueueError
+from app.services.research_test_profiles import (
+    PROFILES_VERSION,
+    ResearchProfileError,
+    describe_profiles,
+)
 from app.services.research_hub_repository import (
     PostgresResearchHubRepository,
     ResearchHubExperimentNotFound,
@@ -2051,37 +2066,135 @@ async def research_proposal_approve(
 ):
     """Approve one Test-Robot AI proposal ("Godkänn förslag och kör igen").
 
-    Marks it approved; the next research orchestrator run (nightly timer)
-    queues the rerun with the proposed allow-listed change on the next
-    unused period. Nothing runs from the API, and nothing changes a frozen
-    spec, PAPER or LIVE.
+    For a profile test the rerun (the approved change on the profile's next
+    test step) is appended to the queue at once and the nightly robot runs
+    it; on the last step there is nothing to rerun (409). A free-form
+    operator entry, or a queue the API could not write, is queued by the
+    next robot run instead. Nothing runs from the API, and nothing changes a
+    frozen spec, PAPER or LIVE.
     """
     _require_research_results_repository()
-    repository = _research_proposal_repository(get_settings())
+    settings = get_settings()
+    repository = _research_proposal_repository(settings)
+    queue = _research_queue(settings)
+    try:
+        existing = await repository.get(proposal_id=proposal_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Research proposals unavailable"
+        ) from exc
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    if existing["status"] != "proposed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Proposal is {existing['status']}, not proposed",
+        )
+    try:
+        parent = parent_entry(queue, str(existing.get("queue_entry_id") or ""))
+        check_rerun_possible(parent)
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (QueueError, OSError):
+        # Unreadable queue: approve anyway, the nightly run queues it.
+        parent = None
     try:
         approved = await repository.approve(
             proposal_id=proposal_id,
             approved_by=str(user.get("id")) if user.get("id") else None,
         )
-        if approved is None:
-            existing = await repository.get(proposal_id=proposal_id)
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail="Research proposals unavailable"
         ) from exc
     if approved is None:
-        if existing is None:
-            raise HTTPException(status_code=404, detail="Proposal not found")
-        raise HTTPException(
-            status_code=409,
-            detail=f"Proposal is {existing['status']}, not proposed",
-        )
-    return {
+        raise HTTPException(status_code=409, detail="Proposal is no longer proposed")
+    response = {
         "id": str(approved["id"]),
         "status": approved["status"],
         "approved_at": approved["approved_at"].isoformat(),
+        "rerun_entry_id": None,
         "queued_by": "next research orchestrator run (nightly)",
     }
+    if parent is None or not parent.get("profile"):
+        return response
+    try:
+        entry_id = queue_approved_rerun(queue, approved)
+        await repository.mark_queued(proposal_id=proposal_id, rerun_entry_id=entry_id)
+    except (QueueError, ResearchProfileError, OSError) as exc:
+        # Approved stays approved; the nightly run queues it instead.
+        return {**response, "queue_error": str(exc)[:300]}
+    return {
+        **response,
+        "status": "queued",
+        "rerun_entry_id": entry_id,
+        "queued_by": "research hub (runs in the next nightly robot run)",
+    }
+
+
+def _research_queue(settings):
+    return ResearchQueue(settings.research_orchestrator_queue_path)
+
+
+@protected_api.get("/research/profiles")
+async def research_profiles():
+    """The research test profiles: strategy, timeframe and test steps are
+    owned by the backend; the Research Hub only picks profile and symbol."""
+    return {"version": PROFILES_VERSION, "profiles": describe_profiles()}
+
+
+@protected_api.get("/research/queue")
+async def research_queue_jobs():
+    """The Test-Robot queue as Research Hub job cards (newest first)."""
+    settings = get_settings()
+    try:
+        payload = _research_queue(settings).load()
+    except (QueueError, OSError) as exc:
+        raise HTTPException(
+            status_code=503, detail="Research queue unavailable"
+        ) from exc
+    entries = payload.get("entries") or []
+    proposals: dict = {}
+    names: dict = {}
+    if settings.database_url:
+        try:
+            proposals = await _research_proposal_repository(settings).for_entries(
+                entry_ids=[e["id"] for e in entries]
+            )
+        except Exception:
+            proposals = {}
+        try:
+            names = await _research_hub_repository(settings).strategy_names(
+                candidate_ids=[
+                    str((e.get("result") or {}).get("candidate_id") or "")
+                    for e in entries
+                ]
+            )
+        except Exception:
+            names = {}
+    return {"jobs": queue_jobs(payload, proposals=proposals, names=names)}
+
+
+@protected_api.post("/research/queue")
+async def research_queue_add(request: ResearchQueueAddRequest):
+    """"Starta test": append step 0 of a profile for one symbol. Only a
+    queue entry is written; the nightly Test-Robot runs it."""
+    settings = get_settings()
+    try:
+        entry = add_profile_test(
+            _research_queue(settings),
+            profile=request.profile,
+            symbol=request.symbol,
+        )
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ResearchProfileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (QueueError, OSError) as exc:
+        raise HTTPException(
+            status_code=503, detail="Research queue unavailable"
+        ) from exc
+    return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
 
 
 def _research_proposal_repository(settings):

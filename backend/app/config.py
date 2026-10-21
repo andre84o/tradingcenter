@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     # Test-Robot: one DeepSeek Flash proposal per rejected or no-trade test
     # (research_proposal role), applied only after operator approval.
     research_ai_proposal_enabled: bool = True
+    # The Test-Robot queue the Research Hub reads and appends to (the API
+    # never runs a test; the robot does, nightly).
+    research_orchestrator_queue_path: str = (
+        "/var/lib/tradingcenter/research-orchestrator/queue.json"
+    )
     # Phase 3 autonomous learning integration. Both default off. The
     # autonomous hand-off needs the operator queue flag (same path, same
     # safety checks) and runs in the learning worker at most once per

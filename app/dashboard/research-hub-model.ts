@@ -1,101 +1,103 @@
-// Research Hub: pure data mapping for the experiment cards and the AI call.
-// No React and no imports, so `node --test` runs it without a bundler
-// (app/dashboard/research-hub-model.test.ts).
+// Research Hub: pure data mapping for the queue job cards, the start form
+// and the approve call. No React and no imports, so `node --test` runs it
+// without a bundler (app/dashboard/research-hub-model.test.ts).
+//
+// The backend owns the test rules (app/services/research_test_profiles.py):
+// a profile fixes strategy, timeframe, cadence and the test steps. The hub
+// only chooses a profile and a symbol, and every button only appends to the
+// Test-Robot queue; the nightly robot runs the tests.
 
-export type HubMetric = Record<string, string | number | null | undefined>;
-
-export type HubExperiment = {
-  id: string;
-  name: string;
-  status: string;
-  symbol: string;
-  lineage: string;
-  strategy_type: string;
-  strategy_full_name?: string | null;
-  strategy_number?: number | null;
-  experiment_number?: number | null;
-  summary: {
-    strategy?: HubMetric;
-    trade_count?: number;
-    return_pct?: string | null;
-    win_rate_pct?: string | null;
-    max_drawdown_pct?: string | null;
-    evidence_level?: string | null;
-    exit_reason_counts?: Record<string, number>;
-    diagnosis?: {
-      trade_diagnosis?: { exit_reasons?: Record<string, number> }[];
-    };
-  };
+/** One research profile as GET /v1/research/profiles returns it. */
+export type HubProfile = {
+  key: string;
+  label: string;
+  strategy_family: string;
+  spec_version: string;
+  timeframe: string;
+  timeframe_minutes: number;
+  symbols: string[];
+  steps: { step: number; kind: StepKind; start: string; end: string }[];
 };
 
-/** A Test-Robot AI proposal for a rejected or no-trade test (migration 093). */
-export type AiProposal = {
-  id: string;
-  status: "proposed" | "invalid" | "approved" | "queued";
-  explanation: string;
+export type StepKind = "in_sample" | "out_of_sample" | "out_of_sample_2";
+
+/** The robot's AI proposal for a rejected or no-trade job. */
+export type JobProposal = {
+  id: string | null;
+  status: string;
+  explanation: string | null;
   parameter: string | null;
   current_value: string | null;
   proposed_value: string | null;
-  created_at: string;
+  invalid_reason: string | null;
   rerun_entry_id: string | null;
+  has_next_step: boolean;
+  can_approve: boolean;
 };
 
-export type HubCard = HubExperiment & {
-  evaluation_start: string;
-  evaluation_end: string;
-  added_at: string;
-  explanation: StoredExplanation | null;
-  ai_proposal?: AiProposal | null;
+/** One queue entry as GET /v1/research/queue returns it. */
+export type HubJob = {
+  id: string;
+  profile: string | null;
+  profile_label: string;
+  strategy_family: string;
+  spec_version: string;
+  step: number | null;
+  step_kind: StepKind | null;
+  test_period: { start: string; end: string };
+  symbols: string[];
+  status: string;
+  added_at?: string | null;
+  finished_at?: string | null;
+  current_step?: string | null;
+  error?: { step?: string | null; reason?: string | null; returncode?: number | null } | null;
+  missing_data?: string[] | null;
+  parameter_overrides?: Record<string, string> | null;
+  strategy_full_name?: string | null;
+  strategy_number?: number | null;
+  result?: {
+    trade_count: number | null;
+    net_pnl_usd: string | null;
+    candidate_status?: string | null;
+    rejection_reason?: string | null;
+    evidence_level?: string | null;
+  } | null;
+  ai_proposal?: JobProposal | null;
 };
 
-/** Only a proposed (not invalid, approved or queued) proposal can be approved. */
-export function canApprove(p: AiProposal | null | undefined): boolean {
-  return !!p && p.status === "proposed" && !!p.parameter && p.proposed_value !== null;
+export type JobState = "pending" | "running" | "completed" | "failed" | "missing_data";
+export type JobTone = "warn" | "pos" | "neg" | "neutral";
+
+export const HUB_PROFILES_PATH = "/v1/research/profiles";
+export const HUB_QUEUE_PATH = "/v1/research/queue";
+
+/** Väntar, Körs, Klar, Misslyckad (rejected or error), Saknar data. */
+export function jobState(job: Pick<HubJob, "status">): JobState {
+  switch ((job.status || "").toLowerCase()) {
+    case "pending":
+      return "pending";
+    case "running":
+      return "running";
+    case "completed":
+      return "completed";
+    case "skipped_insufficient_data":
+      return "missing_data";
+    default:
+      return "failed";
+  }
 }
 
-/** "Godkänn förslag och kör igen": POST /v1/research/proposals/{id}/approve. */
-export function approvePath(proposalId: string): string {
-  return `/v1/research/proposals/${encodeURIComponent(proposalId)}/approve`;
+export function jobTone(state: JobState): JobTone {
+  if (state === "pending" || state === "running") return "warn";
+  if (state === "completed") return "pos";
+  if (state === "missing_data") return "neutral";
+  return "neg";
 }
 
-export type HubWindow = {
-  test_start: string;
-  test_end: string;
-  strategy_return_pct?: string | number | null;
-};
-
-export type CardState = "running" | "completed" | "rejected" | "failed";
-export type CardTone = "warn" | "pos" | "neg";
-
-/** Strategy families offered by the (disabled) start form. */
-export const HUB_STRATEGIES = [
-  "breakout-trend-v2",
-  "trend-following",
-  "mean-reversion",
-] as const;
-export const HUB_TIMEFRAMES = ["1h", "4h", "1d"] as const;
-export const HUB_PERIODS = ["windows-10-14", "all-24-windows"] as const;
-export const HUB_SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
-
-/** The operator's chosen cards (migration 092), with their stored answer. */
-export const HUB_CARDS_PATH = "/v1/research/hub/cards";
-/** Existing research tests offered by "Lägg till kort". */
-export const HUB_EXPERIMENTS_PATH =
-  "/v1/research/experiments?experiment_type=walk_forward&limit=200";
-export const HUB_EXPLAIN_PATH = "/v1/research/explain";
-
-export type StoredExplanation = {
-  explanation: string;
-  provider: string;
-  model: string;
-  estimated_cost_usd: string;
-  created_at: string;
-  /** False when written for an older experiment or prompt version. */
-  current?: boolean;
-  cached?: boolean;
-};
-
-const REJECTED_LEVELS = new Set(["REJECTED", "TESTED_NOT_SUPPORTED"]);
+/** Headline: the strategy's human name once the robot created it. */
+export function jobName(job: Pick<HubJob, "strategy_full_name" | "profile_label">): string {
+  return job.strategy_full_name?.trim() || job.profile_label;
+}
 
 function toNumber(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -103,80 +105,35 @@ function toNumber(value: string | number | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** running (yellow), rejected/failed (red), otherwise completed (green). */
-export function cardState(e: HubExperiment): CardState {
-  const status = (e.status || "").toLowerCase();
-  if (status === "running") return "running";
-  if (status === "failed") return "failed";
-  const level = (e.summary?.evidence_level || "").toUpperCase();
-  return REJECTED_LEVELS.has(level) ? "rejected" : "completed";
-}
-
-export function cardTone(state: CardState): CardTone {
-  if (state === "running") return "warn";
-  return state === "completed" ? "pos" : "neg";
-}
-
-export function tradeCount(e: HubExperiment): number | null {
-  return toNumber(e.summary?.strategy?.trade_count ?? e.summary?.trade_count ?? null);
-}
-
-/** Exit reasons from the diagnosis when persisted, else the summary counts. */
-export function exitReasons(e: HubExperiment): Record<string, number> {
-  const diagnosed = e.summary?.diagnosis?.trade_diagnosis?.[0]?.exit_reasons;
-  if (diagnosed && Object.keys(diagnosed).length) return diagnosed;
-  return e.summary?.exit_reason_counts ?? {};
-}
-
-export function detailMetrics(e: HubExperiment) {
-  const m = e.summary?.strategy ?? {};
+export function jobMetrics(job: Pick<HubJob, "result">) {
+  const r = job.result ?? null;
   return {
-    trades: tradeCount(e),
-    netPnlUsd: toNumber(m.net_pnl_usd ?? null),
-    compoundReturnPct: toNumber(m.compound_return_pct ?? e.summary?.return_pct ?? null),
-    winRatePct: toNumber(m.win_rate_pct ?? e.summary?.win_rate_pct ?? null),
-    maxDrawdownPct: toNumber(m.worst_max_drawdown_pct ?? e.summary?.max_drawdown_pct ?? null),
-    evidenceLevel: e.summary?.evidence_level ?? null,
+    trades: r ? toNumber(r.trade_count) : null,
+    netPnlUsd: r ? toNumber(r.net_pnl_usd) : null,
+    evidenceLevel: r?.evidence_level ?? null,
+    rejectionReason: r?.rejection_reason ?? null,
   };
 }
 
-/**
- * Annualised window Sharpe, as the research report computes it: mean over
- * sample standard deviation of the window returns, times sqrt(365 / test
- * days). Null with fewer than two windows or no dispersion.
- */
-export function windowSharpe(windows: HubWindow[]): number | null {
-  const returns = windows
-    .map((w) => toNumber(w.strategy_return_pct ?? null))
-    .filter((v): v is number => v !== null);
-  if (returns.length < 2 || !windows.length) return null;
-  const days =
-    (Date.parse(windows[0].test_end) - Date.parse(windows[0].test_start)) / 86_400_000;
-  if (!(days > 0)) return null;
-  const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
-  const variance =
-    returns.reduce((a, b) => a + (b - mean) ** 2, 0) / (returns.length - 1);
-  if (!(variance > 0)) return null;
-  return (mean / Math.sqrt(variance)) * Math.sqrt(365 / Math.round(days));
+/** The selected profile, falling back to the first one. */
+export function selectedProfile(profiles: HubProfile[], key: string): HubProfile | null {
+  return profiles.find((p) => p.key === key) ?? profiles[0] ?? null;
 }
 
-/**
- * Tests the "Lägg till kort" list offers: matching the form's strategy and
- * symbol ("" = all) and not already a card.
- */
-export function pickableExperiments<T extends HubExperiment>(
-  rows: T[],
-  strategy: string,
-  symbol: string,
-  cardIds: Iterable<string> = [],
-): T[] {
-  const taken = new Set(cardIds);
-  return rows.filter(
-    (e) =>
-      !taken.has(e.id) &&
-      (!strategy || (e.lineage || "").startsWith(strategy)) &&
-      (!symbol || e.symbol === symbol),
-  );
+/** A symbol the profile allows, falling back to its first one. */
+export function selectedSymbol(profile: HubProfile | null, symbol: string): string {
+  if (!profile) return "";
+  return profile.symbols.includes(symbol) ? symbol : profile.symbols[0] ?? "";
+}
+
+/** Only a proposal the backend marks approvable (a next step exists). */
+export function canApprove(p: JobProposal | null | undefined): boolean {
+  return !!p && p.can_approve === true && !!p.id;
+}
+
+/** "Godkänn förslag och kör igen": POST /v1/research/proposals/{id}/approve. */
+export function approvePath(proposalId: string): string {
+  return `/v1/research/proposals/${encodeURIComponent(proposalId)}/approve`;
 }
 
 function jsonInit(method: string, token: string, body?: unknown): RequestInit {
@@ -192,21 +149,7 @@ export function approveRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
 
-/** "Lägg till": POST /v1/research/hub/cards. */
-export function addCardRequest(experimentId: string, token: string): RequestInit {
-  return jsonInit("POST", token, { experiment_id: experimentId });
-}
-
-/** Card "×": DELETE /v1/research/hub/cards/{id}. */
-export function removeCardPath(experimentId: string): string {
-  return `${HUB_CARDS_PATH}/${encodeURIComponent(experimentId)}`;
-}
-
-export function removeCardRequest(token: string): RequestInit {
-  return jsonInit("DELETE", token);
-}
-
-/** The fetch init for "Explain with AI". */
-export function explainRequest(experimentId: string, token: string): RequestInit {
-  return jsonInit("POST", token, { experiment_id: experimentId });
+/** "Starta test": POST /v1/research/queue with a profile and a symbol only. */
+export function startRequest(profile: string, symbol: string, token: string): RequestInit {
+  return jsonInit("POST", token, { profile, symbol });
 }

@@ -6,8 +6,10 @@ explain the problem and to propose exactly one allow-listed parameter change
 (app.services.research_parameter_overrides). The answer is stored in the
 queue entry (``ai_proposal``) and in ``research_ai_proposals`` (migration
 093), where the Research Hub shows it. Only after the operator approves it
-does the next robot run queue a rerun, on the next unused period of the same
-length. Nothing here changes a frozen spec, a candidate, PAPER or LIVE.
+is a rerun queued: for a profile entry on the profile's next test step
+(app.services.research_test_profiles), for a free-form operator entry on the
+next unused period of the same length. Nothing here changes a frozen spec, a
+candidate, PAPER or LIVE.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from app.services.research_parameter_overrides import (
 
 PROPOSAL_ROLE = "research_proposal"
 AI_USAGE_PURPOSE = "research:proposal"
-PROPOSAL_VERSION = "research-ai-proposal-v1"
+PROPOSAL_VERSION = "research-ai-proposal-v2"
 MAX_DATA_CHARS = 8000
 
 SYSTEM_PROMPT = (
@@ -43,12 +45,19 @@ SYSTEM_PROMPT = (
     '{"forklaring": "<vad problemet är>", "parameter": "<ett namn ur '
     'listan>", "nytt_varde": <tal>}.'
 )
+# The operator's wording (2026-10-21). The list names the allow-listed
+# parameters in plain Swedish; "tillatna_parametrar" in [DATA] maps them to
+# the exact names, current values and bounds this strategy has.
+PARAMETER_LIST = (
+    "stoppavstånd min/max, stoppbuffert, ATR-stopp, trail-ATR, "
+    "trail-aktivering, maxhålltid, volymtröskel"
+)
 PROMPT_TEMPLATE = (
-    "Du är en trading-expert. Här är resultatet av ett strategitest: {data}. "
-    "Förklara på enkel svenska vad problemet är och föreslå en konkret "
-    "åtgärd (t.ex. 'sänk stop-loss till 0,5 ATR'). Svara kort och konkret. "
-    "Åtgärden måste vara exakt en ändring av en parameter i "
-    "\"tillatna_parametrar\", med ett nytt värde inom dess gränser."
+    "Du är en trading-expert. Här är resultatet: {data}. Förklara på enkel "
+    "svenska vad problemet är. Föreslå EN parameter att ändra (t.ex. "
+    "stop-loss) och ett nytt värde. Välj parametern från denna lista: "
+    "[" + PARAMETER_LIST + "]. Använd parameterns exakta namn ur "
+    "\"tillatna_parametrar\" och ett nytt värde inom dess gränser."
 )
 
 
@@ -78,6 +87,7 @@ def proposal_payload(
         "strategi": entry["strategy_family"],
         "spec": entry["spec_version"],
         "period": entry["test_period"],
+        **({"teststeg": entry["step"]} if entry.get("profile") else {}),
         "symboler": entry["symbols"],
         "kostnader": "10 bps avgift + 5 bps slippage per sida (0,30 % tur och retur)",
         "resultat": {
@@ -279,6 +289,21 @@ class PostgresResearchProposalRepository:
                 row = await cur.fetchone()
                 return dict(row) if row else None
 
+    async def for_entries(self, *, entry_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Queue entry id -> its proposal row (the approval state)."""
+        if not entry_ids:
+            return {}
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select * from public.research_ai_proposals
+                     where queue_entry_id = any(%s)
+                    """,
+                    (list(entry_ids),),
+                )
+                return {row["queue_entry_id"]: dict(row) for row in await cur.fetchall()}
+
     async def approved(self) -> list[dict[str, Any]]:
         async with self._connection() as conn:
             async with conn.cursor() as cur:
@@ -308,22 +333,43 @@ class PostgresResearchProposalRepository:
             await conn.commit()
 
 
-def rerun_entry(
-    proposal: dict[str, Any],
-    *,
-    existing_ids: set[str],
-    today: date,
-) -> dict[str, Any]:
-    """The pending queue entry for an approved proposal."""
-    period, reused = next_period(
-        str(proposal["test_period_start"]), str(proposal["test_period_end"]), today=today,
-    )
-    overrides = normalize_overrides(
+def rerun_overrides(proposal: dict[str, Any]) -> dict[str, str]:
+    """The tested entry's overrides plus the approved change."""
+    return normalize_overrides(
         {
             **(proposal.get("base_parameter_overrides") or {}),
             proposal["parameter"]: proposal["proposed_value"],
         }
     )
+
+
+def rerun_entry(
+    proposal: dict[str, Any],
+    *,
+    existing_ids: set[str],
+    today: date,
+    parent: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The pending queue entry for an approved proposal.
+
+    A profile entry (``parent["profile"]``) is rerun on the profile's next
+    test step, never on a period it was derived from; on the last step
+    there is no rerun (ResearchProfileError). A free-form operator entry is
+    rerun on the next unused period of the same length.
+    """
+    if parent is not None and parent.get("profile"):
+        from app.services.research_test_profiles import next_step_entry
+
+        return next_step_entry(
+            parent,
+            parameter_overrides=rerun_overrides(proposal),
+            proposal_id=str(proposal["id"]),
+            existing_ids=existing_ids,
+        )
+    period, reused = next_period(
+        str(proposal["test_period_start"]), str(proposal["test_period_end"]), today=today,
+    )
+    overrides = rerun_overrides(proposal)
     return {
         "id": rerun_entry_id(proposal["queue_entry_id"], existing_ids),
         "strategy_family": proposal["strategy_family"],

@@ -111,6 +111,16 @@ class ResearchExplainRequest(BaseModel):
     summary: dict[str, Any] | None = None
 
 
+class ResearchQueueAddRequest(BaseModel):
+    """Research Hub "Starta test": a profile and a symbol, nothing else.
+
+    The profile owns timeframe, period (step 0) and cadence.
+    """
+
+    profile: str = Field(min_length=1, max_length=64)
+    symbol: str = Field(min_length=3, max_length=20)
+
+
 class ResearchHubCardRequest(BaseModel):
     """Research Hub: add one existing research experiment as a card."""
 
