@@ -175,7 +175,7 @@ export function CapabilityCenterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: 
   return (
     <Tile
       id="sg-capability"
-      className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${tileOpen ? "" : " self-start"}`}
+      className={`md:col-span-6 xl:col-span-4${tileOpen ? "" : " self-start"}`}
       maxH={tileOpen ? maxH : undefined}
     >
       <div className={stickyHeader(tileOpen, "mb-3 pb-3")} style={{ background: SAGE.SURFACE }}>

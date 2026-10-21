@@ -339,28 +339,6 @@ export const learning = {
         note: "Skapas från lagrad evidens utan AI-anrop. Inga hemligheter tas med.",
       },
     },
-    findings: {
-      title: "Inlärning — feature-fynd",
-      run: "körning {at} · {source}",
-      olderRunNotice:
-        "Senaste analysen ({at}) har inga sparade fynd — visar senaste analys med fynd.",
-      noAnalysis: "Ingen inlärningsanalys än.",
-      metrics: "{supported} stödda · {same} samma symbol · {cross} korssymbol",
-      empty: "Inga feature-fynd i de senaste analyserna.",
-      effect: "effekt {v}",
-      consistent: "{n}% samstämmiga",
-      coverage: "täckning {n}%",
-      evidenceSupported: "✓ stöds av evidens",
-      rankIcTitle: "Rank IC: Spearman-korrelation mellan featuren och tradens avkastning",
-    },
-    regimePerf: {
-      title: "Resultat per regim",
-      regimeVol: "Regim · vol",
-      win: "Vinst",
-      mean: "Snitt",
-      whereItLoses: "Där den förlorar",
-      winLoss: "{wins}V / {losses}F",
-    },
     costDrag: {
       title: "Cost-drag-fördelning",
       empty: "Ingen cost-drag-fördelning i den senaste analysen.",
@@ -433,17 +411,6 @@ export const learning = {
         completed: "klar",
         failed: "misslyckad",
       },
-      featureStatus: {
-        signal: "signal",
-        no_signal: "ingen signal",
-        unscored: "ej poängsatt",
-        no_data: "ingen data",
-      },
-      evidencePolicy: {
-        NOT_ENOUGH_EVIDENCE: "inte tillräcklig evidens",
-        EVIDENCE_SUPPORTED: "stöds av evidens",
-        DATA_QUALITY_BLOCKED: "blockerad av datakvalitet",
-      },
       calibrationEvidence: {
         OBSERVATIONAL: "observationell",
         INSUFFICIENT_EVIDENCE: "otillräcklig evidens",
@@ -451,12 +418,6 @@ export const learning = {
         INSUFFICIENT_CLASS_SUPPORT: "otillräckligt klasstöd",
       },
       scopeType: { lineage: "lineage", symbol: "symbol", regime: "regim" },
-      volatility: {
-        compressed: "komprimerad",
-        normal: "normal",
-        expanded: "expanderad",
-        unknown: "okänd",
-      },
     },
   },
   en: {
@@ -795,28 +756,6 @@ export const learning = {
         note: "Built from stored evidence without an AI call. No secrets are included.",
       },
     },
-    findings: {
-      title: "Learning — feature findings",
-      run: "run {at} · {source}",
-      olderRunNotice:
-        "The latest analysis ({at}) has no saved findings — showing the latest analysis with findings.",
-      noAnalysis: "No learning analysis yet.",
-      metrics: "{supported} supported · {same} same-symbol · {cross} cross-symbol",
-      empty: "No feature findings in recent analyses.",
-      effect: "effect {v}",
-      consistent: "{n}% consistent",
-      coverage: "coverage {n}%",
-      evidenceSupported: "✓ evidence supported",
-      rankIcTitle: "Rank IC: Spearman correlation between the feature and trade return",
-    },
-    regimePerf: {
-      title: "Performance by regime",
-      regimeVol: "Regime · vol",
-      win: "Win",
-      mean: "Mean",
-      whereItLoses: "Where it loses",
-      winLoss: "{wins}W / {losses}L",
-    },
     costDrag: {
       title: "Cost-drag attribution",
       empty: "No cost-drag attribution in the latest analysis.",
@@ -889,17 +828,6 @@ export const learning = {
         completed: "completed",
         failed: "failed",
       },
-      featureStatus: {
-        signal: "signal",
-        no_signal: "no signal",
-        unscored: "unscored",
-        no_data: "no data",
-      },
-      evidencePolicy: {
-        NOT_ENOUGH_EVIDENCE: "not enough evidence",
-        EVIDENCE_SUPPORTED: "evidence supported",
-        DATA_QUALITY_BLOCKED: "data quality blocked",
-      },
       calibrationEvidence: {
         OBSERVATIONAL: "observational",
         INSUFFICIENT_EVIDENCE: "insufficient evidence",
@@ -907,12 +835,6 @@ export const learning = {
         INSUFFICIENT_CLASS_SUPPORT: "insufficient class support",
       },
       scopeType: { lineage: "lineage", symbol: "symbol", regime: "regime" },
-      volatility: {
-        compressed: "compressed",
-        normal: "normal",
-        expanded: "expanded",
-        unknown: "unknown",
-      },
     },
   },
 } as const;

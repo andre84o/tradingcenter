@@ -143,7 +143,6 @@ const H = {
   strategy: 882,
   champion: 882,
   challengers: 210,
-  learning: 784,
   costDrag: 784,
   ingestion: 784,
   capability: 784,
@@ -243,7 +242,6 @@ const SECTIONS = [
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-challengers", key: "challengers" },
   { id: "sg-research-hub", key: "researchHub" },
-  { id: "sg-learning", key: "learning" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
   { id: "sg-system", key: "system" },
@@ -834,7 +832,7 @@ export function SageDashboard({
             {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles
               apiUrl={apiUrl}
-              maxH={{ learning: H.learning, costDrag: H.costDrag, ingestion: H.ingestion }}
+              maxH={{ costDrag: H.costDrag, ingestion: H.ingestion }}
             />
             <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 

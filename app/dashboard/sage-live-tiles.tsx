@@ -1649,18 +1649,6 @@ type Finding = {
   };
 };
 
-type EvidencePolicy = {
-  status: string;
-  result_json?: {
-    supported_features?: string[];
-    metrics?: {
-      same_symbol_replications?: number;
-      cross_symbol_confirmations?: number;
-      supported_feature_count?: number;
-    };
-  };
-};
-
 type ResearchJob = {
   id: string;
   status: string;
@@ -2016,45 +2004,14 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
   );
 }
 
-/** Centred rank-IC bar (−0.3 … 0 … +0.3) with ICIR; hidden for pre-v1.3 runs. */
-function RankIcBar({ finding }: { finding: Finding }) {
-  const t = useT();
-  const eff = finding.result_json?.effectiveness;
-  const ic = eff?.status === "available" ? num(eff.rank_ic ?? null) : null;
-  const icir = eff?.status === "available" ? num(eff.icir ?? null) : null;
-  if (ic === null) return null;
-  const w = Math.min(1, Math.abs(ic) / 0.3) * 50;
-  return (
-    <div className="mt-2" title={t.learning.findings.rankIcTitle}>
-      <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
-        <span className="text-slate-500">rank IC</span>
-        <span>
-          <span className="font-semibold" style={{ color: toneColor(ic) }}>
-            {ic >= 0 ? "+" : ""}
-            {ic.toFixed(3)}
-          </span>
-          {icir !== null && <span className="text-slate-500"> · ICIR {icir.toFixed(2)}</span>}
-        </span>
-      </div>
-      <div className="relative h-2 w-full overflow-hidden rounded-full" style={{ background: SURFACE }}>
-        <div className="absolute inset-y-0 left-1/2 w-px" style={{ background: BORDER }} />
-        <div
-          className="absolute inset-y-0 rounded-full"
-          style={{ background: ic >= 0 ? POS : NEG, left: ic >= 0 ? "50%" : `${50 - w}%`, width: `${w}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-/** Learning + Cost-drag + Research ingestion (the Capability center tile is
+/** Cost-drag + Research ingestion (the Capability center tile is
  *  CapabilityCenterTile in capability-center.tsx, rendered right after). */
 export function LearningTiles({
   apiUrl,
   maxH,
 }: {
   apiUrl: string;
-  maxH: { learning?: number; costDrag?: number; ingestion?: number };
+  maxH: { costDrag?: number; ingestion?: number };
 }) {
   const t = useT();
   const dateLocale = useDateLocale();
@@ -2064,45 +2021,23 @@ export function LearningTiles({
     const runs = list.analyses ?? [];
     const latest = runs[0];
     if (!latest) return null;
-    // The newest runs can have no persisted findings; show the newest run that has some.
+    // The newest runs can have no persisted findings; cost-drag reads the newest run that has some.
     let run = latest;
-    let findings: Finding[] = [];
     for (const r of runs) {
       const f = await apiGet<{ findings: Finding[] }>(apiUrl, `/v1/learning/analyses/${r.id}/findings`, token, force)
         .then((x) => x.findings ?? [])
         .catch(() => [] as Finding[]);
       if (f.length > 0) {
         run = r;
-        findings = f;
         break;
       }
     }
-    const [detail, policy] = await Promise.all([
-      apiGet<AnalysisDetail>(apiUrl, `/v1/learning/analyses/${run.id}`, token, force),
-      apiGet<EvidencePolicy>(apiUrl, `/v1/learning/analyses/${run.id}/evidence-policy`, token, force).catch(() => null),
-    ]);
-    return { detail, findings, policy, run, latest };
+    const detail = await apiGet<AnalysisDetail>(apiUrl, `/v1/learning/analyses/${run.id}`, token, force);
+    return { detail, run, latest };
   });
   const jobs = useJobs(apiUrl);
 
   const a = analysis.data;
-  const supported = new Set(a?.policy?.result_json?.supported_features ?? []);
-  const metrics = a?.policy?.result_json?.metrics;
-  const sampleSize = a?.detail.sample_size ?? 0;
-  const absIc = (f: Finding) => Math.abs(num(f.result_json?.effectiveness?.rank_ic ?? null) ?? 0);
-  // signal first, then no_signal, unscored, and features without data last
-  const statusRank: Record<string, number> = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
-  const features = [...(a?.findings ?? [])]
-    .sort(
-      (x, y) =>
-        (statusRank[x.status] ?? 2) - (statusRank[y.status] ?? 2) ||
-        absIc(y) - absIc(x) ||
-        Math.abs(num(y.effect_size) ?? 0) - Math.abs(num(x.effect_size) ?? 0),
-    )
-    .slice(0, 8);
-  const regimes = a?.detail.result_json?.regime_summaries ?? [];
-  const failures = a?.detail.result_json?.failure_modes ?? [];
-
   const cdRaw = a?.detail.result_json?.cost_drag_attribution;
   const raRaw = a?.detail.result_json?.return_attribution;
   const cd = (k: string) => num(cdRaw?.[k] ?? null);
@@ -2115,9 +2050,7 @@ export function LearningTiles({
     { k: "economic", label: t.learning.costDrag.steps.economic, v: cd("mean_economic_return_pct") },
   ];
   const hasDrag = dragSteps.some((s) => s.v !== null);
-  const evidence = a?.policy?.status ?? null;
 
-  const [learningOpen, toggleLearning] = usePersistentOpen("learning-open");
   const [costDragOpen, toggleCostDrag] = usePersistentOpen("cost-drag-open");
   const [ingestionOpen, toggleIngestion] = usePersistentOpen("ingestion-open");
 
@@ -2127,159 +2060,9 @@ export function LearningTiles({
 
   return (
     <>
-      {/* LEARNING — features */}
-      <Tile
-        id="sg-learning"
-        className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(learningOpen)}`}
-        maxH={learningOpen ? maxH.learning : undefined}
-      >
-        {/* fixed header: title + which run is shown stay visible while findings scroll */}
-        <div className={stickyHeader(learningOpen, "mb-3 pb-1")} style={{ background: SURFACE }}>
-          <CollapsibleHeader
-            open={learningOpen}
-            onToggle={toggleLearning}
-            title={t.learning.findings.title}
-            className={learningOpen ? "mb-2" : ""}
-            right={
-              evidence && (
-                <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
-                  {labelFor(t.learning.enums.evidencePolicy, evidence).toLowerCase()}
-                </Chip>
-              )
-            }
-          />
-          {learningOpen && a && (
-            <>
-              <p className="mb-2 text-xs tabular-nums text-slate-500">
-                {fill(t.learning.findings.run, {
-                  at: a.run.created_at?.slice(0, 16).replace("T", " ") ?? "—",
-                  source: humanize(a.run.data_source),
-                })}
-                {a.run.symbol ? ` · ${a.run.symbol}` : ""}
-                {a.run.lineage ? ` · ${a.run.lineage}` : ""} · n={a.run.sample_size}
-              </p>
-              {a.run.id !== a.latest.id && (
-                <p className="mb-3 rounded-lg px-2.5 py-1.5 text-xs" style={{ background: "#f7f0df", color: "#7a5b12" }}>
-                  {fill(t.learning.findings.olderRunNotice, { at: a.latest.created_at?.slice(0, 16).replace("T", " ") ?? "—" })}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-        {!learningOpen ? null : !a ? (
-          <Status s={analysis} empty={t.learning.findings.noAnalysis} />
-        ) : (
-          <>
-            {metrics && (
-              <p className="mb-3 text-xs text-slate-500 tabular-nums">
-                {fill(t.learning.findings.metrics, {
-                  supported: metrics.supported_feature_count ?? 0,
-                  same: metrics.same_symbol_replications ?? 0,
-                  cross: metrics.cross_symbol_confirmations ?? 0,
-                })}
-              </p>
-            )}
-            {features.length === 0 && <Empty>{t.learning.findings.empty}</Empty>}
-            <div className="space-y-2">
-              {features.map((f) => {
-                const effect = num(f.effect_size);
-                const consistency = (num(f.direction_consistency) ?? 0) * 100;
-                const n = f.winner_samples + f.loser_samples;
-                const coverage = sampleSize > 0 ? (n / sampleSize) * 100 : null;
-                return (
-                  <div key={f.id} className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-slate-800">{humanize(f.feature_name)}</span>
-                      <Chip tone={f.status === "signal" ? "pos" : "neutral"}>{labelFor(t.learning.enums.featureStatus, f.status)}</Chip>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-500">
-                      {effect !== null && (
-                        <span style={{ color: toneColor(effect) }}>
-                          {fill(t.learning.findings.effect, { v: `${effect >= 0 ? "+" : ""}${effect.toFixed(2)}` })}
-                        </span>
-                      )}
-                      <span>{fill(t.learning.findings.consistent, { n: consistency.toFixed(0) })}</span>
-                      {coverage !== null && <span>{fill(t.learning.findings.coverage, { n: coverage.toFixed(0) })}</span>}
-                      <span>n={n}</span>
-                    </div>
-                    {supported.has(f.feature_name) && (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        <Chip tone="pos">{t.learning.findings.evidenceSupported}</Chip>
-                      </div>
-                    )}
-                    <div className="mt-1.5">
-                      <Bar value={consistency} tone={f.status === "signal" ? ACCENT : "#94a3b8"} />
-                    </div>
-                    <RankIcBar finding={f} />
-                  </div>
-                );
-              })}
-            </div>
-
-            {regimes.length > 0 && (
-              <div className="mt-5">
-                <Label>{t.learning.regimePerf.title}</Label>
-                <div className="mt-2 overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-slate-500">
-                        <th className="pb-1 text-left font-medium">{t.learning.regimePerf.regimeVol}</th>
-                        <th className="pb-1 text-right font-medium">{t.learning.regimePerf.win}</th>
-                        <th className="pb-1 text-right font-medium">{t.learning.regimePerf.mean}</th>
-                        <th className="pb-1 text-right font-medium">MFE / MAE</th>
-                        <th className="pb-1 text-right font-medium">n</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {regimes.map((r, i) => {
-                        const mean = num(r.mean_return_pct) ?? 0;
-                        return (
-                          <tr key={i}>
-                            <td className="py-0.5 text-slate-700">
-                              {humanize(r.primary_regime)} · {labelFor(t.learning.enums.volatility, r.volatility_state)}
-                            </td>
-                            <td className="py-0.5 text-right tabular-nums text-slate-600">{(num(r.win_rate_pct) ?? 0).toFixed(1)}%</td>
-                            <td className="py-0.5 text-right tabular-nums" style={{ color: toneColor(mean) }}>{pct(mean, 2)}</td>
-                            <td className="py-0.5 text-right tabular-nums">
-                              <span style={{ color: POS }}>{pct(num(r.mean_mfe_pct) ?? 0, 2)}</span>
-                              <span className="text-slate-400"> / </span>
-                              <span style={{ color: NEG }}>{pct(num(r.mean_mae_pct) ?? 0, 2)}</span>
-                            </td>
-                            <td className="py-0.5 text-right tabular-nums text-slate-500">{r.samples ?? 0}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {failures.length > 0 && (
-              <div className="mt-4 rounded-xl p-3" style={{ background: "#f6e8e8" }}>
-                <Label>{t.learning.regimePerf.whereItLoses}</Label>
-                <div className="mt-1.5 space-y-1">
-                  {failures.map((fm, i) => (
-                    <div key={i} className="flex items-center justify-between text-xs tabular-nums">
-                      <span className="text-slate-700">
-                        {humanize(fm.primary_regime)} · {labelFor(t.learning.enums.volatility, fm.volatility_state)}
-                      </span>
-                      <span style={{ color: NEG }}>
-                        {pct(num(fm.mean_return_pct) ?? 0, 2)} ·{" "}
-                        {fill(t.learning.regimePerf.winLoss, { wins: fm.wins ?? 0, losses: fm.losses ?? 0 })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </Tile>
-
       {/* COST-DRAG ATTRIBUTION + sources */}
       <Tile
-        className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(costDragOpen)}`}
+        className={`md:col-span-3 xl:col-span-4${closedCls(costDragOpen)}`}
         maxH={costDragOpen ? maxH.costDrag : undefined}
       >
         <CollapsibleHeader open={costDragOpen} onToggle={toggleCostDrag} title={t.learning.costDrag.title} />
@@ -2392,7 +2175,7 @@ export function LearningTiles({
       {/* RESEARCH INGESTION */}
       <Tile
         id="sg-ingestion"
-        className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(ingestionOpen)}`}
+        className={`md:col-span-3 xl:col-span-4${closedCls(ingestionOpen)}`}
         maxH={ingestionOpen ? maxH.ingestion : undefined}
       >
         {/* fixed header: title + add-source stay visible while the jobs scroll */}
