@@ -391,6 +391,122 @@ cd /opt/tradingcenter/app/backend
 
 The script refuses unless the job exists, is `failed` at stage `analyze_visuals`, its source is `failed` and not cleaned up (`source_deleted_at` is null), transcript segments and frames exist, and every frame that still needs vision is present on disk. The guarded update re-checks status/stage/cleanup under a row lock and then sets the job to `ready_for_analysis` at `analyze_visuals` with `attempt_count = 0`, no lease/worker and no error, and the source to `ready_for_analysis` with a `metadata.vision_recovery` provenance record (previous error/attempts and frame counts). Media, transcript, frames and existing analyzed/filtered results are kept. There is no multi-job or all-failed option, and nothing PAPER/LIVE, Risk Guard or Champion related is touched. Failed sources are cleaned up after `RESEARCH_FAILED_RETENTION_HOURS` (default 24h) unless retained, after which recovery is refused and the source must be re-submitted.
 
+## Document rule extraction (whole PDF/EPUB books)
+
+Contract: `docs/research-document-books.md` (migration 098). Status: on
+branch `feat/research-document-books`, not merged, not deployed, nothing
+verified on the VPS.
+
+For a `source_type = 'document'` source, `_process_rule_extraction()` in
+`backend/app/workers/research.py` branches to
+`_process_document_rule_extraction()`. Video, image and text sources keep the
+single-call extraction unchanged. The pure helpers live in
+`backend/app/services/research_document_analysis.py`, the persistence in the
+"Research documents" section of `PostgresResearchRepository`.
+
+- **One call per section.** Sections are the `research_segments` rows in
+  reading order. Each gets one `research_rules` call (DeepSeek Flash, the same
+  role and model, reasoning `low`, 16 000 output tokens). The prompt holds the
+  section text with its locator (`SECTION i [pages 41-47 | Part II > ...]`),
+  the section's figure analyses marked `VISUAL EVIDENCE` (`FIGURE <frame id>`)
+  and the upload notes marked `USER NOTES (operator-supplied, not book text)`.
+  Evidence above `RESEARCH_RULE_MAX_EVIDENCE_CHARS` raises an error. It is
+  never truncated.
+- **Checkpoints.** Every section result is a `completed` row in
+  `research_document_section_analyses` (`analysis_kind = 'rules'`). The
+  fingerprint is the sha256 of the section `text_sha256`, a figure-summary sha
+  (visual summary, frame ids, figure texts), the model, `doc-rules-v1` and
+  `RULE_FEATURE_SCHEMA_VERSION`. A pure locator or metadata change reuses the
+  row. A restart reruns only the section that was in flight. A forced schema
+  re-extraction (`should_force_provider_reextraction`) adds the re-extraction
+  id to the fingerprint, so it re-reads the book instead of reusing.
+- **Cost reservation.** Before each call the conservative maximum
+  (`max_cost_usd` with every prompt byte counted as a token and 16 000 output
+  tokens, about 0.04 USD for a full 60 000-character section) is reserved on
+  the section row by `reserve_document_section_cost()`, under advisory lock
+  `research_document_ai_budget` in one transaction. Two limits apply.
+  `RESEARCH_DOCUMENT_DAILY_COST_LIMIT_USD` (1.00) covers today's UTC
+  `ai_usage` rows with purpose `research_document_%`, every open reservation
+  and the unsettled amounts updated today, across all document sources.
+  `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD` (3.00) covers this source's
+  recorded, reserved and unsettled cost over all days. After the call:
+  - success: `complete_document_section()` stores the result, adds an
+    `ai_usage` row (purpose `research_document_rules`, `research_job_id`) and
+    releases the hold in one transaction;
+  - `AIBudgetBlockedError` (global guard, no request was made): the hold is
+    released;
+  - timeout or provider error (outcome unknown): the hold is kept as
+    `unsettled_cost_usd` and counts as spent once;
+  - answer received but unusable (truncated or invalid JSON): the real cost is
+    recorded and the hold released.
+
+  At the start of every claim, `settle_stale_document_reservations()` turns a
+  reservation left by a crashed call into unsettled cost. The global
+  `AIBudgetGuard` still applies to every call.
+- **Budget stop.** When the daily cap blocks a section, the job goes back to
+  `ready_for_analysis` at `extract_rules` with `available_at` = next UTC
+  midnight. The claim's attempt is given back and
+  `progress_detail.document.status = 'paused_budget'`. When the per-source cap
+  blocks, the job and source fail with an error that names
+  `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD`, and the status is
+  `source_cost_cap`. In both cases the finished sections are kept, the
+  blocked section's row stays `pending` and the job is never completed with
+  unanalysed sections.
+- **Lease.** The job keeps the normal `RESEARCH_WORKER_LEASE_MINUTES` lease,
+  and `heartbeat_document_job()` renews it after every section. The renewal
+  is conditional on `worker_id` and status `extracting_rules`, and it also
+  writes `progress_pct` (70-89 while analysing, 90 at the end) and
+  `progress_detail.document = {status, sections_done, sections_total,
+  cost_usd}`. A failed renewal means the lease was lost, and the worker stops
+  without completing. The design does not process N sections per claim.
+- **Validation of each answer** (`validate_section_extraction`). The answer
+  is first normalised with the existing `normalize_extraction`, one candidate
+  at a time. Then:
+  - a citation quote must occur in the section text, whitespace-normalised
+    and case-sensitive. A quote with `figure_frame_id` must occur in that
+    frame's stored vision summary, visible text or annotations. A quote with
+    `user_note` must occur in the notes. Any other quote is dropped;
+  - every numeric parameter of an entry or exit rule must appear in a kept
+    book or figure quote of that rule. This covers the rule value and the
+    period embedded in the feature name (`rsi_14` → 14). Number words count;
+    zero and categorical values are exempt. A rule with an unstated
+    parameter loses the value, moves to `unresolved_rules` and gets the
+    blocker `document_parameters_missing`;
+  - history lookbacks, `max_hold_minutes` and numbers in the stop and target
+    references are checked against all of the candidate's kept book
+    citations. An unstated history lookback removes the `history_spec`, so
+    the normal `needs_feature` path follows. Each unstated parameter is
+    listed in `parameters_missing`;
+  - user notes never state a parameter and never count as book evidence;
+  - a candidate without a kept `source_text` or `visual` citation becomes
+    `evidence.kind = 'hypothesis'` with blocker
+    `document_hypothesis_without_source_citation`.
+
+  `claim_candidate_validation_job()` never moves a candidate with either
+  document blocker to `queued_backtest`. Such a candidate stays `draft` as a
+  research idea.
+- **Merge.** `merge_section_results()` makes no AI call. Candidates with an
+  identical normalised rule set (direction, entry, exit and unresolved rules
+  without rationale, and required features) become one candidate with every
+  citation. The result is capped at `RESEARCH_DOCUMENT_MAX_CANDIDATES` (24).
+  The order is fixed: source rules before hypotheses, then more book
+  citations, then the earliest section, then the title. The merged result is
+  stored as `metadata.rule_extraction_deepseek`, which is what the critic
+  reviews, without a second `ai_usage` row. The candidates then go through
+  `save_segment_concepts`, `save_strategy_candidates` and the unchanged
+  `complete_rule_extraction` to `backtest_candidates`.
+  `document_candidate_record()` keeps the `candidate_record` id and adds the
+  contract's `kind`, `document`, `citations` (with locator), `parameters_stated`,
+  `parameters_missing` and `user_notes_used`.
+- **Critic.** For a document, `research_review.py` builds the review evidence
+  from the cited sections only (`build_document_review_evidence`). When the
+  full sections do not fit the evidence limit, it sends labelled excerpts of
+  1 500 characters on each side of every citation. When even those do not
+  fit, the review fails visibly instead of receiving truncated evidence.
+- **Not covered.** The timeframe (`timeframe_minutes`) is not checked against
+  quotes; books rarely state it in minutes. Nothing here touches PAPER, LIVE,
+  Risk Guard or execution.
+
 ## Research candidate validation
 
 Research-video hypotheses cannot move directly into PAPER. After rule extraction and deterministic feature normalization, every `research_rule_spec_v1` candidate follows a provider-free validation path:
