@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -43,6 +43,8 @@ from app.domain.learning_analysis import (
 from app.domain.research import (
     CapabilityPlanRejectRequest,
     CapabilityRepairApprovalRequest,
+    CapabilityRepairRevokeRequest,
+    CapabilityRepairRunAuthorizeRequest,
     ResearchExperimentDetail,
     ResearchExperimentListResponse,
     ResearchExplainRequest,
@@ -189,6 +191,10 @@ from app.services.capability_repair_repository import (
     PostgresCapabilityRepairRepository,
 )
 from app.services.capability_repair_worker import repair_agent_enabled
+from app.services.capability_repair_oidc import (
+    RepairIdentityError,
+    verify_repair_run_token,
+)
 from app.services.equity import lifecycle_snapshot
 from app.services.evidence_policy_repository import (
     EvidencePolicyRepositoryError,
@@ -2928,6 +2934,100 @@ async def research_capability_repair_approve(
         raise HTTPException(status_code=409, detail=exc.code) from exc
     row, created = await store.create_job(job=job)
     return {"created": created, "repair": repair_view(row)}
+
+
+@protected_api.post("/research/capability-notices/{issue_id}/repair/revoke")
+async def research_capability_repair_revoke(
+    issue_id: str,
+    request: CapabilityRepairRevokeRequest,
+    user=Depends(require_authenticated_user),
+):
+    """"Återkalla godkännandet": cancel the issue's approved, dispatched or
+    running repair before it opened a pull request. The API refuses every
+    workflow run for it afterwards (start and pull request), also a re-run
+    or a replay of its signed manifest."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    _, repair = await _capability_issue(issue_id, user, settings)
+    if not repair["available"]:
+        raise HTTPException(status_code=503, detail="Capability repair unavailable (migration 094)")
+    row = await _capability_repair_repository(settings).revoke_job(
+        issue_id=issue_id,
+        operator_id=str(user["id"]),
+        reason=request.reason.strip()[:500] or "operator_revoked",
+    )
+    if row is None:
+        raise HTTPException(status_code=409, detail="No approved repair to revoke")
+    return {"repair": repair_view(row)}
+
+
+@protected_api.post("/research/capability-notices/{issue_id}/repair/allow-restart")
+async def research_capability_repair_allow_restart(
+    issue_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """Allow one re-run of the repair's interrupted workflow run (GitHub
+    "Re-run"). Single use, one more attempt, at most three in all; only
+    before a pull request exists. Nothing is started from here."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    _, repair = await _capability_issue(issue_id, user, settings)
+    if not repair["available"]:
+        raise HTTPException(status_code=503, detail="Capability repair unavailable (migration 094)")
+    row = await _capability_repair_repository(settings).allow_restart(
+        issue_id=issue_id, operator_id=str(user["id"])
+    )
+    if row is None:
+        raise HTTPException(status_code=409, detail="No running repair that may be restarted")
+    return {"repair": repair_view(row)}
+
+
+@public_api.post("/capability-repair/authorize-run")
+async def capability_repair_authorize_run(
+    payload: CapabilityRepairRunAuthorizeRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Called by the capability-repair-agent workflow, never by a person.
+
+    The caller proves with its GitHub OIDC token that it is this
+    repository's repair workflow run from main in the capability-repair
+    environment; the run id and attempt come from that token. The API then
+    decides with the job row locked whether the run may start (``start``:
+    the manifest of the current dispatch, one run per dispatch, job still
+    open) or open its pull request (``publish``: still the bound run and
+    still running). Every decision is recorded; the answer is a code only.
+    """
+    settings = get_settings()
+    if not repair_agent_enabled(settings) or settings.database_backend != "postgres":
+        raise HTTPException(status_code=403, detail="repair_agent_disabled")
+    token = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    try:
+        identity = await asyncio.to_thread(
+            verify_repair_run_token,
+            token,
+            repository=settings.capability_repair_github_repo,
+            workflow=settings.capability_repair_workflow,
+            audience=settings.capability_repair_oidc_audience,
+        )
+    except RepairIdentityError as exc:
+        raise HTTPException(status_code=401, detail=exc.code) from exc
+    try:
+        allowed, reason = await _capability_repair_repository(settings).authorize_run(
+            job_id=payload.job_id,
+            run_id=identity.run_id,
+            run_attempt=identity.run_attempt,
+            manifest_sha256=payload.manifest_sha256,
+            phase=payload.phase,
+            actor=f"github-run:{identity.run_id}/{identity.run_attempt}",
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="authorization_unavailable") from exc
+    if not allowed:
+        raise HTTPException(status_code=403, detail=reason)
+    return {"authorized": True, "reason": reason, "run_id": identity.run_id,
+            "run_attempt": identity.run_attempt}
 
 
 @protected_api.post("/research/capability-notices/{issue_id}/reject-plan")

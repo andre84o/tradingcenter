@@ -810,8 +810,12 @@ deterministic assessment allows it and the operator clicks "Godkänn AI-fix",
 creates one bound repair job that the research worker dispatches to the
 `capability-repair-agent` GitHub workflow and follows to a draft PR, merge,
 deployment (merge commit in the running release) and a resolved
-re-observation (`capability_repair*.py`). The AI repair is off by default
-and needs a GitHub token and `ANTHROPIC_API_KEY`. Zero PAPER/LIVE/Risk Guard
+re-observation (`capability_repair*.py`). Repair policy v3 (migration 096)
+lets the API authorize exactly one GitHub workflow run per dispatch, checked
+with the run's GitHub OIDC token (`POST /v1/capability-repair/authorize-run`),
+with operator revoke and a single-use restart grant; the workflow's tests job
+is red unless the trusted test verdict is `passed`. The AI repair is off by
+default and needs a GitHub token and `ANTHROPIC_API_KEY`. Zero PAPER/LIVE/Risk Guard
 authority; nothing merges or deploys.
 
 ### Research Hub (dashboard)

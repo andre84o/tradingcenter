@@ -6,10 +6,15 @@ name: Capability repair agent
 # Trust model. The only trusted code is a fresh checkout of the approved
 # base commit, run with `python -I` on a runner the agent never ran on:
 #   authorize  verifies the HMAC-signed manifest (job, base commit, exact
-#              approved files, plan, budget, brief hash), that the base
-#              commit is on main and that main has not changed an approved
-#              file since the approval. A manual dispatch without a valid
-#              signature stops here.
+#              approved files, plan, budget, brief hash, dispatch nonce and
+#              issue time), that the base commit is on main and that main
+#              has not changed an approved file since the approval. Then it
+#              asks the API, with this run's GitHub OIDC identity, to
+#              authorize the run: the API binds exactly one run to the
+#              current dispatch of a still-open job and refuses a replayed
+#              or earlier manifest, a revoked or finished job, a second run
+#              and a re-run without the operator's restart grant. A manual
+#              dispatch stops here, however valid its signature.
 #   agent      runs Claude Code with file tools only on a copy of the base
 #              commit, then hands over its changes as plain data. Nothing
 #              on this runner is trusted afterwards.
@@ -17,9 +22,13 @@ name: Capability repair agent
 #              the approved files and the hard policy, applies the rest to a
 #              fresh checkout and runs the backend tests against a throwaway
 #              PostgreSQL 17 (same setup as backend-tests.yml). No secrets.
+#              The job is red unless the trusted verdict is "passed" (failed,
+#              not run, a missing database or a failed migration are red).
 #   pr         fresh runner: re-verifies manifest and changes with trusted
-#              code, commits with hooks disabled and opens a DRAFT pull
-#              request whose test verdict is the trusted one.
+#              code, asks the API again whether the approval is still
+#              active for this run, commits with hooks disabled, opens a
+#              DRAFT pull request whose test verdict is the trusted one and
+#              sets the commit status capability-repair/tests from it.
 # Nothing here merges, deploys, reaches the VPS or reads production secrets.
 
 run-name: capability-repair ${{ inputs.job_id }}
@@ -57,6 +66,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: capability-repair
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       base_commit: ${{ steps.verify.outputs.base_commit }}
       budget_usd: ${{ steps.verify.outputs.budget_usd }}
@@ -108,7 +120,16 @@ jobs:
           grep -q '^MANIFEST_OK ' "$RUNNER_TEMP/verify.txt"
           echo "base_commit=$BASE" >> "$GITHUB_OUTPUT"
           echo "budget_usd=$(sed -n 's/^BUDGET_USD //p' "$RUNNER_TEMP/verify.txt")" >> "$GITHUB_OUTPUT"
+          echo "manifest_sha256=$(sed -n 's/^MANIFEST_SHA256 //p' "$RUNNER_TEMP/verify.txt")" >> "$GITHUB_OUTPUT"
           { echo "Approved base commit: \`$BASE\`"; grep '^APPROVED_FILES' "$RUNNER_TEMP/verify.txt"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Ask the API to authorize this run (one run per dispatch)
+        env:
+          API_URL: ${{ vars.CAPABILITY_REPAIR_API_URL }}
+          AUDIENCE: ${{ vars.CAPABILITY_REPAIR_OIDC_AUDIENCE }}
+          JOB_ID: ${{ inputs.job_id }}
+          MANIFEST_SHA256: ${{ steps.verify.outputs.manifest_sha256 }}
+        run: bash trusted/backend/scripts/capability_repair_authorize_run.sh start
 
   agent:
     needs: authorize
@@ -262,6 +283,8 @@ jobs:
         working-directory: candidate/backend
         env:
           TEST_DATABASE_URL: postgresql://tradingcenter:tradingcenter@127.0.0.1:5432/tradingcenter
+        # Records the trusted verdict for the pull request; pytest's exit
+        # code decides the job's status in the gate step below.
         run: |
           set -uo pipefail
           python -m pytest -q -rs -p no:cacheprovider > "$RUNNER_TEMP/pytest.txt" 2>&1
@@ -270,6 +293,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/result"
           python3 -I "$GITHUB_WORKSPACE/trusted/backend/scripts/check_capability_repair_scope.py" test-result \
             --exit-code "$code" --output "$RUNNER_TEMP/pytest.txt" --out "$GITHUB_WORKSPACE/result/tests.json"
+          cp "$RUNNER_TEMP/pytest.txt" "$GITHUB_WORKSPACE/result/pytest.txt"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -278,6 +302,15 @@ jobs:
           path: result/
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Fail the job unless the trusted verdict is passed
+        # Also runs after a failed install, PostgreSQL setup or migration:
+        # tests that never ran are never green.
+        if: always() && steps.scope.outputs.result == 'ok'
+        run: |
+          set -euo pipefail
+          python3 -I trusted/backend/scripts/check_capability_repair_scope.py test-gate \
+            --result result/tests.json | tee -a "$GITHUB_STEP_SUMMARY"
 
   pr:
     needs: [authorize, agent, tests]
@@ -290,6 +323,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      statuses: write
+      id-token: write
     steps:
       - name: Checkout the approved base commit (trusted code)
         uses: actions/checkout@v4
@@ -323,13 +358,23 @@ jobs:
           REPAIR_SIGNATURE: ${{ inputs.signature }}
           REPAIR_BRIEF: ${{ inputs.brief }}
           REPAIR_SIGNING_KEY: ${{ secrets.CAPABILITY_REPAIR_SIGNING_KEY }}
+        id: reverify
         run: |
           set -euo pipefail
-          python3 -I trusted/backend/scripts/check_capability_repair_scope.py verify
+          python3 -I trusted/backend/scripts/check_capability_repair_scope.py verify | tee "$RUNNER_TEMP/verify.txt"
+          echo "manifest_sha256=$(sed -n 's/^MANIFEST_SHA256 //p' "$RUNNER_TEMP/verify.txt")" >> "$GITHUB_OUTPUT"
           python3 -I trusted/backend/scripts/check_capability_repair_scope.py check \
             --bundle bundle/bundle.json --apply-to pr --changed-list "$RUNNER_TEMP/changed.txt"
           test -f result/tests.json || python3 -I trusted/backend/scripts/check_capability_repair_scope.py test-result \
             --exit-code none --output /dev/null --out result/tests.json
+
+      - name: Ask the API whether the approval is still active for this run
+        env:
+          API_URL: ${{ vars.CAPABILITY_REPAIR_API_URL }}
+          AUDIENCE: ${{ vars.CAPABILITY_REPAIR_OIDC_AUDIENCE }}
+          JOB_ID: ${{ inputs.job_id }}
+          MANIFEST_SHA256: ${{ steps.reverify.outputs.manifest_sha256 }}
+        run: bash trusted/backend/scripts/capability_repair_authorize_run.sh publish
 
       - name: Commit, push and open a draft pull request
         env:
@@ -373,6 +418,9 @@ jobs:
           for path in changed:
               print(f"  - `{path}`")
           print()
+          if tests.get("status") != "passed":
+              print()
+              print("**Not verified: the trusted test verdict is not `passed`. Do not merge this pull request as it is.**")
           print("Draft for human review. Not merged, not deployed. PAPER, LIVE and Risk Guard are out of scope.")
           print()
           print(f"<!-- capability-repair-result {json.dumps(result)} -->")
@@ -382,3 +430,9 @@ jobs:
           if [ "$status" = "failed" ]; then title="[tests failed] $title"; fi
           if [ "$status" != "passed" ] && [ "$status" != "failed" ]; then title="[tests not run] $title"; fi
           gh pr create -R "$GITHUB_REPOSITORY" --draft --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          # The pull request's own check: green only for a passed verdict.
+          head=$(git -C pr rev-parse HEAD)
+          if [ "$status" = "passed" ]; then state=success; else state=failure; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$head" \
+            -f state="$state" -f context="capability-repair/tests" \
+            -f description="Trusted test verdict: $status (PostgreSQL 17)" >/dev/null

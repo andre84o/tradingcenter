@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     capability_repair_signing_key: str = ""
     capability_repair_github_repo: str = "andre84o/tradingcenter"
     capability_repair_workflow: str = "capability-repair-agent.yml"
+    # Audience of the GitHub OIDC token the workflow presents when it asks
+    # the API to authorize its run (one run per dispatch, while the job is
+    # still open). Must match the workflow's CAPABILITY_REPAIR_OIDC_AUDIENCE.
+    capability_repair_oidc_audience: str = "tradingcenter-capability-repair"
     capability_repair_budget_usd: float = 5.0
     capability_repair_poll_seconds: int = 300
     # The Test-Robot queue the Research Hub reads and appends to (the API

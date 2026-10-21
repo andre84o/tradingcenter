@@ -7,7 +7,9 @@ package, so neither an installed or editable package, ``PYTHONPATH`` nor any
 file the agent wrote can replace the policy. Subcommands: ``verify`` (signed
 manifest, base commit freshness), ``bundle`` (collect the agent's changes as
 data), ``check`` (refuse anything outside the approved plan and the hard
-policy, optionally apply) and ``test-result`` (the honest test verdict).
+policy, optionally apply), ``test-result`` (the honest test verdict) and
+``test-gate`` (exit 1 unless that verdict is ``passed``: the tests job's
+status).
 """
 
 from __future__ import annotations
