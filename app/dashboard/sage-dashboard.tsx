@@ -31,8 +31,8 @@ import {
   CalibrationTable,
   CorrelatedExposurePanel,
   ColonyTile,
+  CollapsibleTitle,
   type ColonyAgent,
-  useCapabilities,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
 import { CapabilityCenterTile } from "./capability-center";
@@ -146,7 +146,6 @@ const H = {
   ingestion: 784,
   capability: 784,
   utilization: 560,
-  workers: 560,
   budgets: 560,
 };
 
@@ -369,9 +368,7 @@ export function SageDashboard({
         { k: "synthesis", on: ks.openai_synthesis_enabled },
       ]
     : [];
-  const workers = monitoring?.worker_health ?? [];
   const aiAgents = monitoring?.ai_agents ?? [];
-  const capSummary = useCapabilities(apiUrl).data?.summary ?? null;
 
   /* --- Open positions: owning agent, by id from the colony roster --- */
   const agentById = new Map(agents.map((a) => [a.id, a]));
@@ -388,6 +385,7 @@ export function SageDashboard({
   const nowMs = useNow();
   const [edgeOpen, toggleEdge] = usePersistentOpen("edge-open");
   const [intelOpen, toggleIntel] = usePersistentOpen("intel-open");
+  const [utilOpen, toggleUtil] = usePersistentOpen("utilization-open");
   const [positionsOpen, togglePositions] = usePersistentOpen("positions-open");
 
   return (
@@ -829,10 +827,16 @@ export function SageDashboard({
             <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 
             {/* 8. SYSTEM — utilization */}
-            <Tile id="sg-system" className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-6" maxH={H.utilization}>
-              <div className="sticky -top-5 z-10 -mx-5 -mt-5 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>{d.utilization.title}</TileTitle>
+            <Tile
+              id="sg-system"
+              className={`md:col-span-3 xl:col-span-6${utilOpen ? "" : " self-start"}`}
+              maxH={utilOpen ? H.utilization : undefined}
+            >
+              <div className={`sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${utilOpen ? "pb-3" : ""}`} style={{ background: SURFACE }}>
+                <CollapsibleTitle open={utilOpen} onToggle={toggleUtil} title={d.utilization.title} />
               </div>
+              {utilOpen && (
+              <>
               <div className="space-y-3">
                 {[
                   { k: "exposure", label: d.utilization.exposure, v: exposureUtil },
@@ -982,42 +986,7 @@ export function SageDashboard({
                   )}
                 </div>
               </div>
-            </Tile>
-
-            {/* workers */}
-            <Tile className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-3" maxH={H.workers}>
-              <TileTitle>{d.workers.title}</TileTitle>
-              <div className="mt-3 space-y-2">
-                {workers.length === 0 ? (
-                  <Empty>{d.workers.empty}</Empty>
-                ) : (
-                  workers.map((w) => {
-                    const ok = w.active_state === "active" || w.status === "ok";
-                    return (
-                      <div key={w.unit} className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-sm text-slate-700" title={w.unit}>
-                          {w.unit.replace(/\.service$/, "")}
-                        </span>
-                        <Chip tone={ok ? "pos" : "neg"}>{labelFor(d.enums.worker, w.active_state ?? w.status)}</Chip>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              {capSummary && (
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  {(["needs_you", "working", "blocked", "resolved"] as const).map((b) => (
-                    <div key={b} className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                      <Label>{t.learning.capability.buckets[b]}</Label>
-                      <p
-                        className="text-sm font-semibold tabular-nums text-slate-800"
-                        style={b === "resolved" ? { color: POS } : undefined}
-                      >
-                        {capSummary.overview[b]}
-                      </p>
-                    </div>
-                  ))}
-                </div>
+              </>
               )}
             </Tile>
 

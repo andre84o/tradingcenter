@@ -120,10 +120,6 @@ export const dashboard = {
       reactivated: "återaktiverad {date}",
       history: "Livscykelhistorik",
     },
-    workers: {
-      title: "Tjänster",
-      empty: "Ingen hälsodata för tjänsterna.",
-    },
     aiAgents: {
       title: "AI-agenter",
       roles: {
@@ -151,20 +147,6 @@ export const dashboard = {
       },
       newsRegime: { risk_on: "risk on", risk_off: "risk off", neutral: "neutral", mixed: "blandad" },
       eventRisk: { none: "ingen", low: "låg", medium: "medel", high: "hög", critical: "kritisk" },
-      worker: {
-        active: "aktiv",
-        inactive: "inaktiv",
-        activating: "startar",
-        deactivating: "stoppas",
-        reloading: "laddar om",
-        failed: "fallerad",
-        healthy: "frisk",
-        recovering: "återhämtar sig",
-        degraded: "försämrad",
-        unavailable: "ej tillgänglig",
-        unknown: "okänd",
-        ok: "ok",
-      },
       dataFreshness: {
         healthy: "frisk",
         delayed: "försenad",
@@ -291,10 +273,6 @@ export const dashboard = {
       reactivated: "reactivated {date}",
       history: "Lifecycle history",
     },
-    workers: {
-      title: "Workers",
-      empty: "No worker health data.",
-    },
     aiAgents: {
       title: "AI agents",
       roles: {
@@ -322,20 +300,6 @@ export const dashboard = {
       },
       newsRegime: { risk_on: "risk on", risk_off: "risk off", neutral: "neutral", mixed: "mixed" },
       eventRisk: { none: "none", low: "low", medium: "medium", high: "high", critical: "critical" },
-      worker: {
-        active: "active",
-        inactive: "inactive",
-        activating: "activating",
-        deactivating: "deactivating",
-        reloading: "reloading",
-        failed: "failed",
-        healthy: "healthy",
-        recovering: "recovering",
-        degraded: "degraded",
-        unavailable: "unavailable",
-        unknown: "unknown",
-        ok: "ok",
-      },
       dataFreshness: {
         healthy: "healthy",
         delayed: "delayed",

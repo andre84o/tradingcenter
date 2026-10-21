@@ -2,7 +2,8 @@
 
 import type { ReactNode } from "react";
 import { SAGE, num, usd } from "./sage-ui";
-import { Chip, Empty, Label, Tile, TileTitle, type ChipTone } from "./sage-live-tiles";
+import { Chip, CollapsibleTitle, Empty, Label, Tile, type ChipTone } from "./sage-live-tiles";
+import { usePersistentOpen } from "./use-persistent-open";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { fill as fillText } from "@/app/i18n/labels";
 import { useT } from "@/app/i18n/useT";
@@ -95,6 +96,7 @@ function statusChip(p: Provider, labels: ChipLabels): { tone: ChipTone; label: s
 
 export function AiBudgetTile({ budget, maxH }: { budget: AiBudget | undefined; maxH?: number }) {
   const t = useT().portfolio.ai;
+  const [open, toggleOpen] = usePersistentOpen("ai-budget-open");
   const available = Boolean(budget?.available);
   const daySpend = num(budget?.daily_spend_usd) ?? 0;
   const dayLimit = num(budget?.daily_limit_usd) ?? 0;
@@ -121,13 +123,17 @@ export function AiBudgetTile({ budget, maxH }: { budget: AiBudget | undefined; m
   const qRetryPct = qFirst > 0 ? (100 * qRetries) / qFirst : 0;
 
   return (
-    <Tile id="sg-ai-ops" className="md:col-span-6 xl:col-span-4 min-[1920px]:col-span-3" maxH={maxH}>
+    <Tile
+      id="sg-ai-ops"
+      className={`md:col-span-3 xl:col-span-6${open ? "" : " self-start"}`}
+      maxH={open ? maxH : undefined}
+    >
       <div className="flex items-center justify-between gap-2">
-        <TileTitle>{t.title}</TileTitle>
+        <CollapsibleTitle open={open} onToggle={toggleOpen} title={t.title} />
         {available && <Chip tone={globalChip.tone}>{globalChip.label}</Chip>}
       </div>
 
-      {!available ? (
+      {!open ? null : !available ? (
         <div className="mt-3">
           <Empty>{t.globalUnavailable}</Empty>
         </div>

@@ -8,6 +8,8 @@ export const common = {
     unavailableWith: "Ej tillgänglig ({error}).",
     none: "inga",
     close: "Stäng",
+    expandTile: "Visa {title}",
+    collapseTile: "Dölj {title}",
     ago: "{time} sedan",
     enums: {
       lifecycle: {
@@ -46,6 +48,8 @@ export const common = {
     unavailableWith: "Unavailable ({error}).",
     none: "none",
     close: "Close",
+    expandTile: "Show {title}",
+    collapseTile: "Hide {title}",
     ago: "{time} ago",
     enums: {
       lifecycle: {

@@ -81,6 +81,32 @@ export function TileTitle({ children }: { children: ReactNode }) {
   return <h2 className="text-lg font-semibold tracking-tight text-slate-800">{children}</h2>;
 }
 
+/** Clickable tile title with a chevron, for tiles opened/closed via usePersistentOpen. */
+export function CollapsibleTitle({ open, onToggle, title }: { open: boolean; onToggle: () => void; title: string }) {
+  const t = useT().common;
+  const hint = fill(open ? t.collapseTile : t.expandTile, { title });
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      aria-label={hint}
+      title={hint}
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+      onClick={onToggle}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onToggle();
+        }
+      }}
+    >
+      <TileTitle>{title}</TileTitle>
+      <CollapseChevron open={open} />
+    </span>
+  );
+}
+
 export function Label({ children }: { children: ReactNode }) {
   return <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{children}</p>;
 }
@@ -2069,21 +2095,33 @@ export function LearningTiles({
   const hasDrag = dragSteps.some((s) => s.v !== null);
   const evidence = a?.policy?.status ?? null;
 
+  const [learningOpen, toggleLearning] = usePersistentOpen("learning-open");
+  const [costDragOpen, toggleCostDrag] = usePersistentOpen("cost-drag-open");
+  const [ingestionOpen, toggleIngestion] = usePersistentOpen("ingestion-open");
+
+  // Closed tiles show only their header; self-start keeps a closed tile from
+  // stretching to the height of open neighbours in the same grid row.
+  const closedCls = (open: boolean) => (open ? "" : " self-start");
+
   return (
     <>
       {/* LEARNING — features */}
-      <Tile id="sg-learning" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.learning}>
+      <Tile
+        id="sg-learning"
+        className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(learningOpen)}`}
+        maxH={learningOpen ? maxH.learning : undefined}
+      >
         {/* fixed header: title + which run is shown stay visible while findings scroll */}
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-1 pt-5" style={{ background: SURFACE }}>
-          <div className="mb-2 flex items-center justify-between">
-            <TileTitle>{t.learning.findings.title}</TileTitle>
+        <div className={`sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${learningOpen ? "mb-3 pb-1" : ""}`} style={{ background: SURFACE }}>
+          <div className={`flex items-center justify-between ${learningOpen ? "mb-2" : ""}`}>
+            <CollapsibleTitle open={learningOpen} onToggle={toggleLearning} title={t.learning.findings.title} />
             {evidence && (
               <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
                 {labelFor(t.learning.enums.evidencePolicy, evidence).toLowerCase()}
               </Chip>
             )}
           </div>
-          {a && (
+          {learningOpen && a && (
             <>
               <p className="mb-2 text-xs tabular-nums text-slate-500">
                 {fill(t.learning.findings.run, {
@@ -2101,7 +2139,7 @@ export function LearningTiles({
             </>
           )}
         </div>
-        {!a ? (
+        {!learningOpen ? null : !a ? (
           <Status s={analysis} empty={t.learning.findings.noAnalysis} />
         ) : (
           <>
@@ -2213,8 +2251,13 @@ export function LearningTiles({
       </Tile>
 
       {/* COST-DRAG ATTRIBUTION + sources */}
-      <Tile className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.costDrag}>
-        <TileTitle>{t.learning.costDrag.title}</TileTitle>
+      <Tile
+        className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(costDragOpen)}`}
+        maxH={costDragOpen ? maxH.costDrag : undefined}
+      >
+        <CollapsibleTitle open={costDragOpen} onToggle={toggleCostDrag} title={t.learning.costDrag.title} />
+        {costDragOpen && (
+        <>
         {!hasDrag ? (
           <div className="mt-3">
             <Status s={analysis} empty={t.learning.costDrag.empty} />
@@ -2315,27 +2358,34 @@ export function LearningTiles({
             )}
           </div>
         </div>
+        </>
+        )}
       </Tile>
 
       {/* RESEARCH INGESTION */}
-      <Tile id="sg-ingestion" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.ingestion}>
+      <Tile
+        id="sg-ingestion"
+        className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(ingestionOpen)}`}
+        maxH={ingestionOpen ? maxH.ingestion : undefined}
+      >
         {/* fixed header: title + add-source stay visible while the jobs scroll */}
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pt-5" style={{ background: SURFACE }}>
-          <div className="mb-3 flex items-center justify-between">
-            <TileTitle>{t.learning.ingestion.title}</TileTitle>
+        <div className={`sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${ingestionOpen ? "mb-3" : ""}`} style={{ background: SURFACE }}>
+          <div className={`flex items-center justify-between ${ingestionOpen ? "mb-3" : ""}`}>
+            <CollapsibleTitle open={ingestionOpen} onToggle={toggleIngestion} title={t.learning.ingestion.title} />
             <Chip tone="neutral">{fill(t.learning.ingestion.jobs, { n: (jobs.data ?? []).length })}</Chip>
           </div>
-          <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />
+          {ingestionOpen && <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />}
         </div>
-        <div className="space-y-2">
-          {(jobs.data ?? []).length === 0 ? (
-            <Status s={jobs} empty={t.learning.ingestion.empty} />
-          ) : (
-            (jobs.data ?? []).map((job) => <IngestionJob key={job.id} job={job} />)
-          )}
-        </div>
+        {ingestionOpen && (
+          <div className="space-y-2">
+            {(jobs.data ?? []).length === 0 ? (
+              <Status s={jobs} empty={t.learning.ingestion.empty} />
+            ) : (
+              (jobs.data ?? []).map((job) => <IngestionJob key={job.id} job={job} />)
+            )}
+          </div>
+        )}
       </Tile>
-
     </>
   );
 }
