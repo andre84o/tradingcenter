@@ -425,8 +425,12 @@ control characters dropped, runs of spaces collapsed, at most one blank line).
 `text_chars`, `parser`, `split_version`). `duplicate_of` appears only in the
 upload response. Only `PostgresResearchRepository` implements these methods
 (there is no Supabase research repository). `pypdf` is a backend dependency
-(`backend/pyproject.toml`); a release needs a fresh release venv, which the
-staged release flow builds.
+(`backend/pyproject.toml`, BSD-3-Clause, pinned `>=6.21.2,<7`: 6.21.2 is the
+first release with fixes for all published pypdf advisories as of
+2026-10-21, mostly denial-of-service on malformed PDFs; the 20 MB upload cap
+bounds the input). The dependency change is a `dependency_change` blocker in
+`deploy/backend_release_preflight.py`: an operator reviews it and the release
+needs a fresh release venv, which the staged release flow builds.
 
 **Retention.** Document sources are `keep_source`, so the worker cleanup never
 deletes their original or figures. In addition `get_sources_due_cleanup`

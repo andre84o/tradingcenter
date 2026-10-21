@@ -1,7 +1,9 @@
 # Research Learning: whole PDF/EPUB books
 
-Status: in development on branch `feat/research-document-books` (not merged,
-not deployed). Migration `098_research_document_books.sql`.
+Status: implemented on branch `feat/research-document-books`; not deployed.
+Migration `098_research_document_books.sql` is not applied anywhere and no
+live DeepSeek call has been made with this code. The Postgres integration
+tests (`TEST_DATABASE_URL`) have not run yet.
 
 Goal: Research Learning reads a whole trading book (PDF or EPUB), including
 its figures, section by section, and turns it into traceable strategy
