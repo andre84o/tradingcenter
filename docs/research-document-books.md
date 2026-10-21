@@ -1,9 +1,13 @@
 # Research Learning: whole PDF/EPUB books
 
-Status: implemented on branch `feat/research-document-books`; not deployed.
-Migration `098_research_document_books.sql` is not applied anywhere and no
-live DeepSeek call has been made with this code. The Postgres integration
-tests (`TEST_DATABASE_URL`) have not run yet.
+Status: deployed 2026-10-21 on `b40f3f4` (main). Migration
+`098_research_document_books.sql` applied through the Deploy VPS workflow
+(`migrate`), the API switched with `deploy-api`, and
+`tradingcenter-research`, `tradingcenter-research-review` and
+`tradingcenter-research-runner` moved to the `b40f3f4` release by hand
+(all `active`, `NRestarts=0`). Not yet verified: a real document upload and
+live DeepSeek text/vision calls with this code, and the Postgres integration
+tests (`TEST_DATABASE_URL`).
 
 Goal: Research Learning reads a whole trading book (PDF or EPUB), including
 its figures, section by section, and turns it into traceable strategy
