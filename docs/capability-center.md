@@ -15,10 +15,20 @@ Status (2026-10-21): merged in PR #379 (main `c6286a5`). Repair policy v3
   (`ActiveState=active`, `NRestarts=0`, `NO_RECENT_ERRORS` in the journal
   after 20 minutes).
 
-Not done: the GitHub environment `capability-repair`, the repository
-variable `CAPABILITY_REPAIR_API_URL` and the repair token are not set up and
-the AI code agent is not activated (`CAPABILITY_REPAIR_AGENT_ENABLED=false`),
-so the workflow and the OIDC exchange have still not run in GitHub.
+- The API moved on to `569e7a7` (PR #388, Deploy VPS run 39672044979,
+  after migration 097 in run 39671708878); it contains repair policy v3.
+
+**Activated by the operator on 2026-10-21** (API on `569e7a7`, research
+worker on `f2cabc7`): GitHub environment `capability-repair` with
+`ANTHROPIC_API_KEY` and `CAPABILITY_REPAIR_SIGNING_KEY`, repository variable
+`CAPABILITY_REPAIR_API_URL=https://api.tradingcenter.intenzze.com`, a
+fine-grained repair token, and `CAPABILITY_REPAIR_AGENT_ENABLED=true` with
+token and signing key in `/etc/tradingcenter/.env`; API and research worker
+restarted (`NO_RECENT_ERRORS`). `POST /v1/capability-repair/authorize-run`
+without a token answers `401 token_missing` both on `127.0.0.1:8100` and
+from outside through the public origin, so the agent is on and GitHub can
+reach the API. The first controlled repair (workflow run, OIDC exchange,
+draft PR) has not run yet.
 
 **Verified on the VPS on 2026-10-21 on `c6286a5`:**
 - Migration `094_capability_repair.sql` applied through the "Deploy VPS"
@@ -45,8 +55,9 @@ A blocked remediation now shows its stored reason
 repair history, which only lists AI repair events.
 
 **Not yet done:**
-- The AI code repair is not activated (flag off, no GitHub token, no
-  `capability-repair` environment).
+- The AI code repair was not activated then (flag off, no GitHub token, no
+  `capability-repair` environment); it was activated on 2026-10-21 with
+  repair policy v3 (see the status at the top).
 - The dashboard, the classification of the 2026-10-06 reference rows on
   live data and an AI analysis on the VPS have not been checked yet.
 
@@ -580,7 +591,7 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
 | GitHub variable `CAPABILITY_REPAIR_OIDC_AUDIENCE` | — | optional; same value as the API setting |
 | GitHub secret `ANTHROPIC_API_KEY` | — | in the GitHub environment `capability-repair` only |
 
-## Activation (operator, not done)
+## Activation (operator; done on 2026-10-21, see the status at the top)
 
 1. Deploy the release (`docs/staged-backend-release.md`).
 2. Apply `094_capability_repair.sql` with the "Deploy VPS" workflow's
