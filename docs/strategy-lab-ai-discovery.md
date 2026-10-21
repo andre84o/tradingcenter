@@ -2,7 +2,7 @@
 
 **Status:** implemented 2026-10-21 (#382, migration 095). **Deployed on the VPS on 2026-10-21:** migration 095 through Deploy VPS `migrate` (`MIGRATE_OK 3aa99ab…`), API on `ae79b4f` through `deploy-api` (`DEPLOY_API_OK ae79b4f…`, rollback `9cf6998`), Test-Robot and "Kör nu" pinned to the `ae79b4f` release with `setup-research-orchestrator.sh`; `STRATEGY_LAB_APPROVER_EMAILS` and `STRATEGY_LAB_DISCOVERY_ENABLED=true` set. **Verified on `ae79b4f`:** the first discovery run completed (1 DeepSeek call, 0.0032 USD) and both proposals were refused as `invalid_timeframe` because the AI wrote the strategy's own timeframe as a number; since the follow-up fix such a rule means `signal`. Approval, build and a Strategy Lab test are not yet verified in production.
 
-**Follow-up (four gaps, migration 097, not yet deployed):** bounded 1m research profile, automatic fair Strategy Comparison, holdout evidence statuses (`HOLDOUT_INDEPENDENCE_UNVERIFIED` and friends, never "independent"), and an atomic per-call AI cost reservation. None of it is verified in production yet; see the sections "1m research profile", "Strategy Comparison", "Holdout evidence status" and "AI cost cap".
+**Follow-up (four gaps, #388, migration 097). Deployed on the VPS on 2026-10-21:** migration 097 through Deploy VPS `migrate` (`MIGRATE_OK 569e7a7…`), API on `569e7a7` through `deploy-api` (`DEPLOY_API_OK 569e7a7…`, rollback `f2cabc7`), Test-Robot and "Kör nu" pinned to the `569e7a7` release with `setup-research-orchestrator.sh` (both `WorkingDirectory` verified); `STRATEGY_LAB_TIMEFRAMES` is not set in `/etc/tradingcenter/.env`, so the default with 1m applies. The VPS has no verified 1m history yet, so 1m shows as not testable until 1m candles exist. bounded 1m research profile, automatic fair Strategy Comparison, holdout evidence statuses (`HOLDOUT_INDEPENDENCE_UNVERIFIED` and friends, never "independent"), and an atomic per-call AI cost reservation. A discovery run, a 1m test and a comparison on the new code are not yet verified in production; see the sections "1m research profile", "Strategy Comparison", "Holdout evidence status" and "AI cost cap".
 
 The flow uses existing parts of TradingCenter and adds no parallel system:
 
@@ -297,7 +297,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | `STRATEGY_LAB_EXTRA_SYMBOLS` | empty | Symbols beyond `MARKET_DATA_SYMBOLS` and the profile symbols |
 | `STRATEGY_LAB_APPROVER_EMAILS` | empty | Who may decide; empty means nobody |
 
-## Operator procedure for the four-gap follow-up (not yet done on the VPS)
+## Operator procedure for the four-gap follow-up (done on the VPS on 2026-10-21, steps 1–3)
 
 1. Migration 097 through the "Deploy VPS" `migrate` mode with `097_strategy_lab_ai_reservations.sql` (or `--apply-explicit 097_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`). The API and Test-Robot need it before they reserve AI cost.
 2. API release (`deploy-api`) and the Test-Robot with `deploy/setup-research-orchestrator.sh <sha>`.
