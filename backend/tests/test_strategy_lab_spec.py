@@ -87,7 +87,8 @@ def test_a_valid_proposal_is_normalized():
         ({"entry_rules": [{"feature": "macd_histogram", "operator": "gt", "value": 5}]}, "invalid_value"),
         ({"entry_rules": [{"feature": "close_price", "operator": "gt", "compare_to": "rsi_14"}]}, "invalid_comparison"),
         ({"entry_rules": [{"feature": "trend_direction", "operator": "eq", "value": "moon"}]}, "invalid_value"),
-        ({"entry_rules": [{"feature": "rsi_14", "operator": "gt", "value": 50, "timeframe": 5}]}, "invalid_timeframe"),
+        ({"timeframes": [15], "symbols": ["BTC/USD"],
+          "entry_rules": [{"feature": "rsi_14", "operator": "gt", "value": 50, "timeframe": 5}]}, "invalid_timeframe"),
         ({"entry_rules": []}, "invalid_rules"),
         ({"supporting_evidence": [{"ref": "Z1", "note": "x"}]}, "no_supporting_evidence"),
         ({"risk": {"stop": {"type": "percent", "percent": 2}, "max_hold_hours": 10}}, "invalid_stop"),
@@ -276,3 +277,17 @@ def test_signals_never_use_future_candles():
 
     assert entries(short) == entries(full)
     assert entries(short)
+
+
+def test_a_rule_on_the_strategys_own_timeframe_number_means_signal():
+    own = normalize(raw_proposal(timeframes=[60], symbols=["BTC/USD"], entry_rules=[
+        {"feature": "rsi_14", "operator": "gt", "value": 50, "timeframe": 60}]))
+    assert own["spec"]["entry_rules"][0]["timeframe"] == "signal"
+    signal = normalize(raw_proposal(timeframes=[60], symbols=["BTC/USD"], entry_rules=[
+        {"feature": "rsi_14", "operator": "gt", "value": 50}]))
+    assert own["spec_fingerprint"] == signal["spec_fingerprint"]
+    # With several strategy timeframes a number among them stays ambiguous.
+    with pytest.raises(StrategySpecError) as exc:
+        normalize(raw_proposal(timeframes=[15, 60], symbols=["BTC/USD"], entry_rules=[
+            {"feature": "rsi_14", "operator": "gt", "value": 50, "timeframe": 60}]))
+    assert exc.value.code == "invalid_timeframe"

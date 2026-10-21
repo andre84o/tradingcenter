@@ -58,7 +58,7 @@ DISCOVERY_VERSION = "strategy-lab-discovery-v1"
 DISCOVERY_ROLE = "strategy_discovery"
 AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v1"
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v2"
 MAX_PACK_CHARS = 24000
 SIMILAR_AT = 0.6
 
@@ -80,8 +80,10 @@ SYSTEM_PROMPT = (
     "det. (4) Föreslå inte en strategi som redan finns i [TIDIGARE]; en "
     "idé som misslyckats får bara föreslås igen med revisit.what_changed "
     "som förklarar vilken ny evidens som motiverar det. (5) Skriv kort och "
-    "begripligt på svenska för någon utan djupa tradingkunskaper. Svara "
-    "endast med ett JSON-objekt enligt [SCHEMA]."
+    "begripligt på svenska för någon utan djupa tradingkunskaper. (6) "
+    "En regels timeframe är \"signal\" för strategins egen tidsram; en "
+    "siffra bara för en HÖGRE bekräftelsetidsram än alla strategins "
+    "tidsramar. Svara endast med ett JSON-objekt enligt [SCHEMA]."
 )
 
 SCHEMA = {

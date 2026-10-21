@@ -569,7 +569,7 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED=true`. The run works through every
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
-Since the Strategy Lab change (2026-10-21, not yet deployed) a nightly
+Since the Strategy Lab change (2026-10-21; Test-Robot on the `ae79b4f` release on the VPS since 2026-10-21) a nightly
 `run` (not `run --requested` or `--entry`) first resumes interrupted
 Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
 due (`strategy_lab_maintenance`; never fatal for the tests);
@@ -719,7 +719,7 @@ profile's; the robot also refuses it (`failed`) when the resolved
 candidate's signal timeframe is not the profile's. Free-form entries from
 the operator's `add --id …` keep working unchanged.
 
-**Strategy Lab profiles** (2026-10-21, not yet deployed). Every timeframe of
+**Strategy Lab profiles** (2026-10-21; API and Test-Robot on `ae79b4f` on the VPS since 2026-10-21). Every timeframe of
 a built Strategy Lab strategy is a profile with key
 `strategy-lab-<12 hex>-v<n>-<timeframe>` (`lab_profile`,
 `parse_lab_profile_key`): the key encodes family, spec and timeframe, and
@@ -872,7 +872,7 @@ the semi-automatic test loop:
   popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue.
-- **Strategy Lab strategies** (2026-10-21, not yet deployed): the strategy
+- **Strategy Lab strategies** (2026-10-21; deployed with the API on `ae79b4f`): the strategy
   list also offers every built Strategy Lab strategy ("Strategy Lab · …",
   one entry per timeframe, symbols from its build); a Strategy Lab link
   preselects it. Its cards carry a "Strategy Lab" chip, step 2 a "holdout"
@@ -1711,8 +1711,8 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
 
 ### Strategy Lab: AI strategy discovery, approval and automatic build
 
-**Status:** implemented on `claude/zen-keller-j7l3zp` (2026-10-21), migration
-095; not deployed, not verified on the VPS. Discovery is off by default
+**Status:** implemented 2026-10-21 (#382), migration
+095; deployed on the VPS on 2026-10-21 (API and Test-Robot on `ae79b4f`, discovery enabled; see the area document for what is verified). Discovery is off by default
 (`STRATEGY_LAB_DISCOVERY_ENABLED=false`) and approval stays closed until
 `STRATEGY_LAB_APPROVER_EMAILS` names the operator. The detailed contract is
 `docs/strategy-lab-ai-discovery.md`; this is the summary.

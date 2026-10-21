@@ -508,12 +508,18 @@ def normalize_proposal(
     exits = [normalize_rule(r, f"exit_rules[{i}]", declared=declared) for i, r in enumerate(exit_raw)]
     for rule in entry + exits:
         tf = rule["timeframe"]
+        # A number equal to a one-timeframe strategy's own timeframe is that
+        # timeframe ("signal"), so the same rule has the same fingerprint.
+        if tf != "signal" and timeframes == [tf]:
+            rule["timeframe"] = "signal"
+            continue
         # A confirmation timeframe must be higher than every strategy
         # timeframe, so one rule never means two things.
         if tf != "signal" and tf <= max(timeframes):
             raise StrategySpecError(
                 "invalid_timeframe",
-                f"{rule['feature']} on {tf}m is not above the strategy timeframes",
+                f"{rule['feature']} on {tf}m is not above the strategy timeframes "
+                "(use \"signal\" for the strategy's own timeframe)",
             )
     if len({canonical_json(r) for r in entry}) != len(entry):
         raise StrategySpecError("invalid_rules", "duplicate entry condition")
