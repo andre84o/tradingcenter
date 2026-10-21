@@ -36,6 +36,7 @@ import {
   useCapabilities,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
+import { CapabilityCenterTile } from "./capability-center";
 import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
@@ -871,8 +872,9 @@ export function SageDashboard({
             {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles
               apiUrl={apiUrl}
-              maxH={{ learning: H.learning, costDrag: H.costDrag, ingestion: H.ingestion, capability: H.capability }}
+              maxH={{ learning: H.learning, costDrag: H.costDrag, ingestion: H.ingestion }}
             />
+            <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 
             {/* 8. SYSTEM — utilization */}
             <Tile id="sg-system" className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-6" maxH={H.utilization}>
@@ -1052,22 +1054,17 @@ export function SageDashboard({
               </div>
               {capSummary && (
                 <div className="mt-4 grid grid-cols-2 gap-2">
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.needsDecision}</Label>
-                    <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.needs_decision}</p>
-                  </div>
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.needsDefinition}</Label>
-                    <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.needs_definition}</p>
-                  </div>
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.working}</Label>
-                    <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.system_working}</p>
-                  </div>
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.done}</Label>
-                    <p className="text-sm font-semibold tabular-nums" style={{ color: POS }}>{capSummary.done}</p>
-                  </div>
+                  {(["needs_you", "working", "blocked", "resolved"] as const).map((b) => (
+                    <div key={b} className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
+                      <Label>{t.learning.capability.buckets[b]}</Label>
+                      <p
+                        className="text-sm font-semibold tabular-nums text-slate-800"
+                        style={b === "resolved" ? { color: POS } : undefined}
+                      >
+                        {capSummary.overview[b]}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
             </Tile>

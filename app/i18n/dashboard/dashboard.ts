@@ -131,10 +131,6 @@ export const dashboard = {
     workers: {
       title: "Tjänster",
       empty: "Ingen hälsodata för tjänsterna.",
-      needsDecision: "Kräver beslut",
-      needsDefinition: "Kräver def.",
-      working: "Pågår",
-      done: "Klara",
     },
     aiAgents: {
       title: "AI-agenter",
@@ -314,10 +310,6 @@ export const dashboard = {
     workers: {
       title: "Workers",
       empty: "No worker health data.",
-      needsDecision: "Needs decision",
-      needsDefinition: "Needs def.",
-      working: "Working",
-      done: "Done",
     },
     aiAgents: {
       title: "AI agents",

@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -40,6 +41,8 @@ from app.domain.learning_analysis import (
     HistoricalValidationPreflightResponse,
 )
 from app.domain.research import (
+    CapabilityPlanRejectRequest,
+    CapabilityRepairApprovalRequest,
     ResearchExperimentDetail,
     ResearchExperimentListResponse,
     ResearchExplainRequest,
@@ -144,9 +147,29 @@ from app.services.decision_provenance_repository import (
     DecisionProvenanceRepositoryError,
     PostgresDecisionProvenanceRepository,
 )
+from app.services.capability_analysis import (
+    AI_USAGE_PURPOSE as CAPABILITY_ANALYSIS_PURPOSE,
+    ANALYSIS_PROMPT_VERSION as CAPABILITY_ANALYSIS_PROMPT_VERSION,
+    run_capability_analysis,
+)
 from app.services.capability_dashboard import (
+    attach_repair_state,
     build_capability_dashboard_notices,
     build_capability_dashboard_summary,
+)
+from app.services.capability_prompt import (
+    CAPABILITY_PROMPT_VERSION,
+    build_capability_prompt,
+)
+from app.services.capability_repair import (
+    CapabilityRepairError,
+    build_repair_job,
+    check_repair_approval,
+    repair_view,
+    running_release_sha,
+)
+from app.services.capability_repair_repository import (
+    PostgresCapabilityRepairRepository,
 )
 from app.services.equity import lifecycle_snapshot
 from app.services.evidence_policy_repository import (
@@ -2317,11 +2340,98 @@ def _require_research_repository():
     )
 
 
+_CAPABILITY_ISSUE_ID = re.compile(r"^issue:[0-9a-f]{16}$")
+
+
+def _capability_repair_repository(settings):
+    return PostgresCapabilityRepairRepository(database_url=settings.database_url)
+
+
+def _capability_repair_settings(settings) -> dict:
+    return {
+        "analysis_enabled": bool(settings.capability_diagnosis_ai_enabled),
+        "agent_enabled": bool(
+            settings.capability_repair_agent_enabled
+            and settings.capability_repair_github_token.strip()
+        ),
+        "budget_usd": float(settings.capability_repair_budget_usd),
+        "max_analyses_per_issue_per_day": int(
+            settings.capability_diagnosis_max_calls_per_issue_per_day
+        ),
+    }
+
+
+async def _capability_issues(user, settings, *, limit: int = 200):
+    """The current Capability Center issues of the user, with the stored
+    analyses and repair jobs attached. ``repair_available`` is false when
+    migration 094 is not applied (the diagnosis still works)."""
+    repository = PostgresResearchRepository(database_url=settings.database_url)
+    try:
+        rows = await repository.list_capability_dashboard_rows(
+            owner_user_id=UUID(str(user["id"])),
+            limit=limit,
+        )
+    except ResearchRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Capability status unavailable",
+        ) from exc
+    issues = build_capability_dashboard_notices(
+        rows,
+        max_reextraction_attempts=settings.research_max_reextraction_attempts,
+    )
+    repair = _capability_repair_settings(settings)
+    analyses: dict = {}
+    jobs: dict = {}
+    repair_available = True
+    try:
+        store = _capability_repair_repository(settings)
+        analyses = await store.latest_analyses(
+            evidence_fingerprints=sorted(
+                {issue["evidence_fingerprint"] for issue in issues}
+            ),
+            prompt_version=CAPABILITY_ANALYSIS_PROMPT_VERSION,
+        )
+        jobs = await store.latest_jobs(
+            issue_ids=[issue["id"] for issue in issues]
+        )
+    except Exception:
+        repair_available = False
+    attach_repair_state(
+        issues,
+        analyses=analyses,
+        jobs=jobs,
+        agent_enabled=repair["agent_enabled"] and repair_available,
+        budget_usd=repair["budget_usd"],
+    )
+    return issues, {**repair, "available": repair_available}
+
+
+async def _capability_issue(issue_id: str, user, settings):
+    if not _CAPABILITY_ISSUE_ID.match(issue_id):
+        raise HTTPException(status_code=400, detail="Invalid issue id")
+    issues, repair = await _capability_issues(user, settings)
+    for issue in issues:
+        if issue["id"] == issue_id:
+            return issue, repair
+    raise HTTPException(status_code=404, detail="Capability issue not found")
+
+
+def _require_capability_research(settings) -> None:
+    if not settings.research_learning_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="Research Learning is not enabled",
+        )
+
+
 @protected_api.get("/research/capability-notices")
 async def research_capability_notices(
     limit: int = 100,
     user=Depends(require_authenticated_user),
 ):
+    """Capability Center: issues (feature + diagnosed cause) with every
+    affected candidate as a traceable case. Read-only; no AI call."""
     if not 1 <= limit <= 200:
         raise HTTPException(
             status_code=400,
@@ -2333,36 +2443,227 @@ async def research_capability_notices(
         return {
             "enabled": False,
             "notices": [],
-            "summary": {
-                "total": 0,
-                "needs_decision": 0,
-                "needs_definition": 0,
-                "system_working": 0,
-                "internal_error": 0,
-                "done": 0,
-            },
+            "summary": build_capability_dashboard_summary([]),
         }
 
-    repository = PostgresResearchRepository(
-        database_url=settings.database_url
-    )
-    try:
-        rows = await repository.list_capability_dashboard_rows(
-            owner_user_id=UUID(str(user["id"])),
-            limit=limit,
-        )
-    except ResearchRepositoryError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Capability status unavailable",
-        ) from exc
-
-    notices = build_capability_dashboard_notices(rows)
+    notices, repair = await _capability_issues(user, settings, limit=limit)
     return {
         "enabled": True,
         "notices": notices,
         "summary": build_capability_dashboard_summary(notices),
+        "repair": repair,
     }
+
+
+@protected_api.get("/research/capability-notices/{issue_id}")
+async def research_capability_issue(
+    issue_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """One issue with its repair jobs and append-only repair history."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    issue, repair = await _capability_issue(issue_id, user, settings)
+    jobs: list = []
+    events: list = []
+    if repair["available"]:
+        store = _capability_repair_repository(settings)
+        try:
+            jobs = await store.jobs_for_issue(issue_id=issue_id)
+            events = await store.events_for_issue(issue_id=issue_id)
+        except Exception:
+            jobs, events = [], []
+    return {
+        "issue": issue,
+        "repair": repair,
+        "repair_jobs": [repair_view(job) for job in jobs],
+        "events": [
+            {
+                "id": event["id"],
+                "event_type": event["event_type"],
+                "actor": event["actor"],
+                "job_id": str(event["job_id"]) if event.get("job_id") else None,
+                "payload": event.get("payload") or {},
+                "created_at": event["created_at"].isoformat()
+                if hasattr(event.get("created_at"), "isoformat")
+                else event.get("created_at"),
+            }
+            for event in events
+        ],
+    }
+
+
+@protected_api.get("/research/capability-notices/{issue_id}/prompt")
+async def research_capability_prompt(
+    issue_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """"Generera prompt": a copyable ChatGPT/Claude Code task prompt built
+    deterministically from the issue's stored evidence (no AI call)."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    issue, repair = await _capability_issue(issue_id, user, settings)
+    jobs: list = []
+    if repair["available"]:
+        try:
+            jobs = await _capability_repair_repository(settings).jobs_for_issue(
+                issue_id=issue_id
+            )
+        except Exception:
+            jobs = []
+    return {
+        "issue_id": issue_id,
+        "prompt_version": CAPABILITY_PROMPT_VERSION,
+        "prompt": build_capability_prompt(
+            issue,
+            analysis=issue.get("analysis"),
+            repair_jobs=[repair_view(job) for job in jobs],
+        ),
+    }
+
+
+@protected_api.post("/research/capability-notices/{issue_id}/analyze")
+async def research_capability_analyze(
+    issue_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """"Analysera med AI": one capability_diagnosis call, budget guarded and
+    recorded in ai_usage. A stored analysis for the same evidence is
+    returned instead of a new call; at most
+    CAPABILITY_DIAGNOSIS_MAX_CALLS_PER_ISSUE_PER_DAY calls per issue."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    if not settings.capability_diagnosis_ai_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail="CAPABILITY_DIAGNOSIS_AI_ENABLED is false",
+        )
+    issue, repair = await _capability_issue(issue_id, user, settings)
+    if not repair["available"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Capability analyses unavailable (migration 094)",
+        )
+    if issue.get("analysis"):
+        return {"issue_id": issue_id, "cached": True, "analysis": issue["analysis"]}
+    if issue["problem"]["class"] == "resolved":
+        raise HTTPException(status_code=409, detail="Issue is resolved")
+    store = _capability_repair_repository(settings)
+    calls = await store.count_recent_analyses(issue_id=issue_id)
+    if calls >= settings.capability_diagnosis_max_calls_per_issue_per_day:
+        raise HTTPException(
+            status_code=429,
+            detail="Daily AI analysis limit for this issue reached",
+        )
+    try:
+        analysis, result = await run_capability_analysis(
+            issue=issue,
+            providers=_research_explain_ai_client(settings),
+        )
+    except AIBudgetBlockedError as exc:
+        raise HTTPException(status_code=429, detail=f"AI budget blocked: {exc}") from exc
+    except ProviderCallError as exc:
+        raise HTTPException(status_code=502, detail=f"AI analysis failed: {exc}") from exc
+    await _record_research_ai_usage(settings, result, CAPABILITY_ANALYSIS_PURPOSE)
+    row = await store.save_analysis(
+        issue=issue,
+        analysis=analysis,
+        prompt_version=CAPABILITY_ANALYSIS_PROMPT_VERSION,
+        trigger="operator",
+        requested_by=str(user["id"]),
+        provider=result.provider,
+        model=result.model,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        estimated_cost_usd=result.estimated_cost_usd,
+    )
+    if row["status"] != "valid":
+        raise HTTPException(
+            status_code=502,
+            detail="AI analysis did not pass validation and was not used",
+        )
+    issue, _ = await _capability_issue(issue_id, user, settings)
+    return {"issue_id": issue_id, "cached": False, "analysis": issue.get("analysis")}
+
+
+@protected_api.post("/research/capability-notices/{issue_id}/repair")
+async def research_capability_repair_approve(
+    issue_id: str,
+    request: CapabilityRepairApprovalRequest,
+    user=Depends(require_authenticated_user),
+):
+    """"Godkänn AI-fix": approve exactly one current analysis plan.
+
+    Creates one repair job bound to the issue, evidence, plan, base commit,
+    scope, budget and operator. A second click returns the same job. The
+    research worker dispatches it to GitHub Actions; the result is a draft
+    pull request. This approves neither a merge nor a deployment."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    issue, repair = await _capability_issue(issue_id, user, settings)
+    if not repair["available"]:
+        raise HTTPException(status_code=503, detail="Capability repair unavailable (migration 094)")
+    store = _capability_repair_repository(settings)
+    open_job = await store.open_job(issue_id=issue_id)
+    if open_job is not None:
+        return {"created": False, "repair": repair_view(open_job)}
+    analysis = await store.get_analysis(analysis_id=request.analysis_id)
+    if analysis is not None and analysis.get("issue_id") != issue_id and (
+        analysis.get("evidence_fingerprint") != issue["evidence_fingerprint"]
+    ):
+        analysis = None
+    try:
+        check_repair_approval(
+            issue=issue,
+            analysis=analysis,
+            assessment=issue.get("assessment"),
+            evidence_fingerprint=request.evidence_fingerprint,
+            plan_fingerprint=request.plan_fingerprint,
+            agent_enabled=repair["agent_enabled"],
+        )
+        job = build_repair_job(
+            issue=issue,
+            analysis=analysis,
+            operator_id=str(user["id"]),
+            base_commit=running_release_sha(),
+            budget_usd=settings.capability_repair_budget_usd,
+        )
+    except CapabilityRepairError as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
+    row, created = await store.create_job(job=job)
+    return {"created": created, "repair": repair_view(row)}
+
+
+@protected_api.post("/research/capability-notices/{issue_id}/reject-plan")
+async def research_capability_plan_reject(
+    issue_id: str,
+    request: CapabilityPlanRejectRequest,
+    user=Depends(require_authenticated_user),
+):
+    """Reject the AI repair plan; the issue falls back to the prompt."""
+    settings = get_settings()
+    _require_capability_research(settings)
+    issue, repair = await _capability_issue(issue_id, user, settings)
+    if not repair["available"]:
+        raise HTTPException(status_code=503, detail="Capability repair unavailable (migration 094)")
+    row = await _capability_repair_repository(settings).reject_plan(
+        analysis_id=request.analysis_id,
+        issue_id=issue_id,
+        evidence_fingerprint=issue["evidence_fingerprint"],
+        operator_id=str(user["id"]),
+        reason=request.reason.strip()[:500] or "operator_rejected",
+    )
+    if row is None:
+        raise HTTPException(status_code=409, detail="Plan is not open for a decision")
+    return {"issue_id": issue_id, "plan_decision": "rejected"}
+
+
+async def _record_research_ai_usage(settings, result, purpose: str) -> None:
+    if settings.database_backend.strip().lower() != "postgres":
+        return
+    from app.services.research_explain import _record_usage
+
+    await _record_usage(settings.database_url, result, purpose)
 
 
 @protected_api.get("/research/jobs")
