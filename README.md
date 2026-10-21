@@ -569,6 +569,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/research_ingestion.py` — source validation/storage, text PDF (`pypdf`) and EPUB (standard library) text extraction.
 - `backend/app/services/research_media.py` / `research_vision.py` — media processing.
 - `backend/app/services/research_rules.py` — source-grounded rule extraction/review.
+- `backend/app/services/research_document_analysis.py` — PDF/EPUB books: section-by-section extraction with checkpoints, cost reservation, citation/parameter checks and a deterministic merge (`docs/research-document-books.md`).
 - `backend/app/services/research_feature_builder.py` — feature resolution.
 - `backend/app/services/research_feature_engine.py` — deterministic feature execution.
 - `backend/app/services/research_validation.py` — historical candidate validation.

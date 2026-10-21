@@ -24,6 +24,11 @@ from app.services.research_rules import (
     review_is_complete,
     review_rules_with_critic,
 )
+from app.services.research_document_analysis import (
+    build_document_review_evidence,
+    figures_by_section,
+    is_document_source,
+)
 from app.workers.research_retry import (
     research_retry_delay_seconds,
 )
@@ -138,13 +143,31 @@ async def run_review_cycle() -> int:
                 ) == "upload"
                 else ""
             )
-            evidence_bundle = build_evidence_bundle(
-                segments,
-                max_chars=(
-                    settings.research_rule_max_evidence_chars
-                ),
-                source_notes=source_notes,
-            )
+            if is_document_source(source):
+                # Books: only the sections the candidates cite, never a
+                # silently truncated book (docs/research-document-books.md).
+                frames = await repository.get_vision_frames(
+                    job_id=job_id
+                )
+                evidence_bundle = build_document_review_evidence(
+                    extracted,
+                    segments=segments,
+                    figures=figures_by_section(segments, frames),
+                    user_notes=str(
+                        input_metadata.get("manual_text") or ""
+                    ),
+                    max_chars=(
+                        settings.research_rule_max_evidence_chars
+                    ),
+                )
+            else:
+                evidence_bundle = build_evidence_bundle(
+                    segments,
+                    max_chars=(
+                        settings.research_rule_max_evidence_chars
+                    ),
+                    source_notes=source_notes,
+                )
             providers = AIProviderClient(settings)
             review, result = (
                 await review_rules_with_critic(

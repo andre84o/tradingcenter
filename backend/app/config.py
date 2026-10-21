@@ -245,6 +245,13 @@ class Settings(BaseSettings):
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
     research_rule_review_enabled: bool = True
+    # Research documents: section analysis and budget
+    # (docs/research-document-books.md). Every document AI call reserves its
+    # conservative maximum cost first; the daily cap covers all document
+    # sources per UTC day, the source cap one source over all days.
+    research_document_daily_cost_limit_usd: Decimal = Decimal("1.00")
+    research_document_max_source_cost_usd: Decimal = Decimal("3.00")
+    research_document_max_candidates: int = 24
     research_max_reextraction_attempts: int = 3
     research_validation_start_date: str = "2019-01-01"
     research_validation_end_date: str = "2026-07-01"
@@ -1176,6 +1183,19 @@ class Settings(BaseSettings):
         if not 1 <= self.research_rule_max_candidates <= 12:
             raise ValueError(
                 "RESEARCH_RULE_MAX_CANDIDATES must be between 1 and 12"
+            )
+        # Research documents: section analysis and budget
+        if self.research_document_daily_cost_limit_usd <= 0:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_DAILY_COST_LIMIT_USD must be positive"
+            )
+        if self.research_document_max_source_cost_usd <= 0:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD must be positive"
+            )
+        if not 1 <= self.research_document_max_candidates <= 100:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_MAX_CANDIDATES must be between 1 and 100"
             )
         try:
             from datetime import date
