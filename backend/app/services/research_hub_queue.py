@@ -19,6 +19,7 @@ from typing import Any
 from app.services.research_queue import Queue, QueueError, now_iso
 from app.services.research_test_profiles import (
     PROFILES,
+    RESEARCH_WINDOW_CAPITAL_USD,
     ResearchProfileError,
     TEST_STEPS,
     get_profile,
@@ -57,16 +58,43 @@ def _sum(values: list[Decimal | None]) -> str | None:
 
 
 def job_result(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The job's result for the cards: totals plus what they mean.
+
+    ``window_capital_usd`` is the fresh capital every walk-forward window
+    starts with (older results did not store it; validation has always used
+    ``RESEARCH_WINDOW_CAPITAL_USD``). ``return_pct``, ``win_rate_pct`` and
+    ``max_drawdown_pct`` are only set for a one-symbol job (every profile
+    job); a multi-symbol job shows them per symbol.
+    """
     result = entry.get("result")
     if not isinstance(result, dict):
         return None
-    per_symbol = result.get("per_symbol") or {}
-    trades = [
-        int(m.get("trade_count") or 0) for m in per_symbol.values() if isinstance(m, dict)
-    ]
+    per_symbol = {
+        symbol: metrics
+        for symbol, metrics in (result.get("per_symbol") or {}).items()
+        if isinstance(metrics, dict)
+    }
+    trades = [int(m.get("trade_count") or 0) for m in per_symbol.values()]
+    windows = [int(m["window_count"]) for m in per_symbol.values() if m.get("window_count") is not None]
+    single = next(iter(per_symbol.values())) if len(per_symbol) == 1 else {}
+
+    def text(value: Any) -> str | None:
+        number = _number(value)
+        return format(number, "f") if number is not None else None
+
     return {
         "trade_count": sum(trades) if trades else None,
-        "net_pnl_usd": _sum([_number((m or {}).get("net_pnl_usd")) for m in per_symbol.values()]),
+        "net_pnl_usd": _sum([_number(m.get("net_pnl_usd")) for m in per_symbol.values()]),
+        "fees_and_slippage_usd": _sum(
+            [_number(m.get("fees_and_slippage_usd")) for m in per_symbol.values()]
+        ),
+        "return_pct": text(single.get("compound_return_pct")),
+        "win_rate_pct": text(single.get("win_rate_pct")),
+        "max_drawdown_pct": text(single.get("max_window_drawdown_pct")),
+        "window_count": sum(windows) if windows else None,
+        "window_capital_usd": text(result.get("window_capital_usd"))
+        or format(RESEARCH_WINDOW_CAPITAL_USD, "f"),
+        "window_test_days": result.get("window_test_days"),
         "candidate_status": result.get("candidate_status"),
         "rejection_reason": result.get("rejection_reason"),
         "evidence_level": (result.get("evidence_level") or {}).get("evidence_level"),

@@ -484,3 +484,67 @@ def test_requested_run_takes_only_the_requested_jobs(tmp_path, monkeypatch):
     assert seen == [second["id"]]
     assert entries[first["id"]]["status"] == "pending"
     assert entries[second["id"]]["status"] == "skipped_insufficient_data"
+
+
+def test_job_result_explains_money_and_return() -> None:
+    from app.services.research_hub_queue import job_result
+
+    result = job_result(
+        {
+            "result": {
+                "window_capital_usd": "100",
+                "window_test_days": 90,
+                "per_symbol": {
+                    "BTC/USD": {
+                        "window_count": 6,
+                        "trade_count": 15,
+                        "net_pnl_usd": 0.41707689,
+                        "fees_and_slippage_usd": 4.5,
+                        "compound_return_pct": 0.40204225679030037,
+                        "win_rate_pct": 53.333333333333336,
+                        "max_window_drawdown_pct": 1.71429241,
+                    }
+                },
+            }
+        }
+    )
+
+    assert result["trade_count"] == 15
+    assert result["net_pnl_usd"] == "0.41707689"
+    assert result["return_pct"].startswith("0.40204")
+    assert result["win_rate_pct"].startswith("53.33")
+    assert result["max_drawdown_pct"] == "1.71429241"
+    assert result["fees_and_slippage_usd"] == "4.5"
+    assert result["window_count"] == 6
+    assert result["window_capital_usd"] == "100"
+    assert result["window_test_days"] == 90
+
+
+def test_job_result_for_older_and_multi_symbol_results() -> None:
+    from app.services.research_hub_queue import job_result
+    from app.services.research_test_profiles import RESEARCH_WINDOW_CAPITAL_USD
+
+    older = job_result(
+        {"result": {"per_symbol": {"BTC/USD": {"trade_count": 3, "net_pnl_usd": -1}}}}
+    )
+    multi = job_result(
+        {
+            "result": {
+                "per_symbol": {
+                    "BTC/USD": {"trade_count": 2, "compound_return_pct": 1, "window_count": 4},
+                    "ETH/USD": {"trade_count": 1, "compound_return_pct": -2, "window_count": 4},
+                }
+            }
+        }
+    )
+
+    # Validation has always used the same window capital; days are not guessed.
+    assert older["window_capital_usd"] == format(RESEARCH_WINDOW_CAPITAL_USD, "f") == "100"
+    assert older["window_test_days"] is None
+    assert older["return_pct"] is None and older["fees_and_slippage_usd"] is None
+    assert older["window_count"] is None
+    # Several symbols: no misleading combined return; per symbol instead.
+    assert multi["return_pct"] is None and multi["win_rate_pct"] is None
+    assert multi["trade_count"] == 3 and multi["window_count"] == 8
+    assert set(multi["per_symbol"]) == {"BTC/USD", "ETH/USD"}
+    assert job_result({"result": None}) is None

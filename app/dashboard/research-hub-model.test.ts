@@ -22,6 +22,7 @@ import {
   jobTone,
   selectedProfile,
   selectedSymbol,
+  symbolRows,
   startRequest,
   type HubJob,
   type HubProfile,
@@ -98,12 +99,26 @@ test("card name and metrics", () => {
   assert.deepEqual(jobMetrics(job), {
     trades: 0,
     netPnlUsd: 0,
+    returnPct: null,
+    winRatePct: null,
+    maxDrawdownPct: null,
+    feesUsd: null,
+    windows: null,
+    windowCapitalUsd: null,
+    windowDays: null,
     evidenceLevel: "REJECTED",
     rejectionReason: "insufficient_trades",
   });
   assert.deepEqual(jobMetrics({ result: null }), {
     trades: null,
     netPnlUsd: null,
+    returnPct: null,
+    winRatePct: null,
+    maxDrawdownPct: null,
+    feesUsd: null,
+    windows: null,
+    windowCapitalUsd: null,
+    windowDays: null,
     evidenceLevel: null,
     rejectionReason: null,
   });
@@ -168,4 +183,52 @@ test("run now is offered for a waiting job and shows when it was asked", () => {
   assert.equal(runNowState({ can_run_now: true, run_now_requested_at: "2026-10-21T12:00:00Z" }), "requested");
   assert.equal(runNowState({ can_run_now: false, run_now_requested_at: null }), null);
   assert.equal(runNowState({}), null);
+});
+
+test("job metrics explain money: return, capital per window, win rate, drawdown, fees", () => {
+  const job = {
+    result: {
+      trade_count: 15,
+      net_pnl_usd: "0.41707689",
+      return_pct: "0.40204225679030037",
+      win_rate_pct: "53.333333333333336",
+      max_drawdown_pct: "1.71429241",
+      fees_and_slippage_usd: "4.5",
+      window_count: 6,
+      window_capital_usd: "100",
+      window_test_days: 90,
+    },
+  };
+  const m = jobMetrics(job);
+  assert.equal(m.trades, 15);
+  assert.ok(Math.abs((m.returnPct ?? 0) - 0.402) < 0.001);
+  assert.equal(m.windowCapitalUsd, 100);
+  assert.equal(m.windows, 6);
+  assert.equal(m.windowDays, 90);
+  assert.ok(Math.abs((m.winRatePct ?? 0) - 53.33) < 0.01);
+  assert.equal(m.maxDrawdownPct, 1.71429241);
+  assert.equal(m.feesUsd, 4.5);
+  assert.deepEqual(symbolRows(job), []);
+});
+
+test("older results without the new fields stay unknown, several symbols get rows", () => {
+  const m = jobMetrics({ result: { trade_count: 3, net_pnl_usd: "-1" } });
+  assert.equal(m.returnPct, null);
+  assert.equal(m.windows, null);
+  assert.equal(m.windowDays, null);
+  assert.equal(jobMetrics({ result: null }).returnPct, null);
+  const rows = symbolRows({
+    result: {
+      trade_count: 3,
+      net_pnl_usd: "1",
+      per_symbol: {
+        "BTC/USD": { trade_count: 2, net_pnl_usd: 2, compound_return_pct: 1.5 },
+        "ETH/USD": { trade_count: 1, net_pnl_usd: -1, compound_return_pct: null },
+      },
+    },
+  });
+  assert.deepEqual(rows, [
+    { symbol: "BTC/USD", trades: 2, netPnlUsd: 2, returnPct: 1.5 },
+    { symbol: "ETH/USD", trades: 1, netPnlUsd: -1, returnPct: null },
+  ]);
 });
