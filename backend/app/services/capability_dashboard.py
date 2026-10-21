@@ -76,6 +76,7 @@ _FEATURE_LABELS_SV = {
     "handle breakout": "utbrott ur handtaget",
     "new support level": "ny stödnivå",
     "price at resistance": "pris vid motstånd",
+    "short side execution": "short-handel (short-sidans exekvering)",
 }
 
 

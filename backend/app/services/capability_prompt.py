@@ -154,6 +154,17 @@ _RECOMMENDATION_SV = {
         "Felsök varför resolvern lämnar funktionen olöst utan känd orsak. "
         "Reproducera med ett test innan någon ändring."
     ),
+    "build_short_side_execution": (
+        "Inget kodfel: kandidaten är en short-strategi och är parkerad "
+        "(needs_feature, short_side_execution). Short-handel kräver ett "
+        "uttryckligt operatörsbeslut och en separat ändring av PAPER/LIVE, "
+        "Risk Guard och en short-kapabel backtest-adapter. Ändra inget av "
+        "detta utan det beslutet; parkerade kandidater testas om först "
+        "därefter."
+    ),
+    "candidate_parked_short_side": (
+        "Ingen åtgärd nu: kandidaten är parkerad tills short-handel finns."
+    ),
     "none": "Ingen åtgärd behövs.",
 }
 

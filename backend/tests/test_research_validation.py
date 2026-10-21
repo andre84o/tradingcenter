@@ -438,7 +438,7 @@ def test_candidate_validation_does_not_let_rule_style_mask_invalid_genome_style(
     assert summary["rule_trading_style"] == "day"
 
 
-def test_candidate_validation_keeps_hard_blocker_precedence_over_style_gap() -> None:
+def test_candidate_validation_parks_short_side_before_style_gap() -> None:
     class NoDataRepository:
         async def get_historical_candle_bounds(self, **kwargs):
             raise AssertionError(
@@ -481,8 +481,121 @@ def test_candidate_validation_keeps_hard_blocker_precedence_over_style_gap() -> 
         )
     )
 
+    # Safety net: a short candidate that reaches validation is parked for
+    # short-side execution, not rejected, and before any data read.
+    assert status == "needs_feature"
+    assert "rejection_reason" not in summary
+    assert summary["final_status"] == "needs_feature"
+    assert summary["feature_gap"]["feature"] == "short_side_execution"
+    assert summary["feature_gap"]["reason"] == (
+        "short_side_execution_not_supported"
+    )
+    assert summary["feature_gap"]["observed_value"] == "short"
+    assert summary["feature_gap"]["direction_ambiguous"] is False
+    assert summary["challenger_eligibility"]["eligible"] is False
+    assert summary["paper_promotion_allowed"] is False
+
+
+def _direction_candidate(direction, *, entry_rules=None, required=None):
+    return {
+        "id": "c67144e5-ee4c-5649-a24c-51c3695f4186",
+        "lineage": "research-video-direction",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "research_only": True,
+            "trading_style": "day",
+            "rule_spec": {
+                "version": "research_rule_spec_v1",
+                "direction": direction,
+                "trading_style": "day",
+                "entry_logic": "all",
+                "exit_logic": "any",
+                "required_features": required or [],
+                "entry_rules": entry_rules
+                or [
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "lt",
+                        "value": 0,
+                    }
+                ],
+                "exit_rules": [],
+            },
+        },
+    }
+
+
+class _NoDataRepository:
+    async def get_historical_candle_bounds(self, **kwargs):
+        raise AssertionError("Parked candidate must stop before data reads")
+
+
+@pytest.mark.parametrize("direction", ["both", "", None, "sideways"])
+def test_candidate_validation_parks_ambiguous_direction(direction) -> None:
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=_direction_candidate(direction),
+            settings=Settings(),
+            backtest_repository=_NoDataRepository(),
+        )
+    )
+    assert status == "needs_feature"
+    assert summary["feature_gap"]["feature"] == "short_side_execution"
+    assert summary["feature_gap"]["reason"] == "direction_ambiguous"
+    assert summary["feature_gap"]["direction_ambiguous"] is True
+
+
+def test_candidate_validation_parks_short_with_feature_gap_without_builder() -> None:
+    # A short candidate with unsupported features is parked for its side,
+    # not sent to the Feature Builder.
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=_direction_candidate(
+                "short", required=["liquidity_sweep"]
+            ),
+            settings=Settings(),
+            backtest_repository=_NoDataRepository(),
+        )
+    )
+    assert status == "needs_feature"
+    assert summary["feature_gap"]["feature"] == "short_side_execution"
+    assert summary["feature_gap"]["next_action"] == (
+        "await_short_side_execution_support"
+    )
+
+
+def test_candidate_validation_short_with_other_hard_blocker_stays_rejected() -> None:
+    status, summary = asyncio.run(
+        validate_strategy_candidate(
+            candidate=_direction_candidate(
+                "short",
+                entry_rules=[
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "gt",
+                        "value": 0,
+                    },
+                    {
+                        "timeframe_minutes": 15,
+                        "feature": "macd_histogram",
+                        "operator": "lt",
+                        "value": 0,
+                    },
+                ],
+            ),
+            settings=Settings(),
+            backtest_repository=_NoDataRepository(),
+        )
+    )
     assert status == "rejected"
-    assert summary["rejection_reason"] == "long_only_spot_adapter"
+    assert summary["rejection_reason"] == "contradictory_entry_rules"
+    assert summary["adapter_blockers"] == [
+        "contradictory_entry_rules",
+        "long_only_spot_adapter",
+    ]
 
 
 def test_candidate_validation_preserves_unknown_features_for_learning() -> None:
