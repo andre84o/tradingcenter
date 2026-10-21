@@ -379,3 +379,57 @@ async def _exercise_data_check():
     )
     assert missing["ok"] is False
     assert missing["missing"] == [f"{symbol} 60m: no_candles"]
+
+
+def test_api_reset_and_remove_only_change_failed_or_skipped_jobs(tmp_path, monkeypatch):
+    queue = Queue(tmp_path / "queue.json")
+    legacy = {
+        "id": "breakout-trend-v2-1h-v2-2020-2021-btc",
+        "strategy_family": "breakout-trend-v2-1h",
+        "spec_version": "v2",
+        "test_period": {"start": "2020-01-01", "end": "2021-12-31"},
+        "symbols": ["BTC/USD"],
+        "status": "failed",
+        "error": {"step": "validate", "returncode": -15},
+    }
+    done = _rejected(queue)
+    queue.update(lambda payload: payload["entries"].append(legacy))
+    try:
+        client = _client(monkeypatch, tmp_path, FakeProposals([]))
+        jobs = {j["id"]: j for j in client.get("/v1/research/queue").json()["jobs"]}
+        assert (jobs[legacy["id"]]["can_reset"], jobs[legacy["id"]]["can_remove"]) == (True, True)
+        assert (jobs[done["id"]]["can_reset"], jobs[done["id"]]["can_remove"]) == (False, False)
+
+        reset = client.post(f"/v1/research/queue/{legacy['id']}/reset")
+        assert reset.status_code == 200, reset.text
+        assert reset.json()["entry"]["status"] == "pending"
+        assert reset.json()["entry"]["error"] is None
+        assert client.post(f"/v1/research/queue/{legacy['id']}/reset").status_code == 409
+
+        assert client.delete(f"/v1/research/queue/{legacy['id']}").status_code == 200
+        assert client.delete(f"/v1/research/queue/{legacy['id']}").status_code == 404
+        # A rejected test stays as the record of what was tested.
+        assert client.delete(f"/v1/research/queue/{done['id']}").status_code == 409
+        assert [e["id"] for e in queue.load()["entries"]] == [done["id"]]
+        assert not (tmp_path / "runs").exists()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_run_continues_when_a_job_is_removed_while_it_waits(tmp_path, monkeypatch):
+    first = profile_entry("trend-following", symbol="BTC/USD", existing_ids=set())
+    second = profile_entry("trend-following", symbol="ETH/USD", existing_ids={first["id"]})
+    queue = _queue(tmp_path, first, second)
+
+    def check(entry, runner):
+        if entry["id"] == first["id"]:
+            queue.update(lambda payload: payload["entries"].remove(
+                next(e for e in payload["entries"] if e["id"] == first["id"])))
+        return {"ok": False, "missing": ["x"]}
+
+    monkeypatch.setattr(orchestrator, "data_check_for", check)
+    monkeypatch.setattr(orchestrator, "import_approved_proposals", lambda q: [])
+    orchestrator.cmd_run(SimpleNamespace(queue=str(queue.path), output_dir=str(tmp_path / "runs"),
+                                         limit=None, entry=None))
+    entries = queue.load()["entries"]
+    assert [(e["id"], e["status"]) for e in entries] == [(second["id"], "skipped_insufficient_data")]

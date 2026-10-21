@@ -63,6 +63,10 @@ export type HubJob = {
     evidence_level?: string | null;
   } | null;
   ai_proposal?: JobProposal | null;
+  /** "Ta bort": pending, failed or skipped jobs (never running or finished). */
+  can_remove?: boolean;
+  /** "Kör igen": failed or skipped jobs back to the queue. */
+  can_reset?: boolean;
 };
 
 export type JobState = "pending" | "running" | "completed" | "failed" | "missing_data";
@@ -143,6 +147,24 @@ function jsonInit(method: string, token: string, body?: unknown): RequestInit {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: "no-store",
   };
+}
+
+/** "Kör igen": POST /v1/research/queue/{id}/reset. */
+export function resetPath(entryId: string): string {
+  return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/reset`;
+}
+
+/** "Ta bort": DELETE /v1/research/queue/{id}. */
+export function removePath(entryId: string): string {
+  return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}`;
+}
+
+export function resetRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
+}
+
+export function removeRequest(token: string): RequestInit {
+  return jsonInit("DELETE", token);
 }
 
 export function approveRequest(token: string): RequestInit {

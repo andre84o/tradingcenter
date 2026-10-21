@@ -95,7 +95,18 @@ def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
     # Approving closes the modal and shows the queued entry.
     assert "setOpenId(null);\n            setToast(" in hub
     assert hub.count("fetch(") == 1
-    assert hub.count("await send(") == 2
+    assert hub.count("await send(") == 3
+
+
+def test_failed_or_skipped_jobs_can_run_again_or_be_removed():
+    hub = _read("app/dashboard/research-hub.tsx")
+    main = _read("backend/app/main.py")
+    detail = hub.split("function ResearchHubDetail", 1)[1]
+    assert "{job.can_reset && (" in detail and "{job.can_remove && (" in detail
+    assert "change(resetPath(job.id), resetRequest" in detail
+    assert "window.confirm(fill(tr.modal.removeConfirm" in detail
+    assert '@protected_api.post("/research/queue/{entry_id}/reset")' in main
+    assert '@protected_api.delete("/research/queue/{entry_id}")' in main
 
 
 def test_research_hub_texts_exist_in_both_languages():

@@ -31,6 +31,10 @@ import {
   jobName,
   jobState,
   jobTone,
+  removePath,
+  removeRequest,
+  resetPath,
+  resetRequest,
   selectedProfile,
   selectedSymbol,
   startRequest,
@@ -262,6 +266,11 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
             setToast(entry ? fill(tr.modal.queuedToast, { entry }) : tr.modal.approvedToast);
             jobs.reload();
           }}
+          onChanged={(message) => {
+            setOpenId(null);
+            setToast(message);
+            jobs.reload();
+          }}
           onClose={() => setOpenId(null)}
         />
       )}
@@ -273,11 +282,13 @@ function ResearchHubDetail({
   apiUrl,
   job,
   onApproved,
+  onChanged,
   onClose,
 }: {
   apiUrl: string;
   job: HubJob;
   onApproved: (rerunEntryId: string | null) => void;
+  onChanged: (message: string) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -305,6 +316,21 @@ function ResearchHubDetail({
     } catch (err) {
       setApproveError(err instanceof Error ? err.message : String(err));
       setApproving(false);
+    }
+  };
+
+  // "Kör igen" / "Ta bort" only change the queue; the nightly robot runs.
+  const [changing, setChanging] = useState(false);
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const change = async (url: string, init: (token: string) => RequestInit, message: string) => {
+    setChanging(true);
+    setChangeError(null);
+    try {
+      await send(`${apiUrl}${url}`, init(await requireAccessToken(supabase)));
+      onChanged(message);
+    } catch (err) {
+      setChangeError(err instanceof Error ? err.message : String(err));
+      setChanging(false);
     }
   };
 
@@ -430,6 +456,42 @@ function ResearchHubDetail({
             {approveError && (
               <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
                 {fill(tr.modal.approveError, { error: approveError })}
+              </p>
+            )}
+          </div>
+        )}
+
+        {(job.can_reset || job.can_remove) && (
+          <div data-testid="research-hub-job-actions" className="flex flex-wrap items-center gap-2">
+            {job.can_reset && (
+              <button
+                type="button"
+                disabled={changing}
+                onClick={() => change(resetPath(job.id), resetRequest, fill(tr.modal.resetToast, { entry: job.id }))}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {tr.modal.reset}
+              </button>
+            )}
+            {job.can_remove && (
+              <button
+                type="button"
+                disabled={changing}
+                onClick={() => {
+                  if (window.confirm(fill(tr.modal.removeConfirm, { entry: job.id }))) {
+                    void change(removePath(job.id), removeRequest, fill(tr.modal.removedToast, { entry: job.id }));
+                  }
+                }}
+                className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
+              >
+                {tr.modal.remove}
+              </button>
+            )}
+            {changeError && (
+              <p className="w-full text-xs" style={{ color: SAGE.NEG }}>
+                {fill(tr.modal.changeError, { error: changeError })}
               </p>
             )}
           </div>
