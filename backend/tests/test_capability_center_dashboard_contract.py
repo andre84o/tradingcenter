@@ -94,11 +94,13 @@ def test_capability_center_renders_codes_through_i18n() -> None:
         assert learning.count(f"q{q}: ") == 2
     # Backend free text is no longer the card message.
     assert "message_sv" not in center
-    # Workers summary reads the new overview buckets.
+    # The Workers tile that repeated these counts is gone; nothing in the
+    # dashboard reads the old pre-bucket summary fields.
     dashboard = (
         _repo_root() / "app/dashboard/sage-dashboard.tsx"
     ).read_text(encoding="utf-8")
-    assert "capSummary.overview[b]" in dashboard
+    for old in ("needs_decision", "needs_definition", "system_working"):
+        assert old not in dashboard, old
 
 
 def test_tauri_menu_is_file_only() -> None:

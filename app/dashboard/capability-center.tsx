@@ -20,16 +20,18 @@ import { SAGE } from "./sage-ui";
 import {
   AgentModal,
   Chip,
+  CollapsibleHeader,
   Empty,
   Expandable,
   Label,
   Status,
   Tile,
-  TileTitle,
   apiGet,
+  stickyHeader,
   useCapabilities,
   useLoad,
 } from "./sage-live-tiles";
+import { usePersistentOpen } from "./use-persistent-open";
 import {
   BUCKETS,
   analyzePath,
@@ -164,24 +166,29 @@ export function CapabilityCenterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: 
   const issues = caps.data?.notices ?? [];
   const repair = caps.data?.repair;
   const [filter, setFilter] = useState<Bucket | null>(null);
-  const [open, setOpen] = useState(false);
+  const [tileOpen, toggleTile] = usePersistentOpen("capability-open");
   const [selected, setSelected] = useState<string | null>(null);
   const shown = filterIssues(issues, filter);
-  const toggle = (b: Bucket) => {
-    const next = filter === b ? null : b;
-    setFilter(next);
-    if (next) setOpen(true);
-  };
+  const toggle = (b: Bucket) => setFilter(filter === b ? null : b);
   const current = issues.find((i) => i.id === selected) ?? null;
 
   return (
-    <Tile id="sg-capability" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH}>
-      <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" style={{ background: SAGE.SURFACE }}>
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <TileTitle>{c.title}</TileTitle>
-          {sum && <Chip tone={sum.overview.blocked > 0 ? "neg" : "neutral"}>{fill(c.subtitle, { issues: sum.total, cases: sum.case_total })}</Chip>}
-        </div>
-        {!sum ? (
+    <Tile
+      id="sg-capability"
+      className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${tileOpen ? "" : " self-start"}`}
+      maxH={tileOpen ? maxH : undefined}
+    >
+      <div className={stickyHeader(tileOpen, "mb-3 pb-3")} style={{ background: SAGE.SURFACE }}>
+        <CollapsibleHeader
+          open={tileOpen}
+          onToggle={toggleTile}
+          title={c.title}
+          className={tileOpen ? "mb-3" : ""}
+          right={
+            sum && <Chip tone={sum.overview.blocked > 0 ? "neg" : "neutral"}>{fill(c.subtitle, { issues: sum.total, cases: sum.case_total })}</Chip>
+          }
+        />
+        {!tileOpen ? null : !sum ? (
           <Status s={caps} />
         ) : (
           <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
@@ -213,24 +220,18 @@ export function CapabilityCenterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: 
           </div>
         )}
       </div>
-      {sum && (
+      {tileOpen && sum && (
         <div className="mt-3">
-          <Expandable
-            open={open}
-            onOpenChange={setOpen}
-            title={
-              <Label>
-                {filter ? fill(c.noticesFiltered, { shown: shown.length, total: issues.length }) : fill(c.notices, { n: issues.length })}
-              </Label>
-            }
-          >
-            <div className="space-y-2">
-              {shown.length === 0 && <Empty>{c.noNotices}</Empty>}
-              {shown.map((i) => (
-                <IssueCard key={i.id} issue={i} repair={repair} onOpen={() => setSelected(i.id)} />
-              ))}
-            </div>
-          </Expandable>
+          {/* Issues are always listed while the tile is open; the bucket filters narrow them. */}
+          <Label>
+            {filter ? fill(c.noticesFiltered, { shown: shown.length, total: issues.length }) : fill(c.notices, { n: issues.length })}
+          </Label>
+          <div className="mt-2 space-y-2">
+            {shown.length === 0 && <Empty>{c.noNotices}</Empty>}
+            {shown.map((i) => (
+              <IssueCard key={i.id} issue={i} repair={repair} onOpen={() => setSelected(i.id)} />
+            ))}
+          </div>
         </div>
       )}
       {current && (
