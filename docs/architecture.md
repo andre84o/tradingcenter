@@ -537,9 +537,10 @@ that is what a verdict is built from.
 ### Nightly run, AI proposals and approved reruns
 
 **Status:** implemented 2026-10-20. **Installed on the VPS on 2026-10-21**
-with `setup-research-orchestrator.sh b1c6b223…`: the timer is enabled (next
-run 02:00 Europe/Stockholm) and the service is pinned to
-`/opt/tradingcenter/releases/b1c6b223df79c9a2ac5949312a6cdffdad6d0876/backend`
+with `setup-research-orchestrator.sh b1c6b223…` and moved the same day to
+the #369 release with `setup-research-orchestrator.sh 78ef98f5…`: the timer
+is enabled (next run 02:00 Europe/Stockholm) and the service is pinned to
+`/opt/tradingcenter/releases/78ef98f529eea0898af1291fbebf23205b695043/backend`
 (`WorkingDirectory` and `PYTHONPATH`). No nightly run has completed yet.
 Research only; no PAPER, Risk Guard, v3 or Champion state.
 
@@ -631,8 +632,10 @@ it, so apply it before moving the API or enabling the timer.
 **Status:** implemented 2026-10-21 (#367), tested in CI and against a local
 PostgreSQL. **Deployed on the VPS on 2026-10-21:** API on `b1c6b22` through
 Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED b1c6b223…`, rollback
-`702a653e`), nightly timer installed on the same release (see "Nightly run"
-above). A test started from the Research Hub and a completed nightly run are
+`702a653e`), then on `78ef98f` with "Kör igen" and "Ta bort" (#369, Deploy
+VPS run 21, green), nightly timer on the same release (see "Nightly run"
+above). The failed pre-profile entry `breakout-trend-v2-1h-v2-2020-2021-btc`
+was removed from the queue by the operator. A test started from the Research Hub and a completed nightly run are
 not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
 authority.
 
