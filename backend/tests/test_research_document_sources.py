@@ -1,19 +1,16 @@
-"""Text PDF / DRM-free EPUB uploads are routed like pasted strategy text."""
+"""Text-layer extraction helpers for PDF / DRM-free EPUB uploads.
+
+The upload endpoint stores books as `document` sources; see
+test_research_document_books.py.
+"""
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import io
 import zipfile
-from typing import Any
-from uuid import UUID
 
 import pytest
-from fastapi import HTTPException, UploadFile
-from starlette.datastructures import Headers
 
-from app.config import Settings
 from app.services.research_ingestion import (
     ResearchIngestionError,
     combine_source_text,
@@ -232,101 +229,3 @@ def test_normalise_and_combine() -> None:
     assert combine_source_text("", "Doc", max_chars=100) == "Doc"
     with pytest.raises(ResearchIngestionError, match="together exceed"):
         combine_source_text("n" * 60, "d" * 60, max_chars=100)
-
-
-# -------------------------------------------------------------- endpoint
-
-
-class _FakeResearchRepository:
-    def __init__(self) -> None:
-        self.created: dict[str, Any] | None = None
-        self.completed: dict[str, Any] | None = None
-        self.failed: str | None = None
-
-    async def create_upload_source(self, **kwargs: Any) -> dict[str, Any]:
-        self.created = kwargs
-        return {"id": kwargs["source_id"]}
-
-    async def complete_text_source(self, **kwargs: Any) -> dict[str, Any]:
-        self.completed = kwargs
-        return {"source": {"id": str(kwargs["source_id"])}, "job": {}}
-
-    async def mark_upload_failed(self, *, source_id: UUID, error: str) -> None:
-        self.failed = error
-
-
-def _upload(
-    monkeypatch, filename: str, content_type: str, data: bytes, notes: str | None
-):
-    from app import main as main_module
-
-    repository = _FakeResearchRepository()
-    settings = Settings(_env_file=None, research_max_source_text_chars=1000)
-    monkeypatch.setattr(
-        main_module,
-        "_require_research_repository",
-        lambda: (settings, repository),
-    )
-    upload = UploadFile(
-        file=io.BytesIO(data),
-        filename=filename,
-        headers=Headers({"content-type": content_type}),
-    )
-    coroutine = main_module.research_source_upload(
-        file=upload,
-        notes=notes,
-        user={"id": "00000000-0000-0000-0000-000000000001"},
-    )
-    return repository, coroutine
-
-
-@pytest.mark.parametrize(
-    ("filename", "content_type", "builder", "mime", "expected"),
-    [
-        (
-            "strategy.pdf",
-            "application/pdf",
-            lambda: _pdf(["Enter after reclaim"]),
-            "application/pdf",
-            "Enter after reclaim",
-        ),
-        (
-            "book.epub",
-            "application/epub+zip",
-            lambda: _epub(_CHAPTERS),
-            "application/epub+zip",
-            "Enter after the reclaim & close.",
-        ),
-    ],
-)
-def test_endpoint_routes_documents_to_text_source(
-    monkeypatch, filename, content_type, builder, mime, expected
-) -> None:
-    data = builder()
-    repository, coroutine = _upload(
-        monkeypatch, filename, content_type, data, "  My notes  "
-    )
-    asyncio.run(coroutine)
-
-    assert repository.created is not None and repository.completed is not None
-    assert repository.created["source_type"] == "text"
-    assert repository.created["job_type"] == "multimodal_learning"
-    assert repository.created["original_filename"] == filename
-    assert repository.created["mime_type"] == mime
-    manual_text = repository.completed["manual_text"]
-    assert manual_text.startswith("My notes\n\n")
-    assert expected in manual_text
-    assert repository.created["manual_text"] == manual_text
-    assert repository.completed["content_sha256"] == hashlib.sha256(data).hexdigest()
-    assert repository.completed["size_bytes"] == len(data)
-
-
-def test_endpoint_rejects_scanned_pdf_with_400(monkeypatch) -> None:
-    repository, coroutine = _upload(
-        monkeypatch, "scan.pdf", "application/pdf", _pdf(None), None
-    )
-    with pytest.raises(HTTPException) as caught:
-        asyncio.run(coroutine)
-    assert caught.value.status_code == 400
-    assert "scanned" in str(caught.value.detail)
-    assert repository.created is None

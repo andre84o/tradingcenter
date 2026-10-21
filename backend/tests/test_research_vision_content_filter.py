@@ -168,7 +168,9 @@ def test_gemini_vision_content_filter_carries_provenance(
         monkeypatch,
         [httpx.Response(400, text=GEMINI_CONTENT_FILTER_BODY)],
     )
-    client = AIProviderClient(Settings(gemini_api_key="test-key"))
+    client = AIProviderClient(
+        Settings(gemini_api_key="test-key", research_vision_provider="gemini")
+    )
 
     async def no_budget(**kwargs):
         return None
@@ -177,7 +179,7 @@ def test_gemini_vision_content_filter_carries_provenance(
 
     with pytest.raises(ProviderContentFilterError) as raised:
         asyncio.run(
-            client.call_gemini_vision(
+            client.call_vision(
                 role="vision",
                 system="Inspect evidence.",
                 prompt="Analyze frame 1.",
@@ -232,7 +234,7 @@ class FakeVisionProviders:
         self.calls: list[list[int]] = []
         self.transient_failures = transient_failures
 
-    async def call_gemini_vision(
+    async def call_vision(
         self,
         *,
         role,
@@ -423,12 +425,12 @@ def test_isolation_keeps_successful_subsets_before_transient_error(
     frames = _write_frames(tmp_path, blocked={3}, count=4)
 
     class FailsOnFourthFrame(FakeVisionProviders):
-        async def call_gemini_vision(self, **kwargs):
+        async def call_vision(self, **kwargs):
             refs = [item["ref"] for item in kwargs["images"]]
             if refs == ["frame_id=4"]:
                 self.calls.append([4])
                 raise ProviderCallError("Provider request failed")
-            return await super().call_gemini_vision(**kwargs)
+            return await super().call_vision(**kwargs)
 
     providers = FailsOnFourthFrame()
     analyzed: list[list[int]] = []
@@ -748,12 +750,12 @@ def test_worker_does_not_resend_terminal_frames_after_restart(
     repository = FakeVisionRepository(frames=frames, segments=SEGMENTS)
 
     class FailsOnFrameFive(FakeVisionProviders):
-        async def call_gemini_vision(self, **kwargs):
+        async def call_vision(self, **kwargs):
             refs = [item["ref"] for item in kwargs["images"]]
             if "frame_id=5" in refs:
                 self.calls.append([5])
                 raise ProviderCallError("Provider request failed")
-            return await super().call_gemini_vision(**kwargs)
+            return await super().call_vision(**kwargs)
 
     first = FailsOnFrameFive()
     assert _run_worker(monkeypatch, tmp_path, repository, first) == 0

@@ -219,6 +219,15 @@ class Settings(BaseSettings):
     research_max_image_upload_bytes: int = 20971520
     research_max_document_upload_bytes: int = 20971520
     research_max_source_text_chars: int = 12000
+    # Research documents: parsing and storage
+    # (docs/research-document-books.md). A PDF/EPUB is one `document`
+    # source with no character cap; it is split into sections of at most
+    # RESEARCH_DOCUMENT_SECTION_MAX_CHARS. Figures below
+    # RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS (width*height) are decoration;
+    # at most RESEARCH_DOCUMENT_MAX_IMAGES figures are stored per document.
+    research_document_section_max_chars: int = 24000
+    research_document_max_images: int = 200
+    research_document_image_min_pixels: int = 40000
     research_worker_poll_seconds: int = 10
     research_isolated_runner_enabled: bool = False
     research_auto_parameter_evolution_enabled: bool = False
@@ -242,9 +251,20 @@ class Settings(BaseSettings):
     research_vision_max_scene_frames: int = 20
     research_vision_batch_size: int = 4
     research_vision_min_spacing_seconds: float = 2.0
+    # Research vision provider: "deepseek" (default, deepseek-flash with
+    # image_url data URLs) or "gemini". Never switched automatically; a
+    # provider failure follows the normal retry path.
+    research_vision_provider: str = "deepseek"
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
     research_rule_review_enabled: bool = True
+    # Research documents: section analysis and budget
+    # (docs/research-document-books.md). Every document AI call reserves its
+    # conservative maximum cost first; the daily cap covers all document
+    # sources per UTC day, the source cap one source over all days.
+    research_document_daily_cost_limit_usd: Decimal = Decimal("1.00")
+    research_document_max_source_cost_usd: Decimal = Decimal("3.00")
+    research_document_max_candidates: int = 24
     research_max_reextraction_attempts: int = 3
     research_validation_start_date: str = "2019-01-01"
     research_validation_end_date: str = "2026-07-01"
@@ -1094,6 +1114,20 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RESEARCH_MAX_SOURCE_TEXT_CHARS must be at least 1000"
             )
+        # Research documents: parsing and storage
+        if not 1000 <= self.research_document_section_max_chars <= 60000:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_SECTION_MAX_CHARS must be between "
+                "1000 and 60000"
+            )
+        if not 0 <= self.research_document_max_images <= 2000:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_MAX_IMAGES must be between 0 and 2000"
+            )
+        if self.research_document_image_min_pixels < 0:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS must not be negative"
+            )
         if self.research_worker_poll_seconds < 3:
             raise ValueError(
                 "RESEARCH_WORKER_POLL_SECONDS must be at least 3"
@@ -1169,6 +1203,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RESEARCH_VISION_MIN_SPACING_SECONDS must be between 0 and 30"
             )
+        # Research vision provider
+        self.research_vision_provider = (
+            str(self.research_vision_provider or "").strip().lower()
+        )
+        if self.research_vision_provider not in {"deepseek", "gemini"}:
+            raise ValueError(
+                "RESEARCH_VISION_PROVIDER must be deepseek or gemini"
+            )
         if self.research_rule_max_evidence_chars < 10000:
             raise ValueError(
                 "RESEARCH_RULE_MAX_EVIDENCE_CHARS must be at least 10000"
@@ -1176,6 +1218,19 @@ class Settings(BaseSettings):
         if not 1 <= self.research_rule_max_candidates <= 12:
             raise ValueError(
                 "RESEARCH_RULE_MAX_CANDIDATES must be between 1 and 12"
+            )
+        # Research documents: section analysis and budget
+        if self.research_document_daily_cost_limit_usd <= 0:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_DAILY_COST_LIMIT_USD must be positive"
+            )
+        if self.research_document_max_source_cost_usd <= 0:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD must be positive"
+            )
+        if not 1 <= self.research_document_max_candidates <= 100:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_MAX_CANDIDATES must be between 1 and 100"
             )
         try:
             from datetime import date

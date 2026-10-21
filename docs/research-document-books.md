@@ -1,7 +1,9 @@
 # Research Learning: whole PDF/EPUB books
 
-Status: in development on branch `feat/research-document-books` (not merged,
-not deployed). Migration `098_research_document_books.sql`.
+Status: implemented on branch `feat/research-document-books`; not deployed.
+Migration `098_research_document_books.sql` is not applied anywhere and no
+live DeepSeek call has been made with this code. The Postgres integration
+tests (`TEST_DATABASE_URL`) have not run yet.
 
 Goal: Research Learning reads a whole trading book (PDF or EPUB), including
 its figures, section by section, and turns it into traceable strategy
@@ -33,7 +35,9 @@ original bytes, `mime_type` = `application/pdf` or `application/epub+zip`).
   "chapter_count": 24,          // epub spine documents, or pdf outline chapters
   "section_count": 57,
   "image_count": 41,            // extracted figures stored as document_image frames
-  "image_skipped": {"too_small": 12, "duplicate": 3, "cap": 0},
+  "image_skipped": {"too_small": 12, "duplicate": 3, "cap": 0,
+                    "unsupported_format": 2, "unknown_size": 0,
+                    "too_large": 0, "missing": 0, "budget": 0},
   "text_chars": 612345,
   "parser": {"name": "pypdf", "version": "6.x"} | {"name": "epub-stdlib", "version": "1"},
   "split_version": "doc-split-v1"
@@ -75,7 +79,30 @@ cuts inside a paragraph unless a single paragraph is longer than the cap;
 then it cuts at a sentence boundary and records `part`/`parts`. Every
 character of extracted text belongs to exactly one section
 (`char_start`/`char_end` are contiguous); a test asserts the concatenation
-equals the extracted text.
+equals the extracted text, and the parser itself fails closed if it does not.
+
+Implementation details (`parse_document` in
+`backend/app/services/research_ingestion.py`):
+
+* The extracted text is the chapter texts (PDF: page texts) joined by one
+  blank line; the separator belongs to the preceding section, so a section's
+  text may end with `\n\n`.
+* Pages and `chapter_index` are 1-based. `chapter_count` is the number of
+  EPUB spine documents with text, or of PDF outline chapters; it is `null`
+  for a PDF without an outline (one page run). A single top-level outline
+  entry with two or more children is the book title; its children are the
+  chapters. Text before the first outline chapter is a front-matter section
+  with an empty `heading_path`.
+* Cut preference inside a chapter longer than the cap: headings (EPUB
+  `h1`-`h3`; PDF outline sub-entries located on their page; without an
+  outline, conservatively detected `Chapter/Part/Section/Appendix N ...` and
+  `N.N Title` lines), PDF page starts, blank-line paragraphs, line breaks,
+  sentence ends, hard cut at whitespace. Adjacent pieces are packed up to the
+  cap. A PDF text layer has no paragraph marks, so for PDFs a line break is the
+  paragraph boundary.
+* `part`/`parts` give the section's position within its chapter (1/1 when
+  the chapter is one section).
+* `heading_path` is the heading stack in effect at the section start.
 
 ## Figures (`research_frames`, `frame_kind='document_image'`)
 
@@ -85,7 +112,20 @@ Images embedded in the PDF pages / EPUB items are stored under
 "image_sha256": "...", "width": w, "height": h}`. Tiny images (icons,
 bullets; below `RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS`), exact duplicates and
 images above `RESEARCH_DOCUMENT_MAX_IMAGES` are skipped and counted in
-`metadata.document.image_skipped` — never silently.
+`metadata.document.image_skipped` — never silently. Only figures Research
+Vision accepts are stored: JPEG, PNG, GIF or WebP detected from the bytes,
+pixel size readable from the header, each side at most 8192 px, at most
+32 MiB. Further counters: `unsupported_format` (cannot be stored without an
+image library: JPEG 2000, CCITT, JBIG2, raw CMYK, image masks, non-default
+`/Decode`, SVG, BMP, ...), `unknown_size` (header unreadable), `too_large`
+(a side over 8192 px, over 32 MiB, or raw pixels over 64 MiB before PNG
+encoding), `missing` (EPUB target absent, external or a data URI) and
+`budget` (EPUB images that no longer fit the uncompressed budget; all
+chapter text is read before any image, so the budget never drops text). Frame metadata also carries `source_kind: "document"` and `mime_type`.
+PDF figures are stored as their JPEG bytes or re-encoded as PNG (standard
+library); a PDF figure belongs to the section containing the start of its
+page, an EPUB figure to the section containing its place in the chapter (a
+text-less spine document such as a cover attaches to the next text).
 
 The existing vision stage analyses them (selection keeps `document_image`
 like `source_image`). Visual summaries are attached to the frame's
@@ -179,6 +219,11 @@ On upload the SHA-256 of the original is compared with the owner's existing
 sources (index `research_sources_owner_sha256_idx`). An identical file whose
 source is not `failed` is not stored again: the endpoint returns the existing
 source with `duplicate_of`. A failed one may be uploaded again.
+The response is `{source, job, duplicate_of}`; the check runs before the book
+is parsed and again under an advisory lock in `create_document_source`, so two
+concurrent uploads of one file create one source. `GET /v1/research/jobs` and
+`GET /v1/research/jobs/{id}` return `content_sha256` and, for documents,
+`document` (= `metadata.document`).
 
 ## Retention
 

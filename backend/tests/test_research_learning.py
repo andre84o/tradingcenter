@@ -527,11 +527,14 @@ def test_gemini_vision_payload_has_images_and_no_search(
         fake_post_json,
     )
     client = AIProviderClient(
-        Settings(gemini_api_key="test-key")
+        Settings(
+            gemini_api_key="test-key",
+            research_vision_provider="gemini",
+        )
     )
 
     result = asyncio.run(
-        client.call_gemini_vision(
+        client.call_vision(
             role="vision",
             system="Inspect evidence.",
             prompt="Analyze frame 1.",
