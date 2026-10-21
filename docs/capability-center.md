@@ -1,6 +1,9 @@
 # Capability Center (Kapabilitetscenter)
 
-Status (2026-10-21): merged in PR #379 (main `c6286a5`).
+Status (2026-10-21): merged in PR #379 (main `c6286a5`). Repair policy v3
+(one authorized run per dispatch, test gate, migration 096) is not deployed
+and migration 096 is not applied on the VPS; the AI code agent is not
+activated.
 
 **Verified on the VPS on 2026-10-21 on `c6286a5`:**
 - Migration `094_capability_repair.sql` applied through the "Deploy VPS"
@@ -257,7 +260,7 @@ free text is redacted (API keys, GitHub tokens, JWTs, bearer tokens,
 database URLs, `key=value` secrets) and capped. No setting or environment
 value is read.
 
-## AI code repair (`capability_repair*.py`, migration 094)
+## AI code repair (`capability_repair*.py`, migrations 094 and 096)
 
 Tables:
 
@@ -271,7 +274,12 @@ Tables:
 - `research_capability_repair_events`: append-only (`approved`,
   `plan_rejected`, `dispatched`, `dispatch_blocked`, `run_started`,
   `run_failed`, `pr_created`, `merged`, `pr_closed`, `deployed`, `verified`,
-  `verification_failed`, `cancelled`).
+  `verification_failed`, `cancelled`; since migration 096 also
+  `run_authorized`, `run_refused`, `publish_authorized`, `restart_allowed`,
+  `revoked`).
+- Migration 096 (`096_capability_repair_run_binding.sql`) adds to the jobs
+  table `dispatch_manifest_sha256`, `dispatched_at`, `authorized_run_attempt`,
+  `restart_allowed` and `restart_allowed_at` (see "One run per dispatch").
 
 "Godkänn AI-fix" (`POST .../{issue_id}/repair` with `analysis_id`,
 `plan_fingerprint`, `evidence_fingerprint`) is refused unless the evidence,
@@ -298,14 +306,21 @@ per idle cycle (`for update skip locked`, per-job poll interval
    (`base_commit_unverifiable`) or main changed an approved file since the
    approval (`stale_base_commit`). Otherwise build the manifest (job id,
    approval and plan fingerprints, base commit, approved files, affected
-   candidates, budget, SHA-256 of the brief), sign it with HMAC-SHA256
-   (`CAPABILITY_REPAIR_SIGNING_KEY`) and dispatch
-   `.github/workflows/capability-repair-agent.yml` with job id, manifest,
-   signature and brief. A failed dispatch is not retried past
+   candidates, budget, SHA-256 of the brief, a fresh `dispatch_nonce` and
+   `issued_at`), sign it with HMAC-SHA256
+   (`CAPABILITY_REPAIR_SIGNING_KEY`), store its SHA-256 on the job
+   (`record_dispatch`, only while the worker still holds the lease and the
+   job is still `approved`; a revocation in between stops the dispatch) and
+   dispatch `.github/workflows/capability-repair-agent.yml` with job id,
+   manifest, signature and brief. A failed dispatch is not retried past
    `max_attempts` (1).
-2. `dispatched`/`running`: find the workflow run (run-name carries the job
-   id) and the PR for branch `capability-repair/<job id>`. A finished run
-   without a PR is `failed` (no automatic retry).
+2. `dispatched`/`running`: follow only the workflow run the API bound to
+   the job (`workflow_run_id`, read by id) and the PR for branch
+   `capability-repair/<job id>`. No other run is ever adopted, also not one
+   with the job id in its name. A dispatch that no run claimed within the
+   authorization window (30 minutes, plus 10 minutes grace) is `failed`
+   (`run_never_authorized`). A finished run without a PR is `failed` (no
+   automatic retry), unless the operator granted a restart (below).
 3. `pr_created`: wait for merge (`merged`) or close (`cancelled`). The PR's
    result marker supplies changed files, test result and agent cost.
 4. `merged`: `deployed` once the merge commit is contained in the release
@@ -314,11 +329,13 @@ per idle cycle (`for update skip locked`, per-job poll interval
    again after the deploy and is resolved; if re-observed and not resolved,
    `failed` (`problem_persists_after_deploy`).
 
-### Trusted check and workflow (repair policy v2, 2026-10-21)
+### Trusted check and workflow (repair policy v3, 2026-10-21)
 
 The rules live in one standard-library-only module,
 `backend/app/services/capability_repair_policy.py` (`POLICY_VERSION =
-capability-repair-policy-v2`); `capability_analysis.py` and
+capability-repair-policy-v3`; v3 added the dispatch nonce, the issue time
+and the API's run authorization, so jobs approved under v2 are cancelled
+with `policy_changed_reapproval_required` and need a new approval); `capability_analysis.py` and
 `capability_repair.py` import them. `backend/scripts/check_capability_repair_scope.py`
 loads that module **by file path** and is run with `python -I` (no
 `PYTHONPATH`, no user site, no `app` package import), so neither an
@@ -336,10 +353,14 @@ Two layers:
   `test_capability_center*`, `conftest.py`, `docs/capability-center.md`,
   `AGENTS.md`), `.github/`, `deploy/`, `backend/postgres/`, `pyproject.toml`,
   `config.py`, `app/ai/`, `main.py`, `app/dependencies/`, `app/workers/`,
-  every shared trading module (`*risk*`, `*paper*`, `*live*`,
-  `*execution*`, `*champion*`, `*challenger*`, `*promotion*`,
-  `*activation*`, `*colony*`, `*genome*`, `*lifecycle*`, `*venue*`,
-  `*order*`, `okx*`) and secrets. Paths are normalized safely (the old
+  the authorize script (`backend/scripts/capability_repair_*`), every shared
+  trading and strategy-evaluation module (`SHARED_TRADING_PATHS`: `*risk*`,
+  `*paper*`, `*live*`, `*execution*`, `*champion*`, `*challenger*`,
+  `*promotion*`, `*activation*`, `*colony*`, `*genome*`, `*lifecycle*`,
+  `*venue*`, `*order*`, `okx*`, `strategy_registry.py`,
+  `agent_strategy.py`, `*backtest*`, `walk_forward*`,
+  `research_validation*`, `research_timeframe_synthesis.py`,
+  `app/domain/`) and secrets. Paths are normalized safely (the old
   `lstrip("./")` turned `.github/…` into `github/…`; `..`, absolute paths
   and symlinks are refused).
 - **Per-job grant**: the plan's exact files, checked against the hard
@@ -352,6 +373,8 @@ The workflow has four jobs, each on its own runner:
    job id, brief hash and file grant with the trusted script, that the
    commit is an ancestor of `origin/main` and that no approved file changed
    on main since. A manual dispatch without a valid signature stops here.
+   Then it asks the API to authorize the run (`start`, see "One run per
+   dispatch"); a valid signature alone is not enough.
 2. `agent`: copies the base commit without `.git`, runs Claude Code
    (`@anthropic-ai/claude-code@2.1.280`) with Read/Grep/Glob/Edit/Write only
    and `--max-budget-usd` from the signed manifest, then exports every
@@ -364,24 +387,108 @@ The workflow has four jobs, each on its own runner:
    and runs `pytest -q -rs` with only `TEST_DATABASE_URL` in the
    environment. The trusted `test-result` verdict is `passed` only for exit
    code 0 **and** no "TEST_DATABASE_URL is not configured" skip; otherwise
-   `failed` or `not_run`. The signing key is only in the check step.
-4. `pr`: fresh checkouts, re-verifies signature and changes, commits with
-   `core.hooksPath=/dev/null`, pushes `capability-repair/<job id>` and opens
-   a **draft** PR against main titled `[tests failed]` / `[tests not run]`
-   unless the verdict passed. The backend reads the verdict through
-   `normalize_reported_tests`, which never reports passed without exit code
-   0 and database tests.
+   `failed` or `not_run`. The signing key is only in the check step. The
+   verdict and the full `pytest.txt` are uploaded as the `repair-tests`
+   artifact (`if: always()`, kept 7 days). The last step, `test-gate`,
+   runs `if: always()` after a passed scope check and makes the job red
+   unless the trusted verdict is `passed`: failed tests, a failed install,
+   a missing PostgreSQL or a failed migration (no verdict file =
+   `not_run`) are all red. No step in the job uses `|| true` or
+   `continue-on-error`.
+4. `pr` (also after red tests, never after a refused scope check or a
+   refused authorization): fresh checkouts, re-verifies signature and
+   changes, asks the API again whether the approval is still active for
+   this run (`publish`), commits with `core.hooksPath=/dev/null`, pushes
+   `capability-repair/<job id>` and opens a **draft** PR against main
+   titled `[tests failed]` / `[tests not run]` unless the verdict passed;
+   such a PR body says "Not verified … Do not merge". The job then sets the
+   commit status `capability-repair/tests` on the PR head: `success` only
+   for a passed verdict, otherwise `failure`. A draft PR with failed tests
+   therefore never shows as verified or merge-ready. The backend reads the
+   verdict through `normalize_reported_tests`, which never reports passed
+   without exit code 0 and database tests.
 
 Secrets in the `capability-repair` environment: `ANTHROPIC_API_KEY` (agent
 step only) and `CAPABILITY_REPAIR_SIGNING_KEY` (verify/check steps only).
+Repository variables (not secrets): `CAPABILITY_REPAIR_API_URL`, the
+public https origin of the API (for example `https://api.example.com`,
+without a path), and optionally `CAPABILITY_REPAIR_OIDC_AUDIENCE` (default
+`tradingcenter-capability-repair`, must equal the API's setting). Only the
+`authorize` and `pr` jobs have `id-token: write`; the agent and the job that
+runs the agent's code cannot mint an OIDC token.
 Restrict the environment to the `main` branch. The workflow never merges,
 deploys or reaches the VPS. PRs opened with the workflow token do not
 trigger other workflows (GitHub rule).
 
-**Not verified on GitHub yet:** the workflow has not run in GitHub Actions.
-The policy, the check script (run as a real `python -I` process against a
-tampered workspace) and the workflow structure are covered by
-`backend/tests/test_capability_repair_policy.py`.
+**Not verified on GitHub yet:** the workflow has not run in GitHub Actions,
+and the OIDC exchange with the API has not run against GitHub's real
+tokens. The policy, the check script and `test-gate` (run as real
+`python -I` processes), the authorize script's fail-closed input checks
+and the workflow structure are covered by
+`backend/tests/test_capability_repair_policy.py`; the run binding, the
+OIDC verification (locally minted RS256 tokens) and the endpoint by
+`test_capability_repair_run_binding.py`.
+
+### One run per dispatch (repair policy v3, migration 096)
+
+The HMAC signature proves what the operator approved, not that the approval
+is still active: the manifest is a plain workflow input, so anyone who can
+dispatch the workflow could replay an old one. Therefore no run acts on a
+signature alone:
+
+- Every dispatch signs a fresh `dispatch_nonce` and `issued_at` (manifests
+  older than 4 hours or more than 5 minutes in the future are refused by
+  the trusted check). The worker stores the manifest's SHA-256 on the job
+  before it dispatches; a new dispatch replaces it, so an earlier or copied
+  manifest has another hash.
+- The `authorize` job calls `POST /v1/capability-repair/authorize-run`
+  (`backend/scripts/capability_repair_authorize_run.sh start`) with the
+  run's **GitHub OIDC token** and the manifest hash. The API
+  (`capability_repair_oidc.py`) verifies the token with GitHub's JWKS
+  (RS256 only, issuer `https://token.actions.githubusercontent.com`, the
+  configured audience, expiry) and requires `repository`, `ref` =
+  `refs/heads/main`, `event_name` = `workflow_dispatch`, `environment` =
+  `capability-repair` and `workflow_ref` = this workflow on main. The run
+  id and attempt come from the verified token, never from the request.
+- `decide_run_authorization` (`capability_repair.py`), applied by
+  `authorize_run` under `SELECT … FOR UPDATE`, binds the first run that
+  presents the current manifest of a dispatched job within 30 minutes
+  (`workflow_run_id`, `authorized_run_attempt`, status `running`) and
+  refuses everything else: another or a concurrent run
+  (`job_bound_to_another_run`), an earlier manifest
+  (`manifest_not_current_dispatch`), a revoked, failed, finished or
+  cancelled job (`job_<status>`), a stale dispatch (`dispatch_expired`), an
+  older attempt (`run_attempt_superseded`) and a re-run without the
+  operator's grant (`restart_not_allowed`, `restart_grant_expired`,
+  `attempts_exhausted`). The bound attempt asking again is allowed
+  (idempotent).
+- The `pr` job asks again (`publish`) before it pushes: only the bound run
+  and attempt of a job that is still `running` may open the pull request,
+  so a revocation while the agent works stops the PR.
+- Every decision is an event (`run_authorized`, `publish_authorized`,
+  `run_refused` with phase, reason, run id and attempt; actor
+  `github-run:<id>/<attempt>`).
+- **Revoke** ("Återkalla godkännandet",
+  `POST …/{issue_id}/repair/revoke`): an `approved`, `dispatched` or
+  `running` job becomes `cancelled` (`revoked_by_operator`), its lease and
+  restart grant are dropped, and from then on every `start` and `publish`
+  for it is refused (event `revoked`).
+- **Restart** (`POST …/{issue_id}/repair/allow-restart`): the only way to
+  re-run. For the issue's latest job with a bound run and no pull request,
+  `running` or failed with `workflow_*_without_pr` (reopened as `running`
+  when no other repair of the issue is open). It sets `restart_allowed`
+  for 30 minutes and raises `max_attempts` by one (at most 3 attempts in
+  all). Re-run **all jobs** of the bound run in GitHub; the new attempt is
+  authorized once and the grant is used up. "Re-run failed jobs" skips
+  `authorize` and is refused at `publish`. While a grant is valid the
+  worker waits for the re-run instead of failing the job (event
+  `restart_allowed`).
+
+The endpoint is public (GitHub calls it) but answers 403
+`repair_agent_disabled` unless the agent is enabled on PostgreSQL, 401 for
+any token that is not this workflow's, and it never returns job data,
+database credentials or keys. Nothing in the workflow holds a database
+credential or an API key for TradingCenter.
 
 ### Strategy-scoped changes
 
@@ -395,7 +502,28 @@ shared trading, risk, PAPER or LIVE modules; a plan that needs one gets
 tells the developer to bind the change to the strategy id/version, keep
 shared code backward compatible with tests for the other strategies, and
 never weaken global guards (LIVE lock, `paper_entry_pause`, Risk Guard's
-global limits). The approved job records the affected candidates.
+global limits). The approved job records the affected candidates; they are
+data only and never grant a file.
+
+`backend/tests/test_strategy_scoped_isolation.py` pins this: changing
+strategy A's rule spec or timeframe does not change strategy B's signal,
+genome or required timeframes; evaluation never mutates a genome; the
+shared evaluator keeps plain genomes working when another strategy uses a
+new optional field; a genome cannot relax the colony daily-loss guard, the
+colony exposure cap or the execution halt (those come from `RiskContext`,
+not the genome); LIVE stays locked without both `LIVE_TRADING_ENABLED` and
+`LIVE_TRADING_CONFIRMATION`; a candidate id cannot grant files; global
+settings, workers, migrations and AI roles are never repairable; and a plan
+that touches shared trading code is never auto-repaired. The full backend
+suite runs in the workflow's `tests` job, so a shared-code change that
+breaks another strategy's tests is red.
+
+Not built (future work, needs its own decision): per-strategy code modules
+or plug-ins with their own repair scope, per-strategy Risk Guard
+exceptions, a rule that the agent may only add to existing test files
+(today an allowed test file may be edited; the draft PR's human review is
+the control), and repair of shared research code behind a per-strategy
+feature flag.
 
 ## Endpoints
 
@@ -407,6 +535,9 @@ global limits). The approved job records the affected candidates.
 | POST | `/v1/research/capability-notices/{issue_id}/analyze` | one AI analysis or the stored one |
 | POST | `/v1/research/capability-notices/{issue_id}/repair` | approve one plan (idempotent) |
 | POST | `/v1/research/capability-notices/{issue_id}/reject-plan` | reject the plan |
+| POST | `/v1/research/capability-notices/{issue_id}/repair/revoke` | revoke the open approval (`reason` optional); 409 when nothing is open |
+| POST | `/v1/research/capability-notices/{issue_id}/repair/allow-restart` | single-use, 30-minute grant for one re-run of the bound run; 409 otherwise |
+| POST | `/v1/capability-repair/authorize-run` | public, GitHub OIDC bearer token only: `start`/`publish` authorization of one workflow run |
 
 The legacy notice fields `state` and the summary keys `needs_decision`,
 `needs_definition`, `system_working`, `internal_error`, `done` remain for
@@ -429,6 +560,9 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
 | `CAPABILITY_REPAIR_WORKFLOW` | `capability-repair-agent.yml` | |
 | `CAPABILITY_REPAIR_BUDGET_USD` | 5.0 | Claude Code budget cap per job |
 | `CAPABILITY_REPAIR_POLL_SECONDS` | 300 | GitHub poll interval per job |
+| `CAPABILITY_REPAIR_OIDC_AUDIENCE` | `tradingcenter-capability-repair` | audience the API requires in the workflow's OIDC token |
+| GitHub variable `CAPABILITY_REPAIR_API_URL` | — | https origin of the API the workflow asks for authorization; unset = every run stops in `authorize` |
+| GitHub variable `CAPABILITY_REPAIR_OIDC_AUDIENCE` | — | optional; same value as the API setting |
 | GitHub secret `ANTHROPIC_API_KEY` | — | in the GitHub environment `capability-repair` only |
 
 ## Activation (operator, not done)
@@ -443,8 +577,12 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
    fine-grained token; set `CAPABILITY_REPAIR_GITHUB_TOKEN`,
    `CAPABILITY_REPAIR_SIGNING_KEY` (same value) and
    `CAPABILITY_REPAIR_AGENT_ENABLED=true` in `/etc/tradingcenter/.env`;
-   move the research worker and the API to a release that contains repair
-   policy v2.
+   apply `096_capability_repair_run_binding.sql` the same way as 094; set
+   the repository variable `CAPABILITY_REPAIR_API_URL`; move the research
+   worker and the API to a release that contains repair policy v3 (the API
+   needs `PyJWT[crypto]`, installed with the backend). Before the first
+   real job, run one controlled test and check the `run_authorized`,
+   `publish_authorized` and the `capability-repair/tests` status.
 
 ## Tests
 
@@ -454,6 +592,10 @@ query against PostgreSQL), `test_capability_prompt.py`,
 `test_capability_analysis.py`, `test_capability_repair.py` (binding, stale
 approvals, lifecycle), `test_capability_repair_repository.py` (idempotence,
 concurrent approvals, leases against PostgreSQL),
-`test_capability_center_api.py` (endpoints and worker steps with fakes),
+`test_capability_center_api.py` (endpoints, revoke/restart and worker steps
+with fakes), `test_capability_repair_run_binding.py` (one run per dispatch,
+OIDC, the authorize endpoint, concurrency and audit against PostgreSQL),
+`test_capability_repair_policy.py` (policy, check script, `test-gate`,
+workflow structure), `test_strategy_scoped_isolation.py`,
 `test_capability_center_dashboard_contract.py`, and
 `app/dashboard/capability-center-model.test.ts` (`npm test`).

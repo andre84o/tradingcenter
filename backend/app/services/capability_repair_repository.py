@@ -3,6 +3,9 @@
 Tables from migration 094: ``research_capability_analyses``,
 ``research_capability_repair_jobs`` (one open job per issue, enforced by a
 partial unique index) and the append-only ``research_capability_repair_events``.
+Migration 096 adds the per-dispatch run binding (``authorize_run``): the
+current dispatch's manifest hash, the bound run and attempt, and the
+operator's single-use restart grant.
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+from app.services.capability_repair import decide_run_authorization
 
 
 _JOB_UPDATABLE = {
@@ -37,6 +42,9 @@ _JOB_UPDATABLE = {
     "error",
     "attempt_count",
     "next_check_at",
+    "authorized_run_attempt",
+    "restart_allowed",
+    "restart_allowed_at",
 }
 _JSON_COLUMNS = {"changed_files", "tests"}
 OPEN_STATUSES = ("approved", "dispatched", "running", "pr_created", "merged", "deployed")
@@ -417,6 +425,195 @@ class PostgresCapabilityRepairRepository:
                         event_type=event_type,
                         actor="system:capability-repair-v1",
                         payload=payload or {},
+                    )
+            await conn.commit()
+            return dict(row) if row else None
+
+    async def record_dispatch(
+        self, *, job_id: UUID, worker_id: str, manifest_sha256: str
+    ) -> dict[str, Any] | None:
+        """Store the manifest of the dispatch about to be sent, while the
+        worker holds the lease. A run is only ever authorized for this
+        manifest; a new dispatch replaces it, so an earlier manifest (a
+        failed attempt, a copy from old run inputs) can never start one."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_capability_repair_jobs
+                       set dispatch_manifest_sha256 = %s,
+                           dispatched_at = now(),
+                           updated_at = now()
+                     where id = %s and worker_id = %s and status = 'approved'
+                       and workflow_run_id is null
+                    returning *
+                    """,
+                    (manifest_sha256, job_id, worker_id),
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+            return dict(row) if row else None
+
+    async def authorize_run(
+        self,
+        *,
+        job_id: UUID,
+        run_id: int,
+        run_attempt: int,
+        manifest_sha256: str,
+        phase: str,
+        actor: str,
+    ) -> tuple[bool, str]:
+        """Decide and record, with the job row locked, whether this workflow
+        run may act for the job (``decide_run_authorization``). Every
+        authorization and every refusal is an event."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select * from public.research_capability_repair_jobs where id = %s for update",
+                    (job_id,),
+                )
+                job = await cur.fetchone()
+                allowed, reason, updates = decide_run_authorization(
+                    dict(job) if job else None,
+                    run_id=run_id,
+                    run_attempt=run_attempt,
+                    manifest_sha256=manifest_sha256,
+                    phase=phase,
+                )
+                if job is not None:
+                    fields = {k: v for k, v in updates.items() if k in _JOB_UPDATABLE | {"workflow_run_id"}}
+                    if fields:
+                        assignments = ", ".join(f"{key} = %s" for key in fields)
+                        await cur.execute(
+                            f"""
+                            update public.research_capability_repair_jobs
+                               set {assignments}, updated_at = now()
+                             where id = %s
+                            """,
+                            (*fields.values(), job_id),
+                        )
+                    await self._event(
+                        cur,
+                        job_id=job["id"],
+                        analysis_id=job["analysis_id"],
+                        issue_id=job["issue_id"],
+                        event_type=(
+                            ("publish_authorized" if phase == "publish" else "run_authorized")
+                            if allowed
+                            else "run_refused"
+                        ),
+                        actor=actor,
+                        payload={
+                            "phase": phase,
+                            "reason": reason,
+                            "run_id": run_id,
+                            "run_attempt": run_attempt,
+                        },
+                    )
+            await conn.commit()
+            return allowed, reason
+
+    async def revoke_job(
+        self, *, issue_id: str, operator_id: str, reason: str
+    ) -> dict[str, Any] | None:
+        """Revoke the issue's approval before it produced a pull request:
+        the job is cancelled, any lease and restart grant dropped, and no
+        run (bound or not) is authorized again. None when nothing is open
+        for revocation."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_capability_repair_jobs
+                       set status = 'cancelled',
+                           status_reason = 'revoked_by_operator',
+                           restart_allowed = false,
+                           worker_id = null,
+                           lease_until = null,
+                           updated_at = now()
+                     where issue_id = %s
+                       and status in ('approved', 'dispatched', 'running')
+                    returning *
+                    """,
+                    (issue_id,),
+                )
+                row = await cur.fetchone()
+                if row is not None:
+                    await self._event(
+                        cur,
+                        job_id=row["id"],
+                        analysis_id=row["analysis_id"],
+                        issue_id=issue_id,
+                        event_type="revoked",
+                        actor=f"operator:{operator_id}",
+                        payload={"reason": reason, "workflow_run_id": row.get("workflow_run_id")},
+                    )
+            await conn.commit()
+            return dict(row) if row else None
+
+    async def allow_restart(self, *, issue_id: str, operator_id: str) -> dict[str, Any] | None:
+        """Grant one re-run of the bound workflow run (single use, valid for
+        ``RUN_AUTHORIZE_WINDOW_SECONDS``, adds one attempt, at most three in
+        all). Only while the job has no pull request: a running job, or one
+        whose bound run ended without a pull request (the issue's latest
+        job), reopened as running when no other repair of the issue is open.
+        None otherwise."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_capability_repair_jobs job
+                       set restart_allowed = true,
+                           restart_allowed_at = now(),
+                           status = 'running',
+                           status_reason = null,
+                           error = null,
+                           max_attempts = least(3, greatest(max_attempts, attempt_count + 1)),
+                           next_check_at = now(),
+                           updated_at = now()
+                     where job.id = (
+                       select latest.id from public.research_capability_repair_jobs latest
+                        where latest.issue_id = %s
+                        order by latest.created_at desc
+                        limit 1
+                        for update
+                     )
+                       and job.workflow_run_id is not null
+                       and job.pr_number is null
+                       and job.attempt_count < 3
+                       and (
+                         job.status = 'running'
+                         or (
+                           job.status = 'failed'
+                           and job.status_reason like 'workflow\\_%%\\_without\\_pr'
+                           and not exists (
+                             select 1 from public.research_capability_repair_jobs other
+                              where other.issue_id = job.issue_id
+                                and other.id <> job.id
+                                and other.status in ('approved', 'dispatched', 'running',
+                                                     'pr_created', 'merged', 'deployed')
+                           )
+                         )
+                       )
+                    returning *
+                    """,
+                    (issue_id,),
+                )
+                row = await cur.fetchone()
+                if row is not None:
+                    await self._event(
+                        cur,
+                        job_id=row["id"],
+                        analysis_id=row["analysis_id"],
+                        issue_id=issue_id,
+                        event_type="restart_allowed",
+                        actor=f"operator:{operator_id}",
+                        payload={
+                            "workflow_run_id": row["workflow_run_id"],
+                            "authorized_run_attempt": row["authorized_run_attempt"],
+                            "max_attempts": row["max_attempts"],
+                        },
                     )
             await conn.commit()
             return dict(row) if row else None

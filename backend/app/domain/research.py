@@ -148,3 +148,17 @@ class CapabilityRepairApprovalRequest(BaseModel):
 class CapabilityPlanRejectRequest(BaseModel):
     analysis_id: UUID
     reason: str = ""
+
+
+class CapabilityRepairRevokeRequest(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+class CapabilityRepairRunAuthorizeRequest(BaseModel):
+    """The capability-repair workflow asks whether its run may start
+    (``start``) or open its pull request (``publish``). Run id and attempt
+    come from the verified GitHub OIDC token, not from this body."""
+
+    job_id: UUID
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    phase: str = Field(pattern=r"^(start|publish)$")

@@ -82,6 +82,11 @@ def running_release_sha(module_path: str | None = None) -> str | None:
 # Hard limits the workflow enforces besides the budget.
 WORKFLOW_TIMEOUT_MINUTES = 30
 
+# A dispatch must be claimed by its workflow run within this window; later
+# the dispatch is dead and the worker fails the job.
+RUN_AUTHORIZE_WINDOW_SECONDS = 30 * 60
+RUN_PHASES = ("start", "publish")
+
 
 def repair_scope(
     *,
@@ -267,13 +272,26 @@ def advance_repair_job(
             updates["tests"] = dict(pull["tests"])
         if pull.get("agent_cost_usd") is not None:
             updates["agent_cost_usd"] = pull["agent_cost_usd"]
+    # Only the run the API bound to this job counts (decide_run_authorization);
+    # any other run, such as a replayed or manual dispatch, is ignored.
+    if run is not None and (
+        job.get("workflow_run_id") is None or run.get("id") != job.get("workflow_run_id")
+    ):
+        run = None
     if run is not None:
-        updates.update(
-            {
-                "workflow_run_id": run.get("id"),
-                "workflow_run_url": run.get("html_url"),
-            }
-        )
+        updates["workflow_run_url"] = run.get("html_url")
+
+    if status == "dispatched" and job.get("workflow_run_id") is None and pull is None:
+        dispatched_at = job.get("dispatched_at")
+        if isinstance(dispatched_at, datetime) and (
+            (moment - dispatched_at).total_seconds() > RUN_AUTHORIZE_WINDOW_SECONDS + 600
+        ):
+            return (
+                {"status": "failed", "status_reason": "run_never_authorized"},
+                "run_failed",
+                {"reason": "run_never_authorized"},
+            )
+        return {}, None, {}
 
     if status in {"dispatched", "running"}:
         if pull is not None:
@@ -288,6 +306,13 @@ def advance_repair_job(
             if status == "dispatched":
                 return {**updates, "status": "running"}, "run_started", {"run_url": run.get("html_url")}
             return updates, None, {}
+        granted_at = job.get("restart_allowed_at")
+        if job.get("restart_allowed") and isinstance(granted_at, datetime):
+            # The operator allowed one re-run of this run: wait for it while
+            # the grant is valid, then fail as before.
+            if (moment - granted_at).total_seconds() <= RUN_AUTHORIZE_WINDOW_SECONDS:
+                return updates, None, {}
+            updates["restart_allowed"] = False
         return (
             {
                 **updates,
@@ -353,6 +378,96 @@ def advance_repair_job(
     return updates, None, {}
 
 
+def decide_run_authorization(
+    job: dict[str, Any] | None,
+    *,
+    run_id: int,
+    run_attempt: int,
+    manifest_sha256: str,
+    phase: str,
+    now: datetime | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """May this workflow run act for this job now? (allowed, reason, updates)
+
+    Pure; the repository calls it with the job row locked, so two runs or a
+    run and a revocation never both win.
+
+    ``start`` (the authorize job): the run's manifest must be the one the
+    worker signed for the current dispatch (a replayed or earlier manifest
+    has another hash), the job must still be open and dispatched, and the
+    dispatch fresh. The first such run is bound to the job; any other run is
+    refused. A re-run of the bound run (higher ``run_attempt``) needs the
+    operator's single-use restart grant and a free attempt.
+
+    ``publish`` (before the pull request): the job must still be running,
+    bound to this run and attempt, with the same manifest; a revocation or
+    another outcome in between refuses the pull request.
+    """
+    moment = now or _now()
+    if job is None:
+        return False, "job_not_found", {}
+    if phase not in RUN_PHASES:
+        return False, "phase_invalid", {}
+    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+        return False, "run_id_invalid", {}
+    if isinstance(run_attempt, bool) or not isinstance(run_attempt, int) or run_attempt <= 0:
+        return False, "run_attempt_invalid", {}
+    stored = str(job.get("dispatch_manifest_sha256") or "")
+    if not stored or str(manifest_sha256 or "") != stored:
+        return False, "manifest_not_current_dispatch", {}
+    status = str(job.get("status") or "")
+    bound = job.get("workflow_run_id")
+    bound_attempt = job.get("authorized_run_attempt")
+
+    if phase == "publish":
+        if status != "running":
+            return False, f"job_{status or 'unknown'}", {}
+        if bound != run_id or bound_attempt != run_attempt:
+            return False, "run_not_bound_to_job", {}
+        return True, "publish_authorized", {}
+
+    if status not in {"approved", "dispatched", "running"}:
+        return False, f"job_{status or 'unknown'}", {}
+    if bound is None:
+        if status == "running":
+            return False, "job_running_without_run", {}
+        dispatched_at = job.get("dispatched_at")
+        if not isinstance(dispatched_at, datetime):
+            return False, "not_dispatched", {}
+        age = (moment - dispatched_at).total_seconds()
+        if age > RUN_AUTHORIZE_WINDOW_SECONDS or age < -300:
+            return False, "dispatch_expired", {}
+        return True, "run_authorized", {
+            "status": "running",
+            "workflow_run_id": run_id,
+            "authorized_run_attempt": run_attempt,
+        }
+    if bound != run_id:
+        return False, "job_bound_to_another_run", {}
+    if run_attempt == bound_attempt:
+        # The same attempt asking again (its authorize job retried).
+        return True, "run_authorized", {}
+    if run_attempt < int(bound_attempt or 0):
+        return False, "run_attempt_superseded", {}
+    if status != "running":
+        return False, f"job_{status}", {}
+    if not job.get("restart_allowed"):
+        return False, "restart_not_allowed", {}
+    granted_at = job.get("restart_allowed_at")
+    if not isinstance(granted_at, datetime) or (
+        (moment - granted_at).total_seconds() > RUN_AUTHORIZE_WINDOW_SECONDS
+    ):
+        return False, "restart_grant_expired", {}
+    attempts = int(job.get("attempt_count") or 0)
+    if attempts >= int(job.get("max_attempts") or 1):
+        return False, "attempts_exhausted", {}
+    return True, "restart_authorized", {
+        "authorized_run_attempt": run_attempt,
+        "restart_allowed": False,
+        "attempt_count": attempts + 1,
+    }
+
+
 def _later(left: Any, right: Any) -> bool:
     def parse(value: Any) -> datetime | None:
         if isinstance(value, datetime):
@@ -390,6 +505,7 @@ def repair_view(job: dict[str, Any] | None) -> dict[str, Any] | None:
         "tests": job.get("tests") or {},
         "attempt_count": job.get("attempt_count"),
         "max_attempts": job.get("max_attempts"),
+        "restart_allowed": bool(job.get("restart_allowed")),
         "budget_usd": str(job.get("budget_usd")) if job.get("budget_usd") is not None else None,
         "agent_cost_usd": str(job.get("agent_cost_usd")) if job.get("agent_cost_usd") is not None else None,
         "base_commit": job.get("base_commit"),

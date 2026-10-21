@@ -166,12 +166,12 @@ def _job(status, **extra):
 
 def test_dispatched_job_starts_running_then_creates_pr() -> None:
     updates, event, _ = advance_repair_job(
-        _job("dispatched"), run={"id": 1, "status": "in_progress", "html_url": "u"}, pull=None,
-        deployed=None, release_sha=None, issue=None,
+        _job("dispatched", workflow_run_id=1), run={"id": 1, "status": "in_progress", "html_url": "u"},
+        pull=None, deployed=None, release_sha=None, issue=None,
     )
     assert updates["status"] == "running" and event == "run_started"
     updates, event, _ = advance_repair_job(
-        _job("running"), run={"id": 1, "status": "completed", "conclusion": "success"},
+        _job("running", workflow_run_id=1), run={"id": 1, "status": "completed", "conclusion": "success"},
         pull={"number": 9, "html_url": "pr", "state": "open", "files": ["a.py"], "tests": {"passed": True}},
         deployed=None, release_sha=None, issue=None,
     )
@@ -182,7 +182,7 @@ def test_dispatched_job_starts_running_then_creates_pr() -> None:
 
 def test_run_without_pr_fails_once_without_retry() -> None:
     updates, event, _ = advance_repair_job(
-        _job("running"), run={"id": 1, "status": "completed", "conclusion": "failure"}, pull=None,
+        _job("running", workflow_run_id=1), run={"id": 1, "status": "completed", "conclusion": "failure"}, pull=None,
         deployed=None, release_sha=None, issue=None,
     )
     assert updates["status"] == "failed" and event == "run_failed"

@@ -23,6 +23,13 @@ Two layers:
   The workflow refuses an unsigned or altered manifest, a manifest for
   another commit, a commit that is not on main, a stale base (approved files
   changed on main since approval) and any change outside the granted files.
+- **One run per dispatch** (policy v3): every dispatch signs a fresh
+  ``dispatch_nonce`` and ``issued_at``; the backend stores the manifest's
+  SHA-256 and authorizes exactly one workflow run for it (GitHub OIDC,
+  ``capability_repair_oidc.py``), and only while the job is still active. A
+  signature alone, however valid, never starts a repair: an old manifest
+  from the run inputs cannot be replayed (``decide_run_authorization`` in
+  ``capability_repair.py``).
 
 Strategy-specific behaviour (a strategy's own risk profile, stops, exits,
 entry rules or a new indicator for one candidate) lives in data that is
@@ -42,11 +49,12 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 
-POLICY_VERSION = "capability-repair-policy-v2"
+POLICY_VERSION = "capability-repair-policy-v3"
 
 # Paths an AI repair may ever change. A job may change only the subset its
 # approved plan names.
@@ -65,6 +73,35 @@ REPAIR_ALLOWED_PATHS = (
     "docs/*.md",
 )
 
+# Shared modules whose change would alter the trading, risk, PAPER or LIVE
+# behaviour, or the evaluation and validation, of every strategy at once. A
+# plan that needs one is refused for the agent and handed to a person
+# (``requires_strategy_scoped_decision``); a change for one strategy belongs
+# in that strategy's own rule spec, feature specs or genome.
+SHARED_TRADING_PATHS = (
+    "backend/app/services/*risk*",
+    "backend/app/services/*paper*",
+    "backend/app/services/*live*",
+    "backend/app/services/*execution*",
+    "backend/app/services/*champion*",
+    "backend/app/services/*challenger*",
+    "backend/app/services/*promotion*",
+    "backend/app/services/*activation*",
+    "backend/app/services/*colony*",
+    "backend/app/services/*genome*",
+    "backend/app/services/*lifecycle*",
+    "backend/app/services/*venue*",
+    "backend/app/services/*order*",
+    "backend/app/services/okx*",
+    "backend/app/services/strategy_registry.py",
+    "backend/app/services/agent_strategy.py",
+    "backend/app/services/*backtest*",
+    "backend/app/services/walk_forward*",
+    "backend/app/services/research_validation*",
+    "backend/app/services/research_timeframe_synthesis.py",
+    "backend/app/domain/*",
+)
+
 # Never changed by an AI repair, whatever a plan says. Deny wins.
 REPAIR_FORBIDDEN_PATHS = (
     # the repair machinery, its rules, its check and their tests
@@ -74,6 +111,7 @@ REPAIR_FORBIDDEN_PATHS = (
     "backend/app/services/capability_dashboard.py",
     "backend/app/services/capability_prompt.py",
     "backend/scripts/check_capability_repair_scope.py",
+    "backend/scripts/capability_repair_*",
     "backend/tests/test_capability_repair*",
     "backend/tests/test_capability_analysis.py",
     "backend/tests/test_capability_center*",
@@ -91,34 +129,13 @@ REPAIR_FORBIDDEN_PATHS = (
     "backend/app/dependencies/*",
     "backend/app/workers/*",
     # shared trading, risk, PAPER and LIVE behaviour of every strategy
-    "backend/app/services/*risk*",
-    "backend/app/services/*paper*",
-    "backend/app/services/*live*",
-    "backend/app/services/*execution*",
-    "backend/app/services/*champion*",
-    "backend/app/services/*challenger*",
-    "backend/app/services/*promotion*",
-    "backend/app/services/*activation*",
-    "backend/app/services/*colony*",
-    "backend/app/services/*genome*",
-    "backend/app/services/*lifecycle*",
-    "backend/app/services/*venue*",
-    "backend/app/services/*order*",
-    "backend/app/services/okx*",
+    *SHARED_TRADING_PATHS,
     # secrets
     "*.env",
     "*.env.*",
     "*secret*",
     "*.pem",
     "*.key",
-)
-
-# Shared modules whose change would alter every strategy's trading, risk,
-# PAPER or LIVE behaviour (a subset of the forbidden list).
-SHARED_TRADING_PATHS = tuple(
-    pattern
-    for pattern in REPAIR_FORBIDDEN_PATHS
-    if pattern.startswith("backend/app/services/*") or pattern.startswith("backend/app/services/okx")
 )
 
 REPAIR_ALLOWED_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write")
@@ -197,7 +214,14 @@ MANIFEST_FIELDS = (
     "affected_candidates",
     "budget_usd",
     "brief_sha256",
+    "dispatch_nonce",
+    "issued_at",
 )
+# A manifest is only usable for this long after it was signed (covers the
+# whole workflow: authorize, agent, tests, pull request). Defense in depth:
+# the backend's one-run authorization is what stops a replay.
+MANIFEST_MAX_AGE_SECONDS = 4 * 3600
+MANIFEST_CLOCK_SKEW_SECONDS = 300
 
 
 def _canonical(value: Any) -> bytes:
@@ -220,9 +244,16 @@ def build_manifest(
     affected_candidates: list[str],
     budget_usd: float,
     brief: str,
+    dispatch_nonce: str,
+    issued_at: int,
 ) -> dict[str, Any]:
     if not _is_sha(base_commit):
         raise RepairPolicyError("base_commit_invalid", str(base_commit))
+    nonce = str(dispatch_nonce or "")
+    if not (16 <= len(nonce) <= 64 and all(ch in "0123456789abcdef-" for ch in nonce)):
+        raise RepairPolicyError("dispatch_nonce_invalid")
+    if isinstance(issued_at, bool) or not isinstance(issued_at, int) or issued_at <= 0:
+        raise RepairPolicyError("issued_at_invalid")
     return {
         "policy_version": POLICY_VERSION,
         "job_id": str(job_id),
@@ -233,7 +264,15 @@ def build_manifest(
         "affected_candidates": sorted({str(c) for c in affected_candidates if c}),
         "budget_usd": round(float(budget_usd), 2),
         "brief_sha256": brief_digest(brief),
+        "dispatch_nonce": nonce,
+        "issued_at": issued_at,
     }
+
+
+def manifest_sha256(encoded: str) -> str:
+    """The identity of one dispatch: the backend authorizes a run only for
+    the manifest it signed and stored, never for an earlier one."""
+    return hashlib.sha256(str(encoded or "").encode("ascii", errors="replace")).hexdigest()
 
 
 def sign_manifest(manifest: dict[str, Any], key: str) -> tuple[str, str]:
@@ -252,8 +291,14 @@ def verify_manifest(
     key: str,
     job_id: str,
     brief: str,
+    now: float | None = None,
 ) -> dict[str, Any]:
-    """The manifest, or RepairPolicyError when it is not a valid approval."""
+    """The manifest, or RepairPolicyError when it is not a valid approval.
+
+    Valid means signed, for this job and brief, inside the current policy
+    and not older than ``MANIFEST_MAX_AGE_SECONDS``. Whether the approval is
+    still active is the backend's decision (one authorized run per
+    dispatch), never this signature's."""
     if not str(key or "").strip():
         raise RepairPolicyError("signing_key_missing")
     try:
@@ -274,6 +319,14 @@ def verify_manifest(
         raise RepairPolicyError("brief_altered")
     if not _is_sha(manifest["base_commit"]):
         raise RepairPolicyError("base_commit_invalid")
+    issued = manifest["issued_at"]
+    moment = time.time() if now is None else float(now)
+    if isinstance(issued, bool) or not isinstance(issued, int):
+        raise RepairPolicyError("issued_at_invalid")
+    if issued > moment + MANIFEST_CLOCK_SKEW_SECONDS:
+        raise RepairPolicyError("manifest_from_the_future")
+    if moment - issued > MANIFEST_MAX_AGE_SECONDS:
+        raise RepairPolicyError("manifest_expired")
     # Re-check the grant against this (trusted) policy, not the signer's.
     approved_files_for_plan(manifest["approved_files"])
     return manifest
@@ -427,6 +480,13 @@ def test_result(*, exit_code: Any, output: str) -> dict[str, Any]:
     }
 
 
+def test_gate(verdict: Any) -> bool:
+    """The tests job's own status: green only for a trusted ``passed``
+    verdict. A failed, not run, missing or unreadable verdict is red, also
+    when a draft pull request still reports it."""
+    return normalize_reported_tests(verdict).get("passed") is True
+
+
 def normalize_reported_tests(tests: Any) -> dict[str, Any]:
     """What the backend believes about a PR's tests: never passed unless
     the trusted verdict says so with exit code 0 and database tests run."""
@@ -458,6 +518,8 @@ def main(argv: list[str]) -> int:
     check.add_argument("--bundle", type=Path, required=True)
     check.add_argument("--apply-to", type=Path)
     check.add_argument("--changed-list", type=Path)
+    gate = sub.add_parser("test-gate")
+    gate.add_argument("--result", type=Path, required=True)
     result = sub.add_parser("test-result")
     result.add_argument("--exit-code", required=True)
     result.add_argument("--output", type=Path, required=True)
@@ -482,6 +544,7 @@ def main(argv: list[str]) -> int:
                     approved_files=verified["approved_files"], changed_on_main=changed
                 )
             print(f"MANIFEST_OK base_commit={verified['base_commit']}")
+            print("MANIFEST_SHA256 " + manifest_sha256(os.environ.get("REPAIR_MANIFEST", "")))
             print("APPROVED_FILES " + " ".join(verified["approved_files"]))
             print(f"BUDGET_USD {verified['budget_usd']:.2f}")
             return 0
@@ -503,6 +566,16 @@ def main(argv: list[str]) -> int:
                 )
             print(f"SCOPE_OK files={len(accepted)}")
             return 0
+        if args.command == "test-gate":
+            try:
+                verdict = json.loads(args.result.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                verdict = None
+            normalized = normalize_reported_tests(verdict)
+            if verdict is None:
+                normalized["status"] = "not_run"
+            print(f"TESTS_GATE {normalized['status']}")
+            return 0 if test_gate(verdict) else 1
         if args.command == "test-result":
             verdict = test_result(
                 exit_code=args.exit_code,

@@ -87,3 +87,4 @@
 093_research_ai_proposals.sql
 094_capability_repair.sql
 095_strategy_lab_proposals.sql
+096_capability_repair_run_binding.sql
