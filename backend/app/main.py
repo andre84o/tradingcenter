@@ -82,6 +82,7 @@ from app.services.research_hub_queue import (
     queue_approved_rerun,
     queue_jobs,
     remove_job,
+    request_run_now,
     reset_job,
 )
 from app.services.research_queue import (
@@ -219,6 +220,7 @@ from app.services.research_repository import (
 from app.services.research_results_repository import (
     ResearchResultsRepositoryError,
 )
+from app.services.strategy_lab import strategy_lab_page
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -1908,6 +1910,51 @@ async def research_experiment_windows(
     }
 
 
+@protected_api.get("/research/strategies")
+async def research_strategies(
+    include_untested: bool = False,
+    limit: int = 20,
+    offset: int = 0,
+):
+    """Strategy Lab: one entry per strategy (candidate) with its origin,
+    every saved test run, its reusability status and its Research Hub tests.
+
+    Read-only. Server-paginated by strategy; one request returns every run
+    and window of the page (no per-run requests). The Test-Robot queue is
+    read best-effort: when it is unreadable the entries say so instead of
+    claiming there is no Research Hub test.
+    """
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 100",
+        )
+    if offset < 0:
+        raise HTTPException(
+            status_code=400,
+            detail="offset must be zero or greater",
+        )
+    repository = _require_research_results_repository()
+    try:
+        raw = await repository.get_strategy_lab_page(
+            include_untested=include_untested,
+            limit=limit,
+            offset=offset,
+        )
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Strategy Lab unavailable",
+        ) from exc
+    try:
+        jobs = queue_jobs(_research_queue(get_settings()).load())
+    except Exception:
+        jobs = None
+    return strategy_lab_page(
+        raw, queue_jobs=jobs, limit=limit, offset=offset
+    )
+
+
 @protected_api.post("/research/explain")
 async def research_explain(request: ResearchExplainRequest):
     """Research Hub: explain one strategy test in plain Swedish with AI.
@@ -2223,6 +2270,15 @@ async def research_queue_reset(entry_id: str):
     pending; the nightly robot runs it. Nothing runs from the API."""
     entry = _queue_job_change(reset_job, entry_id)
     return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
+
+
+@protected_api.post("/research/queue/{entry_id}/run-now")
+async def research_queue_run_now(entry_id: str):
+    """"Kör nu": mark a pending job and write the run-now request file. The
+    API runs nothing; the systemd path unit starts the Test-Robot for the
+    requested jobs (tradingcenter-research-orchestrator-now.service)."""
+    entry = _queue_job_change(request_run_now, entry_id)
+    return {"entry": entry, "queued_by": "research orchestrator run-now request"}
 
 
 @protected_api.delete("/research/queue/{entry_id}")

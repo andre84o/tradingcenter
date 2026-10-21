@@ -5,7 +5,8 @@
 // The backend owns the test rules (app/services/research_test_profiles.py):
 // a profile fixes strategy, timeframe, cadence and the test steps. The hub
 // only chooses a profile and a symbol, and every button only appends to the
-// Test-Robot queue; the nightly robot runs the tests.
+// Test-Robot queue; the nightly robot runs the tests. "Kör nu" asks for an
+// immediate run: the API marks the job and systemd starts the robot.
 
 /** One research profile as GET /v1/research/profiles returns it. */
 export type HubProfile = {
@@ -53,6 +54,8 @@ export type HubJob = {
   error?: { step?: string | null; reason?: string | null; returncode?: number | null } | null;
   missing_data?: string[] | null;
   parameter_overrides?: Record<string, string> | null;
+  /** The job whose approved AI proposal queued this one (next test step). */
+  parent_id?: string | null;
   strategy_full_name?: string | null;
   strategy_number?: number | null;
   result?: {
@@ -67,7 +70,14 @@ export type HubJob = {
   can_remove?: boolean;
   /** "Kör igen": failed or skipped jobs back to the queue. */
   can_reset?: boolean;
+  /** "Kör nu": a pending job may be started before the nightly run. */
+  can_run_now?: boolean;
+  /** Set once "Kör nu" was clicked, until the robot starts the job. */
+  run_now_requested_at?: string | null;
 };
+
+/** One card: a test and the approved reruns that followed it, oldest first. */
+export type HubChain = { id: string; jobs: HubJob[]; latest: HubJob };
 
 export type JobState = "pending" | "running" | "completed" | "failed" | "missing_data";
 export type JobTone = "warn" | "pos" | "neg" | "neutral";
@@ -96,6 +106,39 @@ export function jobTone(state: JobState): JobTone {
   if (state === "completed") return "pos";
   if (state === "missing_data") return "neutral";
   return "neg";
+}
+
+/**
+ * Cards per test chain, not per queue job: an approved proposal's rerun
+ * (`parent_id`) joins its parent's card instead of opening a new one. The
+ * chain id is the first job's id; jobs run oldest first and `latest` is
+ * what the card shows. Chains keep the API order (newest activity first).
+ */
+export function jobChains(jobs: HubJob[]): HubChain[] {
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const rootOf = (job: HubJob): string => {
+    let current = job;
+    const seen = new Set<string>([current.id]);
+    while (current.parent_id && byId.has(current.parent_id) && !seen.has(current.parent_id)) {
+      current = byId.get(current.parent_id)!;
+      seen.add(current.id);
+    }
+    return current.id;
+  };
+  const chains = new Map<string, HubJob[]>();
+  // The API lists newest first; reverse so each chain runs oldest first.
+  for (const job of [...jobs].reverse()) {
+    const root = rootOf(job);
+    chains.set(root, [...(chains.get(root) ?? []), job]);
+  }
+  const order = new Map<string, number>();
+  jobs.forEach((job, i) => {
+    const root = rootOf(job);
+    if (!order.has(root)) order.set(root, i);
+  });
+  return [...chains.entries()]
+    .sort(([a], [b]) => order.get(a)! - order.get(b)!)
+    .map(([id, members]) => ({ id, jobs: members, latest: members[members.length - 1] }));
 }
 
 /** Headline: the strategy's human name once the robot created it. */
@@ -154,12 +197,29 @@ export function resetPath(entryId: string): string {
   return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/reset`;
 }
 
+/** "Kör nu": POST /v1/research/queue/{id}/run-now. */
+export function runNowPath(entryId: string): string {
+  return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/run-now`;
+}
+
+/** "Kör nu" on a card: offered for a waiting job, "Startar strax" once asked. */
+export function runNowState(
+  job: Pick<HubJob, "can_run_now" | "run_now_requested_at">,
+): "available" | "requested" | null {
+  if (!job.can_run_now) return null;
+  return job.run_now_requested_at ? "requested" : "available";
+}
+
 /** "Ta bort": DELETE /v1/research/queue/{id}. */
 export function removePath(entryId: string): string {
   return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}`;
 }
 
 export function resetRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
+}
+
+export function runNowRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
 
@@ -174,4 +234,33 @@ export function approveRequest(token: string): RequestInit {
 /** "Starta test": POST /v1/research/queue with a profile and a symbol only. */
 export function startRequest(profile: string, symbol: string, token: string): RequestInit {
   return jsonInit("POST", token, { profile, symbol });
+}
+
+/* Links from Strategy Lab into the Research Hub. The link only opens a job's
+   detail or preselects a profile in the start form; it never queues or
+   approves anything (that stays a button in the Hub). */
+
+export const HUB_TILE_ID = "sg-research-hub";
+
+export type HubTarget = { job: string } | { profile: string };
+
+/** "#research-hub/job/<id>" or "#research-hub/profile/<key>". */
+export function hubHash(target: HubTarget): string {
+  return "job" in target
+    ? `#research-hub/job/${encodeURIComponent(target.job)}`
+    : `#research-hub/profile/${encodeURIComponent(target.profile)}`;
+}
+
+/** The Research Hub target in a location hash, or null. */
+export function parseHubHash(hash: string): HubTarget | null {
+  const m = /^#?research-hub\/(job|profile)\/(.+)$/.exec(hash || "");
+  if (!m) return null;
+  let value: string;
+  try {
+    value = decodeURIComponent(m[2]);
+  } catch {
+    return null;
+  }
+  if (!value) return null;
+  return m[1] === "job" ? { job: value } : { profile: value };
 }

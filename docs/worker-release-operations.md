@@ -54,8 +54,12 @@ The nightly Research Test-Robot (`tradingcenter-research-orchestrator`, a
 oneshot service started by its timer) gets its first drop-in from
 `sudo bash deploy/setup-research-orchestrator.sh <sha>`; its drop-in also
 sets `Environment=PYTHONPATH=<release>/backend`, so move it with the same
-`sed` (every occurrence of the SHA). Switch it while no run is active
-(`systemctl is-active tradingcenter-research-orchestrator.service`).
+`sed` (every occurrence of the SHA). The "Kör nu" service
+(`tradingcenter-research-orchestrator-now.service`, started by its `.path`
+unit) has its own drop-in with the same pin; rerunning the setup script
+with the new SHA moves both. Switch them while no run is active
+(`systemctl is-active tradingcenter-research-orchestrator.service
+tradingcenter-research-orchestrator-now.service`).
 
 Restart between cycles where possible. Workers that hold leases or run long
 jobs (`research`, `research-runner`) release orphaned leases on startup, but

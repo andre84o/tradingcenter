@@ -91,15 +91,11 @@ from app.services.research_queue import (  # noqa: E402
 )
 from app.services.research_queue import find_entry as _find_entry  # noqa: E402
 
-# The step 5b runner scripts and their spec-version prefixes. Only these
-# are run; each exposes create/validate/report/diagnose/persist with --spec.
-RUNNER_SCRIPTS = (
-    ("run_breakout_trend_candidates.py", "breakout-trend-candidates"),
-    ("run_breakout_trend_v2_candidates.py", "breakout-trend-v2-candidates"),
-    ("run_trend_following_candidates.py", "trend-following-candidates"),
-    ("run_mean_reversion_candidates.py", "mean-reversion-candidates"),
-    ("run_liquidity_sweep_candidates.py", "liquidity-sweep-candidates"),
-)
+# The step 5b runner scripts and their spec-version prefixes (shared with
+# Strategy Lab, which names the runner of a candidate). Only these are run;
+# each exposes create/validate/report/diagnose/persist with --spec.
+from app.services.research_test_profiles import RUNNER_SCRIPTS  # noqa: E402,F401
+
 STEPS = ("create", "validate", "report", "diagnose", "persist")
 
 
@@ -606,6 +602,7 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
         {
             "status": "running",
             "started_at": _now(),
+            "run_now_requested_at": None,
             "finished_at": None,
             "error": None,
             "current_step": None,
@@ -669,6 +666,8 @@ def cmd_run(args) -> int:
                 e for e in payload["entries"]
                 if e["status"] == "pending"
                 and (not args.entry or e["id"] in args.entry)
+                and (not getattr(args, "requested", False)
+                     or e.get("run_now_requested_at"))
             ]
             if not pending:
                 break
@@ -863,6 +862,10 @@ def main() -> None:
     run.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     run.add_argument("--limit", type=int, help="At most this many entries.")
     run.add_argument("--entry", action="append", help="Only these entry ids.")
+    run.add_argument(
+        "--requested", action="store_true",
+        help="Only entries the Research Hub asked to run now (\"Kör nu\").",
+    )
     plan = sub.add_parser("plan", help="Show what run would do; runs nothing.")
     plan.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     sub.add_parser("list", help="One line per queue entry.")

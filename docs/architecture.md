@@ -271,7 +271,7 @@ Research experiment history is persisted in PostgreSQL as an observability-only 
 - `run_walk_forward_benchmark.py` keeps its JSON output/checkpoint behavior and makes zero AI provider calls. PostgreSQL persistence is best-effort and is not part of the strategy calculation path.
 - Walk-forward execution itself lives in `app/services/walk_forward_runner.py`; the CLI and the post-trade experiment orchestrator call the same execution core. Post-trade runs use a frozen genome, frozen execution protocol, strict persistence and a dedicated PostgreSQL session-level advisory lease. Existing `running` rows found without an active owner are logged as recovery states and are never restarted automatically.
 - `scripts/run_post_trade_experiment.py` is a manual research-only entrypoint. It materializes deterministic experiment variants from a `post_trade` candidate and stops after `completed` / `failed` / `interrupted`; it does not start Historical Validation, Evidence Policy, Strategy Version creation, Challenger creation, PAPER Shadow or PAPER/LIVE mutation.
-- Protected `GET /v1/research/experiments*` endpoints expose stable read-only schemas to the Next.js Research dashboard.
+- Protected `GET /v1/research/experiments*` endpoints expose stable read-only schemas to the Next.js Research dashboard. Strategy Lab reads `GET /v1/research/strategies` (one entry per strategy with all its runs, server-paginated; see "Strategy Lab: origin, test history and reusability").
 - Challenger History is infrastructure/observation only. It does not perform promotion, PAPER activation, regime routing or production mutation.
 
 The Research dashboard separates Walk-forward Runs, Strategy Experiments, Challenger History and the existing Research Learning source pipeline. Walk-forward details provide Overview, Windows, Regimes and Benchmarks without presenting research controls as execution controls.
@@ -484,7 +484,8 @@ otherwise `completed`. `result` holds the candidate id and status,
 reasons, `all_rules_pass_count` and the experiment ids.
 
 **Strategy Lab and diagnose.** `persist` stores one `research_experiments`
-row per symbol (Strategy Lab and `GET /v1/research/experiments` read them).
+row per symbol (Strategy Lab, through `GET /v1/research/strategies`, and
+`GET /v1/research/experiments` read them).
 With `--diagnosis-file` (all five runners accept it; without it the summary
 is unchanged), the experiment summary gets `diagnosis`
 (`research-diagnosis-summary-v1`): that candidate's and symbol's
@@ -558,6 +559,21 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED=true`. The run works through every
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
+
+**"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
+/v1/research/queue/{id}/run-now` sets `run_now_requested_at` on a `pending`
+entry and writes `run-now.request` next to the queue file; the API starts
+nothing. `deploy/systemd/tradingcenter-research-orchestrator-now.path`
+(`PathExists` on that file) starts
+`tradingcenter-research-orchestrator-now.service`, which removes the file
+(`ExecStartPre`) and runs `run_research_orchestrator.py run --requested`:
+only entries with `run_now_requested_at`, same user, same release pin and
+same run lock as the nightly run. A click during a run writes the file
+again, so one more run follows; if the nightly run holds the lock, the
+requested run exits and the nightly run takes the pending job. Starting an
+entry clears `run_now_requested_at`, and so does "Kör igen".
+`setup-research-orchestrator.sh` installs and pins both services and
+enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag.
 
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
@@ -635,8 +651,15 @@ Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED b1c6b223…`, rollback
 `702a653e`), then on `78ef98f` with "Kör igen" and "Ta bort" (#369, Deploy
 VPS run 21, green), nightly timer on the same release (see "Nightly run"
 above). The failed pre-profile entry `breakout-trend-v2-1h-v2-2020-2021-btc`
-was removed from the queue by the operator. A test started from the Research Hub and a completed nightly run are
-not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
+was removed from the queue by the operator. **Verified on the VPS on
+2026-10-21 on `78ef98f`:** two step-0 tests started from the Research Hub
+(`breakout-trend-v2-btc-usd-s0`, `mean-reversion-btc-usd-s0`, BTC/USD,
+2020-01-01..2021-12-31) ran through `tradingcenter-research-orchestrator.service`
+at 14:21 (a run outside the 02:00 schedule; `entries_run=2`, about 5.5
+minutes) with create, validate, report, diagnose and persist; both ended
+`rejected` with `proposed_verdict=TESTED_NOT_SUPPORTED` and a stored
+DeepSeek proposal (`ai_proposal=proposed`). A run triggered by the 02:00
+timer and an approved next-step rerun are not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
 authority.
 
 The backend owns the test rules, so a wrong combination of strategy,
@@ -677,8 +700,8 @@ the expected candles. Otherwise the entry becomes
 with the next entry; nothing is raised. A skipped test can be queued again
 once the data exists.
 
-**Queue API** (Research Hub; it only appends to the queue, the nightly robot
-runs every test):
+**Queue API** (Research Hub; it only writes the queue, the nightly robot or
+the "Kör nu" service runs every test):
 
 - `GET /v1/research/profiles`: the profiles with timeframe, symbols and steps.
 - `GET /v1/research/queue`: one job per entry, newest first, with status,
@@ -697,6 +720,10 @@ runs every test):
   or `skipped_insufficient_data` job. Running, completed and rejected jobs
   cannot be removed; they are the record of what was tested. The robot skips
   an entry removed before or while it ran and continues.
+- `POST /v1/research/queue/{id}/run-now` ("Kör nu"): marks a `pending` job
+  (`can_run_now`, `run_now_requested_at` in the job) and writes the run-now
+  request file (409 for any other status, 404 for an unknown id;
+  idempotent while the job waits). See the "Kör nu" (run now) paragraph above.
 
 The API and the robot both run as `andre` and share the queue file through
 the same locks; the path is `RESEARCH_ORCHESTRATOR_QUEUE_PATH` (default
@@ -736,20 +763,39 @@ the semi-automatic test loop:
   timeframe and the step-0 period are shown as text, never chosen.
   "Starta test" calls `POST /v1/research/queue` and shows "Test köat som
   … Det körs i natt kl. 02:00."; nothing runs from the dashboard.
-- **Cards are the queue jobs** (`GET /v1/research/queue`, every 30 seconds):
-  name (the strategy's human name once the robot created it, else the
-  profile), profile, symbol, step, trades and a status chip: *Väntar*
+- **Cards are test chains of queue jobs** (`GET /v1/research/queue`, every
+  30 seconds): a test and the reruns its approved proposals queued
+  (`parent_id`, the next test steps) share one card, grouped by
+  `jobChains` in `app/dashboard/research-hub-model.ts`; approving never
+  opens a new card. The card shows the first test's name (the strategy's
+  human name once the robot created it, else the profile) with the latest
+  step's profile, symbol, step, trades, "N tidigare steg" and a status chip: *Väntar*
   (`pending`), *Körs* (`running`), *Klar* (`completed`), *Misslyckad*
   (`rejected` or `failed`), *Saknar data* (`skipped_insufficient_data`).
   The mapping is pure code in `app/dashboard/research-hub-model.ts`.
-- **Popup:** (`AgentModal`, full screen with square edges below `md`, a
-  centered rounded card from `md` up) trades, net PnL, evidence level, the rejection reason or error,
+- **Links from Strategy Lab:** `#research-hub/job/<entry id>` opens the
+  popup of that job's card on that job's step and `#research-hub/profile/<key>`
+  preselects the profile in the start form (`parseHubHash` in
+  `research-hub-model.ts`); closing the popup drops the hash. A link never
+  queues or approves anything.
+- **Popup:** opens on the clicked card's latest step (or the linked job);
+  with more than one step a row of step tabs ("Steg 0", "Steg 1", …)
+  switches between them, each with its own derived strategy name. Per step:
+  trades, net PnL, evidence level, the rejection reason or error,
   the missing data, an applied change, DeepSeek's explanation and proposed
   change, and "Godkänn förslag och kör igen" when the proposal can be
-  approved; approving queues the next step, closes the popup and shows the
-  queued entry id. A failed or skipped job has "Kör igen" and, with a
+  approved; approving queues the next step on the same card, closes the
+  popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue.
+- **"Kör nu" on the card:** a card whose latest step is `pending` has a
+  "Kör nu" button (POST `.../run-now`); once asked, the card shows
+  "Startar strax" until the robot sets it to *Körs* (the list reloads every
+  30 seconds). The popup is unchanged.
+- **Mobile popup:** below the `md` breakpoint (768 px) the popup fills the
+  screen with square edges (`AgentModal`, `100dvh`, safe-area padding), like
+  every dashboard popup; from `md` up it is the centered rounded modal shared
+  with the colony agent popup.
 - **No longer in the UI:** the hand-picked experiment cards ("Lägg till
   kort"), the timeframe and period dropdowns and the per-experiment
   "Förklara med AI" button. Their endpoints (`/v1/research/hub/cards`,
@@ -815,7 +861,8 @@ cost recording, stored answer, gating, card endpoints),
 `backend/tests/test_research_hub_repository.py` (migration 092 and the
 repository against PostgreSQL) and
 `backend/tests/test_research_hub_dashboard_contract.py` (section wiring,
-form with strategy and symbol only, start only appends to the queue, job
+form with strategy and symbol only, start only appends to the queue, "Kör
+nu" only calls the run-now endpoint, job
 cards with the five states, popup with result, explanation and approve,
 both languages). The job, form and approve logic is covered by
 `app/dashboard/research-hub-model.test.ts` with Node's built-in runner
@@ -1426,13 +1473,18 @@ experiments, Knowledge Bank).
   also gives every candidate whose full name an earlier one carries a new
   first name, the oldest keeps it and the family is unchanged) names every candidate without a
   name with the same rules; existing names are kept.
-- **Strategy Lab.** `GET /v1/research/experiments` joins the experiment's
+- **Strategy Lab.** Since 2026-10-21 Strategy Lab reads
+  `GET /v1/research/strategies` and shows one row per strategy with its name,
+  `#strategy_number` and every run (see "Strategy Lab: origin, test history
+  and reusability"); the paragraph below describes the earlier per-experiment
+  rows. `GET /v1/research/experiments` joins the experiment's
   candidate and returns `strategy_full_name` and `strategy_last_name` (null
   for experiments without a candidate, such as baselines). The Strategy Lab
-  row shows the name as headline, `lineage · symbol · type · status` as the
-  sub-line and the technical experiment name as tooltip
-  (`app/dashboard/strategy-identity.ts`); an unnamed strategy falls back to
-  the experiment name. `GET /v1/research/experiments/{id}` and the Knowledge
+  row showed the name as headline, `lineage · symbol · type · status` as the
+  sub-line and the technical experiment name as tooltip (the helper
+  `app/dashboard/strategy-identity.ts` was removed with the per-strategy
+  rows; `labStrategyName` in `strategy-lab-model.ts` now falls back from the
+  name to the candidate title and the lineage). `GET /v1/research/experiments/{id}` and the Knowledge
   Bank projection read the experiment unchanged.
 - **Run numbers** (migration `091_strategy_and_experiment_numbers.sql`, the
   same pattern as `agents.agent_number` in 056). A strategy's name belongs
@@ -1447,11 +1499,120 @@ experiments, Knowledge Bank).
   without code changes. Numbers are unique and never reused; an insert that
   rolls back or ends in `ON CONFLICT` (research-source drafts) leaves a gap.
   The listing returns `experiment_number` and the candidate's
-  `strategy_number`; Strategy Lab shows "Isak Jonsson #12" with
-  "… · körning 7" (`t.lab.strategy.run`) on the sub-line. `id` stays the
+  `strategy_number`; Strategy Lab shows "Isak Jonsson #12" on the strategy
+  row and "… · körning 7" (`t.lab.strategy.run`) on each run in its test
+  history. `id` stays the
   technical identity. **Verified on the VPS 2026-10-20:** 091 applied
   (89 strategies numbered 1–89, 45 experiments 1–45, counters at 89 and
   45), API on `133854e`.
+
+### Strategy Lab: origin, test history and reusability
+
+**Status:** implemented 2026-10-21 (#371). No migration: it reads
+existing tables only. **Deployed on the VPS on 2026-10-21:** API switched
+from `78ef98f` to `8c73520` through Deploy VPS (`verify` → `VERIFY_OK
+8c73520…`, then `deploy-api` → `API_RELEASE_VERIFIED`/`DEPLOY_API_OK
+8c73520…`, `/health` and the 401 check passed, rollback `78ef98f`, workers
+unchanged). The content of `GET /v1/research/strategies` against production
+data (grouping, origins, Research Hub links) is not yet verified. Read-only presentation; zero PAPER/LIVE
+authority, no validation, queueing, promotion or activation.
+
+Strategy Lab shows one entry per **strategy** (a `strategy_candidates` row)
+with every saved test run of it, instead of one row per experiment. Runs on
+BTC/USD and ETH/USD (or another period, or another validation fingerprint)
+are runs of the same strategy, never separate strategies. Experiments
+without a candidate (baselines, or a candidate that was deleted) are grouped
+by `lineage` and shown with an unknown origin.
+
+**API.** `GET /v1/research/strategies?limit=20&offset=0[&include_untested=true]`
+(`backend/app/main.py`, assembled in `backend/app/services/strategy_lab.py`,
+read by `PostgresResearchResultsRepository.get_strategy_lab_page`). Paginated
+on the server by strategy, ordered by the latest run (an untested candidate
+by its creation time; untested candidates only with `include_untested`).
+One request returns the page's strategies, all their runs and windows in
+four SQL queries whatever the page size (identities, candidates with their
+research source, latest Challenger, Promotion Gate decision, PAPER
+activation and Evidence Policy status, experiments, windows), so the
+dashboard no longer issues one windows request per experiment. Experiment
+summaries are returned without their heavy `windows`, `diagnosis`, `trades`
+and `trade_audit` payloads; `GET /v1/research/experiments*` is unchanged.
+
+**Origin** (`classify_origin`) comes only from stored provenance; whatever
+the rows do not state is `unknown`, never guessed. `origin_type = 'manual'`
+alone does not mean a person wrote the strategy:
+
+| Stored evidence | Created by | Source |
+| --- | --- | --- |
+| `origin_type = research_source`, `research_sources.source_type` | Research Learning (rule extraction) | YouTube (`youtube`) or document (`upload`); unknown when the source row is missing |
+| `manual` + `evidence.origin = system_hypothesis` (the five research runners) | System (research runner) | system-generated hypothesis; `provenance.hypothesis_source` shown as stored |
+| `manual` + `provenance.parameter_overrides.approved_in = research_hub` | AI (Test-Robot proposal), approved by the operator | derived from the base candidate (`base_candidate_id`) |
+| `manual` + `evidence.schema_version = manual-research-candidate-design-v1` | Operator (approved manual design) | derived from `source_candidate_id` |
+| `manual` without any of these | unknown | unknown |
+| `post_trade` + `provenance.created_by` = `post-trade-candidate-v2` / `autonomous-strategy-evolution-v1` / `agent-strategy-advisor-*` | System (PAPER Learning Analysis / Autonomous Strategy Evolution / Strategy Advisor) | earlier trading results (PAPER) when `evidence.data_source = paper` or a `source_analysis_run_id` is stored |
+
+The hypothesis is `hypothesis.statement` (else the title). The Python runner
+is named from the spec prefix of `evidence.design_version` (or
+`provenance.spec_version`) through `RUNNER_SCRIPTS`, now defined in
+`app/services/research_test_profiles.py` and imported by
+`run_research_orchestrator.py`; the rule definition is `strategy_type` plus
+that spec version. `basis` lists the stored fields the classification used.
+
+**Test history.** Each run shows test date (`created_at`), historical
+period (`evaluation_start` – `evaluation_end`), market, timeframe (the first
+entry rule of the genome in the run's `config_snapshot`, else of the
+candidate, else unknown), spec version, approved parameter change and
+`experiment_number`, trades, net PnL after the test's fee and slippage model
+(`summary.strategy.net_pnl_usd`), return, win rate, Profit Factor, Max
+Drawdown, status and evidence level, the rejection reason
+(`evidence_level_detail.reason` for a `REJECTED` run) or error, and the
+existing run detail (walk-forward windows, selection bias, benchmarks,
+diagnostics). The header says whether the history holds one run or several.
+
+**Reusability** (`evaluate_reusability`) reuses the backend's own gates and
+lists every reason; returns are not an input, so a historically profitable
+strategy is never PAPER eligible on that basis:
+
+- `paper_eligible` — only when the strategy's Challenger has a Promotion
+  Gate `PROMOTED` decision and `paper_runtime_compatibility` accepts the
+  genome; the Activation Authority Gate still decides activation.
+- `eligible_for_challenger` — already a Challenger (PAPER Shadow and
+  Promotion Gate pending), or the Challenger path for its origin accepts it:
+  `operator_manual_challenger.manual_promotion_refusals` for `manual`
+  (operator approval required), the `strategy_proposal` research-source
+  query (validated, eligible, rule review finished, latest Evidence Policy
+  `EVIDENCE_SUPPORTED`) for `research_source`. `post_trade` candidates reach
+  the registry only through Autonomous Strategy Evolution.
+- `requires_validation` — a runnable genome not yet validated (draft,
+  queued, backtesting, walk-forward), or validated but missing evidence the
+  Challenger path needs (no `challenger-eligibility-v2` verdict, no
+  `EVIDENCE_SUPPORTED`, rule review pending).
+- `reusable_for_testing` — rejected, or validated but failing the
+  Challenger requirements, while a Research Hub profile tests exactly this
+  spec (lineage and spec version, no parameter override).
+- `research_only` — no candidate, no genome, `needs_feature`, or a genome
+  PAPER cannot run (`paper_incompatible:*`).
+- `not_eligible` — everything else that is rejected, archived, refused by
+  the Promotion Gate or a rejected/archived Challenger.
+
+**Research Hub link.** The API reads the Test-Robot queue best-effort (as
+`GET /v1/research/queue` does). A job belongs to the strategy when its result
+names the candidate or one of its experiments, or when it is a pending job
+of the strategy's exact profile without a parameter change. Strategy Lab
+links to such a job (`#research-hub/job/<entry id>` opens its detail in the
+Research Hub) or, without a job, to the profile
+(`#research-hub/profile/<key>` preselects it in the start form). It says
+when the Hub only tests another spec of the family, when no compatible
+profile exists, and when the queue could not be read. Starting tests,
+approving AI proposals and "Kör igen"/"Ta bort" stay in the Research Hub;
+Strategy Lab adds no endpoint that writes.
+
+**Dashboard.** `app/dashboard/sage-live-tiles.tsx` (`ResearchTiles`,
+`LabStrategyRow`), pure mapping in `app/dashboard/strategy-lab-model.ts`
+(`npm test`), hash helpers in `app/dashboard/research-hub-model.ts`, texts
+in `t.lab.strategy` (`app/i18n/dashboard/lab.ts`, Swedish and English).
+Tests: `backend/tests/test_strategy_lab.py`,
+`backend/tests/test_strategy_lab_api.py` (the page query runs against
+PostgreSQL when `TEST_DATABASE_URL` is set).
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Start the TradingCenter Research Test-Robot when the Research Hub asks ("Kör nu")
+
+[Path]
+# Written by POST /v1/research/queue/{entry_id}/run-now; removed by the
+# service's ExecStartPre.
+PathExists=/var/lib/tradingcenter/research-orchestrator/run-now.request
+Unit=tradingcenter-research-orchestrator-now.service
+
+[Install]
+WantedBy=paths.target

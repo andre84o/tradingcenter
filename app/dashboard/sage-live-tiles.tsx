@@ -23,7 +23,21 @@ import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sa
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
-import { strategyDisplayName, strategyLineageLabel, strategyNumberLabel } from "./strategy-identity";
+import {
+  hubLink,
+  labStrategyName,
+  latestRun,
+  periodLabel,
+  reusabilityTone,
+  splitReason,
+  strategiesPath,
+  timeframeLabel,
+  STRATEGY_LAB_PAGE_SIZE,
+  type LabPage,
+  type LabRun,
+  type LabStrategy,
+} from "./strategy-lab-model";
+import { hubHash, type HubTarget } from "./research-hub-model";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -440,7 +454,7 @@ type ResearchWindow = {
   window_index: number;
   test_start: string;
   test_end: string;
-  strategy_return_pct?: string | null;
+  strategy_return_pct?: string | number | null;
   trade_count: number;
   wins: number;
   losses: number;
@@ -773,9 +787,331 @@ function StrategyDetail({ s }: { s: StrategyRow }) {
   );
 }
 
-/** Return shown on a Strategy Lab row (compound, else summary return). */
-const strategyReturn = (s: StrategyRow) =>
-  num(s.summary.strategy?.compound_return_pct ?? null) ?? num(s.summary.return_pct ?? null) ?? 0;
+/** A Strategy Lab run in the shape the existing run detail (StrategyDetail) reads. */
+function runAsStrategyRow(run: LabRun): StrategyRow {
+  return {
+    id: run.id,
+    name: run.name,
+    experiment_type: run.experiment_type,
+    status: run.status,
+    symbol: run.symbol,
+    lineage: run.lineage,
+    strategy_type: run.strategy_type,
+    experiment_number: run.experiment_number,
+    summary: run.summary as ResearchExperiment["summary"],
+    windows: run.windows,
+    curve: curveFrom(run.windows),
+  };
+}
+
+/** Return, win rate, PF, drawdown, trades, benchmark delta and DSR of one run
+ *  (the same figures the Strategy Lab row always showed). */
+function RunMetrics({ run }: { run: LabRun }) {
+  const t = useT();
+  const m = run.metrics;
+  const ret = num(m.return_pct);
+  const win = num(m.win_rate_pct);
+  const pf = num(m.profit_factor);
+  const dd = num(m.max_drawdown_pct);
+  const net = num(m.net_pnl_usd);
+  const summary = run.summary as ResearchExperiment["summary"];
+  const bmk = num(summary.paired_deltas?.strategy_minus_buy_and_hold_mean_pct ?? null);
+  const sbe = summary.selection_bias_evidence;
+  const dsr = sbe?.status === "READY" ? num(sbe.deflated_sharpe_ratio ?? null) : null;
+  return (
+    <span className="hidden flex-wrap gap-x-3 text-xs tabular-nums text-slate-500 sm:flex">
+      {ret !== null && <span style={{ color: toneColor(ret) }}>{pct(ret)}</span>}
+      {net !== null && (
+        <span style={{ color: toneColor(net) }} title={t.lab.strategy.history.netHint}>
+          {fill(t.lab.strategy.history.net, { v: signUsd(net, 0) })}
+        </span>
+      )}
+      {win !== null && <span>{fill(t.lab.strategy.win, { n: win.toFixed(0) })}</span>}
+      {pf !== null && <span>PF {pf.toFixed(2)}</span>}
+      {dd !== null && <span style={{ color: NEG }}>{dd.toFixed(1)}%</span>}
+      {m.trade_count !== null && m.trade_count !== undefined && (
+        <span>{fill(t.lab.strategy.trades, { n: m.trade_count })}</span>
+      )}
+      {bmk !== null && <span style={{ color: toneColor(bmk) }}>bmk {pct(bmk)}</span>}
+      {dsr !== null && (
+        <span style={{ color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG }} title={t.lab.strategy.dsrHint}>
+          DSR {dsr.toFixed(2)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Opens a Research Hub job or profile; the Hub listens to the hash. */
+function openInResearchHub(target: HubTarget) {
+  const hash = hubHash(target);
+  if (window.location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));
+  else window.location.hash = hash;
+}
+
+/** One strategy: identity, status and latest run; runs and origin inside. */
+function LabStrategyRow({ s }: { s: LabStrategy }) {
+  const t = useT();
+  const ls = t.lab.strategy;
+  const run = latestRun(s);
+  const ret = run ? num(run.metrics.return_pct) : null;
+  const runs =
+    s.history.run_count === 0
+      ? ls.untested
+      : s.history.single_run
+        ? ls.singleRun
+        : fill(ls.runs, { n: s.history.run_count });
+  return (
+    <Expandable
+      title={
+        <>
+          <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
+          <span className="min-w-0">
+            <span className="text-sm font-semibold text-slate-800" title={s.title ?? s.id}>
+              {labStrategyName(s)}
+              {s.strategy_number ? (
+                <span className="ml-1.5 font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
+              ) : null}
+            </span>
+            <span className="block text-xs text-slate-500">
+              {[s.lineage, s.history.symbols.join(", ") || null, runs].filter(Boolean).join(" · ")}
+            </span>
+          </span>
+          <Chip tone={reusabilityTone(s.reusability.status)}>
+            {labelFor(ls.enums.reusability, s.reusability.status)}
+          </Chip>
+        </>
+      }
+      right={run ? <RunMetrics run={run} /> : undefined}
+    >
+      <LabStrategyDetail s={s} />
+    </Expandable>
+  );
+}
+
+function LabStrategyDetail({ s }: { s: LabStrategy }) {
+  const t = useT();
+  const ls = t.lab.strategy;
+  const locale = useDateLocale();
+  const o = s.origin;
+  const unknown = ls.unknown;
+  const date = (iso: string | null | undefined) =>
+    iso ? new Date(iso).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }) : unknown;
+  const reason = (code: string) => {
+    const { key, value } = splitReason(code);
+    const template = (ls.enums.reason as Record<string, string>)[key];
+    return template ? fill(template, { v: value ?? "" }) : humanize(code);
+  };
+  const source = o.source as { title?: string | null; url?: string | null; filename?: string | null } | null;
+  const sourceText = source?.title || source?.filename || null;
+  const link = hubLink(s);
+  const rows: { k: string; v: ReactNode }[] = [
+    {
+      k: ls.origin.createdBy,
+      v: (
+        <>
+          {labelFor(ls.enums.creator, o.creator)}
+          {o.creator_detail ? ` · ${labelFor(ls.enums.creatorDetail, o.creator_detail)}` : ""}
+        </>
+      ),
+    },
+    {
+      k: ls.origin.source,
+      v: (
+        <>
+          {labelFor(ls.enums.sourceKind, o.source_kind)}
+          {sourceText ? ` · ${sourceText}` : ""}
+          {source?.url && /^https?:\/\//.test(source.url) ? (
+            <>
+              {" · "}
+              <a href={source.url} target="_blank" rel="noreferrer" className="underline" style={{ color: ACCENT }}>
+                {source.url}
+              </a>
+            </>
+          ) : null}
+        </>
+      ),
+    },
+    { k: ls.origin.hypothesis, v: o.hypothesis ?? unknown },
+    ...(o.hypothesis_source ? [{ k: ls.origin.hypothesisSource, v: o.hypothesis_source }] : []),
+    ...(o.parent_candidate_id ? [{ k: ls.origin.parent, v: <code>{o.parent_candidate_id}</code> }] : []),
+    { k: ls.origin.created, v: date(o.created_at) },
+    { k: ls.origin.runner, v: o.runner ? <code>{o.runner.script}</code> : unknown },
+    {
+      k: ls.origin.ruleDefinition,
+      v: o.rule_definition
+        ? [o.rule_definition.strategy_type, o.rule_definition.spec_version].filter(Boolean).join(" · ")
+        : unknown,
+    },
+    ...(o.approved_by ? [{ k: ls.origin.approvedBy, v: labelFor(ls.enums.creator, o.approved_by) }] : []),
+  ];
+  const r = s.reusability;
+  const paperRuntime =
+    r.paper_runtime_compatible === null ? unknown : r.paper_runtime_compatible ? ls.reusability.yes : ls.reusability.no;
+  return (
+    <div className="space-y-4">
+      {/* Origin */}
+      <div>
+        <Label>{ls.sections.origin}</Label>
+        {s.candidate_id === null && <p className="mb-1 text-xs text-slate-500">{ls.origin.noCandidate}</p>}
+        <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]">
+          {rows.map((row) => (
+            <div key={row.k} className="contents">
+              <dt className="text-slate-500">{row.k}</dt>
+              <dd className="min-w-0 break-words text-slate-700">{row.v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-1 text-[11px] text-slate-400">
+          {ls.origin.basis}: {o.basis.join(", ")}
+        </p>
+      </div>
+
+      {/* Reusability: status and the backend's reasons */}
+      <div>
+        <Label>{ls.sections.reusability}</Label>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+          <Chip tone={reusabilityTone(r.status)}>{labelFor(ls.enums.reusability, r.status)}</Chip>
+          <span>{fill(ls.reusability.paperRuntime, { v: paperRuntime })}</span>
+          {s.candidate_status && <span>{fill(ls.reusability.candidateStatus, { status: humanize(s.candidate_status) })}</span>}
+          {s.challenger && (
+            <span>
+              {fill(ls.reusability.challenger, {
+                version: s.challenger.strategy_version ?? "—",
+                event: humanize(s.challenger.promotion_decision ?? s.challenger.latest_event),
+              })}
+            </span>
+          )}
+        </div>
+        {r.reasons.length > 0 && (
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs text-slate-600">
+            {r.reasons.map((code) => (
+              <li key={code} title={code}>{reason(code)}</li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-1.5 text-[11px] text-slate-400">{ls.reusability.paperNote}</p>
+      </div>
+
+      {/* Research Hub: links only; tests and approvals stay in the Hub */}
+      <div>
+        <Label>{ls.sections.researchHub}</Label>
+        {link.kind === "jobs" && (
+          <div className="flex flex-wrap gap-2">
+            {link.jobs.map((job) => (
+              <button
+                key={job.id}
+                type="button"
+                onClick={() => openInResearchHub({ job: job.id })}
+                className="rounded-lg border px-2.5 py-1 text-left text-xs hover:bg-black/[0.03]"
+                style={{ borderColor: BORDER, background: SURFACE }}
+                title={job.id}
+              >
+                <span className="font-medium" style={{ color: ACCENT }}>{ls.hub.openJob}</span>
+                <span className="ml-1.5 text-slate-500">
+                  {fill(ls.hub.jobLine, { status: humanize(job.status), symbols: job.symbols.join(", ") })}
+                  {job.step !== null && job.step !== undefined ? ` · ${fill(ls.hub.step, { n: job.step })}` : ""}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {link.kind === "profile" && s.research_hub.profile && (
+          <div className="space-y-1 text-xs text-slate-600">
+            <p>
+              {link.exact
+                ? ls.hub.noTest
+                : fill(ls.hub.otherVersion, { spec: s.research_hub.profile.spec_version })}
+            </p>
+            <button
+              type="button"
+              onClick={() => openInResearchHub({ profile: link.profileKey })}
+              className="rounded-lg border px-2.5 py-1 text-xs font-medium hover:bg-black/[0.03]"
+              style={{ borderColor: BORDER, background: SURFACE, color: ACCENT }}
+            >
+              {fill(ls.hub.openProfile, { label: s.research_hub.profile.label })}
+            </button>
+          </div>
+        )}
+        {link.kind === "none" && <p className="text-xs text-slate-600">{ls.hub.none}</p>}
+        {link.kind === "unavailable" && <p className="text-xs text-slate-600">{ls.hub.unavailable}</p>}
+        <p className="mt-1 text-[11px] text-slate-400">{ls.hub.note}</p>
+      </div>
+
+      {/* Test history: every saved run of this strategy, newest first */}
+      <div>
+        <Label>{ls.sections.history}</Label>
+        <p className="mb-1.5 text-xs text-slate-500">
+          {s.history.run_count === 0
+            ? ls.history.noRuns
+            : s.history.single_run
+              ? ls.history.oneRun
+              : fill(ls.history.manyRuns, { n: s.history.run_count, symbols: s.history.symbols.join(", ") })}
+        </p>
+        <div className="space-y-1.5">
+          {s.history.runs.map((run) => (
+            <LabRunRow key={run.id} run={run} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LabRunRow({ run }: { run: LabRun }) {
+  const t = useT();
+  const ls = t.lab.strategy;
+  const locale = useDateLocale();
+  const tested = run.created_at
+    ? new Date(run.created_at).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" })
+    : ls.unknown;
+  const failed = run.status === "failed" || run.status === "interrupted";
+  const tone: ChipTone =
+    run.evidence_level === "REJECTED" || failed ? "neg" : run.status === "running" ? "accent" : "neutral";
+  const change = run.parameter_overrides
+    ? Object.entries(run.parameter_overrides).map(([k, v]) => `${k}=${v}`).join(", ")
+    : null;
+  return (
+    <Expandable
+      card
+      title={
+        <span className="min-w-0">
+          <span className="text-xs font-semibold text-slate-800" title={run.name}>
+            {[run.symbol, timeframeLabel(run.timeframe_minutes) ?? ls.unknown, periodLabel(run) ?? ls.unknown].join(" · ")}
+          </span>
+          <span className="block text-[11px] text-slate-500">
+            {[
+              fill(ls.history.tested, { date: tested }),
+              run.experiment_number ? fill(ls.run, { n: run.experiment_number }) : null,
+              run.spec_version,
+              change ? fill(ls.history.change, { change }) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </span>
+      }
+      right={
+        <>
+          <RunMetrics run={run} />
+          <Chip tone={tone}>{(run.evidence_level ?? run.status).toLowerCase()}</Chip>
+        </>
+      }
+    >
+      {run.rejection_reason && (
+        <p className="mb-2 text-xs" style={{ color: NEG }}>
+          {fill(ls.history.rejected, { reason: humanize(run.rejection_reason) })}
+        </p>
+      )}
+      {run.error_reason && (
+        <p className="mb-2 text-xs" style={{ color: NEG }}>
+          {fill(ls.history.failed, { reason: run.error_reason })}
+        </p>
+      )}
+      <StrategyDetail s={runAsStrategyRow(run)} />
+    </Expandable>
+  );
+}
 
 /** Strategy Lab + Champion & shadows + Challengers (demo order). */
 export function ResearchTiles({
@@ -786,24 +1122,16 @@ export function ResearchTiles({
   maxH: { strategy?: number; champion?: number; challengers?: number };
 }) {
   const t = useT();
-  const strategies = useLoad([apiUrl], async (getToken, force) => {
+  // Strategy Lab: one entry per strategy with every run, one request per
+  // server page (GET /v1/research/strategies).
+  const [labOffset, setLabOffset] = useState(0);
+  const [includeUntested, setIncludeUntested] = useState(false);
+  const strategies = useLoad([apiUrl, labOffset, includeUntested], async (getToken, force) => {
     const token = await getToken();
-    const res = await apiGet<{ experiments: ResearchExperiment[] }>(
-      apiUrl,
-      "/v1/research/experiments?experiment_type=walk_forward&limit=20&offset=0",
-      token,
-      force,
-    );
-    const exps = res.experiments ?? [];
-    return Promise.all(
-      exps.map(async (e): Promise<StrategyRow> => {
-        const w = await apiGet<{ windows: ResearchWindow[] }>(apiUrl, `/v1/research/experiments/${e.id}/windows`, token, force)
-          .then((r) => r.windows ?? [])
-          .catch(() => [] as ResearchWindow[]);
-        return { ...e, windows: w, curve: curveFrom(w) };
-      }),
-    );
+    return apiGet<LabPage>(apiUrl, strategiesPath(labOffset, includeUntested), token, force);
   });
+  const labRows = strategies.data?.strategies ?? [];
+  const labTotal = strategies.data?.total ?? 0;
 
   const ab = useLoad([apiUrl], async (getToken, force) => {
     const token = await getToken();
@@ -875,69 +1203,51 @@ export function ResearchTiles({
             </span>
           )}
         </div>
+        <label className="mb-2 flex items-center gap-2 text-xs text-slate-500">
+          <input
+            type="checkbox"
+            checked={includeUntested}
+            onChange={(e) => {
+              setIncludeUntested(e.target.checked);
+              setLabOffset(0);
+            }}
+          />
+          {t.lab.strategy.includeUntested}
+        </label>
         <div className="space-y-2">
-          {(strategies.data ?? []).length === 0 ? (
+          {labRows.length === 0 ? (
             <Status s={strategies} empty={t.lab.strategy.empty} />
           ) : (
-            // Best result first: the same return the row shows, highest on top.
-            [...(strategies.data ?? [])]
-              .sort((x, y) => strategyReturn(y) - strategyReturn(x))
-              .map((s) => {
-              const m = s.summary.strategy ?? {};
-              const ret = num(m.compound_return_pct) ?? num(s.summary.return_pct) ?? 0;
-              const win = num(m.win_rate_pct) ?? num(s.summary.win_rate_pct);
-              const pf = num(m.profit_factor);
-              const dd = num(m.worst_max_drawdown_pct) ?? num(s.summary.max_drawdown_pct);
-              const trades = m.trade_count ?? s.summary.trade_count;
-              const bmk = num(s.summary.paired_deltas?.strategy_minus_buy_and_hold_mean_pct);
-              const sbe = s.summary.selection_bias_evidence;
-              const dsr = sbe?.status === "READY" ? num(sbe.deflated_sharpe_ratio ?? null) : null;
-              return (
-                <Expandable
-                  key={s.id}
-                  title={
-                    <>
-                      <Sparkline points={s.curve} up={ret >= 0} />
-                      <span className="min-w-0">
-                        <span className="text-sm font-semibold text-slate-800" title={s.name}>
-                          {strategyDisplayName(s)}
-                          {strategyNumberLabel(s) && (
-                            <span className="ml-1.5 font-normal tabular-nums text-slate-400">{strategyNumberLabel(s)}</span>
-                          )}
-                        </span>
-                        <span className="block text-xs text-slate-500">
-                          {strategyLineageLabel(s)}
-                          {s.experiment_number ? ` · ${fill(t.lab.strategy.run, { n: s.experiment_number })}` : ""}
-                          {" · "}{humanize(s.strategy_type)} · {s.status}
-                        </span>
-                      </span>
-                    </>
-                  }
-                  right={
-                    <span className="hidden flex-wrap gap-x-3 text-xs tabular-nums text-slate-500 sm:flex">
-                      <span style={{ color: toneColor(ret) }}>{pct(ret)}</span>
-                      {win !== null && <span>{fill(t.lab.strategy.win, { n: win.toFixed(0) })}</span>}
-                      {pf !== null && <span>PF {pf.toFixed(2)}</span>}
-                      {dd !== null && <span style={{ color: NEG }}>{dd.toFixed(1)}%</span>}
-                      {trades !== undefined && <span>{fill(t.lab.strategy.trades, { n: trades })}</span>}
-                      {bmk !== null && <span style={{ color: toneColor(bmk) }}>bmk {pct(bmk)}</span>}
-                      {dsr !== null && (
-                        <span
-                          style={{ color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG }}
-                          title={t.lab.strategy.dsrHint}
-                        >
-                          DSR {dsr.toFixed(2)}
-                        </span>
-                      )}
-                    </span>
-                  }
-                >
-                  <StrategyDetail s={s} />
-                </Expandable>
-              );
-            })
+            labRows.map((s) => <LabStrategyRow key={s.id} s={s} />)
           )}
         </div>
+        {labTotal > STRATEGY_LAB_PAGE_SIZE && (
+          <div className="mt-2 flex items-center justify-end gap-2 text-xs text-slate-500">
+            <span className="tabular-nums">
+              {fill(t.lab.strategy.page, {
+                from: labOffset + 1,
+                to: Math.min(labOffset + labRows.length, labTotal),
+                total: labTotal,
+              })}
+            </span>
+            <button
+              type="button"
+              disabled={labOffset === 0 || strategies.loading}
+              onClick={() => setLabOffset(Math.max(0, labOffset - STRATEGY_LAB_PAGE_SIZE))}
+              className="rounded-md px-2 py-1 hover:bg-black/[0.05] disabled:opacity-40"
+            >
+              {t.lab.strategy.prev}
+            </button>
+            <button
+              type="button"
+              disabled={!strategies.data?.has_more || strategies.loading}
+              onClick={() => setLabOffset(labOffset + STRATEGY_LAB_PAGE_SIZE)}
+              className="rounded-md px-2 py-1 hover:bg-black/[0.05] disabled:opacity-40"
+            >
+              {t.lab.strategy.next}
+            </button>
+          </div>
+        )}
 
         {/* A/B experiments */}
         <div className="mt-5">
@@ -3393,7 +3703,7 @@ export function AgentModal({ onClose, children }: { onClose: () => void; childre
       {/* The modal is portaled to <body>, outside .sage-dashboard; the class is
           repeated here so the scoped Sage scrollbar styling applies inside. */}
       <div
-        className="sage-dashboard flex h-full w-full flex-col overflow-hidden px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] shadow-2xl md:h-[min(85vh,760px)] md:max-w-2xl md:rounded-2xl md:border md:p-5"
+        className="sage-dashboard flex h-[100dvh] w-full flex-col overflow-hidden px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] shadow-2xl md:h-[min(85vh,760px)] md:max-w-2xl md:rounded-2xl md:border md:p-5"
         style={{ background: SURFACE, borderColor: BORDER, color: "#1f2937" }}
         onClick={(e) => e.stopPropagation()}
       >

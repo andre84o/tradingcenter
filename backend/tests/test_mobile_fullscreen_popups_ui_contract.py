@@ -13,7 +13,8 @@ def test_agent_modal_is_fullscreen_and_square_below_md() -> None:
     )[0]
 
     assert "fixed inset-0 z-[1000] flex items-center justify-center md:p-4" in modal
-    assert "h-full w-full" in modal
+    assert "h-[100dvh] w-full" in modal
+    assert "fullScreenOnMobile" not in modal
     assert "md:h-[min(85vh,760px)] md:max-w-2xl md:rounded-2xl md:border" in modal
     # Rounded corners and the size cap only apply from md up.
     assert " rounded-2xl" not in modal
