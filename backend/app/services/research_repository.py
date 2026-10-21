@@ -477,6 +477,299 @@ class PostgresResearchRepository:
                 f"Research text source completion failed: {exc}"
             ) from exc
 
+    # ------------------------------------------------ document sources
+    # docs/research-document-books.md: a PDF/EPUB book is one `document`
+    # source with stored original, sections and document_image frames.
+
+    _DUPLICATE_SOURCE_SQL = """
+        select s.*
+        from public.research_sources s
+        where s.owner_user_id = %s
+          and s.content_sha256 = %s
+          and s.status <> 'failed'
+        order by s.created_at, s.id
+        limit 1
+    """
+
+    async def _source_with_job(
+        self, cur, source: dict[str, Any]
+    ) -> dict[str, Any]:
+        await cur.execute(
+            """
+            select *
+            from public.research_jobs
+            where source_id = %s
+            order by created_at
+            limit 1
+            """,
+            (source["id"],),
+        )
+        job = await cur.fetchone()
+        return {
+            "source": dict(source),
+            "job": dict(job) if job is not None else None,
+        }
+
+    async def find_duplicate_source(
+        self,
+        *,
+        owner_user_id: UUID,
+        content_sha256: str,
+    ) -> dict[str, Any] | None:
+        """The owner's existing non-failed source with the same file."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        self._DUPLICATE_SOURCE_SQL,
+                        (owner_user_id, content_sha256),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    return await self._source_with_job(cur, row)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research duplicate check failed: {exc}"
+            ) from exc
+
+    async def create_document_source(
+        self,
+        *,
+        source_id: UUID,
+        owner_user_id: UUID,
+        original_filename: str,
+        mime_type: str,
+        content_sha256: str,
+        manual_text: str = "",
+    ) -> dict[str, Any]:
+        """Insert the document source + queued job, or return the existing
+        duplicate (with ``duplicate_of``) under a per-owner/file lock so
+        two concurrent uploads of one file create one source."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        (f"research_document:{owner_user_id}:{content_sha256}",),
+                    )
+                    await cur.execute(
+                        self._DUPLICATE_SOURCE_SQL,
+                        (owner_user_id, content_sha256),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        payload = await self._source_with_job(cur, existing)
+                        payload["duplicate_of"] = str(existing["id"])
+                        return payload
+                    await cur.execute(
+                        """
+                        insert into public.research_sources (
+                            id, owner_user_id, source_type,
+                            original_filename, mime_type, content_sha256,
+                            retention_mode, status, metadata
+                        )
+                        values (
+                            %s, %s, 'document',
+                            %s, %s, %s,
+                            'keep_source', 'ingesting', %s
+                        )
+                        returning *
+                        """,
+                        (
+                            source_id,
+                            owner_user_id,
+                            original_filename,
+                            mime_type,
+                            content_sha256,
+                            Jsonb(
+                                {
+                                    "input": {
+                                        "content_kind": "document",
+                                        "manual_text": manual_text,
+                                        "manual_text_chars": len(
+                                            manual_text
+                                        ),
+                                    }
+                                }
+                            ),
+                        ),
+                    )
+                    source = dict(await cur.fetchone())
+                    await cur.execute(
+                        """
+                        insert into public.research_jobs (
+                            source_id, owner_user_id,
+                            job_type, status, stage, progress_pct
+                        )
+                        values (
+                            %s, %s,
+                            'multimodal_learning', 'queued', 'ingest', 0
+                        )
+                        returning *
+                        """,
+                        (source_id, owner_user_id),
+                    )
+                    job = dict(await cur.fetchone())
+            return {"source": source, "job": job}
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document source creation failed: {exc}"
+            ) from exc
+
+    async def complete_document_source(
+        self,
+        *,
+        source_id: UUID,
+        storage_key: str,
+        content_sha256: str,
+        size_bytes: int,
+        mime_type: str,
+        title: str | None,
+        document_metadata: dict[str, Any],
+        sections: list[dict[str, Any]],
+        figures: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """One transaction: source, every section, every figure, job stage.
+
+        ``sections``: ``{segment_index, transcript, metadata}``;
+        ``figures``: ``{frame_index, storage_key, metadata}`` with
+        ``metadata.segment_index``. The job goes to ``analyze_visuals``
+        when figures exist, otherwise straight to ``extract_rules``.
+        """
+        if not sections:
+            raise ResearchRepositoryError(
+                "Research document has no sections"
+            )
+        stage, progress = (
+            ("analyze_visuals", 55) if figures else ("extract_rules", 70)
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set storage_key = %s,
+                               content_sha256 = %s,
+                               size_bytes = %s,
+                               mime_type = %s,
+                               title = coalesce(title, %s),
+                               retention_mode = 'keep_source',
+                               metadata = coalesce(metadata, '{}'::jsonb)
+                                 || jsonb_build_object('document', %s::jsonb),
+                               status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                           and source_type = 'document'
+                        returning *
+                        """,
+                        (
+                            storage_key,
+                            content_sha256,
+                            size_bytes,
+                            mime_type,
+                            title,
+                            Jsonb(_json_safe(document_metadata)),
+                            source_id,
+                        ),
+                    )
+                    source = await cur.fetchone()
+                    if source is None:
+                        raise ResearchRepositoryError(
+                            "Research document source disappeared during upload"
+                        )
+                    await cur.execute(
+                        "select id from public.research_jobs where source_id = %s",
+                        (source_id,),
+                    )
+                    job_row = await cur.fetchone()
+                    if job_row is None:
+                        raise ResearchRepositoryError(
+                            "Research document job disappeared during upload"
+                        )
+                    job_id = job_row["id"]
+                    await cur.execute(
+                        "delete from public.research_segments where source_id = %s",
+                        (source_id,),
+                    )
+                    await cur.executemany(
+                        """
+                        insert into public.research_segments (
+                            source_id, job_id, segment_index,
+                            start_seconds, end_seconds,
+                            transcript, metadata
+                        )
+                        values (%s, %s, %s, 0, 0, %s, %s)
+                        """,
+                        [
+                            (
+                                source_id,
+                                job_id,
+                                int(section["segment_index"]),
+                                section["transcript"],
+                                Jsonb(_json_safe(section["metadata"])),
+                            )
+                            for section in sections
+                        ],
+                    )
+                    await cur.execute(
+                        "delete from public.research_frames where job_id = %s",
+                        (job_id,),
+                    )
+                    if figures:
+                        await cur.executemany(
+                            """
+                            insert into public.research_frames (
+                                source_id, job_id, frame_kind,
+                                frame_index, timestamp_seconds,
+                                storage_key, trigger_terms, metadata
+                            )
+                            values (
+                                %s, %s, 'document_image',
+                                %s, 0,
+                                %s, '[]'::jsonb, %s
+                            )
+                            """,
+                            [
+                                (
+                                    source_id,
+                                    job_id,
+                                    int(figure["frame_index"]),
+                                    figure["storage_key"],
+                                    Jsonb(_json_safe(figure["metadata"])),
+                                )
+                                for figure in figures
+                            ],
+                        )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = %s,
+                               progress_pct = %s,
+                               attempt_count = 0,
+                               started_at = coalesce(started_at, now()),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        returning *
+                        """,
+                        (stage, progress, job_id),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        raise ResearchRepositoryError(
+                            "Research document job disappeared during upload"
+                        )
+            return {"source": dict(source), "job": dict(job)}
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document completion failed: {exc}"
+            ) from exc
+
     async def create_url_source(
         self,
         *,
@@ -555,7 +848,12 @@ class PostgresResearchRepository:
                             s.size_bytes,
                             s.duration_seconds,
                             s.retention_mode,
-                            s.source_deleted_at
+                            s.source_deleted_at,
+                            s.content_sha256,
+                            case
+                              when s.source_type = 'document'
+                              then s.metadata -> 'document'
+                            end as document
                         from public.research_jobs j
                         join public.research_sources s
                           on s.id = j.source_id
@@ -596,7 +894,12 @@ class PostgresResearchRepository:
                             s.size_bytes,
                             s.duration_seconds,
                             s.retention_mode,
-                            s.source_deleted_at
+                            s.source_deleted_at,
+                            s.content_sha256,
+                            case
+                              when s.source_type = 'document'
+                              then s.metadata -> 'document'
+                            end as document
                         from public.research_jobs j
                         join public.research_sources s
                           on s.id = j.source_id
@@ -6389,6 +6692,45 @@ class PostgresResearchRepository:
                         where s.storage_key is not null
                           and s.source_deleted_at is null
                           and s.retention_mode <> 'keep_source'
+                          -- Never delete a source with unresolved research
+                          -- (docs/research-document-books.md, Retention).
+                          and not exists (
+                            select 1
+                            from public.research_feature_gaps g
+                            left join public.strategy_candidates gc
+                              on gc.id = g.candidate_id
+                            where (
+                                g.research_source_id = s.id
+                                or gc.research_source_id = s.id
+                              )
+                              and g.resolved_at is null
+                              and g.status not in (
+                                'resolved_existing',
+                                'resolved_derived',
+                                'informational'
+                              )
+                          )
+                          and not exists (
+                            select 1
+                            from public.research_source_reextractions r
+                            where r.research_source_id = s.id
+                              and r.status = 'queued'
+                          )
+                          and not exists (
+                            select 1
+                            from public.strategy_candidates c
+                            where c.research_source_id = s.id
+                              and c.status = 'needs_feature'
+                          )
+                          and not (
+                            s.source_type = 'document'
+                            and exists (
+                              select 1
+                              from public.research_jobs dj
+                              where dj.source_id = s.id
+                                and dj.status <> 'completed'
+                            )
+                          )
                           and (
                             (
                               s.status = 'completed'
