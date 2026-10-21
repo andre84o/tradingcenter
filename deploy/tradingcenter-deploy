@@ -112,8 +112,14 @@ else
 fi
 
 SWITCH="$APP/deploy/api_release_switch.py"
-python3 "$SWITCH" plan --sha "$SHA"
-python3 "$SWITCH" activate --sha "$SHA" --apply
+if [[ "$(cat "$STATE/api-verified" 2>/dev/null)" == "$SHA" ]]; then
+  # A rerun for the SHA that is already pinned: the switch tool refuses a
+  # no-op cutover, so only re-check the live API instead of failing.
+  echo "API_ALREADY_ON_SHA $SHA"
+else
+  python3 "$SWITCH" plan --sha "$SHA"
+  python3 "$SWITCH" activate --sha "$SHA" --apply
+fi
 
 [[ "$(cat "$STATE/api-verified")" == "$SHA" ]] || { echo "api-verified does not equal $SHA after activation" >&2; exit 1; }
 systemctl is-active --quiet tradingcenter-api.service

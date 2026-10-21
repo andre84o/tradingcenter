@@ -162,6 +162,17 @@ def test_research_orchestrator_runs_nightly_from_its_own_checkout() -> None:
     assert "Environment=PYTHONPATH=$RELEASE" in setup
 
 
+def test_deploy_api_rerun_for_verified_sha_skips_the_switch() -> None:
+    entry = (ROOT / "deploy" / "tradingcenter-deploy").read_text(encoding="utf-8")
+    guard = 'if [[ "$(cat "$STATE/api-verified" 2>/dev/null)" == "$SHA" ]]; then'
+    assert guard in entry
+    skipped, switched = entry.split(guard, 1)[1].split("else\n", 1)
+    assert "api_release_switch" not in skipped and "SWITCH" not in skipped
+    assert 'activate --sha "$SHA" --apply' in switched.split("fi\n", 1)[0]
+    # The health checks still run after either branch.
+    assert "/health" in switched.split("fi\n", 1)[1]
+
+
 def test_deploy_workflow_migrate_mode_applies_one_explicit_migration() -> None:
     workflow = (ROOT / ".github" / "workflows" / "deploy-vps.yml").read_text(
         encoding="utf-8"
