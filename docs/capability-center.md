@@ -252,9 +252,10 @@ or a PR.
 
 ### Short-side gap (2026-10-22)
 
-Status: implemented in the repository with migration
-`099_research_short_side_parking.sql`; not yet deployed or verified on the
-VPS. Contract: `docs/research-document-books.md`, "Direction".
+Status: deployed 2026-10-22 on `b0e8308` with migration
+`099_research_short_side_parking.sql` (32 candidates parked as
+`needs_feature / short_side_execution`). Contract:
+`docs/research-document-books.md`, "Direction".
 
 Short and ambiguous research candidates are parked as `needs_feature` with
 `validation_summary.feature_gap.feature = 'short_side_execution'` instead of

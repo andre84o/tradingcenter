@@ -649,9 +649,10 @@ The contradiction gate is deterministic Python. It detects impossible ALL-entry 
 
 ### Research candidate direction
 
-Status: implemented 2026-10-22 in the repository (migration
-`099_research_short_side_parking.sql`); not yet deployed or verified on the
-VPS. Full contract: `docs/research-document-books.md`, "Direction".
+Status: deployed 2026-10-22 on `b0e8308` (research, research-review and
+research-runner moved; migration `099_research_short_side_parking.sql`
+applied; 32 candidates parked, 2 left rejected for `no_required_timeframes`).
+Full contract: `docs/research-document-books.md`, "Direction".
 
 The research backtest adapter is long-only spot, and so is PAPER. Rule
 extraction (video/text and documents) returns exactly one side per

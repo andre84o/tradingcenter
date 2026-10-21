@@ -5,9 +5,12 @@ Status: deployed 2026-10-21 on `b40f3f4` (main). Migration
 (`migrate`), the API switched with `deploy-api`, and
 `tradingcenter-research`, `tradingcenter-research-review` and
 `tradingcenter-research-runner` moved to the `b40f3f4` release by hand
-(all `active`, `NRestarts=0`). Not yet verified: a real document upload and
-live DeepSeek text/vision calls with this code, and the Postgres integration
-tests (`TEST_DATABASE_URL`).
+(all `active`, `NRestarts=0`). Verified live 2026-10-22 on `b2e041b` (the
+output-limit split fix): a real 8-section thesis PDF was analysed end to end
+with DeepSeek (vision 1 call, rules 14 calls, 0.103 USD in total); one
+section hit the 16 000-token output limit and was split into 3 parts instead
+of failing the book; 10 candidates (6 cited source rules, 4 hypotheses).
+Not yet verified: the Postgres integration tests (`TEST_DATABASE_URL`).
 
 Goal: Research Learning reads a whole trading book (PDF or EPUB), including
 its figures, section by section, and turns it into traceable strategy
@@ -197,9 +200,15 @@ identical rules. The critic review receives the cited sections only.
 
 ### Direction (long, short, parked)
 
-Status: implemented 2026-10-22 in the repository (migration
-`099_research_short_side_parking.sql`); not yet deployed or verified on the
-VPS.
+Status: deployed 2026-10-22 on `b0e8308`: `tradingcenter-research`,
+`-research-review` and `-research-runner` moved to that release (all
+`active`, `NRestarts=0`, no errors in the journal), then migration
+`099_research_short_side_parking.sql` applied through the Deploy VPS
+workflow. Verified with SQL afterwards: 32 candidates moved from
+`rejected / long_only_spot_adapter` to `needs_feature /
+short_side_execution`; 2 stay rejected because they also have
+`no_required_timeframes`. Not yet verified: a new extraction producing a
+long/short pair.
 
 The research backtest adapter and the PAPER ledger are long-only spot. A
 candidate has one set of entry/exit rules, so a two-sided rule cannot be
