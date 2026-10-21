@@ -9,7 +9,7 @@
 // (one bound repair job, never a merge or deployment) and the copyable
 // prompt for ChatGPT or Claude Code. Texts: t.learning.capability.
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
@@ -126,7 +126,7 @@ function IssueCard({ issue, repair, onOpen }: { issue: CapabilityIssue; repair?:
     <button
       type="button"
       onClick={onOpen}
-      className="block w-full min-w-0 overflow-hidden rounded-lg border-l-4 p-2.5 text-left"
+      className="block w-full min-w-0 overflow-hidden rounded-lg border-l-4 p-2.5 text-left shadow-sm transition-[transform,box-shadow] duration-150 hover:-translate-y-px hover:shadow-md active:translate-y-0 active:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2"
       style={{ background: SAGE.SURFACE, borderLeftColor: st.fg }}
       title={c.card.open}
     >
@@ -258,13 +258,23 @@ function Section({ q, children }: { q: string; children: ReactNode }) {
 
 function ActionButton({ onClick, disabled, children, tone = "info" }: { onClick: () => void; disabled?: boolean; children: ReactNode; tone?: Tone }) {
   const st = TONE[tone];
+  // Soft gradient + border + shadow so the button reads as pressable; it lifts
+  // on hover and sinks (inset shadow) while pressed. Disabled stays flat.
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50"
-      style={{ background: st.bg, color: st.fg, boxShadow: `inset 0 0 0 1px ${st.fg}33` }}
+      className="cap-action rounded-lg border px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+      style={
+        {
+          "--cap-fg": st.fg,
+          background: `linear-gradient(180deg, #ffffff 0%, ${st.bg} 100%)`,
+          borderColor: `${st.fg}40`,
+          color: st.text,
+          outlineColor: st.fg,
+        } as CSSProperties
+      }
     >
       {children}
     </button>
@@ -365,7 +375,12 @@ function CapabilityIssueDetail({
           <p className="break-words text-base font-semibold text-slate-800">{tx.name(issue)}</p>
           <p className="mt-0.5 font-mono text-xs text-slate-500">{issue.feature_key}</p>
         </div>
-        <button type="button" onClick={onClose} className="shrink-0 rounded-lg px-2 py-1 text-sm text-slate-600" aria-label={c.detail.close}>
+        <button
+          type="button"
+          onClick={onClose}
+          className="shrink-0 rounded-lg px-2 py-1 text-sm text-slate-600 transition-colors hover:bg-black/[0.05] hover:text-slate-800 active:bg-black/[0.09]"
+          aria-label={c.detail.close}
+        >
           ✕
         </button>
       </div>
@@ -375,7 +390,7 @@ function CapabilityIssueDetail({
         <span className="rounded-full px-2 py-0.5 text-xs" style={{ background: SAGE.SURFACE_ALT }}>{labelFor(c.certainty, issue.problem.certainty)}</span>
       </div>
 
-      <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+      <div className="sage-scroll mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
         <Section q={c.detail.q1}>{tx.problem(issue)}</Section>
         <Section q={c.detail.q2}>
           <p>
@@ -525,7 +540,7 @@ function CapabilityIssueDetail({
               <textarea
                 readOnly
                 value={prompt}
-                className="h-48 w-full rounded-lg border p-2 font-mono text-[11px]"
+                className="sage-scroll h-48 w-full rounded-lg border p-2 font-mono text-[11px]"
                 style={{ borderColor: SAGE.BORDER, background: "#fff" }}
               />
             )}
@@ -549,7 +564,7 @@ function CapabilityIssueDetail({
             <p className="text-slate-500">{caseStatusList(issue).map((s) => `${tx.status(s.status)} ${s.n}`).join(" · ")}</p>
             {issue.cases.map((k) => (
               <details key={k.id} className="rounded-lg p-2" style={{ background: SAGE.SURFACE_ALT }}>
-                <summary className="cursor-pointer">
+                <summary className="cursor-pointer rounded transition-colors hover:text-slate-900">
                   {k.candidate_title || k.candidate_id} · {tx.status(k.workflow.status)}
                   {k.stale ? ` · ${c.card.stale}` : ""}
                 </summary>
@@ -560,7 +575,7 @@ function CapabilityIssueDetail({
                     <span className="font-mono"> {k.source_id}</span>
                   </Row>
                   <Row k={c.detail.lastSeen}>{dateTime(k.last_seen_at, locale) ?? "—"}</Row>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-1.5 font-mono text-[10px]">
+                  <pre className="sage-scroll max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-white p-1.5 font-mono text-[10px]">
                     {JSON.stringify(k.technical, null, 2)}
                   </pre>
                 </div>
