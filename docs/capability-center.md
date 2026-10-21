@@ -1,13 +1,24 @@
 # Capability Center (Kapabilitetscenter)
 
-Status (2026-10-21): merged in PR #379 (main `c6286a5`). Repair policy v3
-(one authorized run per dispatch, test gate, migration 096) is not deployed
-and migration 096 is not applied on the VPS; the AI code agent is not
-activated.
+Status (2026-10-21): merged in PR #379 (main `c6286a5`); repair policy v3
+(#387, one authorized run per dispatch, test gate) is deployed: migration
+096 applied, API on `569e7a7`, research worker on `b40f3f4`. The AI code
+agent is activated by the operator (below); no repair run has been
+verified end to end yet.
 
-**Update 2026-10-21 (operator):** the AI code agent's GitHub environment,
-token and `.env` keys were set up by the operator (no repair run verified
-yet). Automatic AI analysis is on in the research worker:
+**Update 2026-10-21 (operator):** AI code agent activated. Checked on the
+VPS: `CAPABILITY_REPAIR_GITHUB_TOKEN`, `CAPABILITY_REPAIR_SIGNING_KEY` (64
+characters) and `CAPABILITY_REPAIR_AGENT_ENABLED=true` in
+`/etc/tradingcenter/.env`; the token reads
+`capability-repair-agent.yml` (HTTP 200); migration 096 columns
+(`dispatch_manifest_sha256`, `workflow_run_id`) exist. Confirmed by the
+operator on GitHub: environment `capability-repair` (deployment branch
+`main`) with `ANTHROPIC_API_KEY` and `CAPABILITY_REPAIR_SIGNING_KEY`, and
+the repository variable `CAPABILITY_REPAIR_API_URL`. Not yet verified: a
+controlled repair job (`run_authorized`, `publish_authorized`, the
+`capability-repair/tests` status).
+
+Automatic AI analysis is on in the research worker:
 `CAPABILITY_AUTO_DIAGNOSIS_ENABLED=true`, `CAPABILITY_AUTO_DIAGNOSIS_OWNER_USER_ID`
 set to the owner of the research sources, `CAPABILITY_AUTO_DIAGNOSIS_DAILY_LIMIT=5`;
 after the restart `tradingcenter-research.service` is active with
@@ -576,7 +587,7 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
 | GitHub variable `CAPABILITY_REPAIR_OIDC_AUDIENCE` | — | optional; same value as the API setting |
 | GitHub secret `ANTHROPIC_API_KEY` | — | in the GitHub environment `capability-repair` only |
 
-## Activation (operator, not done)
+## Activation (operator; done on the VPS and GitHub on 2026-10-21, controlled test job pending)
 
 1. Deploy the release (`docs/staged-backend-release.md`).
 2. Apply `094_capability_repair.sql` with the "Deploy VPS" workflow's
