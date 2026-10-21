@@ -89,14 +89,28 @@ async def _seed(*, reextraction_status: str | None):
                     (source, candidate, reextraction_status),
                 )
         await conn.commit()
-    return owner, candidate
+    return owner, candidate, source
+
+
+async def _cleanup(candidate, source) -> None:
+    # The database is shared with other integration tests; a leftover
+    # needs_feature candidate would enter their Feature Builder backlog.
+    import psycopg
+
+    async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+        await conn.execute("delete from public.strategy_candidates where id = %s", (candidate,))
+        await conn.execute("delete from public.research_sources where id = %s", (source,))
+        await conn.commit()
 
 
 def test_rows_carry_job_and_requirement_evidence() -> None:
     async def run():
-        owner, candidate = await _seed(reextraction_status="queued")
+        owner, candidate, source = await _seed(reextraction_status="queued")
         repository = PostgresResearchRepository(database_url=DATABASE_URL)
-        rows = await repository.list_capability_dashboard_rows(owner_user_id=owner)
+        try:
+            rows = await repository.list_capability_dashboard_rows(owner_user_id=owner)
+        finally:
+            await _cleanup(candidate, source)
         assert len(rows) == 1
         row = rows[0]
         assert row["reextraction_status"] == "queued"
@@ -112,11 +126,13 @@ def test_rows_carry_job_and_requirement_evidence() -> None:
 
 def test_rows_without_a_job_are_not_in_progress() -> None:
     async def run():
-        owner, _ = await _seed(reextraction_status=None)
+        owner, candidate, source = await _seed(reextraction_status=None)
         repository = PostgresResearchRepository(database_url=DATABASE_URL)
-        issue = build_capability_dashboard_notices(
-            await repository.list_capability_dashboard_rows(owner_user_id=owner)
-        )[0]
+        try:
+            rows = await repository.list_capability_dashboard_rows(owner_user_id=owner)
+        finally:
+            await _cleanup(candidate, source)
+        issue = build_capability_dashboard_notices(rows)[0]
         assert issue["workflow"]["status"] == "awaiting_automatic_step"
         assert issue["workflow"]["active_job"] is None
 

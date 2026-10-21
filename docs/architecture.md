@@ -760,6 +760,31 @@ next step and last step, data-check rules and a PostgreSQL read, the run
 skipping an entry without data and continuing, queue jobs, API start and
 approve).
 
+### Capability Center (dashboard)
+
+**Status:** implemented 2026-10-21 in the repository; not yet deployed or
+verified on the VPS (migration 094 not applied). Full contract:
+`docs/capability-center.md`.
+
+The tile `sg-capability` (`app/dashboard/capability-center.tsx`) reads
+`GET /v1/research/capability-notices`. The backend
+(`capability_diagnosis.py`, `capability_dashboard.py`) diagnoses every
+`research_feature_gaps` row from evidence already stored by A3/B1/B2/B2.1/B3,
+`research_jobs`, `research_source_reextractions` and the feature registry,
+in one query. Cases are grouped by feature and diagnosed cause; each keeps
+its candidate, source, status and history. Statuses are proven by stored
+jobs and observations. The popup answers ten plain-language questions,
+shows technical evidence, generates a deterministic prompt
+(`capability_prompt.py`), runs an on-demand `capability_diagnosis` AI
+analysis (`capability_analysis.py`, migration 094) and, when the
+deterministic assessment allows it and the operator clicks "Godkänn AI-fix",
+creates one bound repair job that the research worker dispatches to the
+`capability-repair-agent` GitHub workflow and follows to a draft PR, merge,
+deployment (merge commit in the running release) and a resolved
+re-observation (`capability_repair*.py`). The AI repair is off by default
+and needs a GitHub token and `ANTHROPIC_API_KEY`. Zero PAPER/LIVE/Risk Guard
+authority; nothing merges or deploys.
+
 ### Research Hub (dashboard)
 
 **Status:** implemented 2026-10-20 (#364); chosen cards and stored

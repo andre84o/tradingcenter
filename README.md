@@ -415,6 +415,7 @@ Known cohorts differ from the seed by legacy `entry_cash_pct` sizing semantics. 
 | Capability Operationalization Policy | Deterministic B1 policy decisions for capability gaps: auto-build eligibility, operator/re-extraction routing and append-only provenance; no proposal/build/PAPER/LIVE authority |
 | Capability Approval Gate | Fingerprint-bound B2 auto/operator gate with append-only review audit; manual approval authorizes remediation only, while generator handoff requires a fresh B1 AUTO_BUILDABLE decision |
 | Capability Feature Generator | B3 declarative research-only generator: re-verifies B2-eligible feature specs, persists immutable generation provenance and promotes only the exact non-stale proposed registry spec to verified |
+| Capability Center (Kapabilitetscenter) | Dashboard view of capability gaps: per-candidate cases grouped by feature and diagnosed cause, deterministic class/cause/certainty with facts kept apart from hypotheses, statuses proven by queued or leased jobs (never "working" from a policy flag), a deterministic redacted prompt for ChatGPT/Claude Code, an on-demand `capability_diagnosis` AI analysis and an operator-approved, scope-limited AI code repair in GitHub Actions that ends in a draft PR (off by default; never merges or deploys). See `docs/capability-center.md` |
 | Research Timeframe Synthesis | B4 shared deterministic in-memory synthesis for approved research timeframes (30m←15m, 180m←60m), with complete UTC-aligned closed buckets and identical validation/process-runner semantics |
 | Historical validation | No-lookahead validation, checkpoints/resume, walk-forward and isolated heavy research runner, plus observational PSR/Deflated-Sharpe trial-count proxy selection-bias evidence from OOS windows; no execution authority |
 | Closed Learning Evolution | Persisted F4 handoff from C4/D1–D3 into D4 → E1–E4 parent-vs-child research, with paired E4 evidence written back to Knowledge Bank; zero PAPER/LIVE authority |
@@ -881,6 +882,7 @@ Current architecture:
 - **OpenAI** — optional synthesis/explanation, excluded from the deterministic trading score.
 - **DeepSeek Research proposal** — the `research_proposal` role: after a rejected or no-trade Test-Robot entry, one budget-guarded DeepSeek Flash call (JSON mode) for exactly one allow-listed parameter change, recorded in `ai_usage` as `research:proposal`, stored in `research_ai_proposals`, applied only after approval in the Research Hub; kill switch `RESEARCH_AI_PROPOSAL_ENABLED`.
 - **DeepSeek Research explain** — the `research_explain` role behind the Research Hub's "Förklara med AI" (`POST /v1/research/explain`): one budget-guarded DeepSeek Flash call per click, recorded in `ai_usage` as `research:explain`, stored per experiment version in `research_experiment_explanations` (migration 092), kill switch `RESEARCH_EXPLAIN_AI_ENABLED`. See `docs/architecture.md`, "Research Hub (dashboard)".
+- **DeepSeek Capability diagnosis** — the `capability_diagnosis` role behind the Capability Center's "Analysera med AI" (`POST /v1/research/capability-notices/{issue_id}/analyze`): one budget-guarded DeepSeek Flash call per click, validated against the deterministic evidence, stored per evidence fingerprint in `research_capability_analyses` (migration 094), at most `CAPABILITY_DIAGNOSIS_MAX_CALLS_PER_ISSUE_PER_DAY` per issue, recorded in `ai_usage` as `capability:diagnosis`, kill switch `CAPABILITY_DIAGNOSIS_AI_ENABLED`; the automatic variant (`CAPABILITY_AUTO_DIAGNOSIS_ENABLED`) is off. The optional AI code repair runs Claude Code in GitHub Actions, not on the VPS (`CAPABILITY_REPAIR_AGENT_ENABLED`, off). See `docs/capability-center.md`.
 - **Python** — final deterministic Chief Trader and execution-policy authority.
 
 Provider use is budget-controlled and shared across the colony rather than repeated independently for every agent.
@@ -898,6 +900,7 @@ The authenticated dashboard exposes:
 - AI provider/budget telemetry;
 - learning analyses;
 - Research Learning jobs/candidates;
+- Capability Center: capability gaps as plain-language issues with the evidence-backed status, owner, cost and next step, a prompt generator and the operator-approved AI fix (`docs/capability-center.md`);
 - backtests, walk-forward and PAPER experiments;
 - Strategy Lab: one entry per strategy with its origin (who or what created it, from which source and hypothesis, which runner), every saved test run, a reusability status derived from the backend's Challenger/Promotion Gate rules (never from returns) and links to its Research Hub tests (`GET /v1/research/strategies`, read-only; see `docs/architecture.md`, "Strategy Lab: origin, test history and reusability");
 - market intelligence snapshots;

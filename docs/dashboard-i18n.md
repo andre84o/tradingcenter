@@ -46,10 +46,13 @@ on the dashboard; the choice is stored per browser in `localStorage`
 - A label that is also a logic key keeps a stable key in code; only the
   displayed label is translated (examples: Agent colony filters, research
   source types, return-attribution rows, A/B experiment rows).
-- Backend free text (rationales, capability reasons, API error details) is
-  shown as received. Some backend texts exist only in Swedish
-  (`message_sv`, `feature_name_sv`, `explanation_sv`); translating them
-  needs an English field from the backend.
+- Backend free text (rationales, API error details, the stored Capability
+  Center AI analysis) is shown as received. Some backend texts exist only
+  in Swedish (`feature_name_sv`, `explanation_sv`); translating them needs
+  an English field from the backend. The Capability Center renders its
+  report from backend codes (class, cause, status, owner, waiting-on,
+  action) through `t.learning.capability`, so it is fully bilingual; the
+  former `message_sv`/`message_en` fields were removed (2026-10-21).
 - New UI text goes into the matching area file, not hardcoded in a
   component.
 

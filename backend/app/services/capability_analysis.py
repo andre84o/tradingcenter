@@ -312,6 +312,9 @@ def assess_repair(
             reasons.append("plan_rejected_by_operator")
     if (issue.get("workflow") or {}).get("status") in {"resolved_verified", "closed_no_action"}:
         reasons.append("issue_closed")
+    if issue.get("stale"):
+        # Old evidence is re-observed first; no agent run on a stale diagnosis.
+        reasons.append("issue_stale")
     eligible = not reasons
     return {
         "recommendation": "auto_repair" if eligible else "prompt",

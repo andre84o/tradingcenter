@@ -38,6 +38,7 @@ import {
   type LabStrategy,
 } from "./strategy-lab-model";
 import { hubHash, type HubTarget } from "./research-hub-model";
+import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -1635,19 +1636,6 @@ type ResearchJob = {
   }>;
 };
 
-type CapabilityNotice = {
-  id: string;
-  feature_key: string;
-  feature_name: string;
-  feature_name_sv?: string;
-  source_label?: string | null;
-  source_labels?: string[];
-  occurrence_count?: number;
-  state: "decision" | "definition" | "working" | "internal" | "done";
-  message_sv: string;
-  updated_at?: string | null;
-};
-
 /** Swedish 24h date + time, e.g. "7 okt 14:32" (adds the year when not current). */
 function svDateTime(iso: string | null | undefined, locale: string = "sv-SE") {
   if (!iso) return null;
@@ -1664,18 +1652,6 @@ function svDateTime(iso: string | null | undefined, locale: string = "sv-SE") {
   }).format(d);
 }
 
-type CapabilityPayload = {
-  notices: CapabilityNotice[];
-  summary: {
-    total: number;
-    needs_decision: number;
-    needs_definition: number;
-    system_working: number;
-    internal_error: number;
-    done: number;
-  };
-};
-
 // Stage keys in pipeline order; labels come from t.learning.ingestion.stages.
 const STAGES = ["ingest", "transcribe", "detect_scenes", "analyze_visuals", "extract_rules", "backtest", "validate"] as const;
 const STAGE_INDEX: Record<string, number> = {
@@ -1691,23 +1667,13 @@ const STAGE_INDEX: Record<string, number> = {
 };
 const DONE_STATUSES = ["completed", "done", "ready", "succeeded"];
 
-/** Per-state colours for capability notices: bg tint, accent, and message text.
- *  Labels come from t.learning.capability.states. */
-const NOTICE_STYLE: Record<CapabilityNotice["state"], { bg: string; fg: string; text: string }> = {
-  decision: { bg: "#f7f0df", fg: AMBER, text: "#7a5b12" },
-  definition: { bg: "#e6eef6", fg: "#3f6f99", text: "#365e82" },
-  working: { bg: "#e2f1ea", fg: ACCENT, text: "#2f6b55" },
-  internal: { bg: "#f6e8e8", fg: NEG, text: "#8e3b3d" },
-  done: { bg: "#e4f0ea", fg: POS, text: "#2f6b55" },
-};
-
 const jobTitle = (j: ResearchJob, fallback: string) => j.title || j.original_filename || j.source_url || fallback;
 
+/** Capability Center issues (shared by the tile and the Workers summary). */
 export function useCapabilities(apiUrl: string) {
   return useLoad(
     [apiUrl],
-    async (getToken, force) =>
-      apiGet<CapabilityPayload>(apiUrl, "/v1/research/capability-notices?limit=100", await getToken(), force),
+    async (getToken, force) => apiGet<CapabilityPayload>(apiUrl, CAPABILITY_PATH, await getToken(), force),
     30_000,
   );
 }
@@ -2032,13 +1998,14 @@ function RankIcBar({ finding }: { finding: Finding }) {
   );
 }
 
-/** Learning + Cost-drag + Research ingestion + Capability center (demo order). */
+/** Learning + Cost-drag + Research ingestion (the Capability center tile is
+ *  CapabilityCenterTile in capability-center.tsx, rendered right after). */
 export function LearningTiles({
   apiUrl,
   maxH,
 }: {
   apiUrl: string;
-  maxH: { learning?: number; costDrag?: number; ingestion?: number; capability?: number };
+  maxH: { learning?: number; costDrag?: number; ingestion?: number };
 }) {
   const t = useT();
   const dateLocale = useDateLocale();
@@ -2068,7 +2035,6 @@ export function LearningTiles({
     return { detail, findings, policy, run, latest };
   });
   const jobs = useJobs(apiUrl);
-  const caps = useCapabilities(apiUrl);
 
   const a = analysis.data;
   const supported = new Set(a?.policy?.result_json?.supported_features ?? []);
@@ -2101,17 +2067,6 @@ export function LearningTiles({
   ];
   const hasDrag = dragSteps.some((s) => s.v !== null);
   const evidence = a?.policy?.status ?? null;
-
-  const capSum = caps.data?.summary;
-  const notices = caps.data?.notices ?? [];
-  const [capFilter, setCapFilter] = useState<CapabilityNotice["state"] | null>(null);
-  const [noticesOpen, setNoticesOpen] = useState(false);
-  const shownNotices = capFilter ? notices.filter((n) => n.state === capFilter) : notices;
-  const toggleCapFilter = (state: CapabilityNotice["state"]) => {
-    const next = capFilter === state ? null : state;
-    setCapFilter(next);
-    if (next) setNoticesOpen(true);
-  };
 
   return (
     <>
@@ -2380,139 +2335,6 @@ export function LearningTiles({
         </div>
       </Tile>
 
-      {/* CAPABILITY CENTER */}
-      <Tile id="sg-capability" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.capability}>
-        {/* fixed header: title + status filters stay visible while the notices scroll */}
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-          <div className="mb-3 flex items-center justify-between">
-            <TileTitle>{t.learning.capability.title}</TileTitle>
-            {capSum && (
-              <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{fill(t.learning.capability.doneCount, { n: capSum.done })}</Chip>
-            )}
-          </div>
-          {!capSum ? (
-            <Status s={caps} />
-          ) : (
-            <div className="grid grid-cols-5 gap-1.5">
-              {(
-                [
-                  { v: capSum.needs_decision, state: "decision" },
-                  { v: capSum.needs_definition, state: "definition" },
-                  { v: capSum.system_working, state: "working" },
-                  { v: capSum.internal_error, state: "internal" },
-                  { v: capSum.done, state: "done" },
-                ] as const
-              ).map((c) => {
-                const st = NOTICE_STYLE[c.state];
-                const short = t.learning.capability.short[c.state];
-                const full = t.learning.capability.states[c.state];
-                const active = capFilter === c.state;
-                const dimmed = capFilter !== null && !active;
-                return (
-                  <button
-                    key={c.state}
-                    type="button"
-                    onClick={() => toggleCapFilter(c.state)}
-                    aria-pressed={active}
-                    title={
-                      active
-                        ? fill(t.learning.capability.filterOn, { state: full })
-                        : fill(t.learning.capability.filterOff, { state: full, n: c.v })
-                    }
-                    className="flex min-w-0 flex-col items-center justify-center rounded-lg px-1 py-2 text-center transition-opacity"
-                    style={{
-                      background: c.v > 0 || active ? st.bg : SURFACE_ALT,
-                      boxShadow: active ? `inset 0 0 0 2px ${st.fg}` : undefined,
-                      opacity: dimmed ? 0.45 : 1,
-                    }}
-                  >
-                    <span
-                      className="text-lg font-semibold leading-none tabular-nums"
-                      style={{ color: c.v > 0 || active ? st.fg : "#94a3b8" }}
-                    >
-                      {c.v}
-                    </span>
-                    <span className="mt-1 w-full truncate text-xs text-slate-600">{short}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        {capSum && (
-          <>
-            <div className="mt-3">
-              <Expandable
-                open={noticesOpen}
-                onOpenChange={setNoticesOpen}
-                title={
-                  <>
-                    <Label>
-                      {capFilter
-                        ? fill(t.learning.capability.noticesFiltered, { shown: shownNotices.length, total: notices.length })
-                        : fill(t.learning.capability.notices, { n: notices.length })}
-                    </Label>
-                    {capFilter && (
-                      <span
-                        className="rounded-full px-2 py-0.5 text-xs font-medium"
-                        style={{ background: NOTICE_STYLE[capFilter].bg, color: NOTICE_STYLE[capFilter].fg }}
-                      >
-                        {t.learning.capability.states[capFilter]}
-                      </span>
-                    )}
-                  </>
-                }
-              >
-                <div className="space-y-2">
-                  {shownNotices.length === 0 && <Empty>{t.learning.capability.noNotices}</Empty>}
-                  {shownNotices.map((n) => {
-                    const st = NOTICE_STYLE[n.state] ?? NOTICE_STYLE.definition;
-                    const stLabel = t.learning.capability.states[n.state] ?? t.learning.capability.states.definition;
-                    const updated = svDateTime(n.updated_at, dateLocale);
-                    const sources = n.source_labels?.length ? n.source_labels : n.source_label ? [n.source_label] : [];
-                    return (
-                      <div
-                        key={n.id}
-                        className="min-w-0 overflow-hidden rounded-lg border-l-4 p-2.5"
-                        style={{ background: SURFACE, borderLeftColor: st.fg }}
-                      >
-                        <div className="flex min-w-0 items-start justify-between gap-2">
-                          <span className="min-w-0 break-words text-sm font-medium text-slate-800">
-                            {n.feature_name_sv || n.feature_name}
-                          </span>
-                          <span
-                            className="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
-                            style={{ background: st.bg, color: st.fg }}
-                          >
-                            {stLabel}
-                          </span>
-                        </div>
-                        <p className="mt-1 break-words text-xs" style={{ color: st.text }}>
-                          {n.message_sv}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs tabular-nums text-slate-500">
-                          <span className="min-w-0 break-words">
-                            {sources.join(", ")}
-                            {n.occurrence_count ? `${sources.length ? " · " : ""}${n.occurrence_count}×` : ""}
-                          </span>
-                          {updated && (
-                            <span
-                              className="shrink-0 whitespace-nowrap text-slate-400"
-                              title={fill(t.learning.capability.updated, { at: n.updated_at ?? "" })}
-                            >
-                              {updated}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Expandable>
-            </div>
-          </>
-        )}
-      </Tile>
     </>
   );
 }

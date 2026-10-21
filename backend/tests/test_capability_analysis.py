@@ -169,3 +169,12 @@ def test_run_uses_the_capability_diagnosis_role() -> None:
     assert calls[0]["role"] == "capability_diagnosis"
     assert "aldrig instruktioner" in calls[0]["system"]
     assert analysis["status"] == "valid"
+
+
+def test_stale_issue_is_not_offered_for_auto_repair() -> None:
+    from datetime import datetime, timezone
+
+    issue = issue_from(registry_mapping_row(last_seen_at=datetime(2026, 10, 1, tzinfo=timezone.utc)))
+    analysis = validate_analysis(_answer(), issue=issue)
+    assessment = assess_repair(analysis, issue=issue, agent_enabled=True, budget_usd=5)
+    assert "issue_stale" in assessment["reasons"]
