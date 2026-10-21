@@ -580,8 +580,14 @@ enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag. **In
 pinned `tradingcenter-research-orchestrator.service` and
 `tradingcenter-research-orchestrator-now.service` to
 `/opt/tradingcenter/releases/1f6eb8f…/backend` (`WorkingDirectory` and
-`PYTHONPATH`), the path unit is `active` and the nightly timer is listed. A
-"Kör nu" click that starts the requested run is not yet verified.
+`PYTHONPATH`), the path unit is `active` and the nightly timer is listed.
+**"Kör nu" verified on the VPS on 2026-10-21 on `1f6eb8f`** (API
+`api-verified` and the run-now service's `WorkingDirectory` both on
+`1f6eb8f290f018cddf75c4af449c6509e8d0871e`): a click on the pending card
+`breakout-trend-v2-btc-usd-s1-ai` (step 1 with an approved AI proposal)
+made systemd start `tradingcenter-research-orchestrator-now.service` at
+16:49:11, which ran only that entry (`create`, then `validate`). The end of
+that run and its result are not yet verified.
 
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
