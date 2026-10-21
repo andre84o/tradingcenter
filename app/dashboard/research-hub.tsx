@@ -127,8 +127,6 @@ function Select({
 export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const tr = t.researchHub;
-  const ev = t.lab.workflow.results.evidence;
-  const evReason = t.lab.workflow.results.evidenceReason;
   const supabase = useMemo(() => createClient(), []);
   const [hubOpen, toggleHub] = usePersistentOpen("research-hub-open");
   const [profileKey, setProfileKey] = useState("");
@@ -334,12 +332,9 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
                     )}
                     {job.ai_proposal && canApprove(job.ai_proposal) && <Chip tone="accent">{tr.card.proposal}</Chip>}
                     {job.source === "strategy_lab" && <Chip tone="neutral">{tr.card.lab}</Chip>}
-                    {job.evidence_status?.status.startsWith("HOLDOUT") ? (
-                      <Chip tone={evidenceTone(job.evidence_status.status) as ChipTone}>
-                        {(ev as Record<string, string>)[job.evidence_status.status] ?? job.evidence_status.status}
-                      </Chip>
-                    ) : (
-                      job.holdout && <Chip tone="warn">{tr.card.holdout}</Chip>
+                    {/* The holdout evidence status is shown in the popup only. */}
+                    {(job.holdout || job.evidence_status?.status.startsWith("HOLDOUT")) && (
+                      <Chip tone="warn">{tr.card.holdout}</Chip>
                     )}
                     {now === "requested" && <Chip tone="warn">{tr.card.runNowRequested}</Chip>}
                   </span>
@@ -608,10 +603,12 @@ function ResearchHubDetail({
           </p>
         )}
         {job.evidence_status?.status.startsWith("HOLDOUT") && (
-          <p data-testid="research-hub-evidence-status" className="text-xs text-slate-600">
-            {(ev as Record<string, string>)[job.evidence_status.status] ?? job.evidence_status.status}:{" "}
-            {job.evidence_status.reasons.map((r) => (evReason as Record<string, string>)[r] ?? r).join(" ")}
-          </p>
+          <div data-testid="research-hub-evidence-status" className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <Chip tone={evidenceTone(job.evidence_status.status) as ChipTone}>
+              {(ev as Record<string, string>)[job.evidence_status.status] ?? job.evidence_status.status}
+            </Chip>
+            <span>{job.evidence_status.reasons.map((r) => (evReason as Record<string, string>)[r] ?? r).join(" ")}</span>
+          </div>
         )}
         {job.parameter_overrides && (
           <p className="text-xs text-slate-600">
