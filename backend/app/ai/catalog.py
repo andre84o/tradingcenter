@@ -21,9 +21,29 @@ class ModelSpec:
     deepseek_thinking: str | None = None
 
 
+# Research vision specs per RESEARCH_VISION_PROVIDER. DeepSeek Flash accepts
+# images in chat completions (image_url data URLs); thinking is off so the
+# output cap goes to the structured JSON answer. Gemini stays available as an
+# operator-selected alternative, never as an automatic fallback.
+VISION_PROVIDERS: tuple[str, ...] = ("deepseek", "gemini")
+VISION_MODEL_SPECS: dict[str, ModelSpec] = {
+    "deepseek": ModelSpec(
+        "vision",
+        "deepseek",
+        "deepseek-flash",
+        6000,
+        None,
+        deepseek_thinking="disabled",
+    ),
+    "gemini": ModelSpec("vision", "gemini", "gemini-3.8-flash", 3200, "low"),
+}
+
+
 MODEL_SPECS: dict[str, ModelSpec] = {
     "news": ModelSpec("news", "gemini", "gemini-3.8-flash", 1600, "low"),
-    "vision": ModelSpec("vision", "gemini", "gemini-3.8-flash", 3200, "low"),
+    # Research vision. The provider is chosen by RESEARCH_VISION_PROVIDER
+    # through resolve_model_spec(); this entry is the default (DeepSeek).
+    "vision": VISION_MODEL_SPECS["deepseek"],
     "research_rules": ModelSpec(
         "research_rules",
         "deepseek",
@@ -140,6 +160,29 @@ def get_model_spec(role: str) -> ModelSpec:
         raise ValueError(f"Unknown AI role: {role}") from exc
 
 
+def vision_model_spec(provider: str) -> ModelSpec:
+    normalized = str(provider or "").strip().lower()
+    try:
+        return VISION_MODEL_SPECS[normalized]
+    except KeyError as exc:
+        raise ValueError(
+            f"Unsupported research vision provider: {provider}"
+        ) from exc
+
+
+def resolve_model_spec(role: str, settings: object | None = None) -> ModelSpec:
+    """The role's spec with settings-dependent provider choices applied.
+
+    Only ``vision`` depends on settings (``research_vision_provider``); every
+    other role resolves exactly like :func:`get_model_spec`.
+    """
+    if role == "vision" and settings is not None:
+        return vision_model_spec(
+            getattr(settings, "research_vision_provider", "deepseek")
+        )
+    return get_model_spec(role)
+
+
 def _deepseek_rates(at: datetime) -> tuple[Decimal, Decimal, Decimal]:
     utc = at.astimezone(timezone.utc)
     weekday_peak = utc.weekday() < 5 and (
@@ -212,21 +255,41 @@ def max_input_tokens_for(*texts: str) -> int:
     return sum(len(str(text or "").encode("utf-8")) for text in texts)
 
 
+# Upper bound of input tokens per image in the pre-call cost bound. DeepSeek
+# documents at most 1024 tokens per image, billed as input tokens (vision
+# guide). Other providers have no documented cap in this catalog, so they use
+# a deliberately larger conservative bound.
+MAX_INPUT_TOKENS_PER_IMAGE: dict[str, int] = {"deepseek": 1024}
+DEFAULT_MAX_INPUT_TOKENS_PER_IMAGE = 2048
+
+
+def max_input_tokens_per_image(spec: ModelSpec) -> int:
+    return MAX_INPUT_TOKENS_PER_IMAGE.get(
+        spec.provider,
+        DEFAULT_MAX_INPUT_TOKENS_PER_IMAGE,
+    )
+
+
 def max_cost_usd(
     *,
     spec: ModelSpec,
     input_tokens: int,
     output_tokens: int | None = None,
     at: datetime | None = None,
+    image_count: int = 0,
 ) -> Decimal:
     """Conservative maximum cost of one call before it is made.
 
     Uses the role's ``max_output_tokens`` (which includes reasoning tokens
     for the providers that count them there) unless given, no cache
     discount, and the highest rate the provider can apply: for DeepSeek the
-    larger of its peak and off-peak prices. It is an estimate from the
+    larger of its peak and off-peak prices. Each image adds
+    :func:`max_input_tokens_per_image` input tokens. It is an estimate from the
     catalog's list prices, not a provider guarantee.
     """
+    if image_count < 0:
+        raise ValueError("image_count cannot be negative")
+    input_tokens = int(input_tokens) + int(image_count) * max_input_tokens_per_image(spec)
     outputs = int(spec.max_output_tokens if output_tokens is None else output_tokens)
     if spec.provider == "deepseek":
         return max(

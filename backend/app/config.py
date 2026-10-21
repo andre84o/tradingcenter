@@ -242,6 +242,10 @@ class Settings(BaseSettings):
     research_vision_max_scene_frames: int = 20
     research_vision_batch_size: int = 4
     research_vision_min_spacing_seconds: float = 2.0
+    # Research vision provider: "deepseek" (default, deepseek-flash with
+    # image_url data URLs) or "gemini". Never switched automatically; a
+    # provider failure follows the normal retry path.
+    research_vision_provider: str = "deepseek"
     research_rule_max_evidence_chars: int = 60000
     research_rule_max_candidates: int = 6
     research_rule_review_enabled: bool = True
@@ -1168,6 +1172,14 @@ class Settings(BaseSettings):
         if not 0 <= self.research_vision_min_spacing_seconds <= 30:
             raise ValueError(
                 "RESEARCH_VISION_MIN_SPACING_SECONDS must be between 0 and 30"
+            )
+        # Research vision provider
+        self.research_vision_provider = (
+            str(self.research_vision_provider or "").strip().lower()
+        )
+        if self.research_vision_provider not in {"deepseek", "gemini"}:
+            raise ValueError(
+                "RESEARCH_VISION_PROVIDER must be deepseek or gemini"
             )
         if self.research_rule_max_evidence_chars < 10000:
             raise ValueError(
