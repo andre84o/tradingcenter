@@ -1,12 +1,23 @@
 # Capability Center (Kapabilitetscenter)
 
-Status (2026-10-21): implemented in the repository (PR on branch
-`claude/capability-center-repair`). **Not yet deployed or verified on the
-VPS.** Migration `094_capability_repair.sql` is not applied there yet. The
-deterministic diagnosis, the statuses, the prompt generator and the UI need
-nothing but a deploy; the AI analysis needs migration 094; the AI code repair
-additionally needs two secrets and a flag (see "Activation") and is off by
-default.
+Status (2026-10-21): merged in PR #379 (main `c6286a5`).
+
+**Verified on the VPS on 2026-10-21 on `c6286a5`:**
+- Migration `094_capability_repair.sql` applied through the "Deploy VPS"
+  `migrate` mode (run 39648028668: three tables and five indexes created,
+  `MIGRATE_OK c6286a5…`).
+- The API switched to release `c6286a5` through `deploy-api` (run
+  39648124534: `API_RELEASE_VERIFIED c6286a5…`, `DEPLOY_API_OK`, rollback
+  `8ab2951`). From then on the API serves the new diagnosis, statuses,
+  prompt generator and "Analysera med AI".
+
+**Not yet done:**
+- `tradingcenter-research.service` still runs its previous release; it
+  must be moved by hand (`docs/worker-release-operations.md`).
+- The AI code repair is not activated (flag off, no GitHub token, no
+  `capability-repair` environment).
+- The dashboard, the classification of the 2026-10-06 reference rows on
+  live data and an AI analysis on the VPS have not been checked yet.
 
 The Capability Center is the dashboard tile `sg-capability` and the
 endpoints under `/v1/research/capability-notices`. It turns the capability
