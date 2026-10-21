@@ -1465,9 +1465,13 @@ experiments, Knowledge Bank).
 
 ### Strategy Lab: origin, test history and reusability
 
-**Status:** implemented 2026-10-21 in this repository (API endpoint,
-dashboard and tests); not yet deployed or verified on the VPS. No migration:
-it reads existing tables only. Read-only presentation; zero PAPER/LIVE
+**Status:** implemented 2026-10-21 (#371). No migration: it reads
+existing tables only. **Deployed on the VPS on 2026-10-21:** API switched
+from `78ef98f` to `8c73520` through Deploy VPS (`verify` → `VERIFY_OK
+8c73520…`, then `deploy-api` → `API_RELEASE_VERIFIED`/`DEPLOY_API_OK
+8c73520…`, `/health` and the 401 check passed, rollback `78ef98f`, workers
+unchanged). The content of `GET /v1/research/strategies` against production
+data (grouping, origins, Research Hub links) is not yet verified. Read-only presentation; zero PAPER/LIVE
 authority, no validation, queueing, promotion or activation.
 
 Strategy Lab shows one entry per **strategy** (a `strategy_candidates` row)
