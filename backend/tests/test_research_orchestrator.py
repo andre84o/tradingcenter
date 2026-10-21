@@ -213,7 +213,7 @@ def test_outcome_records_window_capital_and_money_metrics(tmp_path, monkeypatch)
         {"fees_and_slippage_usd": 4.5, "gross_pnl_usd": 4.9, "wins": 8, "losses": 7}
     )
     (tmp_path / "report.json").write_text(json.dumps(report))
-    monkeypatch.setattr(orchestrator, "_window_test_days", lambda: 90)
+    monkeypatch.setattr(orchestrator, "_window_test_days", lambda entry=None: 90)
     result = orchestrator.outcome_from_outputs(_entry(), runner, tmp_path)["result"]
     assert result["window_capital_usd"] == "100"
     assert result["window_test_days"] == 90

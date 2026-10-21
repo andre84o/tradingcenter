@@ -177,7 +177,10 @@ class PostgresStrategyLabRepository:
                     """
                     update public.strategy_lab_discovery_runs
                        set status = 'failed', finished_at = now(),
-                           error = 'interrupted (stale running run)'
+                           error = 'interrupted (stale running run)',
+                           -- a call that may have run keeps counting as spent
+                           unsettled_cost_usd = unsettled_cost_usd + reserved_cost_usd,
+                           reserved_cost_usd = 0
                      where status = 'running' and started_at < now() - %s
                     """,
                     (stale_after,),
@@ -210,7 +213,14 @@ class PostgresStrategyLabRepository:
         if unknown:
             raise ValueError(f"unknown run fields: {sorted(unknown)}")
         json_fields = {"evidence_summary", "universe", "rejected_items", "lessons"}
-        sets = ["status = %s", "finished_at = now()"]
+        # A reservation still open when the run ends belongs to a call whose
+        # outcome is unknown: it keeps counting as spent today.
+        sets = [
+            "status = %s",
+            "finished_at = now()",
+            "unsettled_cost_usd = unsettled_cost_usd + reserved_cost_usd",
+            "reserved_cost_usd = 0",
+        ]
         values: list[Any] = [status]
         for key, value in fields.items():
             sets.append(f"{key} = %s")
@@ -235,6 +245,19 @@ class PostgresStrategyLabRepository:
                 )
                 return [dict(r) for r in await cur.fetchall()]
 
+    async def runs_by_ids(self, *, run_ids: list[Any]) -> dict[str, dict[str, Any]]:
+        ids = [r for r in {str(x) for x in run_ids if x}]
+        if not ids:
+            return {}
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select id, evidence_summary, started_at from public.strategy_lab_discovery_runs "
+                    "where id = any(%s::uuid[])",
+                    (ids,),
+                )
+                return {str(r["id"]): dict(r) for r in await cur.fetchall()}
+
     async def last_completed_run(self) -> dict[str, Any] | None:
         async with self._connection() as conn:
             async with conn.cursor() as cur:
@@ -247,6 +270,80 @@ class PostgresStrategyLabRepository:
                 )
                 row = await cur.fetchone()
                 return dict(row) if row else None
+
+    async def reserve_ai_budget(
+        self, *, run_id: UUID, amount: Decimal, limit: Decimal, purpose_prefix: str
+    ) -> dict[str, Any]:
+        """Atomically reserve ``amount`` for one AI call of this run.
+
+        Under one advisory lock and in one transaction: today's recorded
+        Strategy Lab spend (ai_usage) plus every open and unsettled
+        reservation of today's runs, plus ``amount``, must fit in ``limit``.
+        Two concurrent callers can never reserve the same money."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select pg_advisory_xact_lock(hashtextextended('strategy_lab_ai_budget', 0))")
+                used = await self._budget_used(cur, purpose_prefix=purpose_prefix)
+                remaining = Decimal(str(limit)) - used
+                if used + Decimal(str(amount)) > Decimal(str(limit)):
+                    await conn.commit()
+                    return {"reserved": False, "used": used, "remaining": remaining}
+                await cur.execute(
+                    """
+                    update public.strategy_lab_discovery_runs
+                       set reserved_cost_usd = reserved_cost_usd + %s
+                     where id = %s and status = 'running'
+                    returning id
+                    """,
+                    (Decimal(str(amount)), run_id),
+                )
+                ok = await cur.fetchone() is not None
+            await conn.commit()
+            return {"reserved": ok, "used": used, "remaining": remaining}
+
+    async def settle_ai_reservation(self, *, run_id: UUID, amount: Decimal, unsettled: bool) -> None:
+        """Release one call's reservation. With ``unsettled`` the call may
+        have been charged without a recorded cost, so the amount keeps
+        counting as spent today."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.strategy_lab_discovery_runs
+                       set reserved_cost_usd = greatest(reserved_cost_usd - %s, 0),
+                           unsettled_cost_usd = unsettled_cost_usd
+                             + case when %s then least(%s, reserved_cost_usd) else 0 end
+                     where id = %s
+                    """,
+                    (Decimal(str(amount)), unsettled, Decimal(str(amount)), run_id),
+                )
+            await conn.commit()
+
+    async def ai_budget_used_today(self, *, purpose_prefix: str) -> Decimal:
+        """Recorded spend plus open and unsettled reservations today."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                return await self._budget_used(cur, purpose_prefix=purpose_prefix)
+
+    @staticmethod
+    async def _budget_used(cur: Any, *, purpose_prefix: str) -> Decimal:
+        await cur.execute(
+            """
+            select
+              (select coalesce(sum(cost_usd), 0)
+                 from public.ai_usage
+                where purpose like %s
+                  and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
+              +
+              (select coalesce(sum(reserved_cost_usd + unsettled_cost_usd), 0)
+                 from public.strategy_lab_discovery_runs
+                where started_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
+              as total
+            """,
+            (purpose_prefix + "%",),
+        )
+        row = await cur.fetchone()
+        return Decimal(str(row["total"] or 0))
 
     async def ai_cost_today(self, *, purpose_prefix: str) -> Decimal:
         """Strategy Lab AI spend since UTC midnight (ai_usage)."""
@@ -704,6 +801,7 @@ async def _build(
             "strategy_number": row.get("strategy_number"),
             "testable_symbols": (cov or {}).get("testable", list(proposal["symbols"])) if cov is not None else list(proposal["symbols"]),
             "missing_data": (cov or {}).get("missing", []) if cov is not None else [],
+            "missing_data_reasons": (cov or {}).get("reasons", {}) if cov is not None else {},
             "data_checked": cov is not None,
         })
     build = {
@@ -910,7 +1008,12 @@ def lab_profiles_from(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return profiles
 
 
-def lab_test_results(jobs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def lab_test_results(
+    jobs: list[dict[str, Any]],
+    *,
+    min_trades: int = 10,
+    solid_trades: int = 50,
+) -> dict[str, dict[str, Any]]:
     """Research Hub tests per Strategy Lab proposal, with what makes two
     results comparable.
 
@@ -921,6 +1024,7 @@ def lab_test_results(jobs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     among many tries is visibly one of many (multiple testing).
     """
     from app.services.research_test_profiles import is_lab_profile, parse_lab_profile_key
+    from app.services.strategy_comparison import comparisons_for
 
     def key(job: dict[str, Any]) -> str | None:
         result = job.get("result") or {}
@@ -955,6 +1059,7 @@ def lab_test_results(jobs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "symbols": job.get("symbols"),
             "step": job.get("step"),
             "holdout": job.get("holdout"),
+            "evidence_status": job.get("evidence_status"),
             "test_period": job.get("test_period"),
             "status": job.get("status"),
             "result": result or None,
@@ -962,6 +1067,11 @@ def lab_test_results(jobs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             "comparable": k is not None,
             "tested_on_same_data": len(groups.get(k, ())) if k else None,
             "can_run_next_step": job.get("can_run_next_step"),
+            # Strategy Comparison with every earlier strategy on the same
+            # data (strategy_comparison); read-only, never queues a test.
+            "comparison": comparisons_for(
+                job, jobs, min_trades=min_trades, solid_trades=solid_trades
+            ),
         })
         if finished:
             entry["finished"] += 1

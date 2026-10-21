@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from app.services.strategy_lab_spec import normalize_proposal
 
-UNIVERSE = {"BTC/USD": [5, 15, 60, 240], "ETH/USD": [5, 60]}
+UNIVERSE = {"BTC/USD": [1, 5, 15, 60, 240], "ETH/USD": [5, 60]}
 
 
 def raw_proposal(**changes):
@@ -148,6 +148,9 @@ class FakeLabRepository:
     async def finish_run(self, *, run_id, status, **fields):
         run = next(r for r in self.runs if r["id"] == run_id)
         run.update(status=status, **fields)
+        held = Decimal(str(run.get("reserved_cost_usd", 0)))
+        run["unsettled_cost_usd"] = Decimal(str(run.get("unsettled_cost_usd", 0))) + held
+        run["reserved_cost_usd"] = Decimal("0")
         return dict(run)
 
     async def last_completed_run(self):
@@ -159,6 +162,33 @@ class FakeLabRepository:
 
     async def ai_cost_today(self, *, purpose_prefix):
         return self.cost_today
+
+    def _held(self):
+        return sum(
+            (Decimal(str(r.get("reserved_cost_usd", 0))) + Decimal(str(r.get("unsettled_cost_usd", 0)))
+             for r in self.runs),
+            Decimal("0"),
+        )
+
+    async def ai_budget_used_today(self, *, purpose_prefix):
+        return self.cost_today + self._held()
+
+    async def reserve_ai_budget(self, *, run_id, amount, limit, purpose_prefix):
+        used = self.cost_today + self._held()
+        if used + Decimal(str(amount)) > Decimal(str(limit)):
+            return {"reserved": False, "used": used, "remaining": Decimal(str(limit)) - used}
+        run = next(r for r in self.runs if r["id"] == run_id)
+        run["reserved_cost_usd"] = Decimal(str(run.get("reserved_cost_usd", 0))) + Decimal(str(amount))
+        self.reservations = getattr(self, "reservations", 0) + 1
+        return {"reserved": True, "used": used, "remaining": Decimal(str(limit)) - used}
+
+    async def settle_ai_reservation(self, *, run_id, amount, unsettled):
+        run = next(r for r in self.runs if r["id"] == run_id)
+        held = Decimal(str(run.get("reserved_cost_usd", 0)))
+        released = min(held, Decimal(str(amount)))
+        run["reserved_cost_usd"] = held - released
+        if unsettled:
+            run["unsettled_cost_usd"] = Decimal(str(run.get("unsettled_cost_usd", 0))) + released
 
 
 class FakeCandidateRepository:

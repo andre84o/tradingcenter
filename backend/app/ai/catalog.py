@@ -198,3 +198,39 @@ def estimate_cost_usd(
     ) / Decimal("1000000")
 
     return (token_cost + search_cost).quantize(Decimal("0.00000001"))
+
+
+# Sample instants for DeepSeek's two price windows (a weekday peak hour and
+# an off-peak hour), so an upper bound never depends on when it is computed.
+_DEEPSEEK_PEAK_SAMPLE = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+_DEEPSEEK_OFFPEAK_SAMPLE = datetime(2026, 1, 4, 12, tzinfo=timezone.utc)
+
+
+def max_input_tokens_for(*texts: str) -> int:
+    """A safe upper bound on the input tokens of these texts: their UTF-8
+    byte length (BPE tokenizers emit at most one token per byte)."""
+    return sum(len(str(text or "").encode("utf-8")) for text in texts)
+
+
+def max_cost_usd(
+    *,
+    spec: ModelSpec,
+    input_tokens: int,
+    output_tokens: int | None = None,
+    at: datetime | None = None,
+) -> Decimal:
+    """Conservative maximum cost of one call before it is made.
+
+    Uses the role's ``max_output_tokens`` (which includes reasoning tokens
+    for the providers that count them there) unless given, no cache
+    discount, and the highest rate the provider can apply: for DeepSeek the
+    larger of its peak and off-peak prices. It is an estimate from the
+    catalog's list prices, not a provider guarantee.
+    """
+    outputs = int(spec.max_output_tokens if output_tokens is None else output_tokens)
+    if spec.provider == "deepseek":
+        return max(
+            estimate_cost_usd(spec=spec, input_tokens=input_tokens, output_tokens=outputs, at=sample)
+            for sample in (_DEEPSEEK_PEAK_SAMPLE, _DEEPSEEK_OFFPEAK_SAMPLE)
+        )
+    return estimate_cost_usd(spec=spec, input_tokens=input_tokens, output_tokens=outputs, at=at)

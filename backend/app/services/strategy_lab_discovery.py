@@ -42,7 +42,8 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
-from app.services.research_test_profiles import PROFILES, TEST_STEPS
+from app.services.research_evidence_status import HOLDOUT_FILTER_VERSION, touches_holdout
+from app.services.research_test_profiles import PROFILES, TEST_STEPS, steps_for
 from app.services.strategy_lab_spec import (
     LAB_TIMEFRAMES,
     StrategySpecError,
@@ -58,6 +59,8 @@ DISCOVERY_VERSION = "strategy-lab-discovery-v1"
 DISCOVERY_ROLE = "strategy_discovery"
 AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
+# A skip for budget reasons starts with this, so the dashboard can say so.
+BUDGET_SKIP_PREFIX = "strategy_lab_budget"
 PROMPT_VERSION = "strategy-lab-discovery-prompt-v2"
 MAX_PACK_CHARS = 24000
 SIMILAR_AT = 0.6
@@ -162,28 +165,47 @@ async def testable_universe(
     from app.services.research_data_check import check_entry_data, check_timeframes
     from app.services.research_timeframe_synthesis import SYNTHETIC_TIMEFRAME_SOURCES
 
-    checks = []
-    for step in TEST_STEPS:
-        checks.append(
+    # Each timeframe is checked on its own test steps (1m: the short 1m
+    # periods, research_test_profiles.TEST_STEPS_1M). Candles are never
+    # invented: a combination without stored coverage is listed with the
+    # reason, and the proposal may not use it.
+    by_steps: dict[tuple, list[int]] = {}
+    for tf in timeframes:
+        by_steps.setdefault(tuple((s["start"], s["end"]) for s in steps_for(tf)), []).append(tf)
+    checks: dict[int, list[dict[str, Any]]] = {}
+    for periods, tfs in by_steps.items():
+        results = [
             await check_entry_data(
                 database_url=database_url, exchange=exchange, symbols=symbols,
-                timeframes=timeframes, start=step["start"], end=step["end"],
+                timeframes=tfs, start=start, end=end,
             )
-        )
+            for start, end in periods
+        ]
+        for tf in tfs:
+            checks[tf] = results
     universe: dict[str, list[int]] = {}
     holdout: dict[str, list[int]] = {}
     missing: list[str] = []
+    missing_reasons: dict[str, str] = {}
     for symbol in symbols:
         ok_tf, hold_tf = [], []
         for tf in timeframes:
             stored = str(SYNTHETIC_TIMEFRAME_SOURCES.get(tf, tf))
-            rows = [c["per_symbol"].get(symbol, {}).get(stored) or {} for c in checks]
+            rows = [c["per_symbol"].get(symbol, {}).get(stored) or {} for c in checks[tf]]
             if all(r.get("ok") for r in rows[:2]):
                 ok_tf.append(tf)
                 if rows[2].get("ok"):
                     hold_tf.append(tf)
             else:
-                missing.append(f"{symbol} {timeframe_label(tf)}")
+                label = f"{symbol} {timeframe_label(tf)}"
+                missing.append(label)
+                step = next(i for i, r in enumerate(rows[:2]) if not r.get("ok"))
+                period = steps_for(tf)[step]
+                missing_reasons[label] = (
+                    f"step {step} {period['start']}..{period['end']}: "
+                    f"{rows[step].get('reason') or 'no_candles'} "
+                    f"({rows[step].get('count', 0)}/{rows[step].get('expected', '?')} candles)"
+                )
         if ok_tf:
             universe[symbol] = ok_tf
             holdout[symbol] = hold_tf
@@ -191,8 +213,12 @@ async def testable_universe(
         "symbols": universe,
         "holdout_covered": holdout,
         "not_testable": missing,
+        "not_testable_reasons": missing_reasons,
         "stored_timeframes": check_timeframes(timeframes),
         "periods": [dict(s) for s in TEST_STEPS],
+        "periods_by_timeframe": {
+            str(tf): [dict(s) for s in steps_for(tf)] for tf in timeframes if steps_for(tf) is not TEST_STEPS
+        },
     }
 
 
@@ -211,7 +237,12 @@ async def testable_symbols_by_timeframe(
     return {
         str(tf): {
             "testable": [s for s in symbols if tf in universe["symbols"].get(s, [])],
-            "missing": [m for m in universe["not_testable"] if m.split(" ")[0] in symbols],
+            "missing": [m for m in universe["not_testable"] if m.endswith(f" {timeframe_label(tf)}")],
+            "reasons": {
+                m: universe["not_testable_reasons"].get(m)
+                for m in universe["not_testable"]
+                if m.endswith(f" {timeframe_label(tf)}")
+            },
         }
         for tf in timeframes
     }
@@ -262,7 +293,9 @@ class PostgresDiscoveryEvidenceReader:
                    evidence_period_start, evidence_period_end
               from public.knowledge_items
              where knowledge_type = 'STRATEGY_FAMILY_VERDICT'
-               and (evidence_period_end is null or evidence_period_end < %s::date + interval '1 day')
+               -- an undated verdict may come from the holdout period: excluded
+               and evidence_period_end is not null
+               and evidence_period_end < %s::date + interval '1 day'
              order by created_at desc
              limit %s
             """,
@@ -391,11 +424,23 @@ def _experiment_item(row: dict[str, Any]) -> dict[str, Any]:
 def lab_results(queue_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Strategy Lab tests on steps 0 and 1 (never the holdout) from the
     Test-Robot queue."""
+    from app.services.research_hub_queue import queue_jobs
+
+    # Comparisons only among results that never reach the holdout.
+    try:
+        jobs = [j for j in queue_jobs(queue_payload or {}) if not touches_holdout(j.get("test_period"))]
+    except Exception:  # noqa: BLE001 - a malformed entry only drops comparisons
+        jobs = []
+    by_id = {j["id"]: j for j in jobs}
     out = []
     for entry in (queue_payload or {}).get("entries") or []:
         if not str(entry.get("profile") or "").startswith("strategy-lab-"):
             continue
         if entry.get("step") not in (0, 1) or not isinstance(entry.get("result"), dict):
+            continue
+        # Defence in depth: whatever its step, a period that reaches the
+        # holdout never enters the evidence.
+        if touches_holdout(entry.get("test_period")):
             continue
         result = entry["result"]
         per_symbol = {}
@@ -418,8 +463,32 @@ def lab_results(queue_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
             "rejection_reason": result.get("rejection_reason"),
             "per_symbol": per_symbol,
             "all_rules_pass_count": result.get("all_rules_pass_count"),
+            "comparisons": _comparison_evidence(by_id.get(entry.get("id")), jobs),
         })
     return out[-12:]
+
+
+def _comparison_evidence(job: dict[str, Any] | None, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Valid Strategy Comparisons of one result, compact for the prompt:
+    the verdict code, return and drawdown differences, trades and the
+    evidence grades, so the AI cannot overstate a thin result."""
+    if job is None:
+        return []
+    from app.services.strategy_comparison import comparisons_for
+
+    out = []
+    for c in comparisons_for(job, jobs, limit=3)["comparisons"]:
+        rows = {r["metric"]: r for r in c.get("metrics") or []}
+        out.append({
+            "vs": c["old_strategy"],
+            "verdict": c["verdict"],
+            "return_pct_delta": _r(rows.get("return_pct", {}).get("delta")),
+            "max_drawdown_pct_delta": _r(rows.get("max_drawdown_pct", {}).get("delta")),
+            "trades": [c["evidence"]["new_trades"], c["evidence"]["old_trades"]],
+            "evidence_grades": [c["evidence"]["new_grade"], c["evidence"]["old_grade"]],
+            "needs_verification": c["needs_verification"],
+        })
+    return out
 
 
 def build_evidence_pack(
@@ -567,6 +636,17 @@ def _priority(normalized: dict[str, Any], similar: list[dict[str, Any]]) -> int:
     )
 
 
+def call_max_cost_usd(prompt: str) -> Decimal:
+    """The conservative maximum cost of one discovery call (catalog list
+    prices, every input byte a token, the role's full output budget)."""
+    from app.ai.catalog import get_model_spec, max_cost_usd, max_input_tokens_for
+
+    return max_cost_usd(
+        spec=get_model_spec(DISCOVERY_ROLE),
+        input_tokens=max_input_tokens_for(SYSTEM_PROMPT, prompt),
+    )
+
+
 async def run_discovery(
     *,
     settings: Any,
@@ -608,10 +688,11 @@ async def run_discovery(
         open_count = await repository.count_open()
         if open_count >= int(settings.strategy_lab_max_open_proposals):
             return await skip(f"{open_count} proposals wait for the operator (max {settings.strategy_lab_max_open_proposals})")
-        spent = await repository.ai_cost_today(purpose_prefix=AI_USAGE_PREFIX)
+        # Recorded spend plus open and unsettled reservations of today.
+        spent = await repository.ai_budget_used_today(purpose_prefix=AI_USAGE_PREFIX)
         limit = Decimal(str(settings.strategy_lab_daily_cost_limit_usd))
         if spent >= limit:
-            return await skip(f"Strategy Lab AI spend today {spent} USD >= limit {limit} USD")
+            return await skip(f"{BUDGET_SKIP_PREFIX}: used today {spent} USD >= limit {limit} USD")
 
         universe = await universe_loader(candidate_symbols(settings), lab_timeframes(settings))
         if not universe["symbols"]:
@@ -636,6 +717,7 @@ async def run_discovery(
             "items": {p: sum(1 for k in pack["evidence"] if k.startswith(p)) for p in "RKHPML"},
             "data_until": DISCOVERY_DATA_END,
             "holdout_excluded": HOLDOUT,
+            "holdout_filter_version": HOLDOUT_FILTER_VERSION,
             "prompt_version": PROMPT_VERSION,
         }
         last = await repository.last_completed_run()
@@ -649,13 +731,37 @@ async def run_discovery(
         payload = None
         calls = 0
         usage = {"input_tokens": 0, "output_tokens": 0, "cost": Decimal("0"), "provider": None, "model": None}
+        max_cost = call_max_cost_usd(prompt)
         while calls < int(settings.strategy_lab_max_ai_calls_per_run):
-            if calls and spent + usage["cost"] >= limit:
+            # Reserve the call's conservative maximum cost before it starts;
+            # refuse the call when it does not fit in today's budget.
+            hold = await repository.reserve_ai_budget(
+                run_id=run_id, amount=max_cost, limit=limit, purpose_prefix=AI_USAGE_PREFIX,
+            )
+            if not hold["reserved"]:
+                if calls == 0:
+                    return await skip(
+                        f"{BUDGET_SKIP_PREFIX}: the call may cost up to {max_cost} USD, "
+                        f"{max(hold['remaining'], Decimal('0'))} USD left of {limit} USD today",
+                        evidence_fingerprint=fingerprint, evidence_summary=summary, universe=universe,
+                    )
                 break
             calls += 1
-            answer = await providers.call(role=DISCOVERY_ROLE, system=SYSTEM_PROMPT, prompt=prompt)
+            try:
+                answer = await providers.call(role=DISCOVERY_ROLE, system=SYSTEM_PROMPT, prompt=prompt)
+            except AIBudgetBlockedError:
+                # Refused before any request: nothing can have been charged.
+                await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=False)
+                raise
+            except BaseException:
+                # Timeout, provider error or cancellation: a charge cannot be
+                # ruled out, so the reservation stays counted as spent.
+                await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=True)
+                raise
             if record_usage is not None:
                 await record_usage(answer, AI_USAGE_PURPOSE)
+            # The real cost is in ai_usage now; release the hold.
+            await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=False)
             usage["input_tokens"] += int(answer.input_tokens)
             usage["output_tokens"] += int(answer.output_tokens)
             usage["cost"] += Decimal(str(answer.estimated_cost_usd))

@@ -207,3 +207,56 @@ def test_a_missing_capability_is_recorded_in_the_capability_center():
             (name,),
         ).fetchone()[0]
     assert gaps and gaps[0][1] == "needs_feature" and events >= 1
+
+
+def test_concurrent_reservations_never_share_the_same_budget():
+    repo, _ = repositories()
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("update public.strategy_lab_discovery_runs set status = 'failed', finished_at = now(), "
+                     "error = 'test cleanup' where status = 'running'")
+    current = run(repo.start_run(trigger="manual"))
+    used = run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:"))
+    amount = Decimal("0.01")
+    limit = used + Decimal("0.035")  # room for three reservations, not four
+
+    async def many():
+        return await asyncio.gather(*(
+            repo.reserve_ai_budget(run_id=current["id"], amount=amount, limit=limit,
+                                   purpose_prefix="strategy_lab:")
+            for _ in range(8)
+        ))
+
+    results = run(many())
+    assert sum(1 for r in results if r["reserved"]) == 3
+    assert run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:")) == used + Decimal("0.03")
+    # A completed call releases its hold; an unknown outcome keeps counting.
+    run(repo.settle_ai_reservation(run_id=current["id"], amount=amount, unsettled=False))
+    run(repo.settle_ai_reservation(run_id=current["id"], amount=amount, unsettled=True))
+    assert run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:")) == used + Decimal("0.02")
+    # A run that ends or dies with an open hold keeps it as spent.
+    done = run(repo.finish_run(run_id=current["id"], status="failed", error="test"))
+    assert done["reserved_cost_usd"] == 0 and done["unsettled_cost_usd"] == Decimal("0.02")
+    assert run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:")) == used + Decimal("0.02")
+    # A reservation for a run that is not running is refused.
+    assert run(repo.reserve_ai_budget(run_id=current["id"], amount=amount, limit=limit + 1,
+                                      purpose_prefix="strategy_lab:"))["reserved"] is False
+
+
+def test_an_interrupted_run_keeps_its_reservation_as_spent():
+    repo, _ = repositories()
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("update public.strategy_lab_discovery_runs set status = 'failed', finished_at = now(), "
+                     "error = 'test cleanup' where status = 'running'")
+    current = run(repo.start_run(trigger="manual"))
+    used = run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:"))
+    assert run(repo.reserve_ai_budget(run_id=current["id"], amount=Decimal("0.02"), limit=used + 1,
+                                      purpose_prefix="strategy_lab:"))["reserved"]
+    # The worker died; the next start fails the stale run.
+    run(repo.start_run(trigger="manual", stale_after=timedelta(seconds=0)))
+    with psycopg.connect(DATABASE_URL) as conn:
+        reserved, unsettled = conn.execute(
+            "select reserved_cost_usd, unsettled_cost_usd from public.strategy_lab_discovery_runs where id = %s",
+            (current["id"],)).fetchone()
+        conn.execute("update public.strategy_lab_discovery_runs set status = 'failed', finished_at = now(), "
+                     "error = 'test cleanup' where status = 'running'")
+    assert (reserved, unsettled) == (0, Decimal("0.02"))

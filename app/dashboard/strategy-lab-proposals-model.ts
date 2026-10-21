@@ -53,7 +53,57 @@ export type BuiltTimeframe = {
   strategy_number?: number | null;
   testable_symbols: string[];
   missing_data: string[];
+  /** Why a symbol is not testable ("step 0 2023-09-01..2023-10-31: no_candles (0/87840 candles)"). */
+  missing_data_reasons?: Record<string, string | null>;
   data_checked: boolean;
+};
+
+/** Evidence status of a test (backend research_evidence_status). Never
+ *  "independent": a chain-unseen holdout is the strongest historical label. */
+export type EvidenceStatusCode =
+  | "DEVELOPMENT"
+  | "VALIDATION"
+  | "HOLDOUT_CHAIN_UNSEEN"
+  | "HOLDOUT_EXPOSED"
+  | "HOLDOUT_INDEPENDENCE_UNVERIFIED";
+
+export type EvidenceStatus = { version: string; status: EvidenceStatusCode; reasons: string[]; chain?: string };
+
+export type ComparisonMetric = {
+  metric: string;
+  new: string | null;
+  old: string | null;
+  delta: string | null;
+  better: "new" | "old" | null;
+};
+
+export type Comparison = {
+  version: string;
+  new_job_id: string;
+  old_job_id: string;
+  new_strategy: string | null;
+  old_strategy: string | null;
+  valid: boolean;
+  blockers: string[];
+  metrics?: ComparisonMetric[];
+  benchmark_buy_hold_mean_return_pct?: string | null;
+  evidence?: {
+    new_trades: number | null;
+    old_trades: number | null;
+    new_grade: "insufficient" | "limited" | "adequate";
+    old_grade: "insufficient" | "limited" | "adequate";
+    new_evidence_status: EvidenceStatusCode | null;
+    old_evidence_status: EvidenceStatusCode | null;
+  };
+  verdict?: string;
+  needs_verification?: boolean;
+};
+
+export type ComparisonBlock = {
+  version: string;
+  comparisons: Comparison[];
+  not_comparable: { old_job_id: string; old_strategy: string | null; blockers: string[] }[];
+  suggestions: { profile: string; strategy: string | null; symbol: string; period: [string, string]; step: number | null; reason: string }[];
 };
 
 export type LabTestResult = {
@@ -79,6 +129,8 @@ export type LabTest = {
   comparable: boolean;
   tested_on_same_data: number | null;
   can_run_next_step?: boolean;
+  evidence_status?: EvidenceStatus | null;
+  comparison?: ComparisonBlock | null;
 };
 
 export type LabProposal = {
@@ -135,6 +187,8 @@ export type DiscoveryRun = {
   ai_calls: number | null;
   model: string | null;
   estimated_cost_usd: string;
+  /** The run was stopped by the Strategy Lab AI budget (skip_reason strategy_lab_budget: ...). */
+  budget_stopped?: boolean;
   proposals_created: number | null;
   duplicates: number | null;
   invalid: number | null;
@@ -156,6 +210,8 @@ export type ProposalsResponse = {
     max_open_proposals: number;
     daily_cost_limit_usd: string;
     cost_today_usd: string;
+    /** Booked cost plus open reservations and unsettled calls today (the budget the next call must fit). */
+    budget_used_today_usd?: string;
     runs: DiscoveryRun[];
     lessons: Lesson[];
   };
@@ -303,4 +359,49 @@ export function actionRequest(action: ProposalAction, token: string, reason?: st
 /** The latest discovery run that says something (completed, skipped or failed). */
 export function latestRun(runs: DiscoveryRun[]): DiscoveryRun | null {
   return runs.find((r) => r.status !== "running") ?? runs[0] ?? null;
+}
+
+export function evidenceTone(status: EvidenceStatusCode | string | null | undefined): Tone {
+  switch (status) {
+    case "HOLDOUT_CHAIN_UNSEEN":
+      return "pos";
+    case "HOLDOUT_EXPOSED":
+      return "neg";
+    case "HOLDOUT_INDEPENDENCE_UNVERIFIED":
+      return "warn";
+    default:
+      return "neutral";
+  }
+}
+
+/** "missing_symbol:a" and "different_period" -> the translation key
+ *  ("missing_symbol", "different_period"). */
+export function blockerKey(blocker: string): string {
+  return blocker.split(":")[0];
+}
+
+const COMPARISON_METRICS_SHOWN = ["return_pct", "max_drawdown_pct", "win_rate_pct", "trade_count", "window_sharpe", "net_pnl_usd"];
+
+/** The comparison rows the card shows, in a fixed order, with the delta as
+ *  a number (null when either side has no value). */
+export function comparisonRows(c: Pick<Comparison, "metrics">): (ComparisonMetric & { deltaNumber: number | null })[] {
+  const by = new Map((c.metrics ?? []).map((m) => [m.metric, m]));
+  return COMPARISON_METRICS_SHOWN.flatMap((name) => {
+    const m = by.get(name);
+    return m ? [{ ...m, deltaNumber: toNumber(m.delta) }] : [];
+  });
+}
+
+/** The budget notice of the latest run: "stopped" when the budget refused
+ *  the call, "near" when what is used today leaves less than 10 % of the
+ *  limit, otherwise null. */
+export function budgetNotice(
+  discovery: Pick<ProposalsResponse["discovery"], "daily_cost_limit_usd" | "cost_today_usd" | "budget_used_today_usd">,
+  run: Pick<DiscoveryRun, "budget_stopped"> | null,
+): "stopped" | "near" | null {
+  if (run?.budget_stopped) return "stopped";
+  const limit = toNumber(discovery.daily_cost_limit_usd);
+  const used = toNumber(discovery.budget_used_today_usd ?? discovery.cost_today_usd);
+  if (limit === null || used === null || limit <= 0) return null;
+  return used >= limit * 0.9 ? "near" : null;
 }

@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import {
   actionPath,
   actionRequest,
+  blockerKey,
+  budgetNotice,
+  comparisonRows,
+  evidenceTone,
   groupProposals,
   latestRun,
   multipleTestingWarning,
@@ -87,4 +91,37 @@ test("latest discovery run skips a running one", () => {
   });
   assert.equal(latestRun([run("running"), run("completed")])?.id, "completed");
   assert.equal(latestRun([]), null);
+});
+
+test("evidence status tones never present an unverified holdout as clean", () => {
+  assert.equal(evidenceTone("HOLDOUT_CHAIN_UNSEEN"), "pos");
+  assert.equal(evidenceTone("HOLDOUT_EXPOSED"), "neg");
+  assert.equal(evidenceTone("HOLDOUT_INDEPENDENCE_UNVERIFIED"), "warn");
+  assert.equal(evidenceTone("DEVELOPMENT"), "neutral");
+  assert.equal(evidenceTone(null), "neutral");
+});
+
+test("comparison rows keep a fixed order and blockers map to their keys", () => {
+  const rows = comparisonRows({
+    metrics: [
+      { metric: "trade_count", new: "40", old: "30", delta: "10", better: null },
+      { metric: "return_pct", new: "5.5", old: "3", delta: "2.5", better: "new" },
+      { metric: "max_drawdown_pct", new: "9", old: "4", delta: "5", better: "old" },
+      { metric: "average_r", new: null, old: "0.2", delta: null, better: null },
+    ],
+  });
+  assert.deepEqual(rows.map((r) => r.metric), ["return_pct", "max_drawdown_pct", "trade_count"]);
+  assert.equal(rows[0].deltaNumber, 2.5);
+  assert.equal(comparisonRows({ metrics: undefined }).length, 0);
+  assert.equal(blockerKey("missing_symbol:a"), "missing_symbol");
+  assert.equal(blockerKey("different_period"), "different_period");
+});
+
+test("the budget notice says when the AI budget stopped or nearly stopped a run", () => {
+  const discovery = { daily_cost_limit_usd: "1.00", cost_today_usd: "0.10", budget_used_today_usd: "0.10" };
+  assert.equal(budgetNotice(discovery, { budget_stopped: true }), "stopped");
+  assert.equal(budgetNotice(discovery, { budget_stopped: false }), null);
+  // Reservations and unsettled calls count, not only booked cost.
+  assert.equal(budgetNotice({ ...discovery, budget_used_today_usd: "0.95" }, null), "near");
+  assert.equal(budgetNotice({ daily_cost_limit_usd: "0", cost_today_usd: "0" }, null), null);
 });

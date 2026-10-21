@@ -731,7 +731,12 @@ them after the fixed profiles (`source: strategy_lab`, `steps[2].holdout`);
 robot checks the proposal is still `ready_for_test` and the symbol belongs
 to it, and runs `scripts/run_strategy_lab_candidates.py`, which loads the
 frozen candidate from `strategy_candidates` and reuses the step 5b commands.
-On a lab profile step 2 is the holdout (discovery never saw that period).
+On a lab profile step 2 is the holdout (discovery may not read that period;
+whether a result on it is unseen by the strategy chain is its evidence
+status, `research_evidence_status`, never "independent"). A 1m lab profile
+uses the short 1m steps (`TEST_STEPS_1M`) and carries its walk-forward
+windows in the entry (`walk_forward`), which the robot passes to the runner
+as `RESEARCH_WALK_FORWARD_*`.
 `POST /v1/research/queue/{id}/next-step` ("Testa nästa period") appends the
 unchanged spec on the next step once per completed or rejected lab entry;
 the fixed profiles still advance only through an approved AI proposal.
@@ -876,7 +881,7 @@ the semi-automatic test loop:
   list also offers every built Strategy Lab strategy ("Strategy Lab · …",
   one entry per timeframe, symbols from its build); a Strategy Lab link
   preselects it. Its cards carry a "Strategy Lab" chip, step 2 a "holdout"
-  chip and note, and a completed or rejected step offers "Testa nästa
+  chip and note (the evidence status chip and reasons when known), and a completed or rejected step offers "Testa nästa
   period (oförändrad strategi)" (`POST .../next-step`), which appends the
   next step on the same card. See `docs/strategy-lab-ai-discovery.md`.
 - **"Kör nu" on the card:** a card whose latest step is `pending` has a
@@ -1726,7 +1731,10 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   Bank verdicts, regime hypotheses, PAPER findings, market regimes,
   Strategy Lab results) that excludes the holdout period, a skip when the
   evidence is unchanged, and one `strategy_discovery` DeepSeek Flash call
-  (`ai_usage` purpose `strategy_lab:discovery`).
+  (`ai_usage` purpose `strategy_lab:discovery`) that first reserves its
+  conservative maximum cost atomically inside
+  `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (migration 096; a conservative
+  estimate, not a provider-guaranteed cap).
 - **Validation** (`strategy_lab_spec.py`): a curated indicator catalog,
   operators, testable symbols and timeframes, long-only spot, bounded risk,
   cited evidence that exists, no percent figure that is not in the evidence,
@@ -1744,12 +1752,20 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   (`strategy-lab-<12 hex>-v<n>-<tf>`, see "Research test profiles"), run by
   `scripts/run_strategy_lab_candidates.py` through the unchanged step 5b
   chain; step 2 is the holdout; "Testa nästa period" runs the unchanged spec
-  on the next step.
+  on the next step. 1m runs only on the bounded 1m profile (three 2-month
+  steps, 7/2-day walk-forward windows) and only where 1m candles exist.
 - **Results**: compared only on the same symbol, timeframe, period and
   costs (`result.costs` is now stored with every queue result), with the
   number of Strategy Lab strategies tested on the same data, and fed back
   into the next discovery and the Knowledge Bank through the existing
-  `persist` projection and verdict flow.
+  `persist` projection and verdict flow. Strategy Comparison
+  (`strategy_comparison.py`) compares results only under identical
+  conditions (symbol, timeframe, period, fees, slippage, capital, window
+  length, data source and version, position model) with deltas, benchmark,
+  evidence grade and a verdict that never calls a higher return better on
+  its own; it never queues a test. Every job has an evidence status
+  (`DEVELOPMENT`, `VALIDATION`, `HOLDOUT_CHAIN_UNSEEN`, `HOLDOUT_EXPOSED`,
+  `HOLDOUT_INDEPENDENCE_UNVERIFIED`).
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 

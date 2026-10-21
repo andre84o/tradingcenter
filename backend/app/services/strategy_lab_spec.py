@@ -43,10 +43,10 @@ DESIGN_VERSION_PREFIX = "strategy-lab-candidates"
 CANDIDATE_ORIGIN = "strategy_lab_ai"
 
 # Research timeframes a Strategy Lab strategy may use (minutes). 30 and 180
-# are synthesized from 15 and 60 (research_timeframe_synthesis). 1m is left
-# out on purpose: a two-year 1m walk-forward is far heavier than the other
-# timeframes and the 1m history is not imported for the test periods.
-LAB_TIMEFRAMES = (5, 15, 30, 60, 180, 240, 1440)
+# are synthesized from 15 and 60 (research_timeframe_synthesis). 1m is tested
+# only on its own short steps (research_test_profiles.TEST_STEPS_1M) and only
+# where stored 1m candles cover them; nothing imports or invents 1m candles.
+LAB_TIMEFRAMES = (1, 5, 15, 30, 60, 180, 240, 1440)
 MAX_SYMBOLS = 4
 MAX_TIMEFRAMES = 3
 MAX_ENTRY_RULES = 8

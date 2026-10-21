@@ -2,6 +2,8 @@
 
 **Status:** implemented 2026-10-21 (#382, migration 095). **Deployed on the VPS on 2026-10-21:** migration 095 through Deploy VPS `migrate` (`MIGRATE_OK 3aa99ab…`), API on `ae79b4f` through `deploy-api` (`DEPLOY_API_OK ae79b4f…`, rollback `9cf6998`), Test-Robot and "Kör nu" pinned to the `ae79b4f` release with `setup-research-orchestrator.sh`; `STRATEGY_LAB_APPROVER_EMAILS` and `STRATEGY_LAB_DISCOVERY_ENABLED=true` set. **Verified on `ae79b4f`:** the first discovery run completed (1 DeepSeek call, 0.0032 USD) and both proposals were refused as `invalid_timeframe` because the AI wrote the strategy's own timeframe as a number; since the follow-up fix such a rule means `signal`. Approval, build and a Strategy Lab test are not yet verified in production.
 
+**Follow-up (four gaps, migration 096, not yet deployed):** bounded 1m research profile, automatic fair Strategy Comparison, holdout evidence statuses (`HOLDOUT_INDEPENDENCE_UNVERIFIED` and friends, never "independent"), and an atomic per-call AI cost reservation. None of it is verified in production yet; see the sections "1m research profile", "Strategy Comparison", "Holdout evidence status" and "AI cost cap".
+
 The flow uses existing parts of TradingCenter and adds no parallel system:
 
 ```text
@@ -29,7 +31,7 @@ PAPER activation refuses research genomes).
 | Executable strategies without generated code | `research_rule_spec_v1` (`strategy_registry._research_rule_spec_signal`) | Entry rules ALL and exit rules ANY over Quant snapshot features on closed candles. Comparisons between two indicators become verified `derived_expression` feature adapters (`research_feature_builder`), an allow-listed expression tree that runs no code. |
 | Stops, targets, trailing | `research_entry_risk` (`atr-entry-risk-v1`), `research_exit_policy` (`research-exit-policy-v2`), `research_max_hold_minutes` | Compiled from the spec's risk block. |
 | Testing | Research Test-Robot (`run_research_orchestrator.py`) and the step 5b chain (`run_breakout_trend_candidates.py`: create, validate with PostgreSQL checkpoints, report, diagnose, persist) | The new `run_strategy_lab_candidates.py` loads the built candidate from the database and reuses every step 5b command unchanged. |
-| Test periods and holdout | `research_test_profiles.TEST_STEPS` | Step 0 in-sample 2020–2021, step 1 out-of-sample 2022–2023, step 2 2024-01-01 – 2026-06-30 = holdout for Strategy Lab. |
+| Test periods and holdout | `research_test_profiles.TEST_STEPS` (1m: `TEST_STEPS_1M`) | Step 0 in-sample 2020–2021, step 1 out-of-sample 2022–2023, step 2 2024-01-01 – 2026-06-30 = holdout for Strategy Lab. 1m: 2023-09-01 – 2023-10-31, 2023-11-01 – 2023-12-31, 2024-01-01 – 2024-02-29. |
 | Data quality | `research_data_check` (`data-check-v1`) | Decides which symbol and timeframe combinations are testable, before discovery and at build time. |
 | AI and cost | `AIProviderClient`, `AIBudgetGuard`, `ai_usage` | New role `strategy_discovery`: DeepSeek Flash, JSON mode, low reasoning effort. Cost is recorded as `strategy_lab:discovery`. |
 | Missing indicators | Capability Center: `build_candidate_feature_resolution`, `research_feature_gaps`, the gap classifier and `research_capability_gap_events` | The existing capability scripts pick up the gap (decisions, approval requests, operator review). |
@@ -37,7 +39,7 @@ PAPER activation refuses research genomes).
 | AI parameter follow-up | `research_ai_proposals`, `research_parameter_overrides` | Works on Strategy Lab strategies: an approved change runs as a derived candidate on the next step. |
 | Names and numbers | `strategy_names`, migration 091 triggers | Every built candidate gets a human name and a `strategy_number`. |
 
-## Data model (migration 095)
+## Data model (migrations 095 and 096)
 
 - `strategy_lab_discovery_runs` has one row per discovery attempt, including skipped ones. It stores status, the skip reason, the evidence fingerprint and summary, the testable universe, AI calls, tokens and cost, the number of proposals created, duplicates and invalid answers with their reasons, and the AI's lessons.
 - `strategy_lab_proposals` has one row per validated proposal.
@@ -49,6 +51,7 @@ PAPER activation refuses research genomes).
   - The Capability Center analysis and the estimated code cost.
   - Status checks in the database, for example `ready_for_test` needs a build and `build_failed` needs an error.
 - `strategy_lab_proposal_events` is the append-only audit of every transition. A trigger refuses UPDATE and DELETE.
+- Migration 096 adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` (the AI cost reservation, "AI cost cap").
 
 Statuses: `proposed`, `approved`, `building`, `ready_for_test`, `rejected`,
 `duplicate`, `build_failed`, `needs_capability`, `awaiting_code_approval`,
@@ -67,16 +70,19 @@ the tests: failures are recorded in the run row and logged.
 2. Interval since the last completed run (`STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS`, default 24).
 3. One run at a time, using an advisory lock and the running row. A running row older than 2 h is failed as interrupted.
 4. Proposals still waiting for the operator, at most `STRATEGY_LAB_MAX_OPEN_PROPOSALS` (default 6).
-5. Strategy Lab AI spend since UTC midnight below `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (default 0.50). The global `AI_*` budget guard also applies to every call.
+5. Strategy Lab AI spend since UTC midnight below `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (default 0.50), counting booked cost, open reservations and unsettled calls ("AI cost cap" below). The global `AI_*` budget guard also applies to every call.
 
 **Universe.** The candidate symbols are `MARKET_DATA_SYMBOLS`, the research
 profile symbols and `STRATEGY_LAB_EXTRA_SYMBOLS`. The candidate timeframes
-are `STRATEGY_LAB_TIMEFRAMES` (default `5,15,30,60,180,240,1440`; 30m and
+are `STRATEGY_LAB_TIMEFRAMES` (default `1,5,15,30,60,180,240,1440`; 30m and
 180m are synthesized from 15m and 60m). A combination is testable when
-`historical_candles` passes `data-check-v1` for both step 0 and step 1.
-Holdout coverage is recorded separately. 1m is excluded on purpose: a
-two-year 1m walk-forward is far heavier, and the 1m history is not imported
-for those periods. Nothing assumes BTC, ETH or 5m.
+`historical_candles` passes `data-check-v1` for both step 0 and step 1 of
+that timeframe's own steps (1m: the short 1m steps). Holdout coverage is
+recorded separately. A combination without coverage is listed in
+`not_testable` with a reason per row (`not_testable_reasons`, for example
+`step 0 2023-09-01..2023-10-31: no_candles (0/87840 candles)`), which the
+build stores as `missing_data_reasons` and the dashboard shows. Nothing
+assumes BTC, ETH or 5m.
 
 **Evidence pack.** It is deterministic and every item has an id the AI must
 cite:
@@ -99,15 +105,21 @@ the run is skipped, so the same analysis is never paid for twice.
 - Strategy Lab results of steps 0 and 1;
 - PAPER findings only when they start after the holdout (2026-06-30).
 
-The last test step therefore stays data the proposing AI never saw. The
-Research Hub marks that step "holdout".
+Since holdout filter v2 (`holdout-filter-v2`, recorded in the run's
+`evidence_summary.holdout_filter_version`) a Strategy Lab result whose
+period touches the holdout, an unknown period, and a Knowledge Bank verdict
+without `evidence_period_end` are also left out. The last test step is
+therefore a period the proposing discovery was not allowed to read. Whether
+a result on it is also unseen by the whole strategy chain is the evidence
+status ("Holdout evidence status").
 
 **AI call.**
 
 - Role `strategy_discovery`, DeepSeek Flash, `max_output_tokens` 8000.
 - At most `STRATEGY_LAB_MAX_AI_CALLS_PER_RUN` (default 2): one retry, and only for an unreadable or truncated answer.
 - Provider retries for 429/5xx and the timeouts come from `AIProviderClient`.
-- A budget block is recorded as a skip; a provider error is recorded as a failure.
+- Before each call the run reserves the call's maximum cost ("AI cost cap"); a call that does not fit is not made.
+- A budget block is recorded as a skip (`skip_reason` starting with `strategy_lab_budget`, shown as a budget stop); a provider error is recorded as a failure.
 - The prompt names the catalog, the universe, the evidence, the earlier ideas and a JSON schema. It asks for at most `STRATEGY_LAB_MAX_PROPOSALS_PER_RUN` (default 2) proposals and for lessons on the tested Strategy Lab strategies.
 
 **Validation** (`backend/app/services/strategy_lab_spec.py`,
@@ -129,6 +141,66 @@ is repaired:
 - Same entry and exit rules as an existing `research_rule_spec_v1` candidate of any origin: not stored.
 - Same `logic_fingerprint` as a stored proposal, meaning the same idea on other symbols or timeframes: stored as `duplicate`, unless the earlier one was rejected or failed and the AI gives `revisit.what_changed` (new evidence).
 - Feature/operator overlap of at least 0.6 with a proposal or candidate: stored in `similar_to`, shown to the operator.
+
+## 1m research profile
+
+1m strategies are allowed (`LAB_TIMEFRAMES` and the `STRATEGY_LAB_TIMEFRAMES`
+default include 1), but only on a bounded profile
+(`research_test_profiles.TEST_STEPS_1M`, `ONE_MINUTE_WALK_FORWARD`):
+
+- Three short, separate periods inside the same development, validation and holdout boundaries: 2023-09-01 – 2023-10-31 (step 0), 2023-11-01 – 2023-12-31 (step 1, ends on the discovery cut-off), 2024-01-01 – 2024-02-29 (step 2, inside the holdout). Each step is at most `MAX_ONE_MINUTE_STEP_DAYS` (62) days, about 89k candles per symbol, instead of about a million for a two-year step. There is no 2019–2026 1m series.
+- Short walk-forward windows: train 7 days, test 2 days, purge 240 minutes (the 240-candle feature history), embargo 0. That gives about 27 windows per step, above `RESEARCH_CHALLENGER_SYMBOL_MIN_WINDOWS` (20). The queue entry carries them as `walk_forward`; `validate_profile_entry` refuses a 1m entry without them, with other windows, or with another period, and a non-1m entry that carries them. The Test-Robot passes them to the runner as `RESEARCH_WALK_FORWARD_TRAIN_DAYS/TEST_DAYS/PURGE_MINUTES/EMBARGO_DAYS` (recorded in the run environment), so the checkpoint identity, which includes the window settings, keeps 1m checkpoints separate. Every other entry keeps the runtime settings.
+- Cadence: the genome sets `research_evaluation_interval_minutes = 1` (decide on every closed 1m candle); the replay poll stays 900 s. Features read closed candles only, and EMA200 rules get the `ema_200_warmup_complete` rule (200 closed candles) as on every timeframe.
+- Data: the 1m candles must already be in `historical_candles` for both 1m development steps (`data-check-v1`). Nothing imports or invents 1m candles. When they are missing, discovery leaves 1m out of the universe, the builder lists the symbol as not testable with the reason, and Strategy Lab and the Research Hub show it. `import_kraken_full_history.py` can import 1m, but it is not in its default intervals and a 1m import needs a separate operator approval.
+- Resources: the existing limits apply unchanged (`RESEARCH_WALK_FORWARD_WORKERS` ≤ 3, one symbol per entry, checkpoints, the Test-Robot run lock, the queue order).
+
+## Strategy Comparison
+
+`backend/app/services/strategy_comparison.py` (`strategy-comparison-v1`)
+compares a finished Research Hub result with every earlier finished result
+of another strategy, read-only, and attaches it to each Strategy Lab test as
+`comparison`:
+
+- **Comparable only under identical conditions:** symbol, timeframe, test period, fee and slippage bps per side, window capital, walk-forward test-window length, data exchange, data-check version and position model (Strategy Lab research sizing, or the fixed profile's own sizing). Anything missing or different is a blocker (`missing_*`, `different_*`, `not_finished`, `same_strategy`) and is shown as the reason the pair is not comparable.
+- **Deltas:** return (compound), net P&L, win rate, max drawdown, trades, average R, window Sharpe, positive windows, fees and slippage, plus the buy-and-hold benchmark on the same data. The Test-Robot now also stores `window_sharpe_annualized`, `mean_return_pct` and `buy_hold_mean_return_pct` per symbol, and the job's data check (`exchange`, `version`).
+- **Evidence grade** by trade count with the validation's floors: below `RESEARCH_CHALLENGER_MIN_TRADES` "insufficient", below `RESEARCH_CHALLENGER_SYMBOL_MIN_TRADES` "limited", otherwise "adequate".
+- **Verdict:** `insufficient_evidence`, `new_higher_return_not_higher_risk`, `new_higher_return_higher_risk`, `new_lower_return_lower_risk`, `new_lower_return`, `no_clear_difference`. A higher return is never called better on its own, and `needs_verification` stays true unless the new result is a chain-unseen holdout.
+- **Suggestions:** when another strategy ran on the same symbol and timeframe but a different period, the comparison suggests running it on this period and links to its Research Hub profile. It never queues or starts a test.
+- **Discovery:** the L items carry a compact form (verdict, return and drawdown deltas, trades, grades, `needs_verification`) of the comparisons on non-holdout periods only, and the prompt still forbids invented figures.
+
+## Holdout evidence status
+
+`backend/app/services/research_evidence_status.py` (`evidence-status-v1`)
+labels every Research Hub job (`evidence_status` in `/v1/research/queue`
+and in the Strategy Lab tests):
+
+- `DEVELOPMENT` (step 0) and `VALIDATION` (step 1): data discovery may learn from.
+- `HOLDOUT_CHAIN_UNSEEN`: a holdout result whose proposal's discovery run recorded holdout filter v2 with `data_until` before the holdout, and whose strategy chain had no earlier result on the holdout. It is the strongest historical label and is still not called independent; prospective validation on future data is the stronger check (`historical_independent_validation`).
+- `HOLDOUT_EXPOSED`: the chain already had a holdout result (`chain_already_tested_on_holdout`), or the proposal was created after one (`proposed_after_chain_holdout_result`). A chain is one idea across proposals: the same `logic_fingerprint`, `duplicate_of`, or a cited Strategy Lab result (L item) of another proposal. An approved rerun shares its parent's family and chain. So when DeepSeek improves a strategy after seeing a holdout result, the improved strategy's holdout result is exposed, never independent again.
+- `HOLDOUT_INDEPENDENCE_UNVERIFIED`: the proof is missing: fixed profiles (`no_development_provenance`), a discovery run before filter v2, a missing run or an unknown test time.
+
+Historical results keep their numbers; only the label changes. The
+dashboard shows the label and its reasons in Strategy Lab and the Research
+Hub.
+
+## AI cost cap
+
+Each `strategy_discovery` call reserves its conservative maximum cost before
+it is made (`app.ai.catalog.max_cost_usd`): every input byte counted as a
+token, the role's full `max_output_tokens`, and for DeepSeek the higher of
+the peak and off-peak list prices. `PostgresStrategyLabRepository.reserve_ai_budget`
+does this in one transaction under an advisory lock: Strategy Lab
+`ai_usage` cost today plus the open `reserved_cost_usd` and
+`unsettled_cost_usd` of today's runs (migration 096) plus the new
+reservation must fit `STRATEGY_LAB_DAILY_COST_LIMIT_USD`, or the call is
+not made and the run is skipped as a budget stop (a later retry in the same
+run simply stops). Concurrent reservations cannot oversubscribe.
+
+- After a completed call the real cost is booked in `ai_usage` (the existing `AIBudgetGuard`/`AIProviderClient` path) and the reservation is released.
+- A call blocked by the global `AI_*` guard releases its reservation (nothing was spent).
+- A timeout, provider error or crash after the request may have reached the provider moves the reservation to `unsettled_cost_usd`, which keeps counting for that UTC day. A run interrupted by a restart (running row older than 2 h) and every finished run move leftover reservations the same way. Nothing is counted twice: a reservation is either released after booking or moved, never both.
+- The dashboard shows booked cost, the budget used including reservations (`budget_used_today_usd`) and a budget-stop notice (`budget_stopped`).
+- **Not an absolute economic cap.** DeepSeek does not guarantee a strict upper bound per request (list prices can change, and the provider bills what it reports). The reservation is a conservative estimate from the catalog prices and the output limit, not a provider-enforced cap.
 
 ## Approval and build (`backend/app/services/strategy_lab_proposals.py`)
 
@@ -161,9 +233,9 @@ is repaired:
 
 ## Overfitting and misleading results
 
-- **Same data for comparison.** Each queue result now stores its cost assumptions (`costs`: fee and slippage bps per side). Strategy Lab results are only marked comparable within the same symbol, timeframe, period and costs (`comparison_key`). A result without costs is shown as not comparable.
+- **Same data for comparison.** Each queue result now stores its cost assumptions (`costs`: fee and slippage bps per side). Strategy Lab results are only marked comparable within the same symbol, timeframe, period and costs (`comparison_key`). A result without costs is shown as not comparable. The full comparison is "Strategy Comparison".
 - **Walk-forward.** Every test is the existing purged walk-forward with checkpoints. The steps are sequential, non-overlapping periods.
-- **Holdout.** Step 2 is never in the discovery evidence. The operator decides whether a holdout run is worth it, and it can run only once per entry.
+- **Holdout.** Step 2 is never in the discovery evidence. The operator decides whether a holdout run is worth it, and it can run only once per entry. Its result is labelled by the evidence status and is never called independent.
 - **Multiple testing.** `tested_on_same_data` counts the Strategy Lab strategies with a result on the same data. With more than one, the card warns that a good result may be chance. The validation's existing selection-bias evidence (PSR, deflated-Sharpe trial proxy), minimum trades, drawdown limit, benchmarks (buy and hold, SMA trend) and regime labels apply unchanged.
 - **No invented numbers.** AI prose with a percentage that is not in the evidence is refused. Every card says "Hypotes – ej testad" until it is built and tested, and results are shown positive and negative alike.
 - **Look-ahead.** Features come from closed candles only, and adapters are verified expression trees. A test shows that adding later candles does not change earlier trades. The known simplification is unchanged: fills are at the decision candle's close plus slippage.
@@ -194,7 +266,9 @@ The Strategy Lab tile (`app/dashboard/strategy-lab-workflow.tsx`, pure
 mapping in `strategy-lab-proposals-model.ts`, texts in
 `t.lab.workflow`) shows:
 
-- The discovery line: on or off, latest run, cost today out of the cap.
+- The discovery line: on or off, latest run, cost today out of the cap, the budget used including reservations, and a budget-stop notice.
+- Per test: the evidence status with its reasons, and the Strategy Comparison (deltas, benchmark, evidence grades, verdict, reasons a pair is not comparable, and a link to the Research Hub for a matching test).
+- Per built timeframe: why a symbol is not testable, and the 1m profile note.
 - Tabs **AI-förslag**, **Pågår**, **Redo för test**, **Testresultat** and **Avslagna och dubbletter**.
 - Above the existing list, which is now titled **Strategibibliotek**.
 
@@ -207,7 +281,7 @@ Each card shows:
 - only the buttons the backend allows.
 
 The Research Hub marks Strategy Lab profiles ("Strategy Lab · …") and
-holdout steps, and offers "Testa nästa period".
+the evidence status of holdout steps, and offers "Testa nästa period".
 
 ## Configuration
 
@@ -219,9 +293,16 @@ holdout steps, and offers "Testa nästa period".
 | `STRATEGY_LAB_MAX_AI_CALLS_PER_RUN` | 2 | Calls per run, including the one retry (1 to 3) |
 | `STRATEGY_LAB_DAILY_COST_LIMIT_USD` | 0.50 | Strategy Lab AI spend per UTC day |
 | `STRATEGY_LAB_MAX_OPEN_PROPOSALS` | 6 | No discovery while this many wait for a decision |
-| `STRATEGY_LAB_TIMEFRAMES` | `5,15,30,60,180,240,1440` | Candidate timeframes (minutes) |
+| `STRATEGY_LAB_TIMEFRAMES` | `1,5,15,30,60,180,240,1440` | Candidate timeframes (minutes); 1m only on the bounded 1m profile and only where 1m candles exist |
 | `STRATEGY_LAB_EXTRA_SYMBOLS` | empty | Symbols beyond `MARKET_DATA_SYMBOLS` and the profile symbols |
 | `STRATEGY_LAB_APPROVER_EMAILS` | empty | Who may decide; empty means nobody |
+
+## Operator procedure for the four-gap follow-up (not yet done on the VPS)
+
+1. Migration 096 through the "Deploy VPS" `migrate` mode with `096_strategy_lab_ai_reservations.sql` (or `--apply-explicit 096_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`). The API and Test-Robot need it before they reserve AI cost.
+2. API release (`deploy-api`) and the Test-Robot with `deploy/setup-research-orchestrator.sh <sha>`.
+3. `STRATEGY_LAB_TIMEFRAMES` in `/etc/tradingcenter/.env`, if set, overrides the new default; add `1` there to allow 1m.
+4. 1m tests need 1m candles for 2023-09-01 – 2024-02-29 in `historical_candles`. Importing them is a separate decision; without them 1m is shown as not testable.
 
 ## Operator procedure (not yet done on the VPS)
 
@@ -240,8 +321,11 @@ holdout steps, and offers "Testa nästa period".
 ## Tests
 
 - `backend/tests/test_strategy_lab_spec.py`: validation, fingerprints, compilation, executability in the research backtest, no look-ahead, no PAPER authority.
-- `test_strategy_lab_discovery.py`: mocked DeepSeek answers, gates, budget, retries, duplicates, holdout filter, universe.
+- `test_strategy_lab_discovery.py`: mocked DeepSeek answers, gates, budget reservation and release, retries, duplicates, holdout filter v2 (holdout periods and undated verdicts excluded), universe.
+- `test_strategy_lab_one_minute.py`: 1m steps and windows, build and cadence, EMA200 warm-up, queue validation, robot environment, missing 1m data.
+- `test_strategy_comparison.py`: identical-condition rule, blockers, deltas, grades, verdicts, suggestions without queuing.
+- `test_research_evidence_status.py`: development/validation, chain-unseen, exposed and unverified holdouts, chains across proposals and cited results.
 - `test_strategy_lab_proposals.py`: approval, rejection, idempotency, concurrency, build failure and retry, Capability Center, code approval.
 - `test_strategy_lab_research_hub.py`: profiles, queue validation, next step, lab runner, robot resolution, API with permission checks.
-- `test_strategy_lab_postgres.py`: real repository, concurrent approvals, append-only audit, stale builds, single-flight discovery runs, cost per day, Capability Center rows. Needs `TEST_DATABASE_URL`.
+- `test_strategy_lab_postgres.py`: real repository, concurrent approvals, append-only audit, stale builds, single-flight discovery runs, cost per day, concurrent AI reservations, settlement and interrupted runs, Capability Center rows. Needs `TEST_DATABASE_URL`.
 - Frontend: `app/dashboard/strategy-lab-proposals-model.test.ts` and `research-hub-model.test.ts` (`npm test`).

@@ -107,7 +107,7 @@ class Settings(BaseSettings):
     strategy_lab_max_ai_calls_per_run: int = 2
     strategy_lab_daily_cost_limit_usd: Decimal = Decimal("0.50")
     strategy_lab_max_open_proposals: int = 6
-    strategy_lab_timeframes: str = "5,15,30,60,180,240,1440"
+    strategy_lab_timeframes: str = "1,5,15,30,60,180,240,1440"
     strategy_lab_extra_symbols: str = ""
     strategy_lab_approver_emails: str = ""
     # Phase 3 autonomous learning integration. Both default off. The
