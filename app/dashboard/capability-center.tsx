@@ -191,7 +191,10 @@ export function CapabilityCenterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: 
         {!tileOpen ? null : !sum ? (
           <Status s={caps} />
         ) : (
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+          // Container query: the tile is narrow on wide screens, so the seven
+          // buckets wrap by tile width, not by viewport width.
+          <div className="@container">
+          <div className="grid grid-cols-4 gap-1.5 @xl:grid-cols-7">
             {BUCKETS.map((b) => {
               const st = TONE[bucketTone(b)];
               const v = sum.overview[b] ?? 0;
@@ -217,6 +220,7 @@ export function CapabilityCenterTile({ apiUrl, maxH }: { apiUrl: string; maxH?: 
                 </button>
               );
             })}
+          </div>
           </div>
         )}
       </div>

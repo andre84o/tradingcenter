@@ -154,6 +154,7 @@ export const learning = {
       impact: {
         blocks_candidate_research_validation: "{n} strategikandidat(er) kan inte testas i Research. PAPER, LIVE och Risk Guard påverkas inte.",
         none: "Ingen påverkan.",
+        candidate_closed: "Ingen pågående påverkan: kandidaten är redan avvisad. PAPER, LIVE och Risk Guard påverkas inte.",
       },
       actions: {
         define_concept: "En exakt definition av begreppet behöver tas fram av en människa. Systemet gissar inte handelsregler.",
@@ -166,6 +167,7 @@ export const learning = {
         investigate_builder_registry: "En utvecklare eller AI-kodagent behöver rätta skillnaden mellan Feature Builder och registret.",
         investigate_resolver: "Orsaken behöver felsökas av en utvecklare.",
         none: "Ingen åtgärd behövs.",
+        candidate_closed: "Inget behöver göras. Vill du testa idén igen behövs en ny källa, eller ett godkänt omgranskningsbeslut om kandidaten avvisades för otillräckligt källunderlag.",
       },
       owners: {
         operator: "Du (operatör)",
@@ -183,7 +185,7 @@ export const learning = {
         remediation_blocked: "Åtgärden stoppades av säkerhetskontrollen; se historiken.",
         reextraction_failed: "Omtolkningen av källan misslyckades.",
         remediation_did_not_resolve: "Omtolkningen är klar men problemet finns kvar.",
-        candidate_terminal: "Inget: strategikandidaten är avslutad.",
+        candidate_terminal: "Inget. Strategikandidaten är avvisad eller avslutad och testas inte längre.",
         remediation_pickup: "Att Research Worker plockar upp den godkända åtgärden.",
         approved_action_has_no_automation: "Åtgärden är godkänd, men inget automatiskt steg utför den. En människa måste göra den.",
         operator_approval: "Ditt godkännande.",
@@ -608,6 +610,7 @@ export const learning = {
       impact: {
         blocks_candidate_research_validation: "{n} strategy candidate(s) cannot be tested in Research. PAPER, LIVE and Risk Guard are not affected.",
         none: "No impact.",
+        candidate_closed: "No ongoing impact: the candidate is already rejected. PAPER, LIVE and Risk Guard are not affected.",
       },
       actions: {
         define_concept: "A person needs to write an exact definition of the concept. The system does not guess trading rules.",
@@ -620,6 +623,7 @@ export const learning = {
         investigate_builder_registry: "A developer or an AI code agent needs to fix the difference between the Feature Builder and the registry.",
         investigate_resolver: "A developer needs to investigate the cause.",
         none: "No action needed.",
+        candidate_closed: "Nothing needs to be done. To test the idea again you need a new source, or an approved review decision if the candidate was rejected for insufficient source evidence.",
       },
       owners: {
         operator: "You (operator)",
@@ -637,7 +641,7 @@ export const learning = {
         remediation_blocked: "The action was stopped by the safety check; see the history.",
         reextraction_failed: "Re-interpreting the source failed.",
         remediation_did_not_resolve: "Re-interpretation finished but the problem remains.",
-        candidate_terminal: "Nothing: the strategy candidate is closed.",
+        candidate_terminal: "Nothing. The strategy candidate is rejected or closed and is no longer tested.",
         remediation_pickup: "The Research Worker picking up the approved action.",
         approved_action_has_no_automation: "The action is approved, but no automatic step performs it. A person has to do it.",
         operator_approval: "Your approval.",

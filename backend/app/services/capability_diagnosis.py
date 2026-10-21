@@ -506,7 +506,9 @@ def _workflow(
         return result("awaiting_verification", "research_worker", "reobservation")
 
     if candidate_status in _TERMINAL_CANDIDATE_STATUSES:
-        return result("blocked", "operator", "candidate_terminal")
+        # A rejected or archived candidate is not tested any more: the gap
+        # is closed history, not a blocked problem.
+        return result("closed_no_action", "none", "candidate_terminal")
 
     if approval_current and approval_status == "OPERATOR_APPROVED":
         if _text(row.get("requested_action")) == "REVIEW_FEATURE_SPEC":
@@ -584,7 +586,7 @@ def _severity(problem_class: str, workflow: dict[str, Any], stale: bool) -> str:
         "closed_no_action",
     }:
         return "none"
-    if stale or workflow["waiting_on"] == "candidate_terminal":
+    if stale:
         return "low"
     if problem_class in {"unknown", "code_defect", "registry_mapping"}:
         return "high"
@@ -679,6 +681,9 @@ def diagnose_capability_case(
     feature_key = _text(row.get("normalized_feature_key") or row.get("feature_key"))
     builder_status, builder_reason = _builder(row)
     action = _ACTION_BY_CAUSE.get(problem["cause_code"], "investigate_resolver")
+    candidate_closed = workflow["waiting_on"] == "candidate_terminal"
+    if candidate_closed:
+        action = "candidate_closed"
     auto_repair_blocked = problem["class"] in NEVER_AUTO_REPAIR_CLASSES
 
     return {
@@ -695,7 +700,9 @@ def diagnose_capability_case(
             **problem,
             "severity": severity,
             "impact_code": (
-                "none"
+                "candidate_closed"
+                if candidate_closed
+                else "none"
                 if severity == "none"
                 else "blocks_candidate_research_validation"
             ),

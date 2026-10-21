@@ -145,8 +145,8 @@ top of it.
 | `repair_approved`, `repair_running` | working | repair job approved / dispatched / workflow run running |
 | `awaiting_merge`, `awaiting_deploy`, `awaiting_verification` | pr | PR open; merged; merge commit contained in the running release |
 | `awaiting_verification` | pr | also: B3 generated the feature or remediation finished, no newer observation yet |
-| `blocked`, `failed` | blocked | remediation blocked, re-extraction failed or exhausted, terminal candidate, approved action without automation, remediation or repair did not resolve |
-| `closed_no_action` | closed | operator rejected |
+| `blocked`, `failed` | blocked | remediation blocked, re-extraction failed or exhausted, approved action without automation, remediation or repair did not resolve |
+| `closed_no_action` | closed | operator rejected, or the candidate is rejected/archived/failed (no longer tested; severity none, action `candidate_closed`) |
 | `resolved_verified` | resolved | the latest observation classifies the gap as resolved |
 
 "Pågår" (working) is never shown for `AUTO_BUILDABLE`, an approval, a
