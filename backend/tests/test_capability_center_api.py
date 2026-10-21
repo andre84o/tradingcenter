@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -16,7 +17,7 @@ from app.main import app
 from app.services import capability_repair_worker as worker
 from app.services.capability_analysis import validate_analysis
 from app.services.capability_repair_github import CapabilityRepairGithubError
-from app.services.capability_repair_policy import POLICY_VERSION, verify_manifest
+from app.services.capability_repair_policy import POLICY_VERSION, manifest_sha256, verify_manifest
 
 
 BASE = "b" * 40
@@ -153,9 +154,61 @@ class FakeStore:
 
     async def update_job(self, *, job_id, worker_id, updates, next_check_seconds, event_type=None, payload=None):
         job = next(job for job in self.jobs if job["id"] == job_id)
+        if job.get("worker_id") != worker_id:
+            return None  # the lease was dropped (revoked) meanwhile
         job.update(updates)
         if event_type:
             self.events.append(event_type)
+        return job
+
+    async def record_dispatch(self, *, job_id, worker_id, manifest_sha256):
+        job = next(job for job in self.jobs if job["id"] == job_id)
+        if job.get("worker_id") != worker_id or job["status"] != "approved" or job.get("workflow_run_id"):
+            return None
+        job.update(dispatch_manifest_sha256=manifest_sha256, dispatched_at=datetime.now(timezone.utc))
+        return job
+
+    async def authorize_run(self, *, job_id, run_id, run_attempt, manifest_sha256, phase, actor):
+        from app.services.capability_repair import decide_run_authorization
+
+        job = next((job for job in self.jobs if job["id"] == job_id), None)
+        allowed, reason, updates = decide_run_authorization(
+            job, run_id=run_id, run_attempt=run_attempt, manifest_sha256=manifest_sha256, phase=phase
+        )
+        if job is not None:
+            job.update(updates)
+            self.events.append(("publish_authorized" if phase == "publish" else "run_authorized") if allowed else f"run_refused:{reason}")
+        return allowed, reason
+
+    async def revoke_job(self, *, issue_id, operator_id, reason):
+        job = next((job for job in self.jobs if job["issue_id"] == issue_id and job["status"] in {"approved", "dispatched", "running"}), None)
+        if job is None:
+            return None
+        job.update(status="cancelled", status_reason="revoked_by_operator", restart_allowed=False, worker_id=None)
+        self.events.append("revoked")
+        return job
+
+    async def allow_restart(self, *, issue_id, operator_id):
+        job = next((job for job in reversed(self.jobs) if job["issue_id"] == issue_id), None)
+        if (
+            job is None
+            or not job.get("workflow_run_id")
+            or job.get("pr_number")
+            or job.get("attempt_count", 0) >= 3
+            or not (
+                job["status"] == "running"
+                or (job["status"] == "failed" and str(job.get("status_reason") or "").endswith("_without_pr"))
+            )
+        ):
+            return None
+        job.update(
+            status="running",
+            status_reason=None,
+            restart_allowed=True,
+            restart_allowed_at=datetime.now(timezone.utc),
+            max_attempts=min(3, max(job["max_attempts"], job["attempt_count"] + 1)),
+        )
+        self.events.append("restart_allowed")
         return job
 
 
@@ -345,6 +398,34 @@ def test_plan_rejection_falls_back_to_prompt(monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_operator_revokes_an_approval_and_grants_one_restart(monkeypatch) -> None:
+    client, store, _ = _client(monkeypatch)
+    try:
+        issue, analysis = _analyzed(client)
+        body = {
+            "analysis_id": analysis["id"],
+            "plan_fingerprint": analysis["plan_fingerprint"],
+            "evidence_fingerprint": issue["evidence_fingerprint"],
+        }
+        base = f"/v1/research/capability-notices/{issue['id']}/repair"
+        assert client.post(base, json=body).status_code == 200
+        # Nothing is bound yet: there is no run to restart.
+        assert client.post(f"{base}/allow-restart").status_code == 409
+        job = store.jobs[0]
+        job.update(status="running", workflow_run_id=77, authorized_run_attempt=1, attempt_count=1)
+        granted = client.post(f"{base}/allow-restart")
+        assert granted.status_code == 200 and granted.json()["repair"]["restart_allowed"] is True
+        assert job["max_attempts"] == 2 and job["restart_allowed_at"] is not None
+        revoked = client.post(f"{base}/revoke", json={"reason": "fel plan"})
+        assert revoked.status_code == 200 and revoked.json()["repair"]["status"] == "cancelled"
+        assert job["status_reason"] == "revoked_by_operator" and job["restart_allowed"] is False
+        assert client.post(f"{base}/revoke", json={"reason": "igen"}).status_code == 409
+        assert client.post(f"{base}/allow-restart").status_code == 409
+        assert store.events[-2:] == ["restart_allowed", "revoked"]
+    finally:
+        app.dependency_overrides.clear()
+
+
 # --- research worker -------------------------------------------------------
 
 
@@ -365,8 +446,8 @@ class FakeGithub:
             raise CapabilityRepairGithubError("GitHub POST failed: HTTP 403")
         self.dispatched.append(kwargs)
 
-    async def find_run(self, *, job_id):
-        return {"id": 1, "status": "in_progress", "html_url": "run"}
+    async def get_run(self, *, run_id):
+        return {"id": run_id, "status": "in_progress", "html_url": "run"}
 
     async def find_pull(self, *, branch):
         return None
@@ -448,14 +529,63 @@ def test_worker_dispatches_once_with_the_bound_brief() -> None:
     assert manifest["approved_files"] == ["backend/app/services/research_feature_builder.py"]
     assert "Gränser" in sent["brief"]
     assert "test-token" not in github.dispatched[0]["brief"]
-    # The next round follows the run instead of dispatching again.
+    assert store.jobs[0]["dispatch_manifest_sha256"] == manifest_sha256(sent["manifest"])
+    assert manifest["dispatch_nonce"] and manifest["issued_at"] > 0
+    # The next round waits for the API to bind a run; it never dispatches
+    # again and never adopts a run it did not authorize.
     asyncio.run(
         worker.process_capability_repair(
             research_repository=research, settings=_settings(), worker_id="w", store=store, github=github
         )
     )
     assert len(github.dispatched) == 1
-    assert store.jobs[0]["status"] == "running"
+    assert store.jobs[0]["status"] == "dispatched"
+
+
+def test_a_revocation_between_claim_and_dispatch_stops_the_dispatch() -> None:
+    research, store = _worker_setup()
+    github = FakeGithub()
+    real = store.record_dispatch
+
+    async def revoked_meanwhile(**kwargs):
+        store.jobs[0].update(status="cancelled", status_reason="revoked_by_operator", worker_id=None)
+        return await real(**kwargs)
+
+    store.record_dispatch = revoked_meanwhile
+    asyncio.run(
+        worker.process_capability_repair(
+            research_repository=research, settings=_settings(), worker_id="w", store=store, github=github
+        )
+    )
+    assert github.dispatched == []
+    assert store.jobs[0]["status"] == "cancelled"
+    assert "dispatch_manifest_sha256" not in store.jobs[0]
+
+
+def test_a_new_dispatch_replaces_the_manifest_an_older_run_could_replay() -> None:
+    from app.services.capability_repair import decide_run_authorization
+
+    research, store = _worker_setup()
+    github = FakeGithub(fail=True)
+    store.jobs[0]["max_attempts"] = 2
+    asyncio.run(
+        worker.process_capability_repair(
+            research_repository=research, settings=_settings(), worker_id="w", store=store, github=github
+        )
+    )
+    first = store.jobs[0]["dispatch_manifest_sha256"]
+    github.fail = False
+    asyncio.run(
+        worker.process_capability_repair(
+            research_repository=research, settings=_settings(), worker_id="w", store=store, github=github
+        )
+    )
+    second = store.jobs[0]["dispatch_manifest_sha256"]
+    assert first != second and second == manifest_sha256(github.dispatched[0]["manifest"])
+    # A run presenting the first (never dispatched, or copied) manifest is refused.
+    refused = decide_run_authorization(store.jobs[0], run_id=5, run_attempt=1, manifest_sha256=first, phase="start")
+    assert refused[:2] == (False, "manifest_not_current_dispatch")
+    assert decide_run_authorization(store.jobs[0], run_id=5, run_attempt=1, manifest_sha256=second, phase="start")[0]
 
 
 def test_failed_dispatch_stops_after_max_attempts() -> None:

@@ -815,8 +815,12 @@ deterministic assessment allows it and the operator clicks "Godkänn AI-fix",
 creates one bound repair job that the research worker dispatches to the
 `capability-repair-agent` GitHub workflow and follows to a draft PR, merge,
 deployment (merge commit in the running release) and a resolved
-re-observation (`capability_repair*.py`). The AI repair is off by default
-and needs a GitHub token and `ANTHROPIC_API_KEY`. Zero PAPER/LIVE/Risk Guard
+re-observation (`capability_repair*.py`). Repair policy v3 (migration 096)
+lets the API authorize exactly one GitHub workflow run per dispatch, checked
+with the run's GitHub OIDC token (`POST /v1/capability-repair/authorize-run`),
+with operator revoke and a single-use restart grant; the workflow's tests job
+is red unless the trusted test verdict is `passed`. The AI repair is off by
+default and needs a GitHub token and `ANTHROPIC_API_KEY`. Zero PAPER/LIVE/Risk Guard
 authority; nothing merges or deploys.
 
 ### Research Hub (dashboard)
@@ -1733,7 +1737,7 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   evidence is unchanged, and one `strategy_discovery` DeepSeek Flash call
   (`ai_usage` purpose `strategy_lab:discovery`) that first reserves its
   conservative maximum cost atomically inside
-  `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (migration 096; a conservative
+  `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (migration 097; a conservative
   estimate, not a provider-guaranteed cap).
 - **Validation** (`strategy_lab_spec.py`): a curated indicator catalog,
   operators, testable symbols and timeframes, long-only spot, bounded risk,

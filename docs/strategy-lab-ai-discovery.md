@@ -2,7 +2,7 @@
 
 **Status:** implemented 2026-10-21 (#382, migration 095). **Deployed on the VPS on 2026-10-21:** migration 095 through Deploy VPS `migrate` (`MIGRATE_OK 3aa99ab…`), API on `ae79b4f` through `deploy-api` (`DEPLOY_API_OK ae79b4f…`, rollback `9cf6998`), Test-Robot and "Kör nu" pinned to the `ae79b4f` release with `setup-research-orchestrator.sh`; `STRATEGY_LAB_APPROVER_EMAILS` and `STRATEGY_LAB_DISCOVERY_ENABLED=true` set. **Verified on `ae79b4f`:** the first discovery run completed (1 DeepSeek call, 0.0032 USD) and both proposals were refused as `invalid_timeframe` because the AI wrote the strategy's own timeframe as a number; since the follow-up fix such a rule means `signal`. Approval, build and a Strategy Lab test are not yet verified in production.
 
-**Follow-up (four gaps, migration 096, not yet deployed):** bounded 1m research profile, automatic fair Strategy Comparison, holdout evidence statuses (`HOLDOUT_INDEPENDENCE_UNVERIFIED` and friends, never "independent"), and an atomic per-call AI cost reservation. None of it is verified in production yet; see the sections "1m research profile", "Strategy Comparison", "Holdout evidence status" and "AI cost cap".
+**Follow-up (four gaps, migration 097, not yet deployed):** bounded 1m research profile, automatic fair Strategy Comparison, holdout evidence statuses (`HOLDOUT_INDEPENDENCE_UNVERIFIED` and friends, never "independent"), and an atomic per-call AI cost reservation. None of it is verified in production yet; see the sections "1m research profile", "Strategy Comparison", "Holdout evidence status" and "AI cost cap".
 
 The flow uses existing parts of TradingCenter and adds no parallel system:
 
@@ -39,7 +39,7 @@ PAPER activation refuses research genomes).
 | AI parameter follow-up | `research_ai_proposals`, `research_parameter_overrides` | Works on Strategy Lab strategies: an approved change runs as a derived candidate on the next step. |
 | Names and numbers | `strategy_names`, migration 091 triggers | Every built candidate gets a human name and a `strategy_number`. |
 
-## Data model (migrations 095 and 096)
+## Data model (migrations 095 and 097)
 
 - `strategy_lab_discovery_runs` has one row per discovery attempt, including skipped ones. It stores status, the skip reason, the evidence fingerprint and summary, the testable universe, AI calls, tokens and cost, the number of proposals created, duplicates and invalid answers with their reasons, and the AI's lessons.
 - `strategy_lab_proposals` has one row per validated proposal.
@@ -51,7 +51,7 @@ PAPER activation refuses research genomes).
   - The Capability Center analysis and the estimated code cost.
   - Status checks in the database, for example `ready_for_test` needs a build and `build_failed` needs an error.
 - `strategy_lab_proposal_events` is the append-only audit of every transition. A trigger refuses UPDATE and DELETE.
-- Migration 096 adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` (the AI cost reservation, "AI cost cap").
+- Migration 097 adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` (the AI cost reservation, "AI cost cap").
 
 Statuses: `proposed`, `approved`, `building`, `ready_for_test`, `rejected`,
 `duplicate`, `build_failed`, `needs_capability`, `awaiting_code_approval`,
@@ -191,7 +191,7 @@ token, the role's full `max_output_tokens`, and for DeepSeek the higher of
 the peak and off-peak list prices. `PostgresStrategyLabRepository.reserve_ai_budget`
 does this in one transaction under an advisory lock: Strategy Lab
 `ai_usage` cost today plus the open `reserved_cost_usd` and
-`unsettled_cost_usd` of today's runs (migration 096) plus the new
+`unsettled_cost_usd` of today's runs (migration 097) plus the new
 reservation must fit `STRATEGY_LAB_DAILY_COST_LIMIT_USD`, or the call is
 not made and the run is skipped as a budget stop (a later retry in the same
 run simply stops). Concurrent reservations cannot oversubscribe.
@@ -299,7 +299,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 
 ## Operator procedure for the four-gap follow-up (not yet done on the VPS)
 
-1. Migration 096 through the "Deploy VPS" `migrate` mode with `096_strategy_lab_ai_reservations.sql` (or `--apply-explicit 096_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`). The API and Test-Robot need it before they reserve AI cost.
+1. Migration 097 through the "Deploy VPS" `migrate` mode with `097_strategy_lab_ai_reservations.sql` (or `--apply-explicit 097_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`). The API and Test-Robot need it before they reserve AI cost.
 2. API release (`deploy-api`) and the Test-Robot with `deploy/setup-research-orchestrator.sh <sha>`.
 3. `STRATEGY_LAB_TIMEFRAMES` in `/etc/tradingcenter/.env`, if set, overrides the new default; add `1` there to allow 1m.
 4. 1m tests need 1m candles for 2023-09-01 – 2024-02-29 in `historical_candles`. Importing them is a separate decision; without them 1m is shown as not testable.

@@ -6,8 +6,9 @@ else to do. Two default-off steps:
 
 - ``process_capability_repair`` (``CAPABILITY_REPAIR_AGENT_ENABLED`` plus a
   GitHub token): lease one due repair job, dispatch it to the
-  capability-repair-agent workflow, or follow it through run, pull request,
-  merge, deployment and verification. GitHub is polled at most every
+  capability-repair-agent workflow (storing the signed manifest's hash
+  first, so the API authorizes exactly one run for this dispatch), or follow
+  the bound run through pull request, merge, deployment and verification. GitHub is polled at most every
   ``CAPABILITY_REPAIR_POLL_SECONDS`` per job; a failed dispatch is not
   retried beyond the job's ``max_attempts``.
 - ``process_capability_auto_diagnosis`` (``CAPABILITY_AUTO_DIAGNOSIS_ENABLED``):
@@ -21,8 +22,9 @@ Risk Guard.
 
 from __future__ import annotations
 
+import time
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.services.capability_analysis import (
     AI_USAGE_PURPOSE,
@@ -48,6 +50,7 @@ from app.services.capability_repair_policy import (
     RepairPolicyError,
     build_manifest,
     check_base_freshness,
+    manifest_sha256,
     sign_manifest,
 )
 from app.services.capability_repair_repository import (
@@ -173,6 +176,10 @@ async def process_capability_repair(
                 affected_candidates=list(scope.get("affected_candidates") or []),
                 budget_usd=float(job["budget_usd"]),
                 brief=brief,
+                # A fresh nonce per dispatch: the API authorizes one run for
+                # exactly this manifest, so no earlier manifest can start one.
+                dispatch_nonce=uuid4().hex,
+                issued_at=int(time.time()),
             )
             changed_on_main = await github.changed_files(base=manifest["base_commit"], head="main")
             check_base_freshness(
@@ -185,6 +192,12 @@ async def process_capability_repair(
             # The base cannot be compared with main: never dispatch blind.
             return await cancel("base_commit_unverifiable", str(exc))
         attempts = int(job.get("attempt_count") or 0) + 1
+        recorded = await store.record_dispatch(
+            job_id=job["id"], worker_id=worker_id, manifest_sha256=manifest_sha256(encoded)
+        )
+        if recorded is None:
+            # Revoked or taken over since the claim: never dispatch.
+            return 1
         try:
             await github.dispatch(
                 job_id=job_id,
@@ -227,8 +240,10 @@ async def process_capability_repair(
     release = running_release_sha()
     issue = None
     try:
-        if job["status"] in {"dispatched", "running"}:
-            run = await github.find_run(job_id=job_id)
+        # Only the run the API bound to this job counts; another run with
+        # the job id in its name (a replay, a manual dispatch) is ignored.
+        if job["status"] in {"dispatched", "running"} and job.get("workflow_run_id"):
+            run = await github.get_run(run_id=int(job["workflow_run_id"]))
         if job["status"] in {"dispatched", "running", "pr_created"}:
             pull = await github.find_pull(branch=job.get("branch") or branch)
         if job["status"] == "merged" and job.get("merge_commit_sha") and release:

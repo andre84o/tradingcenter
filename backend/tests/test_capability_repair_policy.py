@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 import yaml
@@ -35,6 +36,8 @@ def _manifest(**overrides):
         affected_candidates=["cand-1"],
         budget_usd=5,
         brief=BRIEF,
+        dispatch_nonce="0123456789abcdef0123456789abcdef",
+        issued_at=int(time.time()),
     )
     values.update(overrides)
     return policy.build_manifest(**values)
@@ -373,6 +376,50 @@ def test_failing_or_database_less_tests_are_never_passed() -> None:
     )["passed"] is True
 
 
+@pytest.mark.parametrize(
+    "verdict, code, status",
+    [
+        ({"passed": True, "status": "passed", "exit_code": 0, "database_tests_ran": True}, 0, "passed"),
+        ({"passed": False, "status": "failed", "exit_code": 1, "database_tests_ran": True}, 1, "failed"),
+        # A forged "passed" without exit code and database evidence is not green.
+        ({"passed": True, "status": "passed"}, 1, "not_run"),
+        ({"passed": True, "exit_code": 0, "database_tests_ran": False}, 1, "failed"),
+        ({"status": "not_run"}, 1, "not_run"),
+        ("not json", 1, "not_run"),
+        (None, 1, "not_run"),  # no verdict file: install, PostgreSQL or migration failed
+    ],
+)
+def test_gate_is_red_unless_the_trusted_verdict_passed(tmp_path, verdict, code, status) -> None:
+    trusted = _trusted_tree(tmp_path / "trusted")
+    result_file = tmp_path / "tests.json"
+    if verdict == "not json":
+        result_file.write_text("{oops")
+    elif verdict is not None:
+        result_file.write_text(json.dumps(verdict))
+    gate = _run(trusted, "test-gate", "--result", str(result_file))
+    assert gate.returncode == code, gate.stdout + gate.stderr
+    assert f"TESTS_GATE {status}" in gate.stdout
+    assert policy.test_gate(verdict if isinstance(verdict, dict) else None) is (code == 0)
+
+
+def test_real_pytest_failures_and_missing_postgres_give_a_red_gate(tmp_path) -> None:
+    trusted = _trusted_tree(tmp_path / "trusted")
+    cases = {
+        "failed": (1, "FAILED tests/test_x.py::test_y\n1 failed, 9 passed"),
+        "no_database": (0, "SKIPPED [3] tests/x.py: TEST_DATABASE_URL is not configured\n9 passed, 3 skipped"),
+        "collection_error": (2, "ERROR collecting tests/test_x.py\n1 error"),
+        "no_tests": (5, "no tests ran"),
+    }
+    for name, (exit_code, output) in cases.items():
+        out = tmp_path / f"{name}.txt"
+        out.write_text(output)
+        verdict = tmp_path / f"{name}.json"
+        made = _run(trusted, "test-result", "--exit-code", str(exit_code), "--output", str(out), "--out", str(verdict))
+        assert made.returncode == 0, made.stdout + made.stderr
+        gate = _run(trusted, "test-gate", "--result", str(verdict))
+        assert gate.returncode == 1, (name, gate.stdout)
+
+
 # --- the workflow ---------------------------------------------------------------
 
 
@@ -450,3 +497,82 @@ def test_pr_is_reverified_and_committed_without_hooks(workflow) -> None:
     commit = next(s for s in steps if s.get("name", "").startswith("Commit"))
     assert commit["run"].count("core.hooksPath=/dev/null") >= 3
     assert "[tests failed]" in commit["run"] and "[tests not run]" in commit["run"]
+
+
+def test_failed_or_missing_tests_turn_the_tests_job_red(workflow) -> None:
+    job = workflow["jobs"]["tests"]
+    names = [s.get("name", s.get("uses")) for s in job["steps"]]
+    gate = next(s for s in job["steps"] if s.get("name", "").startswith("Fail the job unless"))
+    # The gate runs after every earlier step, also after a failed install,
+    # PostgreSQL setup or migration, and uses the trusted checkout.
+    assert gate["if"].startswith("always()") and "steps.scope.outputs.result == 'ok'" in gate["if"]
+    assert "python3 -I trusted/backend/scripts/check_capability_repair_scope.py test-gate" in gate["run"]
+    assert "set -euo pipefail" in gate["run"]
+    assert names.index("Run backend tests (no secrets in this step)") < names.index(gate["name"])
+    upload = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
+    assert upload["if"] == "always()" and upload["with"]["path"] == "result/"
+    assert names.index(upload["uses"]) < names.index(gate["name"])
+    run = next(s for s in job["steps"] if s.get("name") == "Run backend tests (no secrets in this step)")
+    assert "pytest.txt" in run["run"] and "result/pytest.txt" in run["run"]
+    # Nothing in the tests job hides a failure; continue-on-error neither.
+    for step in job["steps"]:
+        assert "|| true" not in str(step.get("run", "")), step.get("name")
+        assert not step.get("continue-on-error"), step.get("name")
+    migrate = next(s for s in job["steps"] if s.get("name", "").startswith("Apply canonical"))
+    assert "--apply" in migrate["run"] and "|| " not in migrate["run"]
+
+
+def test_a_draft_pr_with_failed_tests_is_marked_unverified(workflow) -> None:
+    steps = _steps(workflow, "pr")
+    commit = next(s for s in steps if s.get("name", "").startswith("Commit"))
+    assert "Not verified" in commit["run"] and "Do not merge" in commit["run"]
+    assert "--draft" in commit["run"]
+    assert 'context="capability-repair/tests"' in commit["run"]
+    assert 'if [ "$status" = "passed" ]; then state=success; else state=failure; fi' in commit["run"]
+    assert workflow["jobs"]["pr"]["permissions"]["statuses"] == "write"
+
+
+def test_every_run_is_authorized_by_the_api_with_its_oidc_identity(workflow) -> None:
+    authorize = workflow["jobs"]["authorize"]
+    assert authorize["permissions"]["id-token"] == "write"
+    names = [s.get("name", "") for s in authorize["steps"]]
+    ask = next(s for s in authorize["steps"] if s.get("name", "").startswith("Ask the API to authorize"))
+    assert names.index("Verify signature, base commit and freshness") < names.index(ask["name"])
+    assert ask["run"] == "bash trusted/backend/scripts/capability_repair_authorize_run.sh start"
+    assert ask["env"]["MANIFEST_SHA256"] == "${{ steps.verify.outputs.manifest_sha256 }}"
+    assert "secrets." not in json.dumps(ask)
+    pr = workflow["jobs"]["pr"]
+    assert pr["permissions"]["id-token"] == "write"
+    names = [s.get("name", "") for s in pr["steps"]]
+    publish = next(s for s in pr["steps"] if s.get("name", "").startswith("Ask the API whether"))
+    assert publish["run"] == "bash trusted/backend/scripts/capability_repair_authorize_run.sh publish"
+    assert publish["env"]["MANIFEST_SHA256"] == "${{ steps.reverify.outputs.manifest_sha256 }}"
+    assert names.index(publish["name"]) < next(i for i, n in enumerate(names) if n.startswith("Commit"))
+    # Only the authorize and pr jobs may mint an OIDC token; the agent and
+    # the job that runs the agent's code may not.
+    for name in ("agent", "tests"):
+        assert "id-token" not in json.dumps(workflow["jobs"][name].get("permissions", {}))
+    assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_the_authorize_script_fails_closed(tmp_path) -> None:
+    script = REPO / "backend/scripts/capability_repair_authorize_run.sh"
+    text = script.read_text(encoding="utf-8")
+    assert "set -euo pipefail" in text and '"authorized") is True' in text
+    assert "::add-mask::" in text
+    base_env = {
+        "PATH": os.environ.get("PATH", ""),
+        "JOB_ID": "11111111-2222-3333-4444-555555555555",
+        "MANIFEST_SHA256": "a" * 64,
+        "API_URL": "https://api.example.invalid",
+    }
+    for phase, env in (
+        ("merge", base_env),
+        ("start", {**base_env, "API_URL": ""}),
+        ("start", {**base_env, "API_URL": "http://plain.example.invalid"}),
+        ("start", {**base_env, "MANIFEST_SHA256": ""}),
+        ("start", {**base_env, "JOB_ID": "x"}),
+        ("start", base_env),  # no OIDC token request environment
+    ):
+        result = subprocess.run(["bash", str(script), phase], capture_output=True, text=True, env=env)
+        assert result.returncode == 1 and "::error::" in result.stdout, (phase, env, result.stdout)

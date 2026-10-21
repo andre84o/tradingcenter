@@ -2,8 +2,8 @@
 
 Uses ``CAPABILITY_REPAIR_GITHUB_TOKEN`` (fine-grained, one repository:
 actions write, pull requests read, contents read). It only dispatches the
-``capability-repair-agent`` workflow and reads its run, the job's pull
-request and commit ancestry. It never merges, approves, pushes or deploys.
+``capability-repair-agent`` workflow and reads the run the API bound to the
+job (by id), the job's pull request and commit ancestry. It never merges, approves, pushes or deploys.
 The token is sent only to api.github.com and never logged or stored.
 """
 
@@ -111,22 +111,19 @@ class CapabilityRepairGithub:
             raise CapabilityRepairGithubError("compare file list truncated")
         return [str(item.get("filename") or "") for item in files]
 
-    async def find_run(self, *, job_id: str) -> dict[str, Any] | None:
-        """The workflow run whose run-name carries the job id."""
-        data = await self._request(
-            "GET",
-            f"/actions/workflows/{self.workflow}/runs",
-            params={"event": "workflow_dispatch", "per_page": 30},
-        )
-        for run in (data or {}).get("workflow_runs") or []:
-            if job_id in str(run.get("display_title") or run.get("name") or ""):
-                return {
-                    "id": run.get("id"),
-                    "status": run.get("status"),
-                    "conclusion": run.get("conclusion"),
-                    "html_url": run.get("html_url"),
-                }
-        return None
+    async def get_run(self, *, run_id: int) -> dict[str, Any] | None:
+        """The workflow run the API bound to a job (by id, never by name)."""
+        run = await self._request("GET", f"/actions/runs/{int(run_id)}")
+        if not run:
+            return None
+        if str(run.get("path") or "").rsplit("/", 1)[-1] != self.workflow:
+            raise CapabilityRepairGithubError("bound run belongs to another workflow")
+        return {
+            "id": run.get("id"),
+            "status": run.get("status"),
+            "conclusion": run.get("conclusion"),
+            "html_url": run.get("html_url"),
+        }
 
     async def find_pull(self, *, branch: str) -> dict[str, Any] | None:
         owner = self.repo.split("/", 1)[0]
