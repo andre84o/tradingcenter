@@ -85,4 +85,5 @@
 091_strategy_and_experiment_numbers.sql
 092_research_hub.sql
 093_research_ai_proposals.sql
-094_strategy_lab_proposals.sql
+094_capability_repair.sql
+095_strategy_lab_proposals.sql

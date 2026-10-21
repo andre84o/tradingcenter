@@ -29,19 +29,21 @@ import {
   ResearchTiles,
   LearningTiles,
   CalibrationTable,
-  RegimeTile,
   CorrelatedExposurePanel,
   ColonyTile,
+  AgentModal,
+  CollapsibleHeader,
+  stickyHeader,
   type ColonyAgent,
-  useCapabilities,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
 import { StrategyLabWorkflow } from "./strategy-lab-workflow";
+import { CapabilityCenterTile } from "./capability-center";
 import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
-import { AiBudgetTile } from "./ai-budget-tile";
+import { AiBudgetDetails } from "./ai-budget-tile";
 import {
   PortfolioPeriodBoxes,
   PortfolioPeriodControl,
@@ -130,10 +132,8 @@ type AgentRow = ColonyAgent;
 
 /* Tile heights (px) measured from the demo at 1920px; overflow scrolls inside. */
 const H = {
-  /* +48 for the AI roster line in the portfolio tile; regime and fleet share its 1920px row. */
+  /* 300 + 48 for the AI roster line. */
   portfolio: 348,
-  regime: 348,
-  fleet: 348,
   positions: 285,
   colony: 440,
   advisor: 720,
@@ -144,13 +144,10 @@ const H = {
   strategy: 882,
   champion: 882,
   challengers: 210,
-  learning: 784,
   costDrag: 784,
   ingestion: 784,
   capability: 784,
   utilization: 560,
-  workers: 560,
-  budgets: 560,
 };
 
 export type SageDashboardProps = {
@@ -246,11 +243,9 @@ const SECTIONS = [
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-challengers", key: "challengers" },
   { id: "sg-research-hub", key: "researchHub" },
-  { id: "sg-learning", key: "learning" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
   { id: "sg-system", key: "system" },
-  { id: "sg-ai-ops", key: "aiOps" },
   { id: "sg-actions", key: "actions" },
   { id: "sg-latest", key: "latest" },
 ] as const;
@@ -372,22 +367,7 @@ export function SageDashboard({
         { k: "synthesis", on: ks.openai_synthesis_enabled },
       ]
     : [];
-  const workers = monitoring?.worker_health ?? [];
   const aiAgents = monitoring?.ai_agents ?? [];
-  const capSummary = useCapabilities(apiUrl).data?.summary ?? null;
-
-  /* --- Regime (derived from the real multi-timeframe quant bias) --- */
-  const regimeSymbol = symbols.includes("BTC/USD") ? "BTC/USD" : symbols[0] ?? null;
-  const regimeRows = quantRows.filter((q) => q.symbol === regimeSymbol);
-  const dirOf = (b: string | null | undefined) =>
-    b && /up|bull|long/.test(b) ? "bullish" : b && /down|bear|short/.test(b) ? "bearish" : "neutral";
-  const dirCounts = regimeRows.reduce<Record<string, number>>((acc, r) => {
-    const d = dirOf(r.bias);
-    acc[d] = (acc[d] ?? 0) + 1;
-    return acc;
-  }, {});
-  const regimeDirection = Object.entries(dirCounts).sort((x, y) => y[1] - x[1])[0]?.[0] ?? "neutral";
-  const trendAgreement = regimeRows.length > 0 ? (dirCounts[regimeDirection] ?? 0) / regimeRows.length : 0;
 
   /* --- Open positions: owning agent, by id from the colony roster --- */
   const agentById = new Map(agents.map((a) => [a.id, a]));
@@ -404,6 +384,9 @@ export function SageDashboard({
   const nowMs = useNow();
   const [edgeOpen, toggleEdge] = usePersistentOpen("edge-open");
   const [intelOpen, toggleIntel] = usePersistentOpen("intel-open");
+  const [utilOpen, toggleUtil] = usePersistentOpen("utilization-open");
+  const [aiOpen, setAiOpen] = useState(false);
+  const closeAi = useCallback(() => setAiOpen(false), []);
   const [positionsOpen, togglePositions] = usePersistentOpen("positions-open");
 
   return (
@@ -455,7 +438,7 @@ export function SageDashboard({
         <div className="min-w-0 flex-1 pt-4 md:pt-6">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
             {/* 1. PORTFOLIO OVERVIEW — hero tile */}
-            <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-12 xl:row-auto min-[1920px]:col-span-6" maxH={H.portfolio}>
+            <Tile id="sg-portfolio" className="md:col-span-6 xl:col-span-12" maxH={H.portfolio}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <TileTitle>{d.portfolio.title}</TileTitle>
                 <div className="flex flex-wrap items-center gap-2">
@@ -490,6 +473,9 @@ export function SageDashboard({
                   dailyLossLimit,
                   dailyLossUtil,
                   aiDay,
+                  aiDayLimit: budget?.available ? num(budget.daily_limit_usd) || null : null,
+                  aiBlocked: budget?.blocked_reason ?? null,
+                  onAiDetails: () => setAiOpen(true),
                   footer: fill(d.portfolio.footer, {
                     open: summary.open_positions,
                     retired: summary.dead_agents,
@@ -523,37 +509,12 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* Market regime quick tile — deterministic regime (quant-bias fallback) */}
-            <RegimeTile
-              apiUrl={apiUrl}
-              symbol={regimeSymbol}
-              fallback={{ direction: regimeDirection, agreement: trendAgreement, timeframes: regimeRows.length }}
-              newsRegime={news.market_regime ?? null}
-              maxH={H.regime}
-            />
-
-            {/* Fleet micro tile */}
-            <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={H.fleet}>
-              <TileTitle>{d.fleet.title}</TileTitle>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <div>
-                  <Label>{d.fleet.active}</Label>
-                  <p className="text-lg font-semibold tabular-nums" style={{ color: ACCENT }}>{summary.active_agents}</p>
-                </div>
-                <div>
-                  <Label>{d.fleet.retired}</Label>
-                  <p className="text-lg font-semibold tabular-nums text-slate-500">{summary.dead_agents}</p>
-                </div>
-                <div>
-                  <Label>{d.fleet.generations}</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">{summary.generations}</p>
-                </div>
-                <div>
-                  <Label>{d.fleet.openRisk}</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">{fill(d.fleet.pos, { n: summary.open_positions })}</p>
-                </div>
-              </div>
-            </Tile>
+            {/* AI budget popup, opened from the AI box in the Portfolio tile */}
+            {aiOpen && (
+              <AgentModal onClose={closeAi}>
+                <AiBudgetDetails budget={budget} onClose={closeAi} />
+              </AgentModal>
+            )}
 
             {/* 2. OPEN POSITIONS — wide live-risk table */}
             <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12">
@@ -876,14 +837,21 @@ export function SageDashboard({
             {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles
               apiUrl={apiUrl}
-              maxH={{ learning: H.learning, costDrag: H.costDrag, ingestion: H.ingestion, capability: H.capability }}
+              maxH={{ costDrag: H.costDrag, ingestion: H.ingestion }}
             />
+            <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 
             {/* 8. SYSTEM — utilization */}
-            <Tile id="sg-system" className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-6" maxH={H.utilization}>
-              <div className="sticky -top-5 z-10 -mx-5 -mt-5 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-                <TileTitle>{d.utilization.title}</TileTitle>
+            <Tile
+              id="sg-system"
+              className="md:col-span-6 xl:col-span-12"
+              maxH={utilOpen ? H.utilization : undefined}
+            >
+              <div className={stickyHeader(utilOpen, "pb-3")} style={{ background: SURFACE }}>
+                <CollapsibleHeader open={utilOpen} onToggle={toggleUtil} title={d.utilization.title} />
               </div>
+              {utilOpen && (
+              <>
               <div className="space-y-3">
                 {[
                   { k: "exposure", label: d.utilization.exposure, v: exposureUtil },
@@ -1033,52 +1001,9 @@ export function SageDashboard({
                   )}
                 </div>
               </div>
-            </Tile>
-
-            {/* workers */}
-            <Tile className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-3" maxH={H.workers}>
-              <TileTitle>{d.workers.title}</TileTitle>
-              <div className="mt-3 space-y-2">
-                {workers.length === 0 ? (
-                  <Empty>{d.workers.empty}</Empty>
-                ) : (
-                  workers.map((w) => {
-                    const ok = w.active_state === "active" || w.status === "ok";
-                    return (
-                      <div key={w.unit} className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-sm text-slate-700" title={w.unit}>
-                          {w.unit.replace(/\.service$/, "")}
-                        </span>
-                        <Chip tone={ok ? "pos" : "neg"}>{labelFor(d.enums.worker, w.active_state ?? w.status)}</Chip>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              {capSummary && (
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.needsDecision}</Label>
-                    <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.needs_decision}</p>
-                  </div>
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.needsDefinition}</Label>
-                    <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.needs_definition}</p>
-                  </div>
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.working}</Label>
-                    <p className="text-sm font-semibold tabular-nums text-slate-800">{capSummary.system_working}</p>
-                  </div>
-                  <div className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                    <Label>{d.workers.done}</Label>
-                    <p className="text-sm font-semibold tabular-nums" style={{ color: POS }}>{capSummary.done}</p>
-                  </div>
-                </div>
+              </>
               )}
             </Tile>
-
-            {/* AI BUDGET — global guard + provider spend/guard telemetry */}
-            <AiBudgetTile budget={budget} maxH={H.budgets} />
 
             {/* Real market candles, RSI and executed PAPER fills only. Last on the page and
                 mounted only when scrolled near, so its polling does not slow the first load. */}

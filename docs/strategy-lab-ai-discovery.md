@@ -2,11 +2,11 @@
 
 **Status:** implemented on the branch `claude/zen-keller-j7l3zp`, 2026-10-21.
 It has been tested in CI-equivalent runs: the full backend suite against a
-fresh PostgreSQL with every migration including 094, `npm test` and
+fresh PostgreSQL with every migration including 095, `npm test` and
 `tsc --noEmit`. **It is not deployed and not verified on the VPS.**
 Discovery is **off** by default (`STRATEGY_LAB_DISCOVERY_ENABLED=false`).
 Approval stays closed until `STRATEGY_LAB_APPROVER_EMAILS` names the
-operator. Migration 094 must be applied before the API is moved.
+operator. Migration 095 must be applied before the API is moved.
 
 The flow uses existing parts of TradingCenter and adds no parallel system:
 
@@ -43,7 +43,7 @@ PAPER activation refuses research genomes).
 | AI parameter follow-up | `research_ai_proposals`, `research_parameter_overrides` | Works on Strategy Lab strategies: an approved change runs as a derived candidate on the next step. |
 | Names and numbers | `strategy_names`, migration 091 triggers | Every built candidate gets a human name and a `strategy_number`. |
 
-## Data model (migration 094)
+## Data model (migration 095)
 
 - `strategy_lab_discovery_runs` has one row per discovery attempt, including skipped ones. It stores status, the skip reason, the evidence fingerprint and summary, the testable universe, AI calls, tokens and cost, the number of proposals created, duplicates and invalid answers with their reasons, and the AI's lessons.
 - `strategy_lab_proposals` has one row per validated proposal.
@@ -231,7 +231,7 @@ holdout steps, and offers "Testa nästa period".
 
 ## Operator procedure (not yet done on the VPS)
 
-1. Apply migration 094: `--apply-explicit 094_strategy_lab_proposals.sql --acknowledge-legacy-ledger` (`docs/migration-ledger-legacy.md`), or the "Deploy VPS" `migrate` mode with that file.
+1. Apply migration 095: `--apply-explicit 095_strategy_lab_proposals.sql --acknowledge-legacy-ledger` (`docs/migration-ledger-legacy.md`), or the "Deploy VPS" `migrate` mode with that file.
 2. Set `STRATEGY_LAB_APPROVER_EMAILS` (and, when wanted, `STRATEGY_LAB_DISCOVERY_ENABLED=true`) in `/etc/tradingcenter/.env`.
 3. Move the API to the release (`docs/api-release-operations.md`) and the Test-Robot timer with `deploy/setup-research-orchestrator.sh <sha>` (`docs/worker-release-operations.md`).
 4. Optional first run without waiting for 02:00: `PYTHONPATH=$PWD .venv/bin/python scripts/run_research_orchestrator.py discover` from the release's `backend/`. Set the environment as for every research script.

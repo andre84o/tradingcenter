@@ -1,6 +1,6 @@
 """Strategy Lab proposals: lifecycle, approval and the automatic builder.
 
-A proposal (``strategy_lab_proposals``, migration 094) is a hypothesis the
+A proposal (``strategy_lab_proposals``, migration 095) is a hypothesis the
 discovery (``strategy_lab_discovery``) stored after strict validation. Its
 lifecycle:
 
@@ -151,7 +151,7 @@ def _now() -> datetime:
 
 
 class PostgresStrategyLabRepository:
-    """Proposals, discovery runs and the audit trail (migration 094)."""
+    """Proposals, discovery runs and the audit trail (migration 095)."""
 
     def __init__(self, *, database_url: str) -> None:
         if not database_url:

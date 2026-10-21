@@ -18,11 +18,11 @@ on the dashboard; the choice is stored per browser in `localStorage`
   | --- | --- | --- |
   | `t.common` | `common.ts` | loading/unavailable states, `ago`, shared enum maps (agent lifecycle, trade side, decision action, exit reasons, direction, freshness) |
   | `t.lab` | `lab.ts` | trade blotter, Strategy Lab (AI proposal workflow, discovery state and test results in `t.lab.workflow`; strategies with origin, test history, reusability status and Research Hub links in `t.lab.strategy`; A/B experiments, indicator stability), Champion & shadows, Challengers |
-  | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, Learning, cost-drag/return attribution, confidence calibration, Regime |
+  | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, cost-drag/return attribution, confidence calibration (the Learning findings tile was removed; findings stay in the API) |
   | `t.colony` | `colony.ts` | Champion health, correlated exposure, decision detail, Agent colony, agent popup and trade history |
-  | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Fleet, Open positions, Market intelligence, Edge & calibration, Utilization and roster, Workers, AI agents (a line in the Portfolio tile; data freshness is shown only in the system panel), Strategy Advisor leftovers |
+  | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Open positions, Market intelligence, Edge & calibration, Utilization and roster, AI agents (a line in the Portfolio tile; data freshness is shown only in the system panel), Strategy Advisor leftovers |
   | `t.researchHub` | `research.ts` | Research Hub: start form (disabled), add-card list, research test cards, detail popup, stored AI explanation, Test-Robot AI proposal and its approval |
-  | `t.portfolio` | `portfolio.ts` | period pills and calendar, P&L stat and period boxes, AI budgets, Market & executed trades chart |
+  | `t.portfolio` | `portfolio.ts` | period pills and calendar, P&L stat and period boxes, AI budgets (the AI box in Portfolio opens them in a popup), Market & executed trades chart |
   | `t.system` | `system.ts` | system panel indicators, module names, language switch label, sign-in page (`t.system.login`) |
 
 - `app/i18n/labels.ts` — helpers:
@@ -46,10 +46,13 @@ on the dashboard; the choice is stored per browser in `localStorage`
 - A label that is also a logic key keeps a stable key in code; only the
   displayed label is translated (examples: Agent colony filters, research
   source types, return-attribution rows, A/B experiment rows).
-- Backend free text (rationales, capability reasons, API error details) is
-  shown as received. Some backend texts exist only in Swedish
-  (`message_sv`, `feature_name_sv`, `explanation_sv`); translating them
-  needs an English field from the backend.
+- Backend free text (rationales, API error details, the stored Capability
+  Center AI analysis) is shown as received. Some backend texts exist only
+  in Swedish (`feature_name_sv`, `explanation_sv`); translating them needs
+  an English field from the backend. The Capability Center renders its
+  report from backend codes (class, cause, status, owner, waiting-on,
+  action) through `t.learning.capability`, so it is fully bilingual; the
+  former `message_sv`/`message_en` fields were removed (2026-10-21).
 - New UI text goes into the matching area file, not hardcoded in a
   component.
 

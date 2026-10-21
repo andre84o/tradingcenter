@@ -64,6 +64,29 @@ class Settings(BaseSettings):
     # Test-Robot: one DeepSeek Flash proposal per rejected or no-trade test
     # (research_proposal role), applied only after operator approval.
     research_ai_proposal_enabled: bool = True
+    # Capability Center (docs/capability-center.md). "Analysera med AI" is
+    # one capability_diagnosis (DeepSeek Flash) call per click, reused for
+    # every issue with the same evidence; at most this many calls per issue
+    # per 24 hours. The automatic analysis in the research worker is off by
+    # default and limited per day.
+    capability_diagnosis_ai_enabled: bool = True
+    capability_diagnosis_max_calls_per_issue_per_day: int = 3
+    capability_auto_diagnosis_enabled: bool = False
+    capability_auto_diagnosis_daily_limit: int = 5
+    # The operator whose research sources the automatic analysis reads
+    # (Supabase user id). Empty keeps the automatic analysis off.
+    capability_auto_diagnosis_owner_user_id: str = ""
+    # Operator-approved AI code repair. Off by default: it needs a GitHub
+    # token (actions:write, pull_requests:read, contents:read on this one
+    # repository) to dispatch the capability-repair-agent workflow, and the
+    # workflow needs ANTHROPIC_API_KEY as a GitHub secret. The agent runs in
+    # GitHub Actions, never on the VPS, and ends in a draft pull request.
+    capability_repair_agent_enabled: bool = False
+    capability_repair_github_token: str = ""
+    capability_repair_github_repo: str = "andre84o/tradingcenter"
+    capability_repair_workflow: str = "capability-repair-agent.yml"
+    capability_repair_budget_usd: float = 5.0
+    capability_repair_poll_seconds: int = 300
     # The Test-Robot queue the Research Hub reads and appends to (the API
     # never runs a test; the robot does, nightly).
     research_orchestrator_queue_path: str = (
@@ -329,6 +352,8 @@ class Settings(BaseSettings):
             return self.research_ai_proposal_enabled
         if normalized == "strategy_discovery":
             return self.strategy_lab_discovery_enabled
+        if normalized == "capability_diagnosis":
+            return self.capability_diagnosis_ai_enabled
         return True
 
     @property

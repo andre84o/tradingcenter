@@ -15,6 +15,14 @@ from app.config import get_settings
 from app.services.capability_registry import (
     build_capability_registry,
 )
+from app.services.capability_repair_repository import (
+    PostgresCapabilityRepairRepository,
+)
+from app.services.capability_repair_worker import (
+    process_capability_auto_diagnosis,
+    process_capability_repair,
+    repair_agent_enabled,
+)
 from app.services.capability_remediation import (
     build_capability_remediation_event,
     evaluate_capability_remediation,
@@ -427,6 +435,40 @@ async def _persist_rejected_candidate_diagnosis(
         )
 
     return True
+
+
+async def _process_capability_repair_steps(
+    *,
+    repository: PostgresResearchRepository,
+    settings,
+    worker_id: str,
+) -> int:
+    """Capability Center: follow one AI repair job, else at most one
+    automatic AI analysis. Both default off; failures never stop the
+    research cycle."""
+    try:
+        handled = await process_capability_repair(
+            research_repository=repository,
+            settings=settings,
+            worker_id=f"{worker_id}-capability-repair",
+        )
+        if handled:
+            return handled
+        return await process_capability_auto_diagnosis(
+            research_repository=repository,
+            settings=settings,
+            owner_user_id=(
+                settings.capability_auto_diagnosis_owner_user_id.strip() or None
+            ),
+            providers=AIProviderClient(settings),
+        )
+    except Exception as exc:
+        print(
+            f"[research] capability_repair_error={str(exc)[:300]} "
+            "execution_authority=false",
+            flush=True,
+        )
+        return 0
 
 
 async def _process_capability_remediation(
@@ -1942,6 +1984,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
             "visualized": 0,
             "rules_extracted": 0,
             "capability_remediations": 0,
+            "capability_repairs": 0,
             "features_built": 0,
             "candidates_validated": 0,
             "challengers_created": 0,
@@ -2090,6 +2133,23 @@ async def run_research_ingest_cycle() -> dict[str, int]:
                 flush=True,
             )
 
+    capability_repairs = 0
+    if (
+        not ingested
+        and not transcribed
+        and not framed
+        and not visualized
+        and not rules_extracted
+        and not candidates_validated
+        and not capability_remediations
+        and not features_built
+    ):
+        capability_repairs = await _process_capability_repair_steps(
+            repository=repository,
+            settings=settings,
+            worker_id=worker_id,
+        )
+
     cleaned = 0
     cleanup_rows = await repository.get_sources_due_cleanup(
         failed_before=failed_cleanup_cutoff(
@@ -2137,6 +2197,7 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         "visualized": visualized,
         "rules_extracted": rules_extracted,
         "capability_remediations": capability_remediations,
+        "capability_repairs": capability_repairs,
         "features_built": features_built,
         "candidates_validated": candidates_validated,
         "challengers_created": challengers_created,
@@ -2156,6 +2217,18 @@ async def run_forever() -> None:
         recovered_on_start = await repository.release_worker_leases(
             worker_id=worker_id
         )
+        if repair_agent_enabled(settings):
+            try:
+                await PostgresCapabilityRepairRepository(
+                    database_url=settings.database_url
+                ).release_worker_leases(
+                    worker_id=f"{worker_id}-capability-repair"
+                )
+            except Exception as exc:
+                print(
+                    f"[research] capability_repair_lease_release_error={exc}",
+                    flush=True,
+                )
 
     print(
         "[research] started "
@@ -2179,6 +2252,7 @@ async def run_forever() -> None:
                     f"visualized={result['visualized']} "
                     f"rules={result['rules_extracted']} "
                     f"remediations={result['capability_remediations']} "
+                    f"repairs={result['capability_repairs']} "
                     f"features={result['features_built']} "
                     f"validation={result['candidates_validated']} "
                     f"challengers={result['challengers_created']} "

@@ -1,0 +1,142 @@
+"""GitHub REST calls for the Capability Center AI code repair.
+
+Uses ``CAPABILITY_REPAIR_GITHUB_TOKEN`` (fine-grained, one repository:
+actions write, pull requests read, contents read). It only dispatches the
+``capability-repair-agent`` workflow and reads its run, the job's pull
+request and commit ancestry. It never merges, approves, pushes or deploys.
+The token is sent only to api.github.com and never logged or stored.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+import httpx
+
+
+API = "https://api.github.com"
+RESULT_MARKER = re.compile(r"<!--\s*capability-repair-result\s*(\{.*?\})\s*-->", re.S)
+
+
+class CapabilityRepairGithubError(RuntimeError):
+    pass
+
+
+def parse_pr_result(body: str | None) -> dict[str, Any]:
+    """The machine-readable result the workflow writes into the PR body."""
+    match = RESULT_MARKER.search(str(body or ""))
+    if not match:
+        return {}
+    try:
+        payload = json.loads(match.group(1))
+    except ValueError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+class CapabilityRepairGithub:
+    def __init__(
+        self,
+        *,
+        token: str,
+        repo: str,
+        workflow: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        if not token.strip():
+            raise CapabilityRepairGithubError("GitHub token is not configured")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+            raise CapabilityRepairGithubError("Invalid GitHub repository")
+        self.repo = repo
+        self.workflow = workflow
+        self._headers = {
+            "Authorization": f"Bearer {token.strip()}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        self._client = client
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        url = f"{API}/repos/{self.repo}{path}"
+        if self._client is not None:
+            response = await self._client.request(method, url, headers=self._headers, **kwargs)
+        else:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.request(method, url, headers=self._headers, **kwargs)
+        if response.status_code >= 400:
+            raise CapabilityRepairGithubError(
+                f"GitHub {method} {path} failed: HTTP {response.status_code}"
+            )
+        if response.status_code == 204 or not response.content:
+            return None
+        return response.json()
+
+    async def dispatch(
+        self,
+        *,
+        job_id: str,
+        brief: str,
+        plan_fingerprint: str,
+        budget_usd: float,
+        base_ref: str = "main",
+    ) -> None:
+        await self._request(
+            "POST",
+            f"/actions/workflows/{self.workflow}/dispatches",
+            json={
+                "ref": "main",
+                "inputs": {
+                    "job_id": job_id,
+                    "plan_fingerprint": plan_fingerprint,
+                    "base_ref": base_ref,
+                    "max_budget_usd": f"{float(budget_usd):.2f}",
+                    "brief": brief,
+                },
+            },
+        )
+
+    async def find_run(self, *, job_id: str) -> dict[str, Any] | None:
+        """The workflow run whose run-name carries the job id."""
+        data = await self._request(
+            "GET",
+            f"/actions/workflows/{self.workflow}/runs",
+            params={"event": "workflow_dispatch", "per_page": 30},
+        )
+        for run in (data or {}).get("workflow_runs") or []:
+            if job_id in str(run.get("display_title") or run.get("name") or ""):
+                return {
+                    "id": run.get("id"),
+                    "status": run.get("status"),
+                    "conclusion": run.get("conclusion"),
+                    "html_url": run.get("html_url"),
+                }
+        return None
+
+    async def find_pull(self, *, branch: str) -> dict[str, Any] | None:
+        owner = self.repo.split("/", 1)[0]
+        data = await self._request(
+            "GET",
+            "/pulls",
+            params={"head": f"{owner}:{branch}", "state": "all", "per_page": 5},
+        )
+        for pull in data or []:
+            result = parse_pr_result(pull.get("body"))
+            return {
+                "number": pull.get("number"),
+                "html_url": pull.get("html_url"),
+                "state": pull.get("state"),
+                "draft": pull.get("draft"),
+                "merged_at": pull.get("merged_at"),
+                "merge_commit_sha": pull.get("merge_commit_sha") if pull.get("merged_at") else None,
+                "files": result.get("changed_files") or [],
+                "tests": result.get("tests") or {},
+                "agent_cost_usd": result.get("agent_cost_usd"),
+            }
+        return None
+
+    async def contains(self, *, commit: str, release: str) -> bool:
+        """True when ``commit`` is an ancestor of (or equal to) ``release``."""
+        data = await self._request("GET", f"/compare/{commit}...{release}")
+        return str((data or {}).get("status") or "") in {"ahead", "identical"}

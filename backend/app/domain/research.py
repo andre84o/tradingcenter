@@ -131,3 +131,20 @@ class StrategyLabRejectRequest(BaseModel):
     """Strategy Lab "Reject": an optional reason for the audit trail."""
 
     reason: str | None = Field(default=None, max_length=500)
+
+
+class CapabilityRepairApprovalRequest(BaseModel):
+    """Capability Center "Godkänn AI-fix": approves exactly one plan.
+
+    The three values must match the issue's current evidence and its
+    current analysis plan, or the approval is refused as stale.
+    """
+
+    analysis_id: UUID
+    plan_fingerprint: str
+    evidence_fingerprint: str
+
+
+class CapabilityPlanRejectRequest(BaseModel):
+    analysis_id: UUID
+    reason: str = ""

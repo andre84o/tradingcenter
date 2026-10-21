@@ -38,6 +38,8 @@ import {
   type LabStrategy,
 } from "./strategy-lab-model";
 import { hubHash, type HubTarget } from "./research-hub-model";
+import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
+import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -77,6 +79,64 @@ export function Tile({
 
 export function TileTitle({ children }: { children: ReactNode }) {
   return <h2 className="text-lg font-semibold tracking-tight text-slate-800">{children}</h2>;
+}
+
+/** Header row of a tile opened/closed via usePersistentOpen: the whole row
+ *  toggles, the title (with chevron) is the keyboard target, `right` holds
+ *  non-interactive chips. Interactive controls belong below the row. */
+export function CollapsibleHeader({
+  open,
+  onToggle,
+  title,
+  titleExtra,
+  right,
+  className = "",
+}: {
+  open: boolean;
+  onToggle: () => void;
+  title: string;
+  /** Controls next to the title (e.g. a refresh button); clicks on them do not toggle. */
+  titleExtra?: ReactNode;
+  right?: ReactNode;
+  className?: string;
+}) {
+  const t = useT().common;
+  const hint = fill(open ? t.collapseTile : t.expandTile, { title });
+  return (
+    <div className={`flex cursor-pointer items-center justify-between gap-2 ${className}`} onClick={onToggle} title={hint}>
+      <span className="flex min-w-0 items-center gap-2">
+        <span
+          role="button"
+          tabIndex={0}
+          aria-expanded={open}
+          aria-label={hint}
+          className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onToggle();
+            }
+          }}
+        >
+          <TileTitle>{title}</TileTitle>
+          <CollapseChevron open={open} />
+        </span>
+        {titleExtra && (
+          <span className="flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+            {titleExtra}
+          </span>
+        )}
+      </span>
+      {right}
+    </div>
+  );
+}
+
+/** Pinned header band for an open, scrolling tile. A closed tile gets none:
+ *  it does not scroll, and the band's negative margins would paint over the
+ *  tile's rounded top border. */
+export function stickyHeader(open: boolean, extra = "") {
+  return open ? `sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${extra}` : "";
 }
 
 export function Label({ children }: { children: ReactNode }) {
@@ -1162,6 +1222,9 @@ export function ResearchTiles({
   });
 
   const ch = useChallengers(apiUrl);
+  const [strategyOpen, toggleStrategy] = usePersistentOpen("strategy-lab-open");
+  const [championOpen, toggleChampion] = usePersistentOpen("champion-open");
+  const [challengersOpen, toggleChallengers] = usePersistentOpen("challengers-open");
   const latestChampion = ch.data?.history?.[0] ?? null;
   const challengers = ch.data?.challengers ?? [];
   const shadowed = challengers.filter((c) => c.paper_shadow_runs?.length > 0);
@@ -1171,11 +1234,18 @@ export function ResearchTiles({
   return (
     <>
       {/* STRATEGY LAB — with sparklines */}
-      <Tile id="sg-strategy" className="md:col-span-4 xl:col-span-8" maxH={maxH.strategy}>
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-          <span className="flex items-center gap-2">
-            <TileTitle>Strategy Lab</TileTitle>
-            {/* Soft refresh: the current rows stay visible until the reload lands. */}
+      <Tile
+        id="sg-strategy"
+        className={`md:col-span-4 xl:col-span-8${strategyOpen ? "" : " self-start"}`}
+        maxH={strategyOpen ? maxH.strategy : undefined}
+      >
+        <div className={stickyHeader(strategyOpen, "mb-3 pb-3")} style={{ background: SURFACE }}>
+          <CollapsibleHeader
+            open={strategyOpen}
+            onToggle={toggleStrategy}
+            title="Strategy Lab"
+            titleExtra={
+            /* Soft refresh: the current rows stay visible until the reload lands. */
             <button
               type="button"
               onClick={strategies.reload}
@@ -1199,13 +1269,18 @@ export function ResearchTiles({
                 <path d="M13.5 2.5v3h-3" />
               </svg>
             </button>
-          </span>
-          {latestChampion && (
-            <span className="max-w-[60%] truncate" title={`${latestChampion.lineage} ${latestChampion.strategy_version}`}>
-              <Chip tone="accent">champion {latestChampion.lineage}</Chip>
-            </span>
-          )}
+            }
+            right={
+              latestChampion && (
+                <span className="max-w-[60%] truncate" title={`${latestChampion.lineage} ${latestChampion.strategy_version}`}>
+                  <Chip tone="accent">champion {latestChampion.lineage}</Chip>
+                </span>
+              )
+            }
+          />
         </div>
+        {strategyOpen && (
+        <>
         {labWorkflow}
         {labWorkflow && (
           <div className="mb-2">
@@ -1382,11 +1457,18 @@ export function ResearchTiles({
             </div>
           )}
         </div>
+        </>
+        )}
       </Tile>
 
       {/* CHAMPION & SHADOWS */}
-      <Tile className="md:col-span-2 xl:col-span-4" maxH={maxH.champion}>
-        <TileTitle>Champion &amp; shadows</TileTitle>
+      <Tile
+        className={`md:col-span-2 xl:col-span-4${championOpen ? "" : " self-start"}`}
+        maxH={championOpen ? maxH.champion : undefined}
+      >
+        <CollapsibleHeader open={championOpen} onToggle={toggleChampion} title="Champion & shadows" />
+        {championOpen && (
+        <>
         <ChampionHealthPanel apiUrl={apiUrl} />
         {latestChampion ? (
           <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
@@ -1428,14 +1510,20 @@ export function ResearchTiles({
             );
           })}
         </div>
+        </>
+        )}
       </Tile>
 
       {/* CHALLENGERS */}
-      <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={maxH.challengers}>
-        <div className="mb-3 flex items-center justify-between">
-          <TileTitle>Challengers</TileTitle>
-          <Chip tone="neutral">{t.lab.observational}</Chip>
-        </div>
+      <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={challengersOpen ? maxH.challengers : undefined}>
+        <CollapsibleHeader
+          open={challengersOpen}
+          onToggle={toggleChallengers}
+          title="Challengers"
+          className={challengersOpen ? "mb-3" : ""}
+          right={<Chip tone="neutral">{t.lab.observational}</Chip>}
+        />
+        {challengersOpen && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-2">
             {challengers.length === 0 ? (
@@ -1553,6 +1641,7 @@ export function ResearchTiles({
             </div>
           </div>
         </div>
+        )}
       </Tile>
     </>
   );
@@ -1609,18 +1698,6 @@ type Finding = {
   };
 };
 
-type EvidencePolicy = {
-  status: string;
-  result_json?: {
-    supported_features?: string[];
-    metrics?: {
-      same_symbol_replications?: number;
-      cross_symbol_confirmations?: number;
-      supported_feature_count?: number;
-    };
-  };
-};
-
 type ResearchJob = {
   id: string;
   status: string;
@@ -1645,19 +1722,6 @@ type ResearchJob = {
   }>;
 };
 
-type CapabilityNotice = {
-  id: string;
-  feature_key: string;
-  feature_name: string;
-  feature_name_sv?: string;
-  source_label?: string | null;
-  source_labels?: string[];
-  occurrence_count?: number;
-  state: "decision" | "definition" | "working" | "internal" | "done";
-  message_sv: string;
-  updated_at?: string | null;
-};
-
 /** Swedish 24h date + time, e.g. "7 okt 14:32" (adds the year when not current). */
 function svDateTime(iso: string | null | undefined, locale: string = "sv-SE") {
   if (!iso) return null;
@@ -1674,18 +1738,6 @@ function svDateTime(iso: string | null | undefined, locale: string = "sv-SE") {
   }).format(d);
 }
 
-type CapabilityPayload = {
-  notices: CapabilityNotice[];
-  summary: {
-    total: number;
-    needs_decision: number;
-    needs_definition: number;
-    system_working: number;
-    internal_error: number;
-    done: number;
-  };
-};
-
 // Stage keys in pipeline order; labels come from t.learning.ingestion.stages.
 const STAGES = ["ingest", "transcribe", "detect_scenes", "analyze_visuals", "extract_rules", "backtest", "validate"] as const;
 const STAGE_INDEX: Record<string, number> = {
@@ -1701,23 +1753,13 @@ const STAGE_INDEX: Record<string, number> = {
 };
 const DONE_STATUSES = ["completed", "done", "ready", "succeeded"];
 
-/** Per-state colours for capability notices: bg tint, accent, and message text.
- *  Labels come from t.learning.capability.states. */
-const NOTICE_STYLE: Record<CapabilityNotice["state"], { bg: string; fg: string; text: string }> = {
-  decision: { bg: "#f7f0df", fg: AMBER, text: "#7a5b12" },
-  definition: { bg: "#e6eef6", fg: "#3f6f99", text: "#365e82" },
-  working: { bg: "#e2f1ea", fg: ACCENT, text: "#2f6b55" },
-  internal: { bg: "#f6e8e8", fg: NEG, text: "#8e3b3d" },
-  done: { bg: "#e4f0ea", fg: POS, text: "#2f6b55" },
-};
-
 const jobTitle = (j: ResearchJob, fallback: string) => j.title || j.original_filename || j.source_url || fallback;
 
+/** Capability Center issues (shared by the tile and the Workers summary). */
 export function useCapabilities(apiUrl: string) {
   return useLoad(
     [apiUrl],
-    async (getToken, force) =>
-      apiGet<CapabilityPayload>(apiUrl, "/v1/research/capability-notices?limit=100", await getToken(), force),
+    async (getToken, force) => apiGet<CapabilityPayload>(apiUrl, CAPABILITY_PATH, await getToken(), force),
     30_000,
   );
 }
@@ -2011,44 +2053,14 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
   );
 }
 
-/** Centred rank-IC bar (−0.3 … 0 … +0.3) with ICIR; hidden for pre-v1.3 runs. */
-function RankIcBar({ finding }: { finding: Finding }) {
-  const t = useT();
-  const eff = finding.result_json?.effectiveness;
-  const ic = eff?.status === "available" ? num(eff.rank_ic ?? null) : null;
-  const icir = eff?.status === "available" ? num(eff.icir ?? null) : null;
-  if (ic === null) return null;
-  const w = Math.min(1, Math.abs(ic) / 0.3) * 50;
-  return (
-    <div className="mt-2" title={t.learning.findings.rankIcTitle}>
-      <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
-        <span className="text-slate-500">rank IC</span>
-        <span>
-          <span className="font-semibold" style={{ color: toneColor(ic) }}>
-            {ic >= 0 ? "+" : ""}
-            {ic.toFixed(3)}
-          </span>
-          {icir !== null && <span className="text-slate-500"> · ICIR {icir.toFixed(2)}</span>}
-        </span>
-      </div>
-      <div className="relative h-2 w-full overflow-hidden rounded-full" style={{ background: SURFACE }}>
-        <div className="absolute inset-y-0 left-1/2 w-px" style={{ background: BORDER }} />
-        <div
-          className="absolute inset-y-0 rounded-full"
-          style={{ background: ic >= 0 ? POS : NEG, left: ic >= 0 ? "50%" : `${50 - w}%`, width: `${w}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-/** Learning + Cost-drag + Research ingestion + Capability center (demo order). */
+/** Cost-drag + Research ingestion (the Capability center tile is
+ *  CapabilityCenterTile in capability-center.tsx, rendered right after). */
 export function LearningTiles({
   apiUrl,
   maxH,
 }: {
   apiUrl: string;
-  maxH: { learning?: number; costDrag?: number; ingestion?: number; capability?: number };
+  maxH: { costDrag?: number; ingestion?: number };
 }) {
   const t = useT();
   const dateLocale = useDateLocale();
@@ -2058,46 +2070,23 @@ export function LearningTiles({
     const runs = list.analyses ?? [];
     const latest = runs[0];
     if (!latest) return null;
-    // The newest runs can have no persisted findings; show the newest run that has some.
+    // The newest runs can have no persisted findings; cost-drag reads the newest run that has some.
     let run = latest;
-    let findings: Finding[] = [];
     for (const r of runs) {
       const f = await apiGet<{ findings: Finding[] }>(apiUrl, `/v1/learning/analyses/${r.id}/findings`, token, force)
         .then((x) => x.findings ?? [])
         .catch(() => [] as Finding[]);
       if (f.length > 0) {
         run = r;
-        findings = f;
         break;
       }
     }
-    const [detail, policy] = await Promise.all([
-      apiGet<AnalysisDetail>(apiUrl, `/v1/learning/analyses/${run.id}`, token, force),
-      apiGet<EvidencePolicy>(apiUrl, `/v1/learning/analyses/${run.id}/evidence-policy`, token, force).catch(() => null),
-    ]);
-    return { detail, findings, policy, run, latest };
+    const detail = await apiGet<AnalysisDetail>(apiUrl, `/v1/learning/analyses/${run.id}`, token, force);
+    return { detail, run, latest };
   });
   const jobs = useJobs(apiUrl);
-  const caps = useCapabilities(apiUrl);
 
   const a = analysis.data;
-  const supported = new Set(a?.policy?.result_json?.supported_features ?? []);
-  const metrics = a?.policy?.result_json?.metrics;
-  const sampleSize = a?.detail.sample_size ?? 0;
-  const absIc = (f: Finding) => Math.abs(num(f.result_json?.effectiveness?.rank_ic ?? null) ?? 0);
-  // signal first, then no_signal, unscored, and features without data last
-  const statusRank: Record<string, number> = { signal: 0, no_signal: 1, unscored: 2, no_data: 3 };
-  const features = [...(a?.findings ?? [])]
-    .sort(
-      (x, y) =>
-        (statusRank[x.status] ?? 2) - (statusRank[y.status] ?? 2) ||
-        absIc(y) - absIc(x) ||
-        Math.abs(num(y.effect_size) ?? 0) - Math.abs(num(x.effect_size) ?? 0),
-    )
-    .slice(0, 8);
-  const regimes = a?.detail.result_json?.regime_summaries ?? [];
-  const failures = a?.detail.result_json?.failure_modes ?? [];
-
   const cdRaw = a?.detail.result_json?.cost_drag_attribution;
   const raRaw = a?.detail.result_json?.return_attribution;
   const cd = (k: string) => num(cdRaw?.[k] ?? null);
@@ -2110,165 +2099,24 @@ export function LearningTiles({
     { k: "economic", label: t.learning.costDrag.steps.economic, v: cd("mean_economic_return_pct") },
   ];
   const hasDrag = dragSteps.some((s) => s.v !== null);
-  const evidence = a?.policy?.status ?? null;
 
-  const capSum = caps.data?.summary;
-  const notices = caps.data?.notices ?? [];
-  const [capFilter, setCapFilter] = useState<CapabilityNotice["state"] | null>(null);
-  const [noticesOpen, setNoticesOpen] = useState(false);
-  const shownNotices = capFilter ? notices.filter((n) => n.state === capFilter) : notices;
-  const toggleCapFilter = (state: CapabilityNotice["state"]) => {
-    const next = capFilter === state ? null : state;
-    setCapFilter(next);
-    if (next) setNoticesOpen(true);
-  };
+  const [costDragOpen, toggleCostDrag] = usePersistentOpen("cost-drag-open");
+  const [ingestionOpen, toggleIngestion] = usePersistentOpen("ingestion-open");
+
+  // Closed tiles show only their header; self-start keeps a closed tile from
+  // stretching to the height of open neighbours in the same grid row.
+  const closedCls = (open: boolean) => (open ? "" : " self-start");
 
   return (
     <>
-      {/* LEARNING — features */}
-      <Tile id="sg-learning" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.learning}>
-        {/* fixed header: title + which run is shown stay visible while findings scroll */}
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-1 pt-5" style={{ background: SURFACE }}>
-          <div className="mb-2 flex items-center justify-between">
-            <TileTitle>{t.learning.findings.title}</TileTitle>
-            {evidence && (
-              <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
-                {labelFor(t.learning.enums.evidencePolicy, evidence).toLowerCase()}
-              </Chip>
-            )}
-          </div>
-          {a && (
-            <>
-              <p className="mb-2 text-xs tabular-nums text-slate-500">
-                {fill(t.learning.findings.run, {
-                  at: a.run.created_at?.slice(0, 16).replace("T", " ") ?? "—",
-                  source: humanize(a.run.data_source),
-                })}
-                {a.run.symbol ? ` · ${a.run.symbol}` : ""}
-                {a.run.lineage ? ` · ${a.run.lineage}` : ""} · n={a.run.sample_size}
-              </p>
-              {a.run.id !== a.latest.id && (
-                <p className="mb-3 rounded-lg px-2.5 py-1.5 text-xs" style={{ background: "#f7f0df", color: "#7a5b12" }}>
-                  {fill(t.learning.findings.olderRunNotice, { at: a.latest.created_at?.slice(0, 16).replace("T", " ") ?? "—" })}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-        {!a ? (
-          <Status s={analysis} empty={t.learning.findings.noAnalysis} />
-        ) : (
-          <>
-            {metrics && (
-              <p className="mb-3 text-xs text-slate-500 tabular-nums">
-                {fill(t.learning.findings.metrics, {
-                  supported: metrics.supported_feature_count ?? 0,
-                  same: metrics.same_symbol_replications ?? 0,
-                  cross: metrics.cross_symbol_confirmations ?? 0,
-                })}
-              </p>
-            )}
-            {features.length === 0 && <Empty>{t.learning.findings.empty}</Empty>}
-            <div className="space-y-2">
-              {features.map((f) => {
-                const effect = num(f.effect_size);
-                const consistency = (num(f.direction_consistency) ?? 0) * 100;
-                const n = f.winner_samples + f.loser_samples;
-                const coverage = sampleSize > 0 ? (n / sampleSize) * 100 : null;
-                return (
-                  <div key={f.id} className="rounded-xl p-3" style={{ background: SURFACE_ALT }}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-slate-800">{humanize(f.feature_name)}</span>
-                      <Chip tone={f.status === "signal" ? "pos" : "neutral"}>{labelFor(t.learning.enums.featureStatus, f.status)}</Chip>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-slate-500">
-                      {effect !== null && (
-                        <span style={{ color: toneColor(effect) }}>
-                          {fill(t.learning.findings.effect, { v: `${effect >= 0 ? "+" : ""}${effect.toFixed(2)}` })}
-                        </span>
-                      )}
-                      <span>{fill(t.learning.findings.consistent, { n: consistency.toFixed(0) })}</span>
-                      {coverage !== null && <span>{fill(t.learning.findings.coverage, { n: coverage.toFixed(0) })}</span>}
-                      <span>n={n}</span>
-                    </div>
-                    {supported.has(f.feature_name) && (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        <Chip tone="pos">{t.learning.findings.evidenceSupported}</Chip>
-                      </div>
-                    )}
-                    <div className="mt-1.5">
-                      <Bar value={consistency} tone={f.status === "signal" ? ACCENT : "#94a3b8"} />
-                    </div>
-                    <RankIcBar finding={f} />
-                  </div>
-                );
-              })}
-            </div>
-
-            {regimes.length > 0 && (
-              <div className="mt-5">
-                <Label>{t.learning.regimePerf.title}</Label>
-                <div className="mt-2 overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-slate-500">
-                        <th className="pb-1 text-left font-medium">{t.learning.regimePerf.regimeVol}</th>
-                        <th className="pb-1 text-right font-medium">{t.learning.regimePerf.win}</th>
-                        <th className="pb-1 text-right font-medium">{t.learning.regimePerf.mean}</th>
-                        <th className="pb-1 text-right font-medium">MFE / MAE</th>
-                        <th className="pb-1 text-right font-medium">n</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {regimes.map((r, i) => {
-                        const mean = num(r.mean_return_pct) ?? 0;
-                        return (
-                          <tr key={i}>
-                            <td className="py-0.5 text-slate-700">
-                              {humanize(r.primary_regime)} · {labelFor(t.learning.enums.volatility, r.volatility_state)}
-                            </td>
-                            <td className="py-0.5 text-right tabular-nums text-slate-600">{(num(r.win_rate_pct) ?? 0).toFixed(1)}%</td>
-                            <td className="py-0.5 text-right tabular-nums" style={{ color: toneColor(mean) }}>{pct(mean, 2)}</td>
-                            <td className="py-0.5 text-right tabular-nums">
-                              <span style={{ color: POS }}>{pct(num(r.mean_mfe_pct) ?? 0, 2)}</span>
-                              <span className="text-slate-400"> / </span>
-                              <span style={{ color: NEG }}>{pct(num(r.mean_mae_pct) ?? 0, 2)}</span>
-                            </td>
-                            <td className="py-0.5 text-right tabular-nums text-slate-500">{r.samples ?? 0}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {failures.length > 0 && (
-              <div className="mt-4 rounded-xl p-3" style={{ background: "#f6e8e8" }}>
-                <Label>{t.learning.regimePerf.whereItLoses}</Label>
-                <div className="mt-1.5 space-y-1">
-                  {failures.map((fm, i) => (
-                    <div key={i} className="flex items-center justify-between text-xs tabular-nums">
-                      <span className="text-slate-700">
-                        {humanize(fm.primary_regime)} · {labelFor(t.learning.enums.volatility, fm.volatility_state)}
-                      </span>
-                      <span style={{ color: NEG }}>
-                        {pct(num(fm.mean_return_pct) ?? 0, 2)} ·{" "}
-                        {fill(t.learning.regimePerf.winLoss, { wins: fm.wins ?? 0, losses: fm.losses ?? 0 })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </Tile>
-
       {/* COST-DRAG ATTRIBUTION + sources */}
-      <Tile className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.costDrag}>
-        <TileTitle>{t.learning.costDrag.title}</TileTitle>
+      <Tile
+        className={`md:col-span-3 xl:col-span-4${closedCls(costDragOpen)}`}
+        maxH={costDragOpen ? maxH.costDrag : undefined}
+      >
+        <CollapsibleHeader open={costDragOpen} onToggle={toggleCostDrag} title={t.learning.costDrag.title} />
+        {costDragOpen && (
+        <>
         {!hasDrag ? (
           <div className="mt-3">
             <Status s={analysis} empty={t.learning.costDrag.empty} />
@@ -2369,158 +2217,35 @@ export function LearningTiles({
             )}
           </div>
         </div>
+        </>
+        )}
       </Tile>
 
       {/* RESEARCH INGESTION */}
-      <Tile id="sg-ingestion" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.ingestion}>
+      <Tile
+        id="sg-ingestion"
+        className={`md:col-span-3 xl:col-span-4${closedCls(ingestionOpen)}`}
+        maxH={ingestionOpen ? maxH.ingestion : undefined}
+      >
         {/* fixed header: title + add-source stay visible while the jobs scroll */}
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pt-5" style={{ background: SURFACE }}>
-          <div className="mb-3 flex items-center justify-between">
-            <TileTitle>{t.learning.ingestion.title}</TileTitle>
-            <Chip tone="neutral">{fill(t.learning.ingestion.jobs, { n: (jobs.data ?? []).length })}</Chip>
-          </div>
-          <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />
+        <div className={stickyHeader(ingestionOpen, "mb-3")} style={{ background: SURFACE }}>
+          <CollapsibleHeader
+            open={ingestionOpen}
+            onToggle={toggleIngestion}
+            title={t.learning.ingestion.title}
+            className={ingestionOpen ? "mb-3" : ""}
+            right={<Chip tone="neutral">{fill(t.learning.ingestion.jobs, { n: (jobs.data ?? []).length })}</Chip>}
+          />
+          {ingestionOpen && <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />}
         </div>
-        <div className="space-y-2">
-          {(jobs.data ?? []).length === 0 ? (
-            <Status s={jobs} empty={t.learning.ingestion.empty} />
-          ) : (
-            (jobs.data ?? []).map((job) => <IngestionJob key={job.id} job={job} />)
-          )}
-        </div>
-      </Tile>
-
-      {/* CAPABILITY CENTER */}
-      <Tile id="sg-capability" className="md:col-span-3 xl:col-span-6 2xl:col-span-3" maxH={maxH.capability}>
-        {/* fixed header: title + status filters stay visible while the notices scroll */}
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-          <div className="mb-3 flex items-center justify-between">
-            <TileTitle>{t.learning.capability.title}</TileTitle>
-            {capSum && (
-              <Chip tone={capSum.internal_error > 0 ? "neg" : "pos"}>{fill(t.learning.capability.doneCount, { n: capSum.done })}</Chip>
+        {ingestionOpen && (
+          <div className="space-y-2">
+            {(jobs.data ?? []).length === 0 ? (
+              <Status s={jobs} empty={t.learning.ingestion.empty} />
+            ) : (
+              (jobs.data ?? []).map((job) => <IngestionJob key={job.id} job={job} />)
             )}
           </div>
-          {!capSum ? (
-            <Status s={caps} />
-          ) : (
-            <div className="grid grid-cols-5 gap-1.5">
-              {(
-                [
-                  { v: capSum.needs_decision, state: "decision" },
-                  { v: capSum.needs_definition, state: "definition" },
-                  { v: capSum.system_working, state: "working" },
-                  { v: capSum.internal_error, state: "internal" },
-                  { v: capSum.done, state: "done" },
-                ] as const
-              ).map((c) => {
-                const st = NOTICE_STYLE[c.state];
-                const short = t.learning.capability.short[c.state];
-                const full = t.learning.capability.states[c.state];
-                const active = capFilter === c.state;
-                const dimmed = capFilter !== null && !active;
-                return (
-                  <button
-                    key={c.state}
-                    type="button"
-                    onClick={() => toggleCapFilter(c.state)}
-                    aria-pressed={active}
-                    title={
-                      active
-                        ? fill(t.learning.capability.filterOn, { state: full })
-                        : fill(t.learning.capability.filterOff, { state: full, n: c.v })
-                    }
-                    className="flex min-w-0 flex-col items-center justify-center rounded-lg px-1 py-2 text-center transition-opacity"
-                    style={{
-                      background: c.v > 0 || active ? st.bg : SURFACE_ALT,
-                      boxShadow: active ? `inset 0 0 0 2px ${st.fg}` : undefined,
-                      opacity: dimmed ? 0.45 : 1,
-                    }}
-                  >
-                    <span
-                      className="text-lg font-semibold leading-none tabular-nums"
-                      style={{ color: c.v > 0 || active ? st.fg : "#94a3b8" }}
-                    >
-                      {c.v}
-                    </span>
-                    <span className="mt-1 w-full truncate text-xs text-slate-600">{short}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        {capSum && (
-          <>
-            <div className="mt-3">
-              <Expandable
-                open={noticesOpen}
-                onOpenChange={setNoticesOpen}
-                title={
-                  <>
-                    <Label>
-                      {capFilter
-                        ? fill(t.learning.capability.noticesFiltered, { shown: shownNotices.length, total: notices.length })
-                        : fill(t.learning.capability.notices, { n: notices.length })}
-                    </Label>
-                    {capFilter && (
-                      <span
-                        className="rounded-full px-2 py-0.5 text-xs font-medium"
-                        style={{ background: NOTICE_STYLE[capFilter].bg, color: NOTICE_STYLE[capFilter].fg }}
-                      >
-                        {t.learning.capability.states[capFilter]}
-                      </span>
-                    )}
-                  </>
-                }
-              >
-                <div className="space-y-2">
-                  {shownNotices.length === 0 && <Empty>{t.learning.capability.noNotices}</Empty>}
-                  {shownNotices.map((n) => {
-                    const st = NOTICE_STYLE[n.state] ?? NOTICE_STYLE.definition;
-                    const stLabel = t.learning.capability.states[n.state] ?? t.learning.capability.states.definition;
-                    const updated = svDateTime(n.updated_at, dateLocale);
-                    const sources = n.source_labels?.length ? n.source_labels : n.source_label ? [n.source_label] : [];
-                    return (
-                      <div
-                        key={n.id}
-                        className="min-w-0 overflow-hidden rounded-lg border-l-4 p-2.5"
-                        style={{ background: SURFACE, borderLeftColor: st.fg }}
-                      >
-                        <div className="flex min-w-0 items-start justify-between gap-2">
-                          <span className="min-w-0 break-words text-sm font-medium text-slate-800">
-                            {n.feature_name_sv || n.feature_name}
-                          </span>
-                          <span
-                            className="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
-                            style={{ background: st.bg, color: st.fg }}
-                          >
-                            {stLabel}
-                          </span>
-                        </div>
-                        <p className="mt-1 break-words text-xs" style={{ color: st.text }}>
-                          {n.message_sv}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs tabular-nums text-slate-500">
-                          <span className="min-w-0 break-words">
-                            {sources.join(", ")}
-                            {n.occurrence_count ? `${sources.length ? " · " : ""}${n.occurrence_count}×` : ""}
-                          </span>
-                          {updated && (
-                            <span
-                              className="shrink-0 whitespace-nowrap text-slate-400"
-                              title={fill(t.learning.capability.updated, { at: n.updated_at ?? "" })}
-                            >
-                              {updated}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Expandable>
-            </div>
-          </>
         )}
       </Tile>
     </>
@@ -2704,144 +2429,6 @@ export function CalibrationTable({ apiUrl }: { apiUrl: string }) {
         {fill(t.learning.calibration.footnote, { n: run.observation_count, date: run.created_at.slice(0, 10) })}
       </p>
     </>
-  );
-}
-
-type MarketRegime = {
-  symbol: string;
-  observed_at: string;
-  regime: {
-    primary_regime?: string;
-    directional_state?: string;
-    volatility_state?: string;
-    volatility_ratio?: string | null;
-    local_consensus?: string;
-    macro_consensus?: string;
-    trend_agreement?: boolean;
-    local_bias?: string | number | null;
-    macro_bias?: string | number | null;
-  };
-};
-
-/** Regime tile: deterministic market regime from the latest decision, with a
- *  quant-derived fallback while the endpoint is unavailable. */
-export function RegimeTile({
-  apiUrl,
-  symbol,
-  fallback,
-  newsRegime,
-  maxH,
-}: {
-  apiUrl: string;
-  symbol: string | null;
-  fallback: { direction: string; agreement: number; timeframes: number };
-  newsRegime?: string | null;
-  maxH?: number;
-}) {
-  const t = useT();
-  const s = useLoad(
-    [apiUrl, symbol],
-    async (getToken, force) =>
-      symbol
-        ? apiGet<MarketRegime>(apiUrl, `/v1/market-regime/latest?symbol=${encodeURIComponent(symbol)}`, await getToken(), force)
-        : null,
-    60_000,
-  );
-  const r = s.data?.regime;
-  const dirTone = (d?: string | null): ChipTone => (d === "bullish" ? "pos" : d === "bearish" ? "neg" : "neutral");
-  const biasBar = (label: string, v: number | null) =>
-    v === null ? null : (
-      <div>
-        <div className="mb-1 flex items-center justify-between">
-          <span className="text-sm text-slate-600">{label}</span>
-          <span className="text-sm font-semibold tabular-nums" style={{ color: toneColor(v) }}>
-            {v >= 0 ? "+" : ""}
-            {v.toFixed(2)}
-          </span>
-        </div>
-        {/* centred bias bar: −1 … 0 … +1 */}
-        <div className="relative h-2 w-full overflow-hidden rounded-full" style={{ background: SURFACE_ALT }}>
-          <div className="absolute inset-y-0 left-1/2 w-px" style={{ background: BORDER }} />
-          <div
-            className="absolute inset-y-0 rounded-full"
-            style={{
-              background: v >= 0 ? POS : NEG,
-              left: v >= 0 ? "50%" : `${50 - Math.min(1, Math.abs(v)) * 50}%`,
-              width: `${Math.min(1, Math.abs(v)) * 50}%`,
-            }}
-          />
-        </div>
-      </div>
-    );
-
-  return (
-    <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={maxH}>
-      <TileTitle>{t.learning.regime.title}</TileTitle>
-      {!symbol ? (
-        <div className="mt-3">
-          <Empty>{t.learning.regime.noMarketData}</Empty>
-        </div>
-      ) : r ? (
-        <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">{t.learning.regime.primary}</span>
-            <Chip tone="accent">{humanize(r.primary_regime)}</Chip>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">{t.learning.regime.direction}</span>
-            <Chip tone={dirTone(r.directional_state)}>{humanize(r.directional_state)}</Chip>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">{t.learning.regime.volatility}</span>
-            <Chip>
-              {labelFor(t.learning.enums.volatility, r.volatility_state)}
-              {num(r.volatility_ratio ?? null) !== null ? ` · ×${num(r.volatility_ratio ?? null)!.toFixed(2)}` : ""}
-            </Chip>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">{t.learning.regime.trendAgreement}</span>
-            <Chip tone={r.trend_agreement ? "pos" : "warn"}>
-              {r.trend_agreement
-                ? t.learning.regime.localEqualsMacro
-                : `${labelFor(t.common.enums.direction, r.local_consensus)} / ${labelFor(t.common.enums.direction, r.macro_consensus)}`}
-            </Chip>
-          </div>
-          {biasBar(t.learning.regime.localBias, num(r.local_bias ?? null))}
-          {biasBar(t.learning.regime.macroBias, num(r.macro_bias ?? null))}
-          <p className="text-xs text-slate-500 tabular-nums">
-            {s.data?.symbol} · {s.data?.observed_at.slice(11, 16)} UTC
-          </p>
-        </div>
-      ) : (
-        <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">{t.learning.regime.symbol}</span>
-            <Chip tone="accent">{symbol}</Chip>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm text-slate-600">{t.learning.regime.direction}</span>
-            <Chip tone={dirTone(fallback.direction)}>{labelFor(t.common.enums.direction, fallback.direction, "")}</Chip>
-          </div>
-          {newsRegime && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm text-slate-600">{t.learning.regime.newsRegime}</span>
-              <Chip>{humanize(newsRegime)}</Chip>
-            </div>
-          )}
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-sm text-slate-600">{t.learning.regime.trendAgreement}</span>
-              <span className="text-sm font-semibold tabular-nums text-slate-800">{Math.round(fallback.agreement * 100)}%</span>
-            </div>
-            <Bar value={fallback.agreement * 100} tone={ACCENT} />
-            <p className="mt-1 text-xs text-slate-500">
-              {fill(t.learning.regime.timeframes, { n: fallback.timeframes })}
-              {s.loading ? "" : t.learning.regime.endpointUnavailable}
-            </p>
-          </div>
-        </div>
-      )}
-    </Tile>
   );
 }
 
@@ -3463,6 +3050,7 @@ export function ColonyTile({
   const tt = t.colony.tile;
   const te = t.colony.enums;
   const dateLocale = useDateLocale();
+  const [open, toggleOpen] = usePersistentOpen("colony-open");
   const [filter, setFilter] = useState<ColonyFilter>("active");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Soft refresh: re-fetch server data (overview) without reloading the page or losing UI state.
@@ -3503,13 +3091,40 @@ export function ColonyTile({
   ];
 
   return (
-    <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={open ? maxH : undefined}>
+      {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
+      <div
+        className={`flex cursor-pointer flex-wrap items-center justify-between gap-2 ${
+          open ? "sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" : ""
+        }`}
+        style={{ background: SURFACE }}
+        onClick={toggleOpen}
+      >
         <span className="flex items-center gap-2">
-          <TileTitle>{tt.title}</TileTitle>
+          <span
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            aria-controls="sg-colony-body"
+            aria-label={open ? tt.collapse : tt.expand}
+            title={open ? tt.collapse : tt.expand}
+            className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggleOpen();
+              }
+            }}
+          >
+            <TileTitle>{tt.title}</TileTitle>
+            <CollapseChevron open={open} />
+          </span>
           <button
             type="button"
-            onClick={refresh}
+            onClick={(event) => {
+              event.stopPropagation();
+              refresh();
+            }}
             disabled={refreshing}
             title={tt.refresh}
             aria-label={tt.refresh}
@@ -3536,22 +3151,24 @@ export function ColonyTile({
             </span>
           )}
         </span>
-        <div className="flex flex-wrap items-center gap-1">
-          {filters.map((f) => (
-            <button
-              key={f.k}
-              type="button"
-              onClick={() => setFilter(f.k)}
-              className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
-              style={{ background: filter === f.k ? ACCENT : SURFACE_ALT, color: filter === f.k ? "#fff" : "#64748b" }}
-            >
-              {f.label} <span className="tabular-nums opacity-80">{counts[f.k]}</span>
-            </button>
-          ))}
-        </div>
+        {open && (
+          <div className="flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>
+            {filters.map((f) => (
+              <button
+                key={f.k}
+                type="button"
+                onClick={() => setFilter(f.k)}
+                className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
+                style={{ background: filter === f.k ? ACCENT : SURFACE_ALT, color: filter === f.k ? "#fff" : "#64748b" }}
+              >
+                {f.label} <span className="tabular-nums opacity-80">{counts[f.k]}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {agents.length === 0 ? (
+      {!open ? null : agents.length === 0 ? (
         <Empty>{tt.noAgents}</Empty>
       ) : (
         <>

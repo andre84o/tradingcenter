@@ -320,6 +320,27 @@ body {
 .sage-dashboard .sage-scroll::-webkit-scrollbar-thumb:hover {
   background: #b9cbbd;
 }
+/* Capability Center action buttons: raised at rest, lift on hover, sink
+   while pressed. --cap-fg is the button's tone colour (set inline). */
+.sage-dashboard .cap-action {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.7);
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+}
+.sage-dashboard .cap-action:not(:disabled):hover {
+  transform: translateY(-1px);
+  filter: brightness(0.98) saturate(1.1);
+  box-shadow:
+    0 3px 8px -2px color-mix(in srgb, var(--cap-fg) 30%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.7);
+}
+.sage-dashboard .cap-action:not(:disabled):active {
+  transform: translateY(0);
+  filter: brightness(0.94);
+  box-shadow: inset 0 2px 4px color-mix(in srgb, var(--cap-fg) 25%, transparent);
+}
+.sage-dashboard .cap-action:disabled {
+  box-shadow: none;
+}
 /* Range calendar in the Sage palette. shadcn's defaults paint the range
    middle with --muted (near white), which disappears on the sage surface,
    and the endpoints with --primary (near black). */

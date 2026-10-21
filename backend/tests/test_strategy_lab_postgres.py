@@ -1,4 +1,4 @@
-"""Strategy Lab against PostgreSQL (migration 094): idempotent approval and
+"""Strategy Lab against PostgreSQL (migration 095): idempotent approval and
 build, the append-only audit trail, discovery runs and the Capability
 Center hand-off. Skipped without TEST_DATABASE_URL."""
 
