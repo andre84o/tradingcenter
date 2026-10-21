@@ -175,20 +175,20 @@ def test_every_candidate_insert_path_names_the_candidate() -> None:
 
 
 def test_strategy_lab_shows_the_strategy_name() -> None:
-    identity = (REPO_ROOT / "app/dashboard/strategy-identity.ts").read_text(
+    model = (REPO_ROOT / "app/dashboard/strategy-lab-model.ts").read_text(
         encoding="utf-8"
     )
-    assert "strategy.strategy_full_name?.trim() || strategy.name" in identity
+    assert "s.strategy_full_name?.trim() || s.title?.trim()" in model
     tiles = (REPO_ROOT / "app/dashboard/sage-live-tiles.tsx").read_text(
         encoding="utf-8"
     )
-    assert "strategy_full_name?: string | null;" in tiles
-    assert "{strategyDisplayName(s)}" in tiles
-    assert "title={s.name}" in tiles
+    assert "{labStrategyName(s)}" in tiles
+    assert "title={run.name}" in tiles
     listing = Path("app/services/research_results_repository.py").read_text(
         encoding="utf-8"
     )
     assert "c.full_name as strategy_full_name" in listing
+    assert "c.full_name, c.last_name, c.strategy_number" in listing
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not configured")
