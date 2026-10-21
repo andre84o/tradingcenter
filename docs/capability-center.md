@@ -1,9 +1,24 @@
 # Capability Center (Kapabilitetscenter)
 
 Status (2026-10-21): merged in PR #379 (main `c6286a5`). Repair policy v3
-(one authorized run per dispatch, test gate, migration 096) is not deployed
-and migration 096 is not applied on the VPS; the AI code agent is not
-activated.
+(one authorized run per dispatch, test gate, migration 096) merged in PR
+#387 (main `f2cabc7`).
+
+**Verified on the VPS on 2026-10-21 on `f2cabc7`:**
+- Migration `096_capability_repair_run_binding.sql` applied through the
+  "Deploy VPS" `migrate` mode (run 39668541553: three `ALTER TABLE`,
+  `MIGRATE_OK f2cabc7…`, no historical migration re-run).
+- The API switched to `f2cabc7` through `deploy-api` (run 39668634466,
+  `API_RELEASE_VERIFIED f2cabc7…`, `DEPLOY_API_OK`, rollback `0ffc9e9`).
+- `tradingcenter-research.service` moved from `0ffc9e9` to `f2cabc7` with
+  the procedure in `docs/worker-release-operations.md`
+  (`ActiveState=active`, `NRestarts=0`, `NO_RECENT_ERRORS` in the journal
+  after 20 minutes).
+
+Not done: the GitHub environment `capability-repair`, the repository
+variable `CAPABILITY_REPAIR_API_URL` and the repair token are not set up and
+the AI code agent is not activated (`CAPABILITY_REPAIR_AGENT_ENABLED=false`),
+so the workflow and the OIDC exchange have still not run in GitHub.
 
 **Verified on the VPS on 2026-10-21 on `c6286a5`:**
 - Migration `094_capability_repair.sql` applied through the "Deploy VPS"
