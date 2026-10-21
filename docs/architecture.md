@@ -302,60 +302,142 @@ RESEARCH != PAPER != LIVE
 
 Research persistence cannot place orders, alter strategy thresholds/genomes, change Risk Guard or Python Chief behavior, activate a PAPER strategy, or promote a challenger.
 
-## Research source uploads (video, image, text, text PDF, EPUB)
+## Research source uploads (video, image, text, PDF/EPUB books)
 
 `POST /v1/research/sources/upload` (multipart: optional `file`, optional
 `notes`) accepts video (`.mp4/.mov/.webm/.mkv/.m4v`, `video_learning`),
 images (`.jpg/.jpeg/.png/.webp`, `multimodal_learning` with one vision pass),
-pasted strategy text (no file) and, since 2026-10-21, **text PDFs** (`.pdf`,
-`application/pdf`) and **DRM-free EPUBs** (`.epub`, `application/epub+zip`).
-`classify_upload()` in `backend/app/services/research_ingestion.py` returns
-`video`, `image`, `pdf` or `epub`; anything else is
-`400 Unsupported research upload format`.
+pasted strategy text (no file, `source_type = 'text'`, capped at
+`RESEARCH_MAX_SOURCE_TEXT_CHARS`, default 12000, unchanged) and **text PDFs**
+(`.pdf`, `application/pdf`) and **DRM-free EPUBs** (`.epub`,
+`application/epub+zip`). `classify_upload()` in
+`backend/app/services/research_ingestion.py` returns `video`, `image`, `pdf`
+or `epub`; anything else is `400 Unsupported research upload format`.
 
-PDF and EPUB are routed exactly like pasted text: the extracted text (prefixed
-by the optional notes, joined with a blank line) becomes `manual_text`, the
-source is stored as `source_type = 'text'` / `job_type = 'multimodal_learning'`
-with the original filename and `mime_type` `application/pdf` or
-`application/epub+zip`, and `complete_text_source()` moves it straight to
-`extract_rules`. No migration (migration 026 already allows `'text'`), no
-file is kept on disk, no OCR, no vision and no extra AI call; the only AI cost
-is the normal rule extraction/critic. `content_sha256`/`size_bytes` describe
-the uploaded file, as for image/video. Only `PostgresResearchRepository`
-implements these methods (there is no Supabase research repository).
+### PDF/EPUB books: one `document` source (migration 098)
 
-Limits and fail-closed errors (all `400`, source marked failed when it was
-already created):
+Contract: `docs/research-document-books.md`. A PDF or EPUB is no longer turned
+into a 12 000-character text source. The whole book becomes **one**
+`research_sources` row with `source_type = 'document'`, `job_type =
+'multimodal_learning'`, `retention_mode = 'keep_source'`, the stored original
+at `uploads/<source_id>/source.pdf|.epub` (`storage_key`), `content_sha256` /
+`size_bytes` of the original and `mime_type` `application/pdf` or
+`application/epub+zip`. There is no character cap on the book. The upload flow
+(`_research_document_upload` in `backend/app/main.py`):
 
-- upload size `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` (default 20 MiB; also the
-  EPUB total-uncompressed budget): "Document exceeds the configured upload
-  limit" / "EPUB expands beyond the configured size limit";
-- notes plus extracted text must fit `RESEARCH_MAX_SOURCE_TEXT_CHARS`
-  (default 12000), the same reject-not-truncate rule as pasted notes: "PDF/EPUB
-  text exceeds the configured limit of N characters" or "Strategy notes and
-  document text together exceed the configured limit of N characters";
-- PDF (`pypdf`, text layer only): encrypted → "PDF is encrypted or password
-  protected; upload an unprotected PDF"; no text → "PDF contains no extractable
-  text; it may be a scanned PDF (scanned/image-only PDFs are not supported)";
-  damaged → "PDF could not be read; the file may be damaged";
-- EPUB (standard library `zipfile` + `html.parser`): text follows
-  `META-INF/container.xml` → OPF → spine order, falling back to all
+1. bounded read (`RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES`, default 20 MiB);
+2. SHA-256 of the original and a **duplicate check** against the owner's
+   sources (`find_duplicate_source`, index `research_sources_owner_sha256_idx`):
+   a non-failed source with the same file is returned as
+   `{source, job, duplicate_of}` and nothing is parsed or stored again
+   (`create_document_source` re-checks under an advisory lock, so two
+   concurrent uploads of one file create one source; a failed source may be
+   uploaded again);
+3. `parse_document()` in a thread (pure function, nothing stored). A rejected
+   book (encrypted, DRM, damaged, scanned, zip bomb) is a `400` and leaves no
+   database row;
+4. `create_document_source` (source `ingesting`, job `queued`/`ingest`; the
+   ingest worker only claims YouTube jobs), then `store_document_files` writes
+   the original and the figures `frames/<source_id>/doc-<n>.<ext>` (atomic
+   `.part` writes);
+5. `complete_document_source` writes in **one transaction**: the source
+   (`metadata.document` per the contract, `title` from the book when empty),
+   every section as a `research_segments` row and every figure as a
+   `research_frames` row with `frame_kind = 'document_image'`, and moves the
+   job to `ready_for_analysis` at `analyze_visuals` (figures exist) or
+   `extract_rules` (no figures). On any failure after files were written the
+   files are removed and the source is marked failed.
+
+The notes sent with the upload stay separate in `metadata.input.manual_text`
+(still capped at `RESEARCH_MAX_SOURCE_TEXT_CHARS`); they are never part of a
+section's text.
+
+**Sections (`doc-split-v1`).** The extracted text is the concatenation of the
+chapter texts joined by a blank line. Chapters are EPUB spine documents with
+text, or PDF outline (bookmark) entries; a single top-level outline entry with
+two or more children is treated as the book title and its children are the
+chapters; text before the first outline chapter is a front-matter section
+with an empty heading path. A PDF without an outline is one page run
+(`chapter_count` null). Inside a chapter longer than
+`RESEARCH_DOCUMENT_SECTION_MAX_CHARS` (default 24000) the split prefers, in
+order: headings (EPUB `h1`-`h3`; PDF outline sub-entries located on their
+page, or, without an outline, conservatively detected lines such as
+`Chapter 7 ...`, `Part II ...`, `2.3 Title`), PDF page boundaries, blank-line
+paragraphs, line breaks, sentence ends, and only then a hard cut at
+whitespace. Adjacent pieces are packed greedily up to the cap. Every
+character belongs to exactly one section: `char_start`/`char_end` are
+contiguous and the parser fails closed if the concatenation of the sections
+differs from the extracted text. Each section stores its full text
+(`transcript`, never truncated), `text_sha256`, `split_version` and
+`metadata.locator`: `{"pdf": {"page_start", "page_end"}}` (1-based pages) or
+`{"epub": {"chapter_index" (1-based), "chapter_title", "href"}}`, plus
+`heading_path` (the heading stack at the section start) and `part`/`parts`
+(position of the section within its chapter).
+
+**Figures.** PDF image XObjects (page resources, form XObjects recursed up to
+three levels): JPEG (`DCTDecode`) bytes are stored as they are; 1/2/4/8-bit
+gray, 8-bit RGB and RGB-indexed raw images are re-encoded as PNG with the
+standard library. EPUB `<img src>` / SVG `<image href>` targets are resolved
+inside the zip; dimensions are read from the file header (no Pillow). Only
+what Research Vision accepts is stored: JPEG, PNG, GIF or WebP detected from
+the bytes, readable size, each side at most 8192 px, at most 32 MiB.
+Everything else is counted: `unsupported_format` (JPEG 2000, CCITT, JBIG2,
+raw CMYK, image masks, non-default `/Decode`, SVG, BMP), `unknown_size`,
+`too_large`, `missing` (absent/external EPUB targets). Images below
+`RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS` (default 40000 = width x height),
+exact duplicates (same XObject, same zip entry or same SHA-256) and images
+beyond `RESEARCH_DOCUMENT_MAX_IMAGES` (default 200) are skipped and counted
+in `metadata.document.image_skipped` (`too_small`, `duplicate`, `cap`,
+`unsupported_format`, `unknown_size`, `too_large`, `missing`, `budget`). A figure is tied to the section containing its
+position (EPUB: its place in the chapter text; text-less spine documents such
+as a cover attach to the next text; PDF: the start of its page), stored in
+the frame's `metadata.segment_index` with `locator`, `image_sha256`, `width`,
+`height`.
+
+Fail-closed errors (all `400`):
+
+- upload size `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` ("Document exceeds the
+  configured upload limit"); the same value is the EPUB total-uncompressed
+  budget ("EPUB expands beyond the configured size limit"). All chapter text is
+  read before any image, so the budget never drops text: an image that no
+  longer fits is skipped and counted as `budget`;
+- PDF (`pypdf`, text layer only): encrypted -> "PDF is encrypted or password
+  protected; upload an unprotected PDF"; no text -> "PDF contains no
+  extractable text; it may be a scanned PDF (scanned/image-only PDFs are not
+  supported)"; damaged -> "PDF could not be read; the file may be damaged";
+- EPUB (standard library `zipfile` + `html.parser`): `META-INF/container.xml`
+  -> OPF -> spine order (title/author from the OPF), falling back to all
   `.xhtml/.html/.htm` entries in name order when the OPF is unusable;
   script/style/head are skipped. At most 2000 zip entries ("EPUB has too many
   entries to be processed safely"); entries are read with a bounded read that
   ignores the declared size. `META-INF/rights.xml` or any `encryption.xml`
-  `CipherReference` that is not a font (`.otf/.ttf/.woff/.woff2`, i.e. IDPF font
-  obfuscation) → "EPUB is DRM-protected or encrypted; upload a DRM-free EPUB";
-  no text → "EPUB contains no extractable text"; damaged → "EPUB could not be
-  read; the file may be damaged".
+  `CipherReference` that is not a font (`.otf/.ttf/.woff/.woff2`, i.e. IDPF
+  font obfuscation) -> "EPUB is DRM-protected or encrypted; upload a DRM-free
+  EPUB"; no text -> "EPUB contains no extractable text"; damaged -> "EPUB
+  could not be read; the file may be damaged".
 
 Extracted text is whitespace-normalised (`normalize_extracted_text`: NUL and
 control characters dropped, runs of spaces collapsed, at most one blank line).
-Extraction runs in a thread so the API event loop is not blocked. `pypdf` is a
-backend dependency (`backend/pyproject.toml`), so a release with this change
-needs a fresh release venv (`pip install <release>/backend`), which the
-staged release flow already builds; the dependency-manifest change is flagged
-by `deploy/backend_release_preflight.py`.
+`GET /v1/research/jobs` and `GET /v1/research/jobs/{id}` return
+`content_sha256` and, for document sources, `document` (=
+`metadata.document`: `format`, `title`, `author`, `page_count`,
+`chapter_count`, `section_count`, `image_count`, `image_skipped`,
+`text_chars`, `parser`, `split_version`). `duplicate_of` appears only in the
+upload response. Only `PostgresResearchRepository` implements these methods
+(there is no Supabase research repository). `pypdf` is a backend dependency
+(`backend/pyproject.toml`); a release needs a fresh release venv, which the
+staged release flow builds.
+
+**Retention.** Document sources are `keep_source`, so the worker cleanup never
+deletes their original or figures. In addition `get_sources_due_cleanup`
+never selects any source with unresolved research: an open
+`research_feature_gaps` row (by `research_source_id` or through its
+candidate; `resolved_at is null` and status not `resolved_existing` /
+`resolved_derived` / `informational`), a queued
+`research_source_reextractions` row, a `strategy_candidates` row in
+`needs_feature`, or (document sources) a job that is not `completed`. The
+cleanup loop in `workers/research.py` also skips `keep_source`/`document`
+rows defensively. Removing a kept source remains an explicit operator action.
 
 ## Research Vision content-filter isolation
 
@@ -3978,7 +4060,7 @@ The repository now contains the complete controlled path from source research to
 - BTC/USD and ETH/USD market ingestion, deterministic Quant, support/resistance and Market Regime v2;
 - Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
 - Post-Trade Learning, forward outcome labels and AI-shadow evaluation;
-- multimodal Research Learning for video, YouTube, image, text, text PDF and DRM-free EPUB sources (see "Research source uploads");
+- multimodal Research Learning for video, YouTube, image and text sources, and whole text-PDF / DRM-free EPUB books as `document` sources (see "Research source uploads");
 - deterministic Feature Builder / Feature Engine v2 with source-grounded stateful history specs;
 - purged/embargoed walk-forward evaluation, checkpoints/resume and isolated Research Runner;
 - Historical Validation, Evidence Policy v1, immutable Strategy Versions, Challenger Registry, PAPER Shadow and Promotion Gate v2;

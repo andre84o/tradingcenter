@@ -219,6 +219,15 @@ class Settings(BaseSettings):
     research_max_image_upload_bytes: int = 20971520
     research_max_document_upload_bytes: int = 20971520
     research_max_source_text_chars: int = 12000
+    # Research documents: parsing and storage
+    # (docs/research-document-books.md). A PDF/EPUB is one `document`
+    # source with no character cap; it is split into sections of at most
+    # RESEARCH_DOCUMENT_SECTION_MAX_CHARS. Figures below
+    # RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS (width*height) are decoration;
+    # at most RESEARCH_DOCUMENT_MAX_IMAGES figures are stored per document.
+    research_document_section_max_chars: int = 24000
+    research_document_max_images: int = 200
+    research_document_image_min_pixels: int = 40000
     research_worker_poll_seconds: int = 10
     research_isolated_runner_enabled: bool = False
     research_auto_parameter_evolution_enabled: bool = False
@@ -1093,6 +1102,20 @@ class Settings(BaseSettings):
         if self.research_max_source_text_chars < 1000:
             raise ValueError(
                 "RESEARCH_MAX_SOURCE_TEXT_CHARS must be at least 1000"
+            )
+        # Research documents: parsing and storage
+        if not 1000 <= self.research_document_section_max_chars <= 60000:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_SECTION_MAX_CHARS must be between "
+                "1000 and 60000"
+            )
+        if not 0 <= self.research_document_max_images <= 2000:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_MAX_IMAGES must be between 0 and 2000"
+            )
+        if self.research_document_image_min_pixels < 0:
+            raise ValueError(
+                "RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS must not be negative"
             )
         if self.research_worker_poll_seconds < 3:
             raise ValueError(

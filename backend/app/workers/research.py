@@ -2160,6 +2160,13 @@ async def run_research_ingest_cycle() -> dict[str, int]:
         storage_key = source.get("storage_key")
         if not storage_key:
             continue
+        # Defence in depth: the selection already excludes kept sources;
+        # a kept original (every document source) is never deleted here.
+        if (
+            source.get("retention_mode") == "keep_source"
+            or source.get("source_type") == "document"
+        ):
+            continue
         source_id = UUID(str(source["id"]))
         try:
             await asyncio.to_thread(
