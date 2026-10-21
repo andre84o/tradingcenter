@@ -2111,6 +2111,7 @@ export function LearningTiles({
     <>
       {/* COST-DRAG ATTRIBUTION + sources */}
       <Tile
+        id="sg-cost-drag"
         className={`md:col-span-3 xl:col-span-4${closedCls(costDragOpen)}`}
         maxH={costDragOpen ? maxH.costDrag : undefined}
       >

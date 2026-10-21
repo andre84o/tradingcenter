@@ -240,9 +240,11 @@ const SECTIONS = [
   { id: "sg-colony", key: "colony" },
   { id: "sg-advisor", key: "advisor" },
   { id: "sg-intel", key: "intel" },
+  { id: "sg-edge", key: "edge" },
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-challengers", key: "challengers" },
   { id: "sg-research-hub", key: "researchHub" },
+  { id: "sg-cost-drag", key: "costDrag" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
   { id: "sg-system", key: "system" },
@@ -261,9 +263,12 @@ function SectionList({ active, onSelect }: { active: string; onSelect: (id: stri
             <button
               onClick={() => onSelect(s.id)}
               aria-current={on ? "true" : undefined}
-              className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors"
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                on ? "" : "hover:bg-black/[0.04]"
+              }`}
               style={{
-                background: on ? SURFACE_ALT : "transparent",
+                // Inline background only for the active row, so the hover class can apply to the others.
+                background: on ? SURFACE_ALT : undefined,
                 color: on ? ACCENT : "#64748b",
                 fontWeight: on ? 600 : 400,
               }}
@@ -732,7 +737,7 @@ export function SageDashboard({
             </Tile>
 
             {/* AI shadow edge — real shadow_summary */}
-            <Tile className="md:col-span-6 xl:col-span-12" maxH={edgeOpen ? H.edge : undefined}>
+            <Tile id="sg-edge" className="md:col-span-6 xl:col-span-12" maxH={edgeOpen ? H.edge : undefined}>
               {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
               <div
                 className={`flex cursor-pointer items-center justify-between ${
