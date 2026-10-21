@@ -10,10 +10,11 @@ Status (2026-10-21): merged in PR #379 (main `c6286a5`).
   39648124534: `API_RELEASE_VERIFIED c6286a5…`, `DEPLOY_API_OK`, rollback
   `8ab2951`). From then on the API serves the new diagnosis, statuses,
   prompt generator and "Analysera med AI".
+- `tradingcenter-research.service` moved to `c6286a5` by hand with the
+  procedure in `docs/worker-release-operations.md` (`ActiveState=active`,
+  `NRestarts=0`, `WorkingDirectory` on the new release).
 
 **Not yet done:**
-- `tradingcenter-research.service` still runs its previous release; it
-  must be moved by hand (`docs/worker-release-operations.md`).
 - The AI code repair is not activated (flag off, no GitHub token, no
   `capability-repair` environment).
 - The dashboard, the classification of the 2026-10-06 reference rows on
