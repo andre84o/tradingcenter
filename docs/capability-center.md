@@ -6,6 +6,25 @@ Status (2026-10-21): merged in PR #379 (main `c6286a5`); repair policy v3
 agent is activated by the operator (below); no repair run has been
 verified end to end yet.
 
+**Verified on the VPS on 2026-10-21 (repair policy v3):**
+- Migration `096_capability_repair_run_binding.sql` applied through the
+  "Deploy VPS" `migrate` mode (run 39668541553 on `f2cabc7`: three
+  `ALTER TABLE`, `MIGRATE_OK f2cabc7…`, no historical migration re-run).
+- The API switched to `f2cabc7` through `deploy-api` (run 39668634466,
+  `API_RELEASE_VERIFIED f2cabc7…`, `DEPLOY_API_OK`, rollback `0ffc9e9`),
+  then to `569e7a7` with #388 (migration 097 in run 39671708878, API in run
+  39672044979).
+- `tradingcenter-research.service` moved from `0ffc9e9` to `f2cabc7` with
+  the procedure in `docs/worker-release-operations.md`
+  (`ActiveState=active`, `NRestarts=0`, `NO_RECENT_ERRORS` after 20
+  minutes); it has since moved on to `b40f3f4`.
+- After the activation and the restart of API and research worker
+  (`NO_RECENT_ERRORS`), `POST /v1/capability-repair/authorize-run` without
+  a token answers `401 token_missing` both on `127.0.0.1:8100` and from
+  outside through `https://api.tradingcenter.intenzze.com` (the value of
+  `CAPABILITY_REPAIR_API_URL`), so the agent is on and GitHub can reach the
+  API.
+
 **Update 2026-10-21 (operator):** AI code agent activated. Checked on the
 VPS: `CAPABILITY_REPAIR_GITHUB_TOKEN`, `CAPABILITY_REPAIR_SIGNING_KEY` (64
 characters) and `CAPABILITY_REPAIR_AGENT_ENABLED=true` in
@@ -52,8 +71,9 @@ A blocked remediation now shows its stored reason
 repair history, which only lists AI repair events.
 
 **Not yet done:**
-- The AI code repair is not activated (flag off, no GitHub token, no
-  `capability-repair` environment).
+- The AI code repair was not activated then (flag off, no GitHub token, no
+  `capability-repair` environment); it was activated on 2026-10-21 with
+  repair policy v3 (see the status at the top).
 - The dashboard, the classification of the 2026-10-06 reference rows on
   live data and an AI analysis on the VPS have not been checked yet.
 
