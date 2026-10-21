@@ -44,6 +44,41 @@ not a second pipeline. It never changes a candidate, a strategy, PAPER,
 LIVE, Risk Guard, position sizing or trading authority, and it never merges
 or deploys.
 
+## Bull-trap history gap decision (2026-10-21)
+
+The operator-supplied 2026-10-06 stored observation for candidate
+`c341e049-7217-5e14-9bfb-b4aec4fb03ed` (source
+`d5b20ef2-6e28-4583-9b63-1b14227297bb`, `Symmetrical Triangle.jpg`)
+reports `feature.bull_trap_sequence` as `CAPABILITY_MISSING`, with a
+`proposed` registry entry and Feature Builder
+`reextract_required / feature_engine_v2_requires_source_grounded_history_spec`.
+These details are a supplied historical snapshot, **not** a fresh VPS
+re-observation.
+
+**Decision: do not register, generate or alias this feature as verified.**
+Feature Engine v2 already implements bounded `stateful_sequence` with
+closed-candle history and capture/condition nodes. The existing
+`test_research_feature_engine_v2.py` exercises a constructed symmetric
+bull-/bear-trap sequence, but that synthetic example does **not** establish
+the source image's breakout reference, failure/reclaim conditions, reversal
+confirmation or candle window. Equating `bull_trap_sequence` with
+`bull_trap_reversal` would invent semantics. No new primitive has been
+justified, and no verified source history spec is available in the supplied
+evidence.
+
+For `CAPABILITY_MISSING` observations **specifically** carrying the
+Feature Builder's above `reextract_required` reason, Capability Center now
+reports `incomplete_research_input / source_parameters_not_grounded`, not
+`missing_capability / feature_missing`, while preserving the raw gap code.
+This is diagnosis only. Other missing capabilities, primitives and external
+data are classified as before. The existing candidate remains `rejected`
+for `long_only_spot_adapter`; its recorded B2.1 remediation remains
+`remediation_blocked / rejected_candidate_not_remediable`. The UI must not
+claim that re-extraction is queued or that the gap is resolved. A new
+source-grounded candidate/spec and a later resolved A3 re-observation would
+be required to close the capability gap. No old candidate is reopened,
+no registry verification is forged, and PAPER/LIVE/Risk Guard are unchanged.
+
 ## What already existed and is reused
 
 | Need | Existing piece (reused) |

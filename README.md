@@ -11,6 +11,18 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
+### Capability Center: history-spec gaps
+
+A `CAPABILITY_MISSING` observation that also has Feature Builder reason
+`feature_engine_v2_requires_source_grounded_history_spec` is diagnosed as
+**incomplete research input**, not automatically as missing executable code.
+Feature Engine v2 can already run bounded historical sequences, but the
+`bull_trap_sequence` case from `Symmetrical Triangle.jpg` lacks an
+independently verified source-grounded sequence. Its rejected candidate and
+blocked remediation stay unchanged, and the gap is **not resolved** without
+new source evidence and an A3 re-observation. See
+`docs/capability-center.md`. This does not alter PAPER, LIVE or Risk Guard.
+
 ### Research history extensions and isolated hypothesis stops
 
 Additional research-only history nodes reuse Quant's indicator series.
