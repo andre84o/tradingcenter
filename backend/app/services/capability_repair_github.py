@@ -15,6 +15,8 @@ from typing import Any
 
 import httpx
 
+from app.services.capability_repair_policy import normalize_reported_tests
+
 
 API = "https://api.github.com"
 RESULT_MARKER = re.compile(r"<!--\s*capability-repair-result\s*(\{.*?\})\s*-->", re.S)
@@ -77,11 +79,12 @@ class CapabilityRepairGithub:
         self,
         *,
         job_id: str,
+        manifest: str,
+        signature: str,
         brief: str,
-        plan_fingerprint: str,
-        budget_usd: float,
-        base_ref: str = "main",
     ) -> None:
+        """Start the workflow with the signed manifest of one approval. The
+        workflow runs from main but checks out the manifest's base commit."""
         await self._request(
             "POST",
             f"/actions/workflows/{self.workflow}/dispatches",
@@ -89,13 +92,24 @@ class CapabilityRepairGithub:
                 "ref": "main",
                 "inputs": {
                     "job_id": job_id,
-                    "plan_fingerprint": plan_fingerprint,
-                    "base_ref": base_ref,
-                    "max_budget_usd": f"{float(budget_usd):.2f}",
+                    "manifest": manifest,
+                    "signature": signature,
                     "brief": brief,
                 },
             },
         )
+
+    async def changed_files(self, *, base: str, head: str = "main") -> list[str]:
+        """Paths changed between ``base`` and ``head``. Fails closed when
+        ``base`` is not an ancestor of ``head`` or the list is truncated."""
+        data = await self._request("GET", f"/compare/{base}...{head}")
+        status = str((data or {}).get("status") or "")
+        if status not in {"ahead", "identical"}:
+            raise CapabilityRepairGithubError(f"base is not on {head} (compare status {status or 'unknown'})")
+        files = (data or {}).get("files") or []
+        if len(files) >= 300:
+            raise CapabilityRepairGithubError("compare file list truncated")
+        return [str(item.get("filename") or "") for item in files]
 
     async def find_run(self, *, job_id: str) -> dict[str, Any] | None:
         """The workflow run whose run-name carries the job id."""
@@ -131,7 +145,9 @@ class CapabilityRepairGithub:
                 "merged_at": pull.get("merged_at"),
                 "merge_commit_sha": pull.get("merge_commit_sha") if pull.get("merged_at") else None,
                 "files": result.get("changed_files") or [],
-                "tests": result.get("tests") or {},
+                "tests": normalize_reported_tests(result.get("tests"))
+                if result.get("tests") is not None
+                else {},
                 "agent_cost_usd": result.get("agent_cost_usd"),
             }
         return None

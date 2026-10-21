@@ -20,7 +20,6 @@ or Risk Guard.
 
 from __future__ import annotations
 
-from fnmatch import fnmatch
 from hashlib import sha256
 import json
 from typing import Any
@@ -34,47 +33,19 @@ AI_USAGE_PURPOSE = "capability:diagnosis"
 ANALYSIS_PROMPT_VERSION = "capability-analysis-v1"
 MAX_PAYLOAD_CHARS = 9000
 
-# Paths a repair job may change. Deny wins over allow.
-REPAIR_ALLOWED_PATHS = (
-    "backend/app/services/capability_*.py",
-    "backend/app/services/research_feature_builder.py",
-    "backend/app/services/research_schema_reextraction.py",
-    "backend/scripts/*capability*.py",
-    "backend/tests/test_capability_*.py",
-    "backend/tests/test_research_feature_builder*.py",
-    "docs/*.md",
-    "README.md",
+# The hard repair policy lives in capability_repair_policy.py, the module the
+# workflow runs from a trusted checkout; it is re-exported here.
+from app.services.capability_repair_policy import (  # noqa: E402
+    REPAIR_ALLOWED_PATHS,
+    REPAIR_ALLOWED_TOOLS,
+    REPAIR_FORBIDDEN_PATHS,
+    REPAIR_MAX_CHANGED_FILES,
+    RepairPolicyError,
+    approved_files_for_plan,
+    path_allowed,
+    requires_strategy_scoped_decision,
 )
-REPAIR_FORBIDDEN_PATHS = (
-    ".github/*",
-    "deploy/*",
-    "backend/postgres/*",
-    "backend/app/config.py",
-    "backend/app/ai/*",
-    "backend/app/main.py",
-    "backend/app/workers/*",
-    "backend/app/services/*risk*",
-    "backend/app/services/*paper*",
-    "backend/app/services/*execution*",
-    "backend/app/services/*champion*",
-    "backend/app/services/*promotion*",
-    "backend/app/services/*colony*",
-    "backend/app/services/okx*",
-    "backend/app/services/capability_repair*",
-    "*.env",
-    "*secret*",
-)
-REPAIR_ALLOWED_TOOLS = (
-    "Read",
-    "Grep",
-    "Glob",
-    "Edit",
-    "Write",
-)
-# Shell, network, git and test execution are not agent tools: the workflow
-# runs the tests itself in a step without any secret, and makes the commit
-# and the draft pull request after its own scope check.
-REPAIR_MAX_CHANGED_FILES = 6
+
 AUTO_REPAIR_CLASSES = {"registry_mapping", "stale_metadata", "code_defect", "unknown"}
 _CERTAINTY_RANK = {"unknown": 0, "probable": 1, "verified": 2}
 
@@ -118,12 +89,7 @@ def allowed_files(problem_class: str) -> list[str]:
 
 
 def path_in_repair_scope(path: str) -> bool:
-    normalized = str(path or "").strip().lstrip("./")
-    if not normalized or ".." in normalized.split("/"):
-        return False
-    if any(fnmatch(normalized, pattern) for pattern in REPAIR_FORBIDDEN_PATHS):
-        return False
-    return any(fnmatch(normalized, pattern) for pattern in REPAIR_ALLOWED_PATHS)
+    return path_allowed(path)
 
 
 def analysis_payload(issue: dict[str, Any]) -> dict[str, Any]:
@@ -306,8 +272,15 @@ def assess_repair(
             reasons.append("no_code_files_identified")
         if len(files) > REPAIR_MAX_CHANGED_FILES:
             reasons.append("too_many_files")
-        if any(not path_in_repair_scope(path) for path in code_files):
-            reasons.append("files_outside_repair_scope")
+        if requires_strategy_scoped_decision(files):
+            # Shared trading/risk code: a strategy-specific change belongs in
+            # that strategy's own spec or genome with a separate decision.
+            reasons.append("requires_strategy_scoped_decision")
+        if files:
+            try:
+                approved_files_for_plan(files)
+            except RepairPolicyError:
+                reasons.append("files_outside_repair_scope")
         if analysis.get("plan_decision") == "rejected":
             reasons.append("plan_rejected_by_operator")
     if (issue.get("workflow") or {}).get("status") in {"resolved_verified", "closed_no_action"}:

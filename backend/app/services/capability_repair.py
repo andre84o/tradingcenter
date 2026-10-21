@@ -27,17 +27,19 @@ from pathlib import Path
 import re
 from typing import Any
 
-from app.services.capability_analysis import (
+from app.services.capability_repair_policy import (
+    POLICY_VERSION,
     REPAIR_ALLOWED_PATHS,
     REPAIR_ALLOWED_TOOLS,
     REPAIR_FORBIDDEN_PATHS,
     REPAIR_MAX_CHANGED_FILES,
-    path_in_repair_scope,
+    RepairPolicyError,
+    approved_files_for_plan,
 )
 from app.services.capability_prompt import build_capability_prompt, redact
 
 
-CAPABILITY_REPAIR_VERSION = "capability-repair-v1"
+CAPABILITY_REPAIR_VERSION = "capability-repair-v2"
 OPEN_JOB_STATUSES = ("approved", "dispatched", "running", "pr_created", "merged", "deployed")
 MAX_BRIEF_CHARS = 20000
 BRANCH_PREFIX = "capability-repair/"
@@ -81,9 +83,18 @@ def running_release_sha(module_path: str | None = None) -> str | None:
 WORKFLOW_TIMEOUT_MINUTES = 30
 
 
-def repair_scope(*, budget_usd: float) -> dict[str, Any]:
+def repair_scope(
+    *,
+    budget_usd: float,
+    approved_files: list[str],
+    affected_candidates: list[str],
+) -> dict[str, Any]:
+    """The per-job grant plus the hard limits; part of the fingerprint."""
     return {
         "version": CAPABILITY_REPAIR_VERSION,
+        "policy_version": POLICY_VERSION,
+        "approved_files": list(approved_files),
+        "affected_candidates": list(affected_candidates),
         "allowed_paths": list(REPAIR_ALLOWED_PATHS),
         "forbidden_paths": list(REPAIR_FORBIDDEN_PATHS),
         "allowed_tools": list(REPAIR_ALLOWED_TOOLS),
@@ -122,6 +133,10 @@ def check_repair_approval(
         raise CapabilityRepairError("not_auto_repairable")
     if not agent_enabled:
         raise CapabilityRepairError("agent_not_configured")
+    try:
+        approved_files_for_plan((analysis.get("plan") or {}).get("files") or [])
+    except RepairPolicyError as exc:
+        raise CapabilityRepairError(exc.code) from exc
 
 
 def build_repair_job(
@@ -134,7 +149,24 @@ def build_repair_job(
 ) -> dict[str, Any]:
     if not str(operator_id or "").strip():
         raise CapabilityRepairError("operator_missing")
-    scope = repair_scope(budget_usd=budget_usd)
+    # The approval is for one exact commit: without a known release SHA the
+    # agent could only work against whatever main is when it starts.
+    if not re.fullmatch(r"[0-9a-f]{40}", str(base_commit or "")):
+        raise CapabilityRepairError("base_commit_unknown")
+    try:
+        approved_files = approved_files_for_plan(
+            (analysis.get("plan") or {}).get("files") or []
+        )
+    except RepairPolicyError as exc:
+        raise CapabilityRepairError(exc.code) from exc
+    affected = sorted(
+        {str(case.get("candidate_id")) for case in issue.get("cases") or [] if case.get("candidate_id")}
+    )
+    scope = repair_scope(
+        budget_usd=budget_usd,
+        approved_files=approved_files,
+        affected_candidates=affected,
+    )
     core = {
         "version": CAPABILITY_REPAIR_VERSION,
         "issue_id": issue["id"],
@@ -174,14 +206,19 @@ def repair_brief(
         + "; ".join(redact(t, limit=200) for t in plan.get("tests") or []),
         "",
         "## Gränser (kontrolleras av workflowet; brott ger ingen PR)",
-        "- Ändra bara filer som matchar: " + ", ".join(scope.get("allowed_paths") or []),
+        "- Ändra bara exakt dessa filer: " + ", ".join(scope.get("approved_files") or []),
         "- Ändra aldrig: " + ", ".join(scope.get("forbidden_paths") or []),
         f"- Högst {scope.get('max_changed_files')} ändrade filer.",
+        "- Ändringen gäller Research-funktioner för de berörda kandidaterna "
+        "och får inte ändra beteendet för andra strategier, PAPER, LIVE eller "
+        "Risk Guard. Strategispecifika regler, stopp, exits och risk hör "
+        "hemma i kandidatens spec eller agentens genom, inte i delad kod.",
         "- Gör minsta möjliga ändring som planen beskriver. Utöka inte uppdraget.",
         "- Skriv ett fokuserat test som visar felet och att det är rättat.",
         "- Du har bara fil-verktyg (läsa, söka, redigera). Workflowet kör "
-        "`python -m pytest -q` i backend/ efter dig och gör commit och "
-        "utkast-PR; du committar, pushar, mergar och driftsätter inte.",
+        "testerna mot en egen PostgreSQL efter en oberoende kontroll av dina "
+        "ändringar och gör commit och utkast-PR; du committar, pushar, "
+        "mergar och driftsätter inte.",
         "- Om planen inte går att genomföra säkert: ändra ingenting och "
         "förklara varför i ditt slutsvar.",
     ]
@@ -189,14 +226,6 @@ def repair_brief(
     if len(text) > MAX_BRIEF_CHARS:
         text = text[:MAX_BRIEF_CHARS] + "\n…(avkortat)\n"
     return text
-
-
-def diff_violations(changed_files: list[str], *, max_files: int) -> list[str]:
-    """Scope violations of a diff (the workflow runs the same check)."""
-    problems = [f"outside_scope:{path}" for path in changed_files if not path_in_repair_scope(path)]
-    if len(changed_files) > max_files:
-        problems.append(f"too_many_files:{len(changed_files)}")
-    return problems
 
 
 def _now() -> datetime:

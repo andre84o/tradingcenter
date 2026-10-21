@@ -43,6 +43,13 @@ from app.services.capability_repair_github import (
     CapabilityRepairGithub,
     CapabilityRepairGithubError,
 )
+from app.services.capability_repair_policy import (
+    POLICY_VERSION,
+    RepairPolicyError,
+    build_manifest,
+    check_base_freshness,
+    sign_manifest,
+)
 from app.services.capability_repair_repository import (
     PostgresCapabilityRepairRepository,
 )
@@ -54,6 +61,7 @@ def repair_agent_enabled(settings: Any) -> bool:
     return bool(
         settings.capability_repair_agent_enabled
         and str(settings.capability_repair_github_token or "").strip()
+        and str(getattr(settings, "capability_repair_signing_key", "") or "").strip()
     )
 
 
@@ -137,13 +145,52 @@ async def process_capability_repair(
                 payload={"reason": "dispatch_attempts_exhausted"},
             )
             return 1
+        scope = job.get("scope") or {}
+
+        async def cancel(reason: str, detail: str = "") -> int:
+            await store.update_job(
+                job_id=job["id"],
+                worker_id=worker_id,
+                updates={"status": "cancelled", "status_reason": reason, "error": detail[:500] or None},
+                next_check_seconds=poll,
+                event_type="cancelled",
+                payload={"reason": reason, "detail": detail[:500]},
+            )
+            return 1
+
+        # A changed policy or a moved base invalidates the approval: the
+        # operator must approve again on the current code.
+        if scope.get("policy_version") != POLICY_VERSION:
+            return await cancel("policy_changed_reapproval_required")
+        brief = repair_brief(job=job, issue=issue, analysis=analysis)
+        try:
+            manifest = build_manifest(
+                job_id=job_id,
+                approval_fingerprint=str(job["approval_fingerprint"]),
+                plan_fingerprint=str(job["plan_fingerprint"]),
+                base_commit=str(job.get("base_commit") or ""),
+                approved_files=list(scope.get("approved_files") or []),
+                affected_candidates=list(scope.get("affected_candidates") or []),
+                budget_usd=float(job["budget_usd"]),
+                brief=brief,
+            )
+            changed_on_main = await github.changed_files(base=manifest["base_commit"], head="main")
+            check_base_freshness(
+                approved_files=manifest["approved_files"], changed_on_main=changed_on_main
+            )
+            encoded, signature = sign_manifest(manifest, settings.capability_repair_signing_key)
+        except RepairPolicyError as exc:
+            return await cancel(exc.code, str(exc))
+        except CapabilityRepairGithubError as exc:
+            # The base cannot be compared with main: never dispatch blind.
+            return await cancel("base_commit_unverifiable", str(exc))
         attempts = int(job.get("attempt_count") or 0) + 1
         try:
             await github.dispatch(
                 job_id=job_id,
-                brief=repair_brief(job=job, issue=issue, analysis=analysis),
-                plan_fingerprint=str(job["plan_fingerprint"]),
-                budget_usd=float(job["budget_usd"]),
+                manifest=encoded,
+                signature=signature,
+                brief=brief,
             )
         except CapabilityRepairGithubError as exc:
             exhausted = attempts >= int(job.get("max_attempts") or 1)

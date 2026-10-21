@@ -188,6 +188,7 @@ from app.services.capability_repair import (
 from app.services.capability_repair_repository import (
     PostgresCapabilityRepairRepository,
 )
+from app.services.capability_repair_worker import repair_agent_enabled
 from app.services.equity import lifecycle_snapshot
 from app.services.evidence_policy_repository import (
     EvidencePolicyRepositoryError,
@@ -2648,10 +2649,7 @@ def _capability_repair_repository(settings):
 def _capability_repair_settings(settings) -> dict:
     return {
         "analysis_enabled": bool(settings.capability_diagnosis_ai_enabled),
-        "agent_enabled": bool(
-            settings.capability_repair_agent_enabled
-            and settings.capability_repair_github_token.strip()
-        ),
+        "agent_enabled": repair_agent_enabled(settings),
         "budget_usd": float(settings.capability_repair_budget_usd),
         "max_analyses_per_issue_per_day": int(
             settings.capability_diagnosis_max_calls_per_issue_per_day

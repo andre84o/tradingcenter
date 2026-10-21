@@ -501,7 +501,7 @@ function CapabilityIssueDetail({
             {canApproveRepair(issue) && asm && (
               <div className="space-y-1 rounded-lg p-2" style={{ background: SAGE.SURFACE_ALT }}>
                 <p className="text-xs">{fill(c.repair.approveNote, { usd: usd4(asm.budget_usd) })}</p>
-                <p className="break-words font-mono text-[11px] text-slate-600">{fill(c.repair.allowed, { paths: asm.allowed_paths.join(", ") })}</p>
+                <p className="break-words font-mono text-[11px] text-slate-600">{fill(c.repair.allowed, { paths: (a?.plan.files ?? []).join(", ") })}</p>
                 <p className="break-words font-mono text-[11px] text-slate-600">{fill(c.repair.forbidden, { paths: asm.forbidden_paths.join(", ") })}</p>
                 <p className="font-mono text-[11px] text-slate-600">{fill(c.repair.tools, { tools: asm.allowed_tools.join(", ") })}</p>
                 <div className="flex flex-wrap gap-2 pt-1">

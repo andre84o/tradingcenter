@@ -1,12 +1,26 @@
 name: Capability repair agent
 
 # Capability Center AI code repair (docs/capability-center.md). Dispatched
-# only by the research worker for one operator-approved repair job. Runs
-# Claude Code with file tools only on a fresh branch, checks the diff
-# against the repair scope, runs the backend tests in a step without any
-# secret and opens a DRAFT pull request. It never merges, deploys, touches
-# the VPS or reads production secrets; the only secret is ANTHROPIC_API_KEY
-# in the "capability-repair" environment.
+# by the research worker for one operator-approved repair job.
+#
+# Trust model. The only trusted code is a fresh checkout of the approved
+# base commit, run with `python -I` on a runner the agent never ran on:
+#   authorize  verifies the HMAC-signed manifest (job, base commit, exact
+#              approved files, plan, budget, brief hash), that the base
+#              commit is on main and that main has not changed an approved
+#              file since the approval. A manual dispatch without a valid
+#              signature stops here.
+#   agent      runs Claude Code with file tools only on a copy of the base
+#              commit, then hands over its changes as plain data. Nothing
+#              on this runner is trusted afterwards.
+#   tests      fresh runner: the trusted check refuses any change outside
+#              the approved files and the hard policy, applies the rest to a
+#              fresh checkout and runs the backend tests against a throwaway
+#              PostgreSQL 17 (same setup as backend-tests.yml). No secrets.
+#   pr         fresh runner: re-verifies manifest and changes with trusted
+#              code, commits with hooks disabled and opens a DRAFT pull
+#              request whose test verdict is the trusted one.
+# Nothing here merges, deploys, reaches the VPS or reads production secrets.
 
 run-name: capability-repair ${{ inputs.job_id }}
 
@@ -17,69 +31,103 @@ on:
         description: "Repair job id (uuid)"
         required: true
         type: string
-      plan_fingerprint:
-        description: "Approved plan fingerprint"
+      manifest:
+        description: "Signed approval manifest (base64 JSON)"
         required: true
         type: string
-      base_ref:
-        description: "Base branch"
-        required: false
+      signature:
+        description: "HMAC-SHA256 of the manifest"
+        required: true
         type: string
-        default: main
-      max_budget_usd:
-        description: "Claude Code budget cap (USD)"
-        required: false
-        type: string
-        default: "5"
       brief:
         description: "Approved task brief"
         required: true
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: capability-repair-${{ inputs.job_id }}
   cancel-in-progress: false
 
 jobs:
-  repair:
+  authorize:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     environment: capability-repair
+    outputs:
+      base_commit: ${{ steps.verify.outputs.base_commit }}
+      budget_usd: ${{ steps.verify.outputs.budget_usd }}
     steps:
       - name: Validate inputs
         env:
           JOB_ID: ${{ inputs.job_id }}
-          PLAN: ${{ inputs.plan_fingerprint }}
-          BASE_REF: ${{ inputs.base_ref }}
-          BUDGET: ${{ inputs.max_budget_usd }}
+          SIGNATURE: ${{ inputs.signature }}
         run: |
           set -euo pipefail
           [[ "$JOB_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
-          [[ "$PLAN" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$BASE_REF" == "main" ]]
-          [[ "$BUDGET" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]]
+          [[ "$SIGNATURE" =~ ^[0-9a-f]{64}$ ]]
 
-      - name: Checkout main without credentials
+      - name: Read the requested base commit (unverified until the next step)
+        id: claim
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          set -euo pipefail
+          sha=$(printf '%s' "$MANIFEST" | base64 -d | python3 -c 'import json,sys; print(json.load(sys.stdin)["base_commit"])')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the base commit (trusted code)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ steps.claim.outputs.sha }}
+          path: trusted
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
+      - name: Verify signature, base commit and freshness
+        id: verify
+        env:
+          REPAIR_JOB_ID: ${{ inputs.job_id }}
+          REPAIR_MANIFEST: ${{ inputs.manifest }}
+          REPAIR_SIGNATURE: ${{ inputs.signature }}
+          REPAIR_BRIEF: ${{ inputs.brief }}
+          REPAIR_SIGNING_KEY: ${{ secrets.CAPABILITY_REPAIR_SIGNING_KEY }}
+          BASE: ${{ steps.claim.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C trusted rev-parse HEAD)" = "$BASE"
+          git -C trusted fetch -q origin main
+          git -C trusted merge-base --is-ancestor "$BASE" origin/main
+          git -C trusted diff --name-only "$BASE" origin/main > "$RUNNER_TEMP/changed-on-main.txt"
+          python3 -I trusted/backend/scripts/check_capability_repair_scope.py verify \
+            --changed-on-main "$RUNNER_TEMP/changed-on-main.txt" | tee "$RUNNER_TEMP/verify.txt"
+          grep -q '^MANIFEST_OK ' "$RUNNER_TEMP/verify.txt"
+          echo "base_commit=$BASE" >> "$GITHUB_OUTPUT"
+          echo "budget_usd=$(sed -n 's/^BUDGET_USD //p' "$RUNNER_TEMP/verify.txt")" >> "$GITHUB_OUTPUT"
+          { echo "Approved base commit: \`$BASE\`"; grep '^APPROVED_FILES' "$RUNNER_TEMP/verify.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install backend
-        working-directory: backend
-        run: python -m pip install -e ".[dev]"
+  agent:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: capability-repair
+    steps:
+      - name: Checkout the approved base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.base_commit }}
+          path: base
+          persist-credentials: false
+
+      - name: Prepare the agent workspace (no git metadata)
+        run: |
+          set -euo pipefail
+          mkdir work
+          tar -C base --exclude=.git -cf - . | tar -C work -xf -
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -89,19 +137,15 @@ jobs:
       - name: Install Claude Code (pinned)
         run: npm install -g @anthropic-ai/claude-code@2.1.280
 
-      - name: Create repair branch
-        env:
-          JOB_ID: ${{ inputs.job_id }}
-        run: git checkout -b "capability-repair/$JOB_ID"
-
       - name: Run the code agent (file tools only)
-        id: agent
+        working-directory: work
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           BRIEF: ${{ inputs.brief }}
-          BUDGET: ${{ inputs.max_budget_usd }}
+          BUDGET: ${{ needs.authorize.outputs.budget_usd }}
         run: |
           set -uo pipefail
+          [[ "$BUDGET" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]] || exit 1
           printf '%s' "$BRIEF" > "$RUNNER_TEMP/brief.md"
           claude -p "$(cat "$RUNNER_TEMP/brief.md")" \
             --output-format json \
@@ -109,76 +153,223 @@ jobs:
             --permission-mode acceptEdits \
             --allowedTools "Read" "Grep" "Glob" "Edit" "Write" \
             --disallowedTools "Bash" "WebFetch" "WebSearch" "Task" "NotebookEdit" \
-            > "$RUNNER_TEMP/agent.json"
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
-          try:
-              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "agent.json")))
-          except Exception:
-              data = {}
-          print(f"cost={data.get('total_cost_usd') or 0}")
-          print(f"is_error={str(bool(data.get('is_error'))).lower()}")
-          PY
+            > "$RUNNER_TEMP/agent.json" || true
+          python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/agent.json")) if os.path.getsize(os.environ["RUNNER_TEMP"]+"/agent.json") else {}; json.dump({"agent_cost_usd": d.get("total_cost_usd"), "is_error": bool(d.get("is_error"))}, open(os.environ["RUNNER_TEMP"]+"/agent-meta.json","w"))' || echo '{}' > "$RUNNER_TEMP/agent-meta.json"
 
-      - name: Check the diff against the repair scope
+      - name: Hand over the changes as data
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 -I base/backend/scripts/check_capability_repair_scope.py bundle \
+            --base base --work work --out out/bundle.json
+          cp "$RUNNER_TEMP/agent-meta.json" out/agent-meta.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repair-bundle
+          path: out/
+          retention-days: 7
+
+  tests:
+    needs: [authorize, agent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: capability-repair
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tradingcenter
+          POSTGRES_PASSWORD: tradingcenter
+          POSTGRES_DB: tradingcenter
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tradingcenter -d tradingcenter"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    outputs:
+      scope: ${{ steps.scope.outputs.result }}
+    steps:
+      - name: Checkout the approved base commit (trusted code)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.base_commit }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout the base commit again (candidate tree)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.base_commit }}
+          path: candidate
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: repair-bundle
+          path: bundle
+
+      - name: Independent scope check, then apply
         id: scope
+        env:
+          REPAIR_JOB_ID: ${{ inputs.job_id }}
+          REPAIR_MANIFEST: ${{ inputs.manifest }}
+          REPAIR_SIGNATURE: ${{ inputs.signature }}
+          REPAIR_BRIEF: ${{ inputs.brief }}
+          # Only this step sees the key; the test step below runs agent code
+          # and has no secret at all.
+          REPAIR_SIGNING_KEY: ${{ secrets.CAPABILITY_REPAIR_SIGNING_KEY }}
         run: |
           set -uo pipefail
-          git add -A
-          git diff --cached --name-only > "$RUNNER_TEMP/changed.txt"
-          cat "$RUNNER_TEMP/changed.txt"
-          (cd backend && python scripts/check_capability_repair_scope.py "$RUNNER_TEMP/changed.txt")
-          code=$?
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" -ne 0 ]; then
-            echo "No pull request: empty diff or scope violation (exit $code)." >> "$GITHUB_STEP_SUMMARY"
+          python3 -I trusted/backend/scripts/check_capability_repair_scope.py check \
+            --bundle bundle/bundle.json --apply-to candidate \
+            --changed-list "$RUNNER_TEMP/changed.txt" | tee "$RUNNER_TEMP/scope.txt"
+          if grep -q '^SCOPE_OK ' "$RUNNER_TEMP/scope.txt"; then
+            echo "result=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=refused" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/scope.txt" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend
+        working-directory: candidate/backend
+        run: python -m pip install -e ".[dev]"
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Apply canonical PostgreSQL migrations (throwaway database)
+        working-directory: candidate/backend
+        env:
+          PGPASSWORD: tradingcenter
+          DATABASE_URL: postgresql://tradingcenter@127.0.0.1:5432/tradingcenter
+        run: |
+          bash ../deploy/apply-postgres-migrations.sh \
+            --apply \
+            --database-url "$DATABASE_URL"
+
       - name: Run backend tests (no secrets in this step)
-        id: tests
-        working-directory: backend
+        working-directory: candidate/backend
+        env:
+          TEST_DATABASE_URL: postgresql://tradingcenter:tradingcenter@127.0.0.1:5432/tradingcenter
         run: |
           set -uo pipefail
-          python -m pytest -q -p no:cacheprovider > "$RUNNER_TEMP/pytest.txt" 2>&1
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-          echo "summary=$(tail -n 1 "$RUNNER_TEMP/pytest.txt" | tr -d '\r' | cut -c1-200)" >> "$GITHUB_OUTPUT"
+          python -m pytest -q -rs -p no:cacheprovider > "$RUNNER_TEMP/pytest.txt" 2>&1
+          code=$?
           tail -n 40 "$RUNNER_TEMP/pytest.txt"
+          mkdir -p "$GITHUB_WORKSPACE/result"
+          python3 -I "$GITHUB_WORKSPACE/trusted/backend/scripts/check_capability_repair_scope.py" test-result \
+            --exit-code "$code" --output "$RUNNER_TEMP/pytest.txt" --out "$GITHUB_WORKSPACE/result/tests.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repair-tests
+          path: result/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  pr:
+    needs: [authorize, agent, tests]
+    # Also after failing tests: the PR then says so. Never after a refused
+    # scope check or a failed authorization.
+    if: always() && needs.authorize.result == 'success' && needs.agent.result == 'success' && needs.tests.outputs.scope == 'ok'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: capability-repair
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout the approved base commit (trusted code)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.base_commit }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout the base commit again (pull request tree)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.authorize.outputs.base_commit }}
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: repair-bundle
+          path: bundle
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: repair-tests
+          path: result
+
+      - name: Re-verify the approval and the changes with trusted code
+        env:
+          REPAIR_JOB_ID: ${{ inputs.job_id }}
+          REPAIR_MANIFEST: ${{ inputs.manifest }}
+          REPAIR_SIGNATURE: ${{ inputs.signature }}
+          REPAIR_BRIEF: ${{ inputs.brief }}
+          REPAIR_SIGNING_KEY: ${{ secrets.CAPABILITY_REPAIR_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -I trusted/backend/scripts/check_capability_repair_scope.py verify
+          python3 -I trusted/backend/scripts/check_capability_repair_scope.py check \
+            --bundle bundle/bundle.json --apply-to pr --changed-list "$RUNNER_TEMP/changed.txt"
+          test -f result/tests.json || python3 -I trusted/backend/scripts/check_capability_repair_scope.py test-result \
+            --exit-code none --output /dev/null --out result/tests.json
 
       - name: Commit, push and open a draft pull request
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ inputs.job_id }}
-          PLAN: ${{ inputs.plan_fingerprint }}
-          TESTS_EXIT: ${{ steps.tests.outputs.exit_code }}
-          TESTS_SUMMARY: ${{ steps.tests.outputs.summary }}
-          AGENT_COST: ${{ steps.agent.outputs.cost }}
+          BASE: ${{ needs.authorize.outputs.base_commit }}
         run: |
           set -euo pipefail
           branch="capability-repair/$JOB_ID"
-          git config user.name "capability-repair-agent"
-          git config user.email "capability-repair-agent@users.noreply.github.com"
-          git commit -q -m "Capability Center AI repair $JOB_ID" \
-            -m "Operator-approved plan $PLAN. Draft for review; not merged or deployed."
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
-          python - <<'PY' > "$RUNNER_TEMP/body.md"
+          cd pr
+          git -c core.hooksPath=/dev/null add -A
+          git -c core.hooksPath=/dev/null -c user.name="capability-repair-agent" \
+            -c user.email="capability-repair-agent@users.noreply.github.com" \
+            commit -q -m "Capability Center AI repair $JOB_ID" \
+            -m "Operator-approved plan on base $BASE. Draft for review; not merged or deployed."
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
+          cd ..
+          python3 - <<'PY' > "$RUNNER_TEMP/body.md"
           import json, os
           changed = [l.strip() for l in open(os.path.join(os.environ["RUNNER_TEMP"], "changed.txt")) if l.strip()]
-          code = int(os.environ.get("TESTS_EXIT") or 1)
+          tests = json.load(open("result/tests.json"))
+          try:
+              meta = json.load(open("bundle/agent-meta.json"))
+          except Exception:
+              meta = {}
           result = {
               "job_id": os.environ["JOB_ID"],
-              "plan_fingerprint": os.environ["PLAN"],
+              "base_commit": os.environ["BASE"],
               "changed_files": changed,
-              "tests": {"command": "python -m pytest -q", "exit_code": code, "passed": code == 0, "summary": os.environ.get("TESTS_SUMMARY", "")},
-              "agent_cost_usd": os.environ.get("AGENT_COST") or None,
+              "tests": tests,
+              "agent_cost_usd": meta.get("agent_cost_usd"),
           }
+          label = {"passed": "passed", "failed": "FAILED", "not_run": "NOT RUN"}.get(tests.get("status"), "NOT RUN")
           print("Capability Center AI repair (operator-approved plan).")
           print()
           print(f"- Job: `{result['job_id']}`")
-          print(f"- Plan: `{result['plan_fingerprint']}`")
-          print(f"- Tests: {'passed' if result['tests']['passed'] else 'FAILED'} — {result['tests']['summary']}")
-          print("- Changed files:")
+          print(f"- Base commit: `{result['base_commit']}`")
+          print(f"- Tests (PostgreSQL 17, trusted verdict): {label} — {tests.get('summary', '')}")
+          print(f"- Database tests ran: {tests.get('database_tests_ran')}")
+          print("- Changed files (all inside the approved plan):")
           for path in changed:
               print(f"  - `{path}`")
           print()
@@ -186,6 +377,8 @@ jobs:
           print()
           print(f"<!-- capability-repair-result {json.dumps(result)} -->")
           PY
+          status=$(python3 -c 'import json; print(json.load(open("result/tests.json")).get("status"))')
           title="Capability repair $JOB_ID"
-          if [ "${TESTS_EXIT:-1}" != "0" ]; then title="[tests failed] $title"; fi
-          gh pr create --draft --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          if [ "$status" = "failed" ]; then title="[tests failed] $title"; fi
+          if [ "$status" != "passed" ] && [ "$status" != "failed" ]; then title="[tests not run] $title"; fi
+          gh pr create -R "$GITHUB_REPOSITORY" --draft --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md"

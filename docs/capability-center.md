@@ -241,11 +241,15 @@ Tables:
 "Godkänn AI-fix" (`POST .../{issue_id}/repair` with `analysis_id`,
 `plan_fingerprint`, `evidence_fingerprint`) is refused unless the evidence,
 the analysis and the plan are the current ones, the plan is not rejected,
-the assessment is eligible and the agent is configured. The job binds the
-issue, evidence, analysis, plan, base commit (the API's running release
-SHA), scope (allowed and forbidden paths, tools, file limit, budget,
-timeout, `merge_allowed=false`, `deploy_allowed=false`,
-`production_secrets=false`), budget and operator. "Avslå plan" records the
+the assessment is eligible, the agent is configured (flag, GitHub token
+and signing key) and the API knows its release SHA. The job binds the issue,
+evidence, analysis, plan, **base commit** (the API's running release SHA;
+`base_commit_unknown` refuses the approval when it cannot be read), scope
+(`policy_version`, the **exact approved files** from the plan, the affected
+strategy candidates, tools, file limit, budget, timeout,
+`merge_allowed=false`, `deploy_allowed=false`, `production_secrets=false`)
+and operator into `approval_fingerprint`, so an approval can never be reused
+for another commit, file set or policy. "Avslå plan" records the
 rejection; the issue falls back to the prompt.
 
 The research worker (`capability_repair_worker.py`, when
@@ -253,10 +257,17 @@ The research worker (`capability_repair_worker.py`, when
 per idle cycle (`for update skip locked`, per-job poll interval
 `CAPABILITY_REPAIR_POLL_SECONDS`, default 300):
 
-1. `approved`: rebuild the issue; if the evidence changed, cancel. Otherwise
-   dispatch `.github/workflows/capability-repair-agent.yml` with the job id,
-   plan fingerprint, budget and the bounded brief (`repair_brief`). A failed
-   dispatch is not retried past `max_attempts` (1).
+1. `approved`: rebuild the issue; cancel when the evidence changed
+   (`stale_evidence_before_dispatch`), the policy version changed
+   (`policy_changed_reapproval_required`), the base commit is not on main
+   (`base_commit_unverifiable`) or main changed an approved file since the
+   approval (`stale_base_commit`). Otherwise build the manifest (job id,
+   approval and plan fingerprints, base commit, approved files, affected
+   candidates, budget, SHA-256 of the brief), sign it with HMAC-SHA256
+   (`CAPABILITY_REPAIR_SIGNING_KEY`) and dispatch
+   `.github/workflows/capability-repair-agent.yml` with job id, manifest,
+   signature and brief. A failed dispatch is not retried past
+   `max_attempts` (1).
 2. `dispatched`/`running`: find the workflow run (run-name carries the job
    id) and the PR for branch `capability-repair/<job id>`. A finished run
    without a PR is `failed` (no automatic retry).
@@ -268,30 +279,88 @@ per idle cycle (`for update skip locked`, per-job poll interval
    again after the deploy and is resolved; if re-observed and not resolved,
    `failed` (`problem_persists_after_deploy`).
 
-The workflow (GitHub Actions, environment `capability-repair`, 30 min
-timeout) validates its inputs, checks out `main` without persisted
-credentials, creates the branch, runs Claude Code
-(`@anthropic-ai/claude-code@2.1.280`, pinned) in print mode with **file
-tools only** (Read, Grep, Glob, Edit, Write; Bash, web and task tools
-disallowed) and `--max-budget-usd`, checks the diff with
-`backend/scripts/check_capability_repair_scope.py` (same rules as the
-backend; empty diff or violation means no PR), runs `pytest -q` in a step
-without any secret, then commits and opens a **draft** PR with a
-machine-readable result marker. `ANTHROPIC_API_KEY` is present only in the
-agent step; the agent cannot run shell commands, so it cannot run code with
-that key. The workflow never merges, deploys or reaches the VPS. PRs opened
-with the workflow token do not trigger other workflows (GitHub rule), so the
-backend test workflow runs when the operator pushes to the branch or
-re-runs it; the repair workflow already ran the full backend suite.
+### Trusted check and workflow (repair policy v2, 2026-10-21)
 
-Repair scope (`capability_analysis.py`): allowed
-`backend/app/services/capability_*.py`, `research_feature_builder.py`,
-`research_schema_reextraction.py`, `backend/scripts/*capability*.py`,
-capability and feature-builder tests, `docs/*.md`, `README.md`; forbidden
-(wins) `.github/`, `deploy/`, `backend/postgres/`, `config.py`, `app/ai/`,
-`main.py`, `app/workers/`, any service matching risk, paper, execution,
-champion, promotion, colony, okx, the repair modules themselves, `*.env`,
-`*secret*`.
+The rules live in one standard-library-only module,
+`backend/app/services/capability_repair_policy.py` (`POLICY_VERSION =
+capability-repair-policy-v2`); `capability_analysis.py` and
+`capability_repair.py` import them. `backend/scripts/check_capability_repair_scope.py`
+loads that module **by file path** and is run with `python -I` (no
+`PYTHONPATH`, no user site, no `app` package import), so neither an
+editable install nor a file written by the agent can replace it.
+
+Two layers:
+
+- **Hard policy** (never part of a plan). Allowed at most: the capability
+  registry/requirements/operationalization/feature-generator modules,
+  `research_feature_builder.py`, `research_schema_reextraction.py`, their
+  tests and `docs/*.md`. Forbidden, deny wins: the repair machinery and its
+  rules, check, tests and doc (`capability_repair*`, `capability_analysis.py`,
+  `capability_diagnosis.py`, `capability_dashboard.py`, `capability_prompt.py`,
+  the check script, `test_capability_repair*`, `test_capability_analysis.py`,
+  `test_capability_center*`, `conftest.py`, `docs/capability-center.md`,
+  `AGENTS.md`), `.github/`, `deploy/`, `backend/postgres/`, `pyproject.toml`,
+  `config.py`, `app/ai/`, `main.py`, `app/dependencies/`, `app/workers/`,
+  every shared trading module (`*risk*`, `*paper*`, `*live*`,
+  `*execution*`, `*champion*`, `*challenger*`, `*promotion*`,
+  `*activation*`, `*colony*`, `*genome*`, `*lifecycle*`, `*venue*`,
+  `*order*`, `okx*`) and secrets. Paths are normalized safely (the old
+  `lstrip("./")` turned `.github/…` into `github/…`; `..`, absolute paths
+  and symlinks are refused).
+- **Per-job grant**: the plan's exact files, checked against the hard
+  policy at approval, at dispatch and again in every workflow job.
+
+The workflow has four jobs, each on its own runner:
+
+1. `authorize` (only on `main`): reads the base commit from the manifest,
+   checks it out (trusted), verifies the HMAC signature, policy version,
+   job id, brief hash and file grant with the trusted script, that the
+   commit is an ancestor of `origin/main` and that no approved file changed
+   on main since. A manual dispatch without a valid signature stops here.
+2. `agent`: copies the base commit without `.git`, runs Claude Code
+   (`@anthropic-ai/claude-code@2.1.280`) with Read/Grep/Glob/Edit/Write only
+   and `--max-budget-usd` from the signed manifest, then exports every
+   difference as data (`bundle`). Nothing on this runner is trusted later.
+3. `tests` (PostgreSQL 17 service as in `backend-tests.yml`): fresh
+   checkouts of the base commit; the trusted `check` refuses any change
+   outside the grant or the hard policy (nothing is applied then), applies
+   the rest, installs the backend, applies all migrations with
+   `deploy/apply-postgres-migrations.sh --apply` to the throwaway database
+   and runs `pytest -q -rs` with only `TEST_DATABASE_URL` in the
+   environment. The trusted `test-result` verdict is `passed` only for exit
+   code 0 **and** no "TEST_DATABASE_URL is not configured" skip; otherwise
+   `failed` or `not_run`. The signing key is only in the check step.
+4. `pr`: fresh checkouts, re-verifies signature and changes, commits with
+   `core.hooksPath=/dev/null`, pushes `capability-repair/<job id>` and opens
+   a **draft** PR against main titled `[tests failed]` / `[tests not run]`
+   unless the verdict passed. The backend reads the verdict through
+   `normalize_reported_tests`, which never reports passed without exit code
+   0 and database tests.
+
+Secrets in the `capability-repair` environment: `ANTHROPIC_API_KEY` (agent
+step only) and `CAPABILITY_REPAIR_SIGNING_KEY` (verify/check steps only).
+Restrict the environment to the `main` branch. The workflow never merges,
+deploys or reaches the VPS. PRs opened with the workflow token do not
+trigger other workflows (GitHub rule).
+
+**Not verified on GitHub yet:** the workflow has not run in GitHub Actions.
+The policy, the check script (run as a real `python -I` process against a
+tampered workspace) and the workflow structure are covered by
+`backend/tests/test_capability_repair_policy.py`.
+
+### Strategy-scoped changes
+
+Per-strategy behaviour already lives in per-strategy data: a candidate's
+`research_rule_spec_v1` and feature specs, the agent genome (own cash,
+`max_position_pct`, `risk_per_trade_pct`, exit policy, see
+`docs/architecture.md` "Per-agent risk") and strategy versions, changed
+through Research → Challenger → Promotion Gate. The code agent never edits
+shared trading, risk, PAPER or LIVE modules; a plan that needs one gets
+`requires_strategy_scoped_decision` and the prompt instead, and the prompt
+tells the developer to bind the change to the strategy id/version, keep
+shared code backward compatible with tests for the other strategies, and
+never weaken global guards (LIVE lock, `paper_entry_pause`, Risk Guard's
+global limits). The approved job records the affected candidates.
 
 ## Endpoints
 
@@ -320,6 +389,7 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
 | `CAPABILITY_AUTO_DIAGNOSIS_OWNER_USER_ID` | empty | operator whose sources are analysed |
 | `CAPABILITY_REPAIR_AGENT_ENABLED` | false | dispatch and follow-up of approved repairs |
 | `CAPABILITY_REPAIR_GITHUB_TOKEN` | empty | fine-grained token, this repository only: Actions read/write, Pull requests read, Contents read |
+| `CAPABILITY_REPAIR_SIGNING_KEY` | empty | HMAC key for the approval manifest; same value as the GitHub secret. Empty keeps the agent off |
 | `CAPABILITY_REPAIR_GITHUB_REPO` | `andre84o/tradingcenter` | |
 | `CAPABILITY_REPAIR_WORKFLOW` | `capability-repair-agent.yml` | |
 | `CAPABILITY_REPAIR_BUDGET_USD` | 5.0 | Claude Code budget cap per job |
@@ -333,10 +403,13 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
    `migrate` mode (`docs/manual-vps-deploy.md`); without it the diagnosis,
    statuses and prompt work and the AI parts report `available: false`.
 3. Optional AI repair: create the GitHub environment `capability-repair`
-   with `ANTHROPIC_API_KEY`; create the fine-grained token; set
-   `CAPABILITY_REPAIR_GITHUB_TOKEN` and `CAPABILITY_REPAIR_AGENT_ENABLED=true`
-   in the research worker's and the API's environment; move the research
-   worker and the API to the release.
+   (deployment branch `main` only) with the secrets `ANTHROPIC_API_KEY` and
+   `CAPABILITY_REPAIR_SIGNING_KEY` (a long random value); create the
+   fine-grained token; set `CAPABILITY_REPAIR_GITHUB_TOKEN`,
+   `CAPABILITY_REPAIR_SIGNING_KEY` (same value) and
+   `CAPABILITY_REPAIR_AGENT_ENABLED=true` in `/etc/tradingcenter/.env`;
+   move the research worker and the API to a release that contains repair
+   policy v2.
 
 ## Tests
 

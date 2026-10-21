@@ -1,40 +1,37 @@
-"""Scope check of an AI code repair diff (capability-repair-agent workflow).
+"""Independent check of a Capability Center AI repair (workflow entry point).
 
-Reads changed paths (one per line) and exits 1 when a path is outside the
-Capability Center repair scope or too many files changed. Uses the same
-rules as the backend (app.services.capability_repair.diff_violations).
+Run as ``python -I <trusted checkout>/backend/scripts/check_capability_repair_scope.py``.
+It loads ``app/services/capability_repair_policy.py`` from the same trusted
+checkout by file path, with isolated mode and without importing the ``app``
+package, so neither an installed or editable package, ``PYTHONPATH`` nor any
+file the agent wrote can replace the policy. Subcommands: ``verify`` (signed
+manifest, base commit freshness), ``bundle`` (collect the agent's changes as
+data), ``check`` (refuse anything outside the approved plan and the hard
+policy, optionally apply) and ``test-result`` (the honest test verdict).
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
+import importlib.util
 from pathlib import Path
+import sys
 
-from app.services.capability_analysis import REPAIR_MAX_CHANGED_FILES
-from app.services.capability_repair import diff_violations
+POLICY_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "app"
+    / "services"
+    / "capability_repair_policy.py"
+)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("changed_files", type=Path)
-    args = parser.parse_args()
-    paths = [
-        line.strip()
-        for line in args.changed_files.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    if not paths:
-        print("NO_CHANGES")
-        return 2
-    problems = diff_violations(paths, max_files=REPAIR_MAX_CHANGED_FILES)
-    for problem in problems:
-        print(f"SCOPE_VIOLATION {problem}")
-    if problems:
-        return 1
-    print(f"SCOPE_OK files={len(paths)}")
-    return 0
+def _load_policy():
+    spec = importlib.util.spec_from_file_location("capability_repair_policy_trusted", POLICY_PATH)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"REPAIR_POLICY_REFUSED policy_missing {POLICY_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_load_policy().main(sys.argv[1:]))

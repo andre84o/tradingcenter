@@ -241,6 +241,7 @@ export const learning = {
         plan_rejected_by_operator: "Du har avslagit planen.",
         issue_closed: "Ärendet är avslutat.",
         issue_stale: "Ärendet är inaktuellt; det behöver observeras på nytt först.",
+        requires_strategy_scoped_decision: "Planen rör delad handels-, risk-, PAPER- eller LIVE-kod. En strategispecifik ändring görs i strategins egen spec eller genom med ett separat beslut, inte av kodagenten.",
       },
       remediationReasons: {
         unknown: "ingen orsak sparad.",
@@ -333,7 +334,7 @@ export const learning = {
         reject: "Avslå plan",
         rejected: "Planen är avslagen.",
         approveNote: "Godkännandet gäller exakt den här planen, med budgettak {usd}. Agenten arbetar i GitHub Actions på en egen branch och skapar en utkast-PR. Det är inget godkännande för merge eller driftsättning.",
-        allowed: "Får ändra: {paths}",
+        allowed: "Får ändra exakt dessa filer: {paths}",
         forbidden: "Får aldrig ändra: {paths}",
         tools: "Verktyg: {tools} (inga skal-, nätverks- eller git-kommandon)",
         estimate: "Kostnaden för en agentkörning kan inte uppskattas tillförlitligt; budgettaket är {usd}.",
@@ -675,6 +676,7 @@ export const learning = {
         plan_rejected_by_operator: "You rejected the plan.",
         issue_closed: "The issue is closed.",
         issue_stale: "The issue is stale; it needs a new observation first.",
+        requires_strategy_scoped_decision: "The plan touches shared trading, risk, PAPER or LIVE code. A strategy-specific change belongs in that strategy's own spec or genome with a separate decision, not in the code agent.",
       },
       remediationReasons: {
         unknown: "no reason was stored.",
@@ -767,7 +769,7 @@ export const learning = {
         reject: "Reject plan",
         rejected: "The plan is rejected.",
         approveNote: "The approval covers exactly this plan, with a budget cap of {usd}. The agent works in GitHub Actions on its own branch and creates a draft PR. It is not an approval to merge or deploy.",
-        allowed: "May change: {paths}",
+        allowed: "May change exactly these files: {paths}",
         forbidden: "Never changes: {paths}",
         tools: "Tools: {tools} (no shell, network or git commands)",
         estimate: "The cost of an agent run cannot be estimated reliably; the budget cap is {usd}.",
