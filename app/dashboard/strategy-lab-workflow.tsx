@@ -1,0 +1,507 @@
+"use client";
+
+// Strategy Lab: the AI strategy research workflow (GET /v1/strategy-lab/proposals).
+// DeepSeek proposes hypotheses; the operator approves or rejects them; an
+// approved proposal is built into a frozen research strategy that the
+// Research Hub tests when the operator starts the test. Every button calls
+// a real backend operation and is only shown when the backend allows it
+// (can_approve, can_reject, ...); the backend checks the operator again.
+// Results are shown as tested, never as proof: a proposal is a hypothesis,
+// and a result is compared only on the same data.
+
+import { useMemo, useState } from "react";
+
+import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
+import { useT } from "@/app/i18n/useT";
+import { fill, useDateLocale } from "@/app/i18n/labels";
+import { SAGE, pct, usd } from "./sage-ui";
+import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
+import { hubHash, jobState, jobTone } from "./research-hub-model";
+import {
+  STRATEGY_LAB_PROPOSALS_PATH,
+  actionPath,
+  actionRequest,
+  groupProposals,
+  latestRun,
+  multipleTestingWarning,
+  riskFacts,
+  ruleText,
+  statusTone,
+  testFigures,
+  type LabProposal,
+  type ProposalAction,
+  type ProposalsResponse,
+  type WorkflowSection,
+} from "./strategy-lab-proposals-model";
+
+const SECTIONS: WorkflowSection[] = ["proposals", "inProgress", "ready", "results", "closed"];
+
+async function send(url: string, init: RequestInit): Promise<unknown> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail ? String(body.detail) : `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const w = t.lab.workflow;
+  const locale = useDateLocale();
+  const [section, setSection] = useState<WorkflowSection>("proposals");
+  const data = useLoad(
+    [apiUrl],
+    async (getToken, force) => apiGet<ProposalsResponse>(apiUrl, STRATEGY_LAB_PROPOSALS_PATH, await getToken(), force),
+    60_000,
+  );
+  const grouped = useMemo(() => groupProposals(data.data?.proposals ?? []), [data.data]);
+  const discovery = data.data?.discovery ?? null;
+  const run = discovery ? latestRun(discovery.runs) : null;
+  const when = (v: string | null) => (v ? new Date(v).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "—");
+  const list = grouped[section];
+
+  return (
+    <div data-testid="strategy-lab-workflow" className="mb-5 space-y-3">
+      <div>
+        <Label>{w.title}</Label>
+        <p className="mt-0.5 text-xs text-slate-500">{w.subtitle}</p>
+      </div>
+
+      {discovery && (
+        <div className="space-y-0.5 rounded-xl p-3 text-xs text-slate-600" style={{ background: SAGE.SURFACE_ALT }}>
+          <p>
+            {discovery.enabled
+              ? fill(w.discovery.on, { h: discovery.interval_hours, n: discovery.max_proposals_per_run })
+              : w.discovery.off}
+          </p>
+          <p>
+            {run
+              ? fill(w.discovery.lastRun, {
+                  when: when(run.finished_at ?? run.started_at),
+                  status:
+                    run.status === "completed"
+                      ? `${w.discovery.runStatus.completed}, ${fill(w.discovery.created, { n: run.proposals_created ?? 0 })}`
+                      : run.status === "skipped"
+                        ? fill(w.discovery.skippedBecause, { reason: run.skip_reason ?? "—" })
+                        : run.status === "failed"
+                          ? fill(w.discovery.failedBecause, { reason: run.error ?? "—" })
+                          : w.discovery.runStatus.running,
+                })
+              : w.discovery.never}
+          </p>
+          <p className="tabular-nums">
+            {fill(w.discovery.cost, { cost: discovery.cost_today_usd, limit: discovery.daily_cost_limit_usd })}
+          </p>
+        </div>
+      )}
+
+      {data.data && !data.data.approvers_configured && (
+        <p className="text-xs" style={{ color: SAGE.AMBER }}>{w.noApprovers}</p>
+      )}
+      {data.data && data.data.approvers_configured && !data.data.can_decide && (
+        <p className="text-xs text-slate-500">{w.notApprover}</p>
+      )}
+
+      <div role="tablist" className="flex flex-wrap gap-1.5">
+        {SECTIONS.map((key) => {
+          const selected = key === section;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setSection(key)}
+              className="rounded-full border px-2.5 py-1 text-xs font-medium"
+              style={{
+                borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
+                background: selected ? "#e9f1ea" : SAGE.SURFACE,
+                color: selected ? "#1f2937" : "#64748b",
+              }}
+            >
+              {w.tabs[key]} <span className="tabular-nums">({grouped[key].length})</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="space-y-2">
+        {list.length === 0 ? (
+          <Status s={data} empty={w.empty[section]} />
+        ) : (
+          list.map((p) => <ProposalCard key={p.id} apiUrl={apiUrl} p={p} onChanged={data.reload} />)
+        )}
+      </div>
+
+      {section === "results" && list.length > 0 && <p className="text-xs text-slate-400">{w.results.disclaimer}</p>}
+
+      {section === "results" && (discovery?.lessons.length ?? 0) > 0 && (
+        <div className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER }}>
+          <Label>{w.lessons.title}</Label>
+          <ul className="mt-1 space-y-2">
+            {discovery!.lessons.map((l) => (
+              <li key={l.ref} className="text-xs text-slate-600">
+                <span className="font-medium text-slate-700">{String(l.item?.strategy ?? l.ref)}</span>
+                {l.worked && <p>{w.lessons.worked}: {l.worked}</p>}
+                {l.failed && <p>{w.lessons.failed}: {l.failed}</p>}
+                {l.next && <p>{w.lessons.next}: {l.next}</p>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal; onChanged: () => void }) {
+  const t = useT();
+  const w = t.lab.workflow;
+  const locale = useDateLocale();
+  const supabase = useMemo(() => createClient(), []);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<ProposalAction | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const date = (v: string | null) => (v ? new Date(v).toLocaleDateString(locale) : "—");
+
+  const act = async (action: ProposalAction) => {
+    let reason: string | null = null;
+    if (action === "reject") {
+      const answer = window.prompt(w.actions.rejectPrompt, "");
+      if (answer === null) return;
+      reason = answer;
+    }
+    setBusy(action);
+    setError(null);
+    try {
+      await send(`${apiUrl}${actionPath(p.id, action)}`, actionRequest(action, await requireAccessToken(supabase), reason));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copyPrompt = async () => {
+    const prompt = p.capability_analysis?.prompt;
+    if (!prompt) return;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const words = w.rule;
+  const risk = riskFacts(p.spec?.risk);
+  const tone = statusTone(p.status) as ChipTone;
+  const tests = p.tests?.tests ?? [];
+
+  return (
+    <div className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="break-words text-sm font-semibold text-slate-800">{p.name}</p>
+          <p className="text-xs text-slate-500">
+            {p.symbols.join(", ")} · {p.timeframe_labels.join(", ")}
+          </p>
+        </div>
+        <span className="flex flex-wrap items-center gap-1.5">
+          {p.status !== "ready_for_test" && <Chip tone="warn">{w.hypothesis}</Chip>}
+          <Chip tone={tone}>{w.status[p.status]}</Chip>
+        </span>
+      </div>
+
+      <div className="mt-2 flex flex-wrap gap-1">
+        {p.indicators.map((name) => (
+          <Chip key={name}>{name}</Chip>
+        ))}
+      </div>
+
+      <p className="mt-2 text-sm leading-relaxed text-slate-700">{p.summary}</p>
+      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+        <span className="font-medium">{w.fields.why}: </span>
+        {p.why}
+      </p>
+      {(p.market_conditions.risky ?? []).length > 0 && (
+        <p className="mt-1 text-xs text-slate-600">
+          <span className="font-medium">{w.fields.risky}: </span>
+          {(p.market_conditions.risky ?? []).join(" · ")}
+        </p>
+      )}
+      {p.contradicting_evidence.length > 0 && (
+        <p className="mt-1 text-xs text-slate-600">
+          <span className="font-medium">{w.fields.contradicting}: </span>
+          {p.contradicting_evidence.map((e) => e.note || e.ref).join(" · ")}
+        </p>
+      )}
+      {p.revisit?.what_changed && (
+        <p className="mt-1 text-xs text-slate-600">{fill(w.fields.revisit, { what: p.revisit.what_changed })}</p>
+      )}
+      {p.status === "duplicate" && <p className="mt-1 text-xs text-slate-500">{w.closed.duplicateOf}</p>}
+      {p.decision_reason && <p className="mt-1 text-xs text-slate-500">{fill(w.closed.reason, { reason: p.decision_reason })}</p>}
+
+      <InProgress p={p} copied={copied} onCopy={copyPrompt} />
+
+      {p.status === "ready_for_test" && p.build && (
+        <div className="mt-2 space-y-1.5">
+          {p.build.candidates.map((b) => (
+            <div key={b.profile_key} className="rounded-lg p-2 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
+              <p className="font-medium text-slate-700">
+                {b.strategy_full_name ? `${b.strategy_full_name} · ` : ""}
+                {b.timeframe} · {fill(w.ready.version, { v: p.build!.version })}
+                {b.strategy_number ? <span className="ml-1 text-slate-400">#{b.strategy_number}</span> : null}
+              </p>
+              <p className="text-slate-500">{fill(w.ready.testable, { symbols: b.testable_symbols.join(", ") || "—" })}</p>
+              {b.missing_data.length > 0 && (
+                <p className="text-slate-500">{fill(w.ready.noData, { rows: b.missing_data.join(", ") })}</p>
+              )}
+              {b.testable_symbols.length > 0 && (
+                <a
+                  href={hubHash({ profile: b.profile_key })}
+                  className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white"
+                  style={{ background: SAGE.ACCENT }}
+                >
+                  {w.ready.runTest}
+                </a>
+              )}
+            </div>
+          ))}
+          {tests.length === 0 && <p className="text-xs text-slate-400">{w.ready.note}</p>}
+        </div>
+      )}
+
+      {tests.length > 0 && (
+        <div className="mt-2 space-y-1">
+          <p className="text-xs text-slate-500">
+            {fill(w.results.summary, { finished: p.tests!.finished, positive: p.tests!.positive })}
+          </p>
+          {tests.map((test) => {
+            const f = testFigures(test);
+            const many = multipleTestingWarning(test);
+            const tfLabel = p.timeframe_labels[p.timeframes.indexOf(test.timeframe)] ?? `${test.timeframe}m`;
+            return (
+              <div key={test.job_id} className="rounded-lg p-2 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
+                <p className="flex flex-wrap items-center gap-1.5 text-slate-700">
+                  <span className="font-medium">
+                    {test.symbols.join(", ")} · {tfLabel}
+                    {test.step !== null ? ` · ${fill(w.results.step, { n: test.step })}` : ""}
+                  </span>
+                  {test.holdout && <Chip tone="warn">{w.results.holdout}</Chip>}
+                  <Chip tone={jobTone(jobState(test)) as ChipTone}>{t.researchHub.status[jobState(test)]}</Chip>
+                  {test.test_period && (
+                    <span className="text-slate-400">
+                      {test.test_period.start} – {test.test_period.end}
+                    </span>
+                  )}
+                </p>
+                {f.finished && (
+                  <p className="mt-0.5 tabular-nums text-slate-600">
+                    {f.trades !== null ? fill(w.results.trades, { n: f.trades }) : "—"}
+                    {f.netPnlUsd !== null && (
+                      <span style={{ color: f.netPnlUsd >= 0 ? SAGE.POS : SAGE.NEG }}> · {usd(f.netPnlUsd, 2)}</span>
+                    )}
+                    {f.returnPct !== null && (
+                      <span style={{ color: f.returnPct >= 0 ? SAGE.POS : SAGE.NEG }}> · {pct(f.returnPct, 2)}</span>
+                    )}
+                    {f.maxDrawdownPct !== null && <span> · DD {f.maxDrawdownPct.toFixed(2)}%</span>}
+                    {f.evidenceLevel && <span> · {f.evidenceLevel}</span>}
+                  </p>
+                )}
+                {f.rejectionReason && <p className="text-slate-500">{f.rejectionReason}</p>}
+                {many && (
+                  <p style={{ color: SAGE.AMBER }}>{fill(w.results.many, { n: test.tested_on_same_data ?? 0 })}</p>
+                )}
+                {f.finished && !test.comparable && <p className="text-slate-400">{w.results.notComparable}</p>}
+                {test.can_run_next_step && <p className="text-slate-500">{w.results.nextStep}</p>}
+                <a href={hubHash({ job: test.job_id })} className="mt-0.5 inline-block font-medium" style={{ color: SAGE.ACCENT }}>
+                  {w.results.open}
+                </a>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="mt-2 text-xs font-medium"
+        style={{ color: SAGE.ACCENT }}
+        aria-expanded={open}
+      >
+        {open ? w.actions.hide : w.actions.details}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 text-xs text-slate-600">
+          {p.spec && (
+            <>
+              <div>
+                <Label>{w.fields.entry}</Label>
+                <ul className="mt-0.5 list-disc pl-4">
+                  {p.spec.entry_rules.map((r, i) => (
+                    <li key={i}>{ruleText(r, words)}</li>
+                  ))}
+                </ul>
+              </div>
+              {p.spec.exit_rules.length > 0 && (
+                <div>
+                  <Label>{w.fields.exit}</Label>
+                  <ul className="mt-0.5 list-disc pl-4">
+                    {p.spec.exit_rules.map((r, i) => (
+                      <li key={i}>{ruleText(r, words)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+          {risk.length > 0 && (
+            <div>
+              <Label>{w.fields.risk}</Label>
+              <p className="mt-0.5">
+                {risk.map((f) => `${w.risk[f.key as keyof typeof w.risk]}: ${f.value}`).join(" · ")}
+              </p>
+              {p.risk_management && <p className="mt-0.5">{p.risk_management}</p>}
+            </div>
+          )}
+          {(p.market_conditions.intended ?? []).length > 0 && (
+            <p>
+              <span className="font-medium">{w.fields.intended}: </span>
+              {(p.market_conditions.intended ?? []).join(" · ")}
+            </p>
+          )}
+          {p.supporting_evidence.length > 0 && (
+            <div>
+              <Label>{w.fields.evidence}</Label>
+              <ul className="mt-0.5 list-disc pl-4">
+                {p.supporting_evidence.map((e) => (
+                  <li key={e.ref}>
+                    <span className="font-medium">{String(e.item?.strategy ?? e.item?.subject ?? e.item?.symbol ?? e.ref)}</span>
+                    {e.note ? `: ${e.note}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {p.similar_to.length > 0 && (
+            <p>
+              <span className="font-medium">{w.fields.similar}: </span>
+              {p.similar_to.map((s) => `${s.name ?? s.id} (${Math.round(s.similarity * 100)} %)`).join(" · ")}
+            </p>
+          )}
+          <p className="text-slate-400">
+            {fill(w.fields.model, { model: p.model ?? "—", when: date(p.created_at) })}
+            {p.complexity ? ` · ${fill(w.fields.complexity, { c: p.complexity })}` : ""}
+            {p.decided_by_email ? ` · ${fill(w.fields.decided, { who: p.decided_by_email, when: date(p.decided_at) })}` : ""}
+          </p>
+        </div>
+      )}
+
+      {(p.can_approve || p.can_reject || p.can_retry_build || p.can_approve_code_work) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {p.can_approve && (
+            <button
+              type="button"
+              data-testid="strategy-lab-approve"
+              disabled={busy !== null}
+              onClick={() => void act("approve")}
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: SAGE.ACCENT }}
+            >
+              {busy === "approve" ? w.actions.approving : w.actions.approve}
+            </button>
+          )}
+          {p.can_approve_code_work && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void act("approve-code-work")}
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: SAGE.ACCENT }}
+            >
+              {w.actions.approveCode}
+            </button>
+          )}
+          {p.can_retry_build && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void act("retry-build")}
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: SAGE.ACCENT }}
+            >
+              {busy === "retry-build" ? w.actions.approving : w.actions.retry}
+            </button>
+          )}
+          {p.can_reject && (
+            <button
+              type="button"
+              data-testid="strategy-lab-reject"
+              disabled={busy !== null}
+              onClick={() => void act("reject")}
+              className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+              style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
+            >
+              {w.actions.reject}
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
+          {fill(w.actions.error, { error })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function InProgress({ p, copied, onCopy }: { p: LabProposal; copied: boolean; onCopy: () => void }) {
+  const t = useT();
+  const w = t.lab.workflow;
+  const capability = p.capability_analysis;
+  if (p.status === "approved" || p.status === "building") {
+    return <p className="mt-2 text-xs text-slate-500">{w.build.building}</p>;
+  }
+  if (p.status === "build_failed") {
+    return (
+      <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
+        {fill(w.build.error, { error: p.build_error ?? "—" })} · {fill(w.build.attempts, { n: p.build_attempts })}
+      </p>
+    );
+  }
+  if (p.status === "needs_capability") {
+    return <p className="mt-2 text-xs" style={{ color: SAGE.AMBER }}>{w.build.needsCapability}</p>;
+  }
+  if ((p.status === "awaiting_code_approval" || p.status === "code_work_approved") && capability) {
+    return (
+      <div className="mt-2 space-y-1 rounded-lg p-2 text-xs text-slate-600" style={{ background: SAGE.SURFACE_ALT }}>
+        <p>{fill(w.build.missing, { names: (capability.missing ?? []).join(", ") })}</p>
+        {(capability.analysis ?? []).map((a) => (
+          <p key={a.feature} className="text-slate-500">
+            {a.feature}: {a.gap_code ?? "—"}
+          </p>
+        ))}
+        {p.estimated_code_cost_usd && <p>{fill(w.build.cost, { cost: p.estimated_code_cost_usd })}</p>}
+        <p className="text-slate-500">{p.status === "code_work_approved" ? w.build.codeApproved : w.build.codeNote}</p>
+        {capability.prompt && (
+          <>
+            <pre className="sage-scroll max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-white p-2 text-[11px] text-slate-700">
+              {capability.prompt}
+            </pre>
+            <button type="button" onClick={onCopy} className="font-medium" style={{ color: SAGE.ACCENT }}>
+              {copied ? w.actions.copied : w.actions.copyPrompt}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+  return null;
+}

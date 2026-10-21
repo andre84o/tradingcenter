@@ -1117,9 +1117,12 @@ function LabRunRow({ run }: { run: LabRun }) {
 export function ResearchTiles({
   apiUrl,
   maxH,
+  labWorkflow,
 }: {
   apiUrl: string;
   maxH: { strategy?: number; champion?: number; challengers?: number };
+  /** Strategy Lab's AI proposal workflow, shown above the strategy library. */
+  labWorkflow?: ReactNode;
 }) {
   const t = useT();
   // Strategy Lab: one entry per strategy with every run, one request per
@@ -1203,6 +1206,13 @@ export function ResearchTiles({
             </span>
           )}
         </div>
+        {labWorkflow}
+        {labWorkflow && (
+          <div className="mb-2">
+            <Label>{t.lab.workflow.library}</Label>
+            <p className="mt-0.5 text-xs text-slate-500">{t.lab.workflow.libraryHint}</p>
+          </div>
+        )}
         <label className="mb-2 flex items-center gap-2 text-xs text-slate-500">
           <input
             type="checkbox"

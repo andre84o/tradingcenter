@@ -36,6 +36,7 @@ import {
   useCapabilities,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
+import { StrategyLabWorkflow } from "./strategy-lab-workflow";
 import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
@@ -863,7 +864,11 @@ export function SageDashboard({
             </Tile>
 
             {/* 6. STRATEGY LAB + CHAMPION & SHADOWS + CHALLENGERS */}
-            <ResearchTiles apiUrl={apiUrl} maxH={{ strategy: H.strategy, champion: H.champion, challengers: H.challengers }} />
+            <ResearchTiles
+              apiUrl={apiUrl}
+              maxH={{ strategy: H.strategy, champion: H.champion, challengers: H.challengers }}
+              labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
+            />
 
             {/* 6b. RESEARCH HUB — research test cards, detail popup and AI explanation */}
             <ResearchHub apiUrl={apiUrl} />

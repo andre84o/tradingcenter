@@ -85,6 +85,18 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         None,
         deepseek_thinking="disabled",
     ),
+    # Strategy Lab discovery: at most a few new research hypotheses per run
+    # from a deterministic evidence pack (strategy_lab_discovery), from the
+    # Test-Robot only, at most once per STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS.
+    # Thinking on with low effort: the answer is a structured design that
+    # the backend validates strictly; the cap includes thinking tokens.
+    "strategy_discovery": ModelSpec(
+        "strategy_discovery",
+        "deepseek",
+        "deepseek-flash",
+        8000,
+        "low",
+    ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
     # Output tokens include adaptive thinking. The bilingual answer for five

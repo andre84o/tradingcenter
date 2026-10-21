@@ -37,6 +37,9 @@ import {
   jobName,
   jobState,
   jobTone,
+  nextStepPath,
+  nextStepRequest,
+  profileOptionLabel,
   removePath,
   removeRequest,
   resetPath,
@@ -233,7 +236,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           label={tr.form.strategy}
           value={profile?.key ?? ""}
           onChange={setProfileKey}
-          options={(profiles.data ?? []).map((p) => ({ value: p.key, label: p.label }))}
+          options={(profiles.data ?? []).map((p) => ({ value: p.key, label: profileOptionLabel(p, tr.form.labPrefix) }))}
         />
         <Select
           label={tr.form.symbol}
@@ -251,7 +254,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
         </button>
         <p data-testid="research-hub-rules" className="col-span-2 text-xs text-slate-500 sm:col-span-4">
           {profile && firstStep
-            ? fill(tr.form.rules, {
+            ? fill(profile.source === "strategy_lab" ? tr.form.labRules : tr.form.rules, {
                 timeframe: profile.timeframe,
                 start: firstStep.start,
                 end: firstStep.end,
@@ -323,6 +326,8 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
                       <span style={{ color: m.returnPct >= 0 ? SAGE.POS : SAGE.NEG }}>{pct(m.returnPct, 2)}</span>
                     )}
                     {job.ai_proposal && canApprove(job.ai_proposal) && <Chip tone="accent">{tr.card.proposal}</Chip>}
+                    {job.source === "strategy_lab" && <Chip tone="neutral">{tr.card.lab}</Chip>}
+                    {job.holdout && <Chip tone="warn">{tr.card.holdout}</Chip>}
                     {now === "requested" && <Chip tone="warn">{tr.card.runNowRequested}</Chip>}
                   </span>
                 </button>
@@ -580,6 +585,11 @@ function ResearchHubDetail({
               : fill(tr.modal.rejected, { reason: m.rejectionReason ?? "—" })}
           </p>
         )}
+        {job.holdout && (
+          <p data-testid="research-hub-holdout" className="text-xs" style={{ color: SAGE.AMBER }}>
+            {tr.modal.holdoutNote}
+          </p>
+        )}
         {job.parameter_overrides && (
           <p className="text-xs text-slate-600">
             {fill(tr.modal.overrides, {
@@ -639,8 +649,20 @@ function ResearchHubDetail({
           </div>
         )}
 
-        {(job.can_reset || job.can_remove) && (
+        {(job.can_reset || job.can_remove || job.can_run_next_step) && (
           <div data-testid="research-hub-job-actions" className="flex flex-wrap items-center gap-2">
+            {job.can_run_next_step && (
+              <button
+                type="button"
+                data-testid="research-hub-next-step"
+                disabled={changing}
+                onClick={() => change(nextStepPath(job.id), nextStepRequest, fill(tr.modal.nextStepToast, { entry: job.id }))}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {tr.modal.nextStep}
+              </button>
+            )}
             {job.can_reset && (
               <button
                 type="button"

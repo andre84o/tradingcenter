@@ -10,6 +10,16 @@ next step only, so a change is always proven on data it was not derived
 from. The Research Hub and the queue API can choose a profile and a symbol,
 never a timeframe, period or cadence.
 
+Strategy Lab profiles. Besides the fixed profiles below, every strategy the
+Strategy Lab built from an approved AI proposal is a profile per timeframe
+(key ``strategy-lab-<12 hex>-v<n>-<timeframe>``, see ``lab_profile``). Its
+family, spec and timeframe are encoded in the key and its cadence follows
+from the timeframe, so the queue validates a lab entry without a database;
+the API resolves the symbols from the stored build and the robot checks the
+frozen candidate before it runs. No profile is written by hand per strategy.
+On a lab profile the last step is the holdout: discovery never sees data or
+results from that period.
+
 Research only: profiles grant no PAPER, Risk Guard, promotion or LIVE
 authority.
 """
@@ -36,6 +46,9 @@ RUNNER_SCRIPTS: tuple[tuple[str, str], ...] = (
     ("run_trend_following_candidates.py", "trend-following-candidates"),
     ("run_mean_reversion_candidates.py", "mean-reversion-candidates"),
     ("run_liquidity_sweep_candidates.py", "liquidity-sweep-candidates"),
+    # Strategy Lab strategies: loaded from the database by family and spec
+    # (no specs in code; the robot resolves them separately).
+    ("run_strategy_lab_candidates.py", "strategy-lab-candidates"),
 )
 
 TEST_STEPS: tuple[dict[str, str | int], ...] = (
@@ -83,7 +96,67 @@ class ResearchProfileError(ValueError):
     """An entry does not match its profile, or no such step exists."""
 
 
-def get_profile(key: str) -> dict[str, Any]:
+LAB_PROFILE_PREFIX = "strategy-lab-"
+_LAB_KEY = re.compile(r"^(strategy-lab-[0-9a-f]{12})-(v[1-9][0-9]{0,2}-([0-9]+)([mhd]))$")
+_UNIT_MINUTES = {"m": 1, "h": 60, "d": 1440}
+
+
+def is_lab_profile(key: Any) -> bool:
+    return isinstance(key, str) and key.startswith(LAB_PROFILE_PREFIX)
+
+
+def lab_poll_seconds(timeframe_minutes: int) -> int:
+    """Decide on every closed candle up to 1h; at most hourly above (the
+    rules still read closed 4h/1d candles only). Never below the 900 s
+    runtime poll; a 5m strategy lowers its own research cadence instead."""
+    return min(max(int(timeframe_minutes) * 60, 900), 3600)
+
+
+def parse_lab_profile_key(key: str) -> dict[str, Any]:
+    match = _LAB_KEY.match(str(key or ""))
+    if not match:
+        raise ResearchProfileError(f"unknown research profile {key!r}")
+    minutes = int(match.group(3)) * _UNIT_MINUTES[match.group(4)]
+    if timeframe_label(minutes) != f"{match.group(3)}{match.group(4)}":
+        raise ResearchProfileError(f"unknown research profile {key!r}")
+    return {
+        "strategy_family": match.group(1),
+        "spec_version": match.group(2),
+        "timeframe_minutes": minutes,
+        "intelligence_poll_seconds": lab_poll_seconds(minutes),
+    }
+
+
+def lab_profile(proposal: dict[str, Any], built: dict[str, Any]) -> dict[str, Any]:
+    """The profile of one built timeframe of a Strategy Lab proposal."""
+    key = built["profile_key"]
+    parsed = parse_lab_profile_key(key)
+    symbols = tuple(built.get("testable_symbols") or proposal.get("symbols") or ())
+    name = built.get("strategy_full_name")
+    return {
+        **parsed,
+        "key": key,
+        "label": f"{proposal['name']} ({timeframe_label(parsed['timeframe_minutes'])})"
+        + (f" · {name}" if name else ""),
+        "symbols": symbols,
+        "source": "strategy_lab",
+        "strategy_lab_proposal_id": str(proposal["id"]),
+        "candidate_id": built.get("candidate_id"),
+        "strategy_full_name": name,
+        "strategy_number": built.get("strategy_number"),
+        "version": (proposal.get("build") or {}).get("version"),
+        "missing_data": list(built.get("missing_data") or []),
+    }
+
+
+def get_profile(key: str, lab_profiles: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    if is_lab_profile(key):
+        profile = (lab_profiles or {}).get(key)
+        if profile is None:
+            raise ResearchProfileError(
+                f"Strategy Lab profile {key!r} is not built or not ready for test"
+            )
+        return profile
     try:
         return PROFILES[key]
     except KeyError as exc:
@@ -108,12 +181,16 @@ def timeframe_label(minutes: int) -> str:
     return f"{minutes}m"
 
 
-def describe_profiles() -> list[dict[str, Any]]:
-    """The profiles as the Research Hub shows them (read-only)."""
-    return [
+def describe_profiles(
+    lab_profiles: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """The profiles as the Research Hub shows them (read-only): the fixed
+    ones, then every built Strategy Lab strategy."""
+    out = [
         {
             "key": key,
             "label": profile["label"],
+            "source": "profile",
             "strategy_family": profile["strategy_family"],
             "spec_version": profile["spec_version"],
             "timeframe_minutes": profile["timeframe_minutes"],
@@ -123,12 +200,39 @@ def describe_profiles() -> list[dict[str, Any]]:
         }
         for key, profile in PROFILES.items()
     ]
+    for key, profile in (lab_profiles or {}).items():
+        steps = [dict(step) for step in TEST_STEPS]
+        steps[-1]["holdout"] = True
+        out.append(
+            {
+                "key": key,
+                "label": profile["label"],
+                "source": "strategy_lab",
+                "strategy_family": profile["strategy_family"],
+                "spec_version": profile["spec_version"],
+                "timeframe_minutes": profile["timeframe_minutes"],
+                "timeframe": timeframe_label(profile["timeframe_minutes"]),
+                "symbols": list(profile["symbols"]),
+                "steps": steps,
+                "strategy_lab_proposal_id": profile.get("strategy_lab_proposal_id"),
+                "candidate_id": profile.get("candidate_id"),
+                "strategy_full_name": profile.get("strategy_full_name"),
+                "version": profile.get("version"),
+                "missing_data": profile.get("missing_data") or [],
+            }
+        )
+    return out
 
 
 def validate_profile_entry(entry: dict[str, Any]) -> None:
     """Fail closed unless a profile entry is exactly what its profile and
-    step allow: lineage, spec, period, cadence and symbols."""
-    profile = get_profile(entry.get("profile"))
+    step allow: lineage, spec, period, cadence and symbols. A Strategy Lab
+    entry is checked against its key (family, spec, timeframe, cadence);
+    its symbols against the stored build when it is added and run."""
+    if is_lab_profile(entry.get("profile")):
+        profile = parse_lab_profile_key(entry["profile"])
+    else:
+        profile = get_profile(entry.get("profile"))
     step = get_step(entry.get("step"))
     entry_id = entry.get("id")
     expected = {
@@ -143,6 +247,8 @@ def validate_profile_entry(entry: dict[str, Any]) -> None:
                 f"entry {entry_id}: {key} {entry.get(key)!r} does not match "
                 f"profile {entry['profile']} step {step['step']} ({value!r})"
             )
+    if "symbols" not in profile:
+        return
     outside = sorted(set(entry.get("symbols") or []) - set(profile["symbols"]))
     if outside:
         raise ResearchProfileError(
@@ -175,9 +281,10 @@ def profile_entry(
     parameter_overrides: dict[str, Any] | None = None,
     parent_id: str | None = None,
     proposal_id: str | None = None,
+    lab_profiles: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """A pending queue entry for one profile, symbol and step."""
-    profile = get_profile(key)
+    profile = get_profile(key, lab_profiles)
     period = get_step(step)
     if symbol not in profile["symbols"]:
         raise ResearchProfileError(f"symbol {symbol!r} is not in profile {key}")
@@ -194,6 +301,11 @@ def profile_entry(
         "intelligence_poll_seconds": profile["intelligence_poll_seconds"],
         "status": "pending",
     }
+    if is_lab_profile(key):
+        entry["profile_label"] = profile["label"]
+        entry["strategy_lab_proposal_id"] = profile.get("strategy_lab_proposal_id")
+        if profile.get("candidate_id"):
+            entry["candidate_id"] = profile["candidate_id"]
     if parameter_overrides:
         entry["parameter_overrides"] = dict(parameter_overrides)
     if parent_id:
@@ -204,15 +316,31 @@ def profile_entry(
     return entry
 
 
+def _lab_parent_profile(parent: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A lab entry's own profile, rebuilt from the entry (its key, label and
+    symbols were checked against the build when it was added)."""
+    key = parent["profile"]
+    return {
+        key: {
+            **parse_lab_profile_key(key),
+            "label": parent.get("profile_label") or parent["strategy_family"],
+            "symbols": tuple(parent["symbols"]),
+            "strategy_lab_proposal_id": parent.get("strategy_lab_proposal_id"),
+            "candidate_id": parent.get("candidate_id"),
+        }
+    }
+
+
 def next_step_entry(
     parent: dict[str, Any],
     *,
-    parameter_overrides: dict[str, Any],
-    proposal_id: str,
+    parameter_overrides: dict[str, Any] | None,
+    proposal_id: str | None,
     existing_ids: set[str],
 ) -> dict[str, Any]:
-    """The rerun of an approved proposal: the parent's profile and symbols
-    on the next step, with the approved change."""
+    """The parent's profile and symbols on the next step: the rerun of an
+    approved proposal (with its change), or for a Strategy Lab strategy the
+    unchanged frozen spec on the next, unseen period."""
     step = int(parent["step"])
     if not has_next_step(step):
         raise ResearchProfileError(
@@ -228,6 +356,7 @@ def next_step_entry(
         parameter_overrides=parameter_overrides,
         parent_id=parent["id"],
         proposal_id=proposal_id,
+        lab_profiles=_lab_parent_profile(parent) if is_lab_profile(parent["profile"]) else None,
     )
     entry["symbols"] = symbols
     validate_profile_entry(entry)

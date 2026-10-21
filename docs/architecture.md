@@ -569,6 +569,12 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED=true`. The run works through every
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
+Since the Strategy Lab change (2026-10-21, not yet deployed) a nightly
+`run` (not `run --requested` or `--entry`) first resumes interrupted
+Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
+due (`strategy_lab_maintenance`; never fatal for the tests);
+`run_research_orchestrator.py discover [--force]` does the same by hand. See
+`docs/strategy-lab-ai-discovery.md`.
 
 **"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
 /v1/research/queue/{id}/run-now` sets `run_now_requested_at` on a `pending`
@@ -713,6 +719,25 @@ profile's; the robot also refuses it (`failed`) when the resolved
 candidate's signal timeframe is not the profile's. Free-form entries from
 the operator's `add --id …` keep working unchanged.
 
+**Strategy Lab profiles** (2026-10-21, not yet deployed). Every timeframe of
+a built Strategy Lab strategy is a profile with key
+`strategy-lab-<12 hex>-v<n>-<timeframe>` (`lab_profile`,
+`parse_lab_profile_key`): the key encodes family, spec and timeframe, and
+the cadence follows from the timeframe (`lab_poll_seconds`: every closed
+candle up to 1h, at most hourly above, never below 900 s), so the queue
+validates a lab entry without a database. `GET /v1/research/profiles` lists
+them after the fixed profiles (`source: strategy_lab`, `steps[2].holdout`);
+`POST /v1/research/queue` resolves the symbols from the stored build; the
+robot checks the proposal is still `ready_for_test` and the symbol belongs
+to it, and runs `scripts/run_strategy_lab_candidates.py`, which loads the
+frozen candidate from `strategy_candidates` and reuses the step 5b commands.
+On a lab profile step 2 is the holdout (discovery never saw that period).
+`POST /v1/research/queue/{id}/next-step` ("Testa nästa period") appends the
+unchanged spec on the next step once per completed or rejected lab entry;
+the fixed profiles still advance only through an approved AI proposal.
+Every queue result now also stores `costs` (fee and slippage bps per side).
+See `docs/strategy-lab-ai-discovery.md`.
+
 **Pre-run data check** (`backend/app/services/research_data_check.py`,
 `data-check-v1`). Before validating an entry the robot reads
 `historical_candles` (exchange `MARKET_DATA_PROVIDER`) for every symbol and
@@ -822,6 +847,13 @@ the semi-automatic test loop:
   popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue.
+- **Strategy Lab strategies** (2026-10-21, not yet deployed): the strategy
+  list also offers every built Strategy Lab strategy ("Strategy Lab · …",
+  one entry per timeframe, symbols from its build); a Strategy Lab link
+  preselects it. Its cards carry a "Strategy Lab" chip, step 2 a "holdout"
+  chip and note, and a completed or rejected step offers "Testa nästa
+  period (oförändrad strategi)" (`POST .../next-step`), which appends the
+  next step on the same card. See `docs/strategy-lab-ai-discovery.md`.
 - **"Kör nu" on the card:** a card whose latest step is `pending` has a
   "Kör nu" button (POST `.../run-now`); once asked, the card shows
   "Startar strax" until the robot sets it to *Körs* (the list reloads every
@@ -1581,6 +1613,7 @@ alone does not mean a person wrote the strategy:
 | `manual` + `evidence.origin = system_hypothesis` (the five research runners) | System (research runner) | system-generated hypothesis; `provenance.hypothesis_source` shown as stored |
 | `manual` + `provenance.parameter_overrides.approved_in = research_hub` | AI (Test-Robot proposal), approved by the operator | derived from the base candidate (`base_candidate_id`) |
 | `manual` + `evidence.schema_version = manual-research-candidate-design-v1` | Operator (approved manual design) | derived from `source_candidate_id` |
+| `manual` + `evidence.origin = strategy_lab_ai` | AI (Strategy Lab discovery), approved by the operator | the Strategy Lab proposal (`strategy_lab_proposal_id`, discovery run, AI model); see "Strategy Lab: AI strategy discovery" |
 | `manual` without any of these | unknown | unknown |
 | `post_trade` + `provenance.created_by` = `post-trade-candidate-v2` / `autonomous-strategy-evolution-v1` / `agent-strategy-advisor-*` | System (PAPER Learning Analysis / Autonomous Strategy Evolution / Strategy Advisor) | earlier trading results (PAPER) when `evidence.data_source = paper` or a `source_analysis_run_id` is stored |
 
@@ -1637,8 +1670,11 @@ Research Hub) or, without a job, to the profile
 (`#research-hub/profile/<key>` preselects it in the start form). It says
 when the Hub only tests another spec of the family, when no compatible
 profile exists, and when the queue could not be read. Starting tests,
-approving AI proposals and "Kör igen"/"Ta bort" stay in the Research Hub;
-Strategy Lab adds no endpoint that writes.
+approving AI proposals and "Kör igen"/"Ta bort" stay in the Research Hub.
+`GET /v1/research/strategies` writes nothing; the only Strategy Lab writes
+are the AI proposal decisions below (approve and build, reject, rebuild,
+code-work decision), which never start a test. A built Strategy Lab
+strategy is its own Research Hub profile, so its link is always `exact`.
 
 **Dashboard.** `app/dashboard/sage-live-tiles.tsx` (`ResearchTiles`,
 `LabStrategyRow`), pure mapping in `app/dashboard/strategy-lab-model.ts`
@@ -1647,6 +1683,48 @@ in `t.lab.strategy` (`app/i18n/dashboard/lab.ts`, Swedish and English).
 Tests: `backend/tests/test_strategy_lab.py`,
 `backend/tests/test_strategy_lab_api.py` (the page query runs against
 PostgreSQL when `TEST_DATABASE_URL` is set).
+
+### Strategy Lab: AI strategy discovery, approval and automatic build
+
+**Status:** implemented on `claude/zen-keller-j7l3zp` (2026-10-21), migration
+094; not deployed, not verified on the VPS. Discovery is off by default
+(`STRATEGY_LAB_DISCOVERY_ENABLED=false`) and approval stays closed until
+`STRATEGY_LAB_APPROVER_EMAILS` names the operator. The detailed contract is
+`docs/strategy-lab-ai-discovery.md`; this is the summary.
+
+- **Discovery** (`backend/app/services/strategy_lab_discovery.py`, run by
+  the Test-Robot before the nightly queue or with `discover`): budget and
+  interval gates without AI, a testable universe from `data-check-v1`
+  (symbols from `MARKET_DATA_SYMBOLS`, the profile symbols and
+  `STRATEGY_LAB_EXTRA_SYMBOLS`; timeframes `STRATEGY_LAB_TIMEFRAMES`), a
+  deterministic evidence pack with citable ids (research results, Knowledge
+  Bank verdicts, regime hypotheses, PAPER findings, market regimes,
+  Strategy Lab results) that excludes the holdout period, a skip when the
+  evidence is unchanged, and one `strategy_discovery` DeepSeek Flash call
+  (`ai_usage` purpose `strategy_lab:discovery`).
+- **Validation** (`strategy_lab_spec.py`): a curated indicator catalog,
+  operators, testable symbols and timeframes, long-only spot, bounded risk,
+  cited evidence that exists, no percent figure that is not in the evidence,
+  declared new capabilities; duplicate check by spec and logic fingerprint
+  and against existing research candidates.
+- **Approval and build** (`strategy_lab_proposals.py`, migration 094
+  tables `strategy_lab_proposals`, `strategy_lab_discovery_runs`, append-only
+  `strategy_lab_proposal_events`): operator allow-list checked in the
+  backend, conditional status transitions with an event per change,
+  idempotent and restart-safe build into one frozen `research_rule_spec_v1`
+  candidate per timeframe (`evidence.origin = strategy_lab_ai`), or the
+  Capability Center hand-off with a copyable Claude Code prompt when a
+  capability is missing (approving that code work records the decision only).
+- **Research Hub**: every built timeframe is a profile
+  (`strategy-lab-<12 hex>-v<n>-<tf>`, see "Research test profiles"), run by
+  `scripts/run_strategy_lab_candidates.py` through the unchanged step 5b
+  chain; step 2 is the holdout; "Testa nästa period" runs the unchanged spec
+  on the next step.
+- **Results**: compared only on the same symbol, timeframe, period and
+  costs (`result.costs` is now stored with every queue result), with the
+  number of Strategy Lab strategies tested on the same data, and fed back
+  into the next discovery and the Knowledge Bank through the existing
+  `persist` projection and verdict flow.
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 

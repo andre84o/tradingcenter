@@ -24,6 +24,8 @@ from app.services.research_test_profiles import (
     TEST_STEPS,
     get_profile,
     has_next_step,
+    is_lab_profile,
+    next_step_entry,
     profile_entry,
 )
 
@@ -37,6 +39,9 @@ REMOVABLE_STATUSES = {"pending", "failed", "skipped_insufficient_data"}
 RESETTABLE_STATUSES = {"failed", "skipped_insufficient_data"}
 # "Kör nu": only a job that waits for the nightly run.
 RUN_NOW_STATUSES = {"pending"}
+# "Testa nästa period" (Strategy Lab strategies): the unchanged frozen spec
+# on the next step, once the current step has a result.
+NEXT_STEP_FROM = {"completed", "rejected"}
 
 
 class HubQueueConflict(ValueError):
@@ -101,7 +106,17 @@ def job_result(entry: dict[str, Any]) -> dict[str, Any] | None:
         "per_symbol": per_symbol,
         "experiment_ids": [e.get("experiment_id") for e in result.get("experiments") or []],
         "candidate_id": result.get("candidate_id"),
+        # Fee and slippage per side the test ran with: results are only
+        # compared when these, the symbol, timeframe and period match.
+        "costs": result.get("costs") if isinstance(result.get("costs"), dict) else None,
     }
+
+
+def _next_step_queued(payload: dict[str, Any], entry: dict[str, Any]) -> bool:
+    return any(
+        e.get("parent_id") == entry["id"] and not e.get("parameter_overrides")
+        for e in payload.get("entries") or []
+    )
 
 
 def _proposal(entry: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -155,16 +170,27 @@ def queue_jobs(
     jobs = []
     for entry in reversed(payload.get("entries") or []):
         profile = PROFILES.get(entry.get("profile") or "")
+        lab = is_lab_profile(entry.get("profile"))
         step = entry.get("step")
         result = job_result(entry)
-        name = names.get(str((result or {}).get("candidate_id") or "")) or {}
+        name = names.get(
+            str((result or {}).get("candidate_id") or entry.get("candidate_id") or "")
+        ) or {}
         error = entry.get("error") if isinstance(entry.get("error"), dict) else None
         check = entry.get("data_check") if isinstance(entry.get("data_check"), dict) else None
         jobs.append(
             {
                 "id": entry["id"],
                 "profile": entry.get("profile"),
-                "profile_label": profile["label"] if profile else entry["strategy_family"],
+                "profile_label": (
+                    profile["label"] if profile
+                    else entry.get("profile_label") or entry["strategy_family"]
+                ),
+                "source": "strategy_lab" if lab else ("profile" if profile else "operator"),
+                "strategy_lab_proposal_id": entry.get("strategy_lab_proposal_id"),
+                # The last step of a Strategy Lab strategy is its holdout:
+                # discovery never saw data or results from that period.
+                "holdout": bool(lab and isinstance(step, int) and step == len(TEST_STEPS) - 1),
                 "strategy_family": entry["strategy_family"],
                 "spec_version": entry["spec_version"],
                 "step": step,
@@ -200,14 +226,30 @@ def queue_jobs(
                 "can_remove": entry["status"] in REMOVABLE_STATUSES,
                 "can_reset": entry["status"] in RESETTABLE_STATUSES,
                 "can_run_now": entry["status"] in RUN_NOW_STATUSES,
+                "can_run_next_step": bool(
+                    lab
+                    and entry["status"] in NEXT_STEP_FROM
+                    and not entry.get("parameter_overrides")
+                    and isinstance(step, int)
+                    and has_next_step(step)
+                    and not _next_step_queued(payload, entry)
+                ),
             }
         )
     return jobs
 
 
-def add_profile_test(queue: Queue, *, profile: str, symbol: str) -> dict[str, Any]:
-    """Append step 0 of a profile for one symbol (the robot runs it)."""
-    get_profile(profile)
+def add_profile_test(
+    queue: Queue,
+    *,
+    profile: str,
+    symbol: str,
+    lab_profiles: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Append step 0 of a profile for one symbol (the robot runs it). A
+    Strategy Lab profile must be in ``lab_profiles`` (the built strategies
+    the API read from the database)."""
+    get_profile(profile, lab_profiles)
 
     def mutate(payload: dict[str, Any]) -> dict[str, Any]:
         for existing in payload["entries"]:
@@ -226,9 +268,46 @@ def add_profile_test(queue: Queue, *, profile: str, symbol: str) -> dict[str, An
             profile,
             symbol=symbol,
             existing_ids={e["id"] for e in payload["entries"]},
+            lab_profiles=lab_profiles,
         )
         entry["added_at"] = now_iso()
         entry["added_by"] = "research-hub"
+        payload["entries"].append(entry)
+        return dict(entry)
+
+    return queue.update(mutate)
+
+
+def add_next_step(queue: Queue, entry_id: str) -> dict[str, Any]:
+    """"Testa nästa period": a finished Strategy Lab test's unchanged spec
+    on the next step (once per entry). Only lab strategies: a fixed profile
+    moves on through an approved AI proposal instead."""
+    from app.services.research_queue import find_entry
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        parent = find_entry(payload, entry_id)
+        if not is_lab_profile(parent.get("profile")):
+            raise HubQueueConflict(f"{entry_id} is not a Strategy Lab test")
+        if parent["status"] not in NEXT_STEP_FROM:
+            raise HubQueueConflict(
+                f"{entry_id} is {parent['status']}; the next period follows a "
+                "completed or rejected test"
+            )
+        if parent.get("parameter_overrides"):
+            raise HubQueueConflict(f"{entry_id} tested an AI change; it has no unchanged next step")
+        if _next_step_queued(payload, parent):
+            raise HubQueueConflict(f"the next period of {entry_id} is already queued")
+        try:
+            entry = next_step_entry(
+                parent,
+                parameter_overrides=None,
+                proposal_id=None,
+                existing_ids={e["id"] for e in payload["entries"]},
+            )
+        except ResearchProfileError as exc:
+            raise HubQueueConflict(str(exc)) from exc
+        entry["added_at"] = now_iso()
+        entry["added_by"] = "research-hub-next-step"
         payload["entries"].append(entry)
         return dict(entry)
 
@@ -355,6 +434,7 @@ __all__ = [
     "HubQueueConflict",
     "QueueError",
     "ResearchProfileError",
+    "add_next_step",
     "add_profile_test",
     "check_rerun_possible",
     "parent_entry",

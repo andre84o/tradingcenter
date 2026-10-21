@@ -45,6 +45,7 @@ from app.domain.research import (
     ResearchExplainRequest,
     ResearchHubCardRequest,
     ResearchQueueAddRequest,
+    StrategyLabRejectRequest,
     ResearchExperimentStatus,
     ResearchExperimentType,
     ResearchExperimentWindowsResponse,
@@ -76,6 +77,7 @@ from app.services.research_explain import (
 from app.services.research_ai_proposals import PostgresResearchProposalRepository
 from app.services.research_hub_queue import (
     HubQueueConflict,
+    add_next_step,
     add_profile_test,
     check_rerun_possible,
     parent_entry,
@@ -94,6 +96,21 @@ from app.services.research_test_profiles import (
     PROFILES_VERSION,
     ResearchProfileError,
     describe_profiles,
+    is_lab_profile,
+)
+from app.services.strategy_lab_proposals import (
+    CapabilityCenterBridge,
+    PostgresStrategyLabRepository,
+    StrategyLabConflict,
+    StrategyLabError,
+    approve_and_build,
+    approve_code_work as strategy_lab_approve_code_work,
+    approver_allowed as strategy_lab_approver_allowed,
+    build_proposal as strategy_lab_build_proposal,
+    lab_profiles_from,
+    lab_test_results,
+    proposal_view as strategy_lab_proposal_view,
+    reject as strategy_lab_reject,
 )
 from app.services.research_hub_repository import (
     PostgresResearchHubRepository,
@@ -2189,11 +2206,32 @@ def _research_queue(settings):
     return ResearchQueue(settings.research_orchestrator_queue_path)
 
 
+async def _strategy_lab_profiles(settings) -> dict | None:
+    """Built Strategy Lab strategies as Research Hub profiles; None when
+    the database cannot be read (the fixed profiles still work)."""
+    if not settings.database_url:
+        return None
+    try:
+        rows = await _strategy_lab_repository(settings).list(
+            statuses=["ready_for_test"], limit=200
+        )
+    except Exception:
+        return None
+    return lab_profiles_from(rows)
+
+
 @protected_api.get("/research/profiles")
 async def research_profiles():
     """The research test profiles: strategy, timeframe and test steps are
-    owned by the backend; the Research Hub only picks profile and symbol."""
-    return {"version": PROFILES_VERSION, "profiles": describe_profiles()}
+    owned by the backend; the Research Hub only picks profile and symbol.
+    Every built Strategy Lab strategy is a profile too (no hand-written
+    profile per strategy)."""
+    lab = await _strategy_lab_profiles(get_settings())
+    return {
+        "version": PROFILES_VERSION,
+        "profiles": describe_profiles(lab),
+        "strategy_lab_available": lab is not None,
+    }
 
 
 @protected_api.get("/research/queue")
@@ -2219,7 +2257,11 @@ async def research_queue_jobs():
         try:
             names = await _research_hub_repository(settings).strategy_names(
                 candidate_ids=[
-                    str((e.get("result") or {}).get("candidate_id") or "")
+                    str(
+                        (e.get("result") or {}).get("candidate_id")
+                        or e.get("candidate_id")
+                        or ""
+                    )
                     for e in entries
                 ]
             )
@@ -2233,11 +2275,17 @@ async def research_queue_add(request: ResearchQueueAddRequest):
     """"Starta test": append step 0 of a profile for one symbol. Only a
     queue entry is written; the nightly Test-Robot runs it."""
     settings = get_settings()
+    lab = None
+    if is_lab_profile(request.profile):
+        lab = await _strategy_lab_profiles(settings)
+        if lab is None:
+            raise HTTPException(status_code=503, detail="Strategy Lab unavailable")
     try:
         entry = add_profile_test(
             _research_queue(settings),
             profile=request.profile,
             symbol=request.symbol,
+            lab_profiles=lab,
         )
     except HubQueueConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2281,12 +2329,262 @@ async def research_queue_run_now(entry_id: str):
     return {"entry": entry, "queued_by": "research orchestrator run-now request"}
 
 
+@protected_api.post("/research/queue/{entry_id}/next-step")
+async def research_queue_next_step(entry_id: str):
+    """"Testa nästa period": a finished Strategy Lab test's unchanged frozen
+    spec on the next test step (the last step is its holdout). Only a queue
+    entry is written; the nightly robot or "Kör nu" runs it."""
+    entry = _queue_job_change(add_next_step, entry_id)
+    return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
+
+
 @protected_api.delete("/research/queue/{entry_id}")
 async def research_queue_remove(entry_id: str):
     """"Ta bort": remove a pending, failed or skipped_insufficient_data job.
     Running, completed and rejected jobs stay as the test record."""
     removed = _queue_job_change(remove_job, entry_id)
     return {"removed": removed["id"], "status": removed["status"]}
+
+
+def _strategy_lab_repository(settings):
+    return PostgresStrategyLabRepository(database_url=settings.database_url)
+
+
+def _strategy_lab_required():
+    settings = get_settings()
+    if settings.database_backend != "postgres" or not settings.database_url:
+        raise HTTPException(status_code=503, detail="Strategy Lab needs PostgreSQL")
+    return settings
+
+
+def _strategy_lab_approver(settings, user: dict) -> None:
+    """Decisions are the operator's: only STRATEGY_LAB_APPROVER_EMAILS."""
+    if not settings.strategy_lab_approver_email_list:
+        raise HTTPException(
+            status_code=403,
+            detail="No Strategy Lab approver is configured (STRATEGY_LAB_APPROVER_EMAILS)",
+        )
+    if not strategy_lab_approver_allowed(user, settings.strategy_lab_approver_email_list):
+        raise HTTPException(status_code=403, detail="Not allowed to decide Strategy Lab proposals")
+
+
+def _strategy_lab_builder(settings):
+    from app.services.research_repository import PostgresResearchRepository
+
+    candidates = PostgresStrategyCandidateRepository(database_url=settings.database_url)
+
+    async def data_check(symbols, timeframes):
+        from app.services.strategy_lab_discovery import testable_symbols_by_timeframe
+
+        return await testable_symbols_by_timeframe(
+            database_url=settings.database_url,
+            exchange=settings.market_data_provider.lower(),
+            symbols=symbols,
+            timeframes=timeframes,
+        )
+
+    return {
+        "candidate_repository": candidates,
+        "capability_center": CapabilityCenterBridge(
+            research_repository=PostgresResearchRepository(database_url=settings.database_url),
+            candidate_repository=candidates,
+            settings=settings,
+        ),
+        "data_check": data_check,
+    }
+
+
+def _strategy_lab_run_view(row: dict) -> dict:
+    return {
+        "id": str(row["id"]),
+        "status": row["status"],
+        "trigger": row["trigger"],
+        "skip_reason": row.get("skip_reason"),
+        "error": row.get("error"),
+        "ai_calls": row.get("ai_calls"),
+        "model": row.get("model"),
+        "estimated_cost_usd": str(row.get("estimated_cost_usd") or 0),
+        "proposals_created": row.get("proposals_created"),
+        "duplicates": row.get("duplicates"),
+        "invalid": row.get("invalid"),
+        "rejected_items": row.get("rejected_items") or [],
+        "lessons": row.get("lessons") or [],
+        "evidence_summary": row.get("evidence_summary") or {},
+        "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
+        "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
+    }
+
+
+@protected_api.get("/strategy-lab/proposals")
+async def strategy_lab_proposals(
+    user: dict = Depends(require_authenticated_user),
+):
+    """Strategy Lab: AI proposals by status, their builds and their Research
+    Hub tests, plus the discovery state (flag, last runs, cost today).
+    Read-only."""
+    settings = _strategy_lab_required()
+    repository = _strategy_lab_repository(settings)
+    try:
+        rows = await repository.list(limit=200)
+        runs = await repository.last_runs(limit=5)
+        cost_today = await repository.ai_cost_today(purpose_prefix="strategy_lab:")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Strategy Lab unavailable") from exc
+    try:
+        jobs = queue_jobs(_research_queue(settings).load())
+    except Exception:
+        jobs = None
+    tests = lab_test_results(jobs or [])
+    can_decide = strategy_lab_approver_allowed(user, settings.strategy_lab_approver_email_list)
+    proposals = []
+    for row in rows:
+        view = strategy_lab_proposal_view(row, can_decide=can_decide)
+        view["tests"] = tests.get(view["id"], {"tests": [], "finished": 0, "positive": 0})
+        proposals.append(view)
+    completed = next((r for r in runs if r["status"] == "completed"), None)
+    return {
+        "proposals": proposals,
+        "research_hub_available": jobs is not None,
+        "can_decide": can_decide,
+        "approvers_configured": bool(settings.strategy_lab_approver_email_list),
+        "discovery": {
+            "enabled": settings.strategy_lab_discovery_enabled,
+            "interval_hours": settings.strategy_lab_discovery_interval_hours,
+            "max_proposals_per_run": settings.strategy_lab_max_proposals_per_run,
+            "max_open_proposals": settings.strategy_lab_max_open_proposals,
+            "daily_cost_limit_usd": str(settings.strategy_lab_daily_cost_limit_usd),
+            "cost_today_usd": str(cost_today),
+            "runs": [_strategy_lab_run_view(r) for r in runs],
+            "lessons": (completed or {}).get("lessons") or [],
+        },
+    }
+
+
+@protected_api.get("/strategy-lab/proposals/{proposal_id}")
+async def strategy_lab_proposal_detail(
+    proposal_id: UUID,
+    user: dict = Depends(require_authenticated_user),
+):
+    """One proposal with its audit trail (every decision and build step)."""
+    settings = _strategy_lab_required()
+    repository = _strategy_lab_repository(settings)
+    try:
+        row = await repository.get(proposal_id=proposal_id)
+        events = await repository.events(proposal_id=proposal_id) if row else []
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Strategy Lab unavailable") from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    can_decide = strategy_lab_approver_allowed(user, settings.strategy_lab_approver_email_list)
+    return {
+        **strategy_lab_proposal_view(row, can_decide=can_decide),
+        "events": [
+            {
+                "event_type": e["event_type"],
+                "from_status": e["from_status"],
+                "to_status": e["to_status"],
+                "actor": e["actor"],
+                "detail": e["detail"],
+                "created_at": e["created_at"].isoformat(),
+            }
+            for e in events
+        ],
+    }
+
+
+async def _strategy_lab_decision(proposal_id: UUID, user: dict, action):
+    settings = _strategy_lab_required()
+    _strategy_lab_approver(settings, user)
+    repository = _strategy_lab_repository(settings)
+    try:
+        row = await action(settings, repository)
+    except StrategyLabConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except StrategyLabError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Strategy Lab unavailable") from exc
+    return strategy_lab_proposal_view(row, can_decide=True)
+
+
+@protected_api.post("/strategy-lab/proposals/{proposal_id}/approve")
+async def strategy_lab_approve(
+    proposal_id: UUID,
+    user: dict = Depends(require_authenticated_user),
+):
+    """"Approve & Build": record the operator's approval once, then build
+    frozen research candidates with the existing rules engine and register
+    them for the Research Hub. Starts no test, deploys nothing, no PAPER or
+    LIVE authority. A repeated click returns the proposal unchanged."""
+
+    async def action(settings, repository):
+        builder = _strategy_lab_builder(settings)
+        return await approve_and_build(
+            repository=repository,
+            proposal_id=proposal_id,
+            user=user,
+            **builder,
+        )
+
+    return await _strategy_lab_decision(proposal_id, user, action)
+
+
+@protected_api.post("/strategy-lab/proposals/{proposal_id}/reject")
+async def strategy_lab_reject_proposal(
+    proposal_id: UUID,
+    request: StrategyLabRejectRequest,
+    user: dict = Depends(require_authenticated_user),
+):
+    """"Reject": the proposal stays as the record of the idea."""
+
+    async def action(settings, repository):
+        return await strategy_lab_reject(
+            repository=repository, proposal_id=proposal_id, user=user, reason=request.reason,
+        )
+
+    return await _strategy_lab_decision(proposal_id, user, action)
+
+
+@protected_api.post("/strategy-lab/proposals/{proposal_id}/retry-build")
+async def strategy_lab_retry_build(
+    proposal_id: UUID,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Build again after a failure or after the missing capability shipped."""
+
+    async def action(settings, repository):
+        current = await repository.get(proposal_id=proposal_id)
+        if current is None:
+            raise StrategyLabError("proposal not found")
+        if current["status"] not in ("build_failed", "needs_capability", "code_work_approved"):
+            raise StrategyLabConflict(f"proposal is {current['status']}; nothing to rebuild")
+        return await strategy_lab_build_proposal(
+            repository=repository,
+            proposal_id=proposal_id,
+            actor="operator",
+            **_strategy_lab_builder(settings),
+        )
+
+    return await _strategy_lab_decision(proposal_id, user, action)
+
+
+@protected_api.post("/strategy-lab/proposals/{proposal_id}/approve-code-work")
+async def strategy_lab_code_work(
+    proposal_id: UUID,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Record the operator's approval to build the missing capability. No
+    code is written, merged or deployed by this: the stored prompt goes to
+    Claude Code by hand."""
+
+    async def action(settings, repository):
+        return await strategy_lab_approve_code_work(
+            repository=repository, proposal_id=proposal_id, user=user,
+        )
+
+    return await _strategy_lab_decision(proposal_id, user, action)
 
 
 def _research_proposal_repository(settings):

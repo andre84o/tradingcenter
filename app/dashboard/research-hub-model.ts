@@ -12,12 +12,14 @@
 export type HubProfile = {
   key: string;
   label: string;
+  /** "strategy_lab": a strategy built from an approved Strategy Lab proposal. */
+  source?: "profile" | "strategy_lab";
   strategy_family: string;
   spec_version: string;
   timeframe: string;
   timeframe_minutes: number;
   symbols: string[];
-  steps: { step: number; kind: StepKind; start: string; end: string }[];
+  steps: { step: number; kind: StepKind; start: string; end: string; holdout?: boolean }[];
 };
 
 export type StepKind = "in_sample" | "out_of_sample" | "out_of_sample_2";
@@ -95,6 +97,12 @@ export type HubJob = {
   can_run_now?: boolean;
   /** Set once "Kör nu" was clicked, until the robot starts the job. */
   run_now_requested_at?: string | null;
+  source?: "profile" | "strategy_lab" | "operator";
+  strategy_lab_proposal_id?: string | null;
+  /** The last step of a Strategy Lab strategy: data its AI never saw. */
+  holdout?: boolean;
+  /** "Testa nästa period": a finished Strategy Lab test's next step. */
+  can_run_next_step?: boolean;
 };
 
 /** One card: a test and the approved reruns that followed it, oldest first. */
@@ -248,6 +256,20 @@ export function runNowState(
 ): "available" | "requested" | null {
   if (!job.can_run_now) return null;
   return job.run_now_requested_at ? "requested" : "available";
+}
+
+/** "Testa nästa period": POST /v1/research/queue/{id}/next-step. */
+export function nextStepPath(entryId: string): string {
+  return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/next-step`;
+}
+
+export function nextStepRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
+}
+
+/** The start form's label: Strategy Lab strategies are marked as such. */
+export function profileOptionLabel(profile: Pick<HubProfile, "label" | "source">, labTemplate: string): string {
+  return profile.source === "strategy_lab" ? labTemplate.replace("{label}", profile.label) : profile.label;
 }
 
 /** "Ta bort": DELETE /v1/research/queue/{id}. */

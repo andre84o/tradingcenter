@@ -125,3 +125,9 @@ class ResearchHubCardRequest(BaseModel):
     """Research Hub: add one existing research experiment as a card."""
 
     experiment_id: UUID
+
+
+class StrategyLabRejectRequest(BaseModel):
+    """Strategy Lab "Reject": an optional reason for the audit trail."""
+
+    reason: str | None = Field(default=None, max_length=500)
