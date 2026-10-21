@@ -635,8 +635,15 @@ Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED b1c6b223…`, rollback
 `702a653e`), then on `78ef98f` with "Kör igen" and "Ta bort" (#369, Deploy
 VPS run 21, green), nightly timer on the same release (see "Nightly run"
 above). The failed pre-profile entry `breakout-trend-v2-1h-v2-2020-2021-btc`
-was removed from the queue by the operator. A test started from the Research Hub and a completed nightly run are
-not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
+was removed from the queue by the operator. **Verified on the VPS on
+2026-10-21 on `78ef98f`:** two step-0 tests started from the Research Hub
+(`breakout-trend-v2-btc-usd-s0`, `mean-reversion-btc-usd-s0`, BTC/USD,
+2020-01-01..2021-12-31) ran through `tradingcenter-research-orchestrator.service`
+at 14:21 (a run outside the 02:00 schedule; `entries_run=2`, about 5.5
+minutes) with create, validate, report, diagnose and persist; both ended
+`rejected` with `proposed_verdict=TESTED_NOT_SUPPORTED` and a stored
+DeepSeek proposal (`ai_proposal=proposed`). A run triggered by the 02:00
+timer and an approved next-step rerun are not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
 authority.
 
 The backend owns the test rules, so a wrong combination of strategy,
