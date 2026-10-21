@@ -59,7 +59,8 @@ sets `Environment=PYTHONPATH=<release>/backend`, so move it with the same
 unit) has its own drop-in with the same pin; rerunning the setup script
 with the new SHA moves both. Switch them while no run is active
 (`systemctl is-active tradingcenter-research-orchestrator.service
-tradingcenter-research-orchestrator-now.service`).
+tradingcenter-research-orchestrator-now.service`). Both were pinned to
+`1f6eb8f` with the setup script on 2026-10-21 (path unit `active`).
 
 Restart between cycles where possible. Workers that hold leases or run long
 jobs (`research`, `research-runner`) release orphaned leases on startup, but

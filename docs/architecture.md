@@ -573,7 +573,15 @@ again, so one more run follows; if the nightly run holds the lock, the
 requested run exits and the nightly run takes the pending job. Starting an
 entry clears `run_now_requested_at`, and so does "Kör igen".
 `setup-research-orchestrator.sh` installs and pins both services and
-enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag.
+enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag. **Installed on the VPS on
+2026-10-21:** API on `1f6eb8f` (Deploy VPS `deploy-api`, `DEPLOY_API_OK
+1f6eb8f…`, rollback `f8c6ad4`); `sudo bash deploy/setup-research-orchestrator.sh
+1f6eb8f290f018cddf75c4af449c6509e8d0871e` from `/opt/tradingcenter/app`
+pinned `tradingcenter-research-orchestrator.service` and
+`tradingcenter-research-orchestrator-now.service` to
+`/opt/tradingcenter/releases/1f6eb8f…/backend` (`WorkingDirectory` and
+`PYTHONPATH`), the path unit is `active` and the nightly timer is listed. A
+"Kör nu" click that starts the requested run is not yet verified.
 
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
