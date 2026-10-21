@@ -1,38 +1,43 @@
 # Capability Center (Kapabilitetscenter)
 
-Status (2026-10-21): merged in PR #379 (main `c6286a5`). Repair policy v3
-(one authorized run per dispatch, test gate, migration 096) merged in PR
-#387 (main `f2cabc7`).
+Status (2026-10-21): merged in PR #379 (main `c6286a5`); repair policy v3
+(#387, one authorized run per dispatch, test gate) is deployed: migration
+096 applied, API on `569e7a7`, research worker on `b40f3f4`. The AI code
+agent is activated by the operator (below); no repair run has been
+verified end to end yet.
 
-**Verified on the VPS on 2026-10-21 on `f2cabc7`:**
+**Verified on the VPS on 2026-10-21 (repair policy v3):**
 - Migration `096_capability_repair_run_binding.sql` applied through the
-  "Deploy VPS" `migrate` mode (run 39668541553: three `ALTER TABLE`,
-  `MIGRATE_OK f2cabc7…`, no historical migration re-run).
+  "Deploy VPS" `migrate` mode (run 39668541553 on `f2cabc7`: three
+  `ALTER TABLE`, `MIGRATE_OK f2cabc7…`, no historical migration re-run).
 - The API switched to `f2cabc7` through `deploy-api` (run 39668634466,
-  `API_RELEASE_VERIFIED f2cabc7…`, `DEPLOY_API_OK`, rollback `0ffc9e9`).
+  `API_RELEASE_VERIFIED f2cabc7…`, `DEPLOY_API_OK`, rollback `0ffc9e9`),
+  then to `569e7a7` with #388 (migration 097 in run 39671708878, API in run
+  39672044979).
 - `tradingcenter-research.service` moved from `0ffc9e9` to `f2cabc7` with
   the procedure in `docs/worker-release-operations.md`
-  (`ActiveState=active`, `NRestarts=0`, `NO_RECENT_ERRORS` in the journal
-  after 20 minutes).
+  (`ActiveState=active`, `NRestarts=0`, `NO_RECENT_ERRORS` after 20
+  minutes); it has since moved on to `b40f3f4`.
+- After the activation and the restart of API and research worker
+  (`NO_RECENT_ERRORS`), `POST /v1/capability-repair/authorize-run` without
+  a token answers `401 token_missing` both on `127.0.0.1:8100` and from
+  outside through `https://api.tradingcenter.intenzze.com` (the value of
+  `CAPABILITY_REPAIR_API_URL`), so the agent is on and GitHub can reach the
+  API.
 
-- The API moved on to `569e7a7` (PR #388, Deploy VPS run 39672044979,
-  after migration 097 in run 39671708878); it contains repair policy v3.
+**Update 2026-10-21 (operator):** AI code agent activated. Checked on the
+VPS: `CAPABILITY_REPAIR_GITHUB_TOKEN`, `CAPABILITY_REPAIR_SIGNING_KEY` (64
+characters) and `CAPABILITY_REPAIR_AGENT_ENABLED=true` in
+`/etc/tradingcenter/.env`; the token reads
+`capability-repair-agent.yml` (HTTP 200); migration 096 columns
+(`dispatch_manifest_sha256`, `workflow_run_id`) exist. Confirmed by the
+operator on GitHub: environment `capability-repair` (deployment branch
+`main`) with `ANTHROPIC_API_KEY` and `CAPABILITY_REPAIR_SIGNING_KEY`, and
+the repository variable `CAPABILITY_REPAIR_API_URL`. Not yet verified: a
+controlled repair job (`run_authorized`, `publish_authorized`, the
+`capability-repair/tests` status).
 
-**Activated by the operator on 2026-10-21** (API on `569e7a7`, research
-worker on `f2cabc7`): GitHub environment `capability-repair` with
-`ANTHROPIC_API_KEY` and `CAPABILITY_REPAIR_SIGNING_KEY`, repository variable
-`CAPABILITY_REPAIR_API_URL=https://api.tradingcenter.intenzze.com`, a
-fine-grained repair token, and `CAPABILITY_REPAIR_AGENT_ENABLED=true` with
-token and signing key in `/etc/tradingcenter/.env`; API and research worker
-restarted (`NO_RECENT_ERRORS`). `POST /v1/capability-repair/authorize-run`
-without a token answers `401 token_missing` both on `127.0.0.1:8100` and
-from outside through the public origin, so the agent is on and GitHub can
-reach the API. The first controlled repair (workflow run, OIDC exchange,
-draft PR) has not run yet.
-
-**Update 2026-10-21 (operator):** the AI code agent's GitHub environment,
-token and `.env` keys were set up by the operator (no repair run verified
-yet). Automatic AI analysis is on in the research worker:
+Automatic AI analysis is on in the research worker:
 `CAPABILITY_AUTO_DIAGNOSIS_ENABLED=true`, `CAPABILITY_AUTO_DIAGNOSIS_OWNER_USER_ID`
 set to the owner of the research sources, `CAPABILITY_AUTO_DIAGNOSIS_DAILY_LIMIT=5`;
 after the restart `tradingcenter-research.service` is active with
@@ -602,7 +607,7 @@ compatibility, now derived from the evidence-backed status. `message_sv` and
 | GitHub variable `CAPABILITY_REPAIR_OIDC_AUDIENCE` | — | optional; same value as the API setting |
 | GitHub secret `ANTHROPIC_API_KEY` | — | in the GitHub environment `capability-repair` only |
 
-## Activation (operator; done on 2026-10-21, see the status at the top)
+## Activation (operator; done on the VPS and GitHub on 2026-10-21, controlled test job pending)
 
 1. Deploy the release (`docs/staged-backend-release.md`).
 2. Apply `094_capability_repair.sql` with the "Deploy VPS" workflow's
