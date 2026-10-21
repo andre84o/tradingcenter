@@ -36,7 +36,7 @@ import {
   useCapabilities,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
-import { ExecutedTradesChartTile } from "./executed-trades-chart";
+import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
@@ -242,8 +242,6 @@ const SECTIONS = [
   { id: "sg-colony", key: "colony" },
   { id: "sg-advisor", key: "advisor" },
   { id: "sg-intel", key: "intel" },
-  { id: "sg-actions", key: "actions" },
-  { id: "sg-latest", key: "latest" },
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-challengers", key: "challengers" },
   { id: "sg-research-hub", key: "researchHub" },
@@ -252,6 +250,8 @@ const SECTIONS = [
   { id: "sg-capability", key: "capability" },
   { id: "sg-system", key: "system" },
   { id: "sg-ai-ops", key: "aiOps" },
+  { id: "sg-actions", key: "actions" },
+  { id: "sg-latest", key: "latest" },
 ] as const;
 
 function SectionList({ active, onSelect }: { active: string; onSelect: (id: string) => void }) {
@@ -769,9 +769,6 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* Real market candles, RSI and executed PAPER fills only */}
-            <ExecutedTradesChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
-
             {/* AI shadow edge — real shadow_summary */}
             <Tile className="md:col-span-6 xl:col-span-12" maxH={edgeOpen ? H.edge : undefined}>
               {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
@@ -1077,6 +1074,10 @@ export function SageDashboard({
 
             {/* AI BUDGET — global guard + provider spend/guard telemetry */}
             <AiBudgetTile budget={budget} maxH={H.budgets} />
+
+            {/* Real market candles, RSI and executed PAPER fills only. Last on the page and
+                mounted only when scrolled near, so its polling does not slow the first load. */}
+            <DeferredExecutedTradesChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
           </div>
         </div>
 
