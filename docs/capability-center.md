@@ -30,6 +30,17 @@ from outside through the public origin, so the agent is on and GitHub can
 reach the API. The first controlled repair (workflow run, OIDC exchange,
 draft PR) has not run yet.
 
+**Update 2026-10-21 (operator):** the AI code agent's GitHub environment,
+token and `.env` keys were set up by the operator (no repair run verified
+yet). Automatic AI analysis is on in the research worker:
+`CAPABILITY_AUTO_DIAGNOSIS_ENABLED=true`, `CAPABILITY_AUTO_DIAGNOSIS_OWNER_USER_ID`
+set to the owner of the research sources, `CAPABILITY_AUTO_DIAGNOSIS_DAILY_LIMIT=5`;
+after the restart `tradingcenter-research.service` is active with
+`NRestarts=0` and no `capability_repair_error` in the journal. A first
+automatic analysis is not yet observed. An invalid owner id (not a UUID)
+logs `capability_repair_error=badly formed hexadecimal UUID string` every
+cycle until the value is fixed and the worker restarted.
+
 **Verified on the VPS on 2026-10-21 on `c6286a5`:**
 - Migration `094_capability_repair.sql` applied through the "Deploy VPS"
   `migrate` mode (run 39648028668: three tables and five indexes created,

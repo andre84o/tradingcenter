@@ -302,16 +302,168 @@ RESEARCH != PAPER != LIVE
 
 Research persistence cannot place orders, alter strategy thresholds/genomes, change Risk Guard or Python Chief behavior, activate a PAPER strategy, or promote a challenger.
 
+## Research source uploads (video, image, text, PDF/EPUB books)
+
+`POST /v1/research/sources/upload` (multipart: optional `file`, optional
+`notes`) accepts video (`.mp4/.mov/.webm/.mkv/.m4v`, `video_learning`),
+images (`.jpg/.jpeg/.png/.webp`, `multimodal_learning` with one vision pass),
+pasted strategy text (no file, `source_type = 'text'`, capped at
+`RESEARCH_MAX_SOURCE_TEXT_CHARS`, default 12000, unchanged) and **text PDFs**
+(`.pdf`, `application/pdf`) and **DRM-free EPUBs** (`.epub`,
+`application/epub+zip`). `classify_upload()` in
+`backend/app/services/research_ingestion.py` returns `video`, `image`, `pdf`
+or `epub`; anything else is `400 Unsupported research upload format`.
+
+### PDF/EPUB books: one `document` source (migration 098)
+
+Contract: `docs/research-document-books.md`. A PDF or EPUB is no longer turned
+into a 12 000-character text source. The whole book becomes **one**
+`research_sources` row with `source_type = 'document'`, `job_type =
+'multimodal_learning'`, `retention_mode = 'keep_source'`, the stored original
+at `uploads/<source_id>/source.pdf|.epub` (`storage_key`), `content_sha256` /
+`size_bytes` of the original and `mime_type` `application/pdf` or
+`application/epub+zip`. There is no character cap on the book. The upload flow
+(`_research_document_upload` in `backend/app/main.py`):
+
+1. bounded read (`RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES`, default 20 MiB);
+2. SHA-256 of the original and a **duplicate check** against the owner's
+   sources (`find_duplicate_source`, index `research_sources_owner_sha256_idx`):
+   a non-failed source with the same file is returned as
+   `{source, job, duplicate_of}` and nothing is parsed or stored again
+   (`create_document_source` re-checks under an advisory lock, so two
+   concurrent uploads of one file create one source; a failed source may be
+   uploaded again);
+3. `parse_document()` in a thread (pure function, nothing stored). A rejected
+   book (encrypted, DRM, damaged, scanned, zip bomb) is a `400` and leaves no
+   database row;
+4. `create_document_source` (source `ingesting`, job `queued`/`ingest`; the
+   ingest worker only claims YouTube jobs), then `store_document_files` writes
+   the original and the figures `frames/<source_id>/doc-<n>.<ext>` (atomic
+   `.part` writes);
+5. `complete_document_source` writes in **one transaction**: the source
+   (`metadata.document` per the contract, `title` from the book when empty),
+   every section as a `research_segments` row and every figure as a
+   `research_frames` row with `frame_kind = 'document_image'`, and moves the
+   job to `ready_for_analysis` at `analyze_visuals` (figures exist) or
+   `extract_rules` (no figures). On any failure after files were written the
+   files are removed and the source is marked failed.
+
+The notes sent with the upload stay separate in `metadata.input.manual_text`
+(still capped at `RESEARCH_MAX_SOURCE_TEXT_CHARS`); they are never part of a
+section's text.
+
+**Sections (`doc-split-v1`).** The extracted text is the concatenation of the
+chapter texts joined by a blank line. Chapters are EPUB spine documents with
+text, or PDF outline (bookmark) entries; a single top-level outline entry with
+two or more children is treated as the book title and its children are the
+chapters; text before the first outline chapter is a front-matter section
+with an empty heading path. A PDF without an outline is one page run
+(`chapter_count` null). Inside a chapter longer than
+`RESEARCH_DOCUMENT_SECTION_MAX_CHARS` (default 24000) the split prefers, in
+order: headings (EPUB `h1`-`h3`; PDF outline sub-entries located on their
+page, or, without an outline, conservatively detected lines such as
+`Chapter 7 ...`, `Part II ...`, `2.3 Title`), PDF page boundaries, blank-line
+paragraphs, line breaks, sentence ends, and only then a hard cut at
+whitespace. Adjacent pieces are packed greedily up to the cap. Every
+character belongs to exactly one section: `char_start`/`char_end` are
+contiguous and the parser fails closed if the concatenation of the sections
+differs from the extracted text. Each section stores its full text
+(`transcript`, never truncated), `text_sha256`, `split_version` and
+`metadata.locator`: `{"pdf": {"page_start", "page_end"}}` (1-based pages) or
+`{"epub": {"chapter_index" (1-based), "chapter_title", "href"}}`, plus
+`heading_path` (the heading stack at the section start) and `part`/`parts`
+(position of the section within its chapter).
+
+**Figures.** PDF image XObjects (page resources, form XObjects recursed up to
+three levels): JPEG (`DCTDecode`) bytes are stored as they are; 1/2/4/8-bit
+gray, 8-bit RGB and RGB-indexed raw images are re-encoded as PNG with the
+standard library. EPUB `<img src>` / SVG `<image href>` targets are resolved
+inside the zip; dimensions are read from the file header (no Pillow). Only
+what Research Vision accepts is stored: JPEG, PNG, GIF or WebP detected from
+the bytes, readable size, each side at most 8192 px, at most 32 MiB.
+Everything else is counted: `unsupported_format` (JPEG 2000, CCITT, JBIG2,
+raw CMYK, image masks, non-default `/Decode`, SVG, BMP), `unknown_size`,
+`too_large`, `missing` (absent/external EPUB targets). Images below
+`RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS` (default 40000 = width x height),
+exact duplicates (same XObject, same zip entry or same SHA-256) and images
+beyond `RESEARCH_DOCUMENT_MAX_IMAGES` (default 200) are skipped and counted
+in `metadata.document.image_skipped` (`too_small`, `duplicate`, `cap`,
+`unsupported_format`, `unknown_size`, `too_large`, `missing`, `budget`). A figure is tied to the section containing its
+position (EPUB: its place in the chapter text; text-less spine documents such
+as a cover attach to the next text; PDF: the start of its page), stored in
+the frame's `metadata.segment_index` with `locator`, `image_sha256`, `width`,
+`height`.
+
+Fail-closed errors (all `400`):
+
+- upload size `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` ("Document exceeds the
+  configured upload limit"); the same value is the EPUB total-uncompressed
+  budget ("EPUB expands beyond the configured size limit"). All chapter text is
+  read before any image, so the budget never drops text: an image that no
+  longer fits is skipped and counted as `budget`;
+- PDF (`pypdf`, text layer only): encrypted -> "PDF is encrypted or password
+  protected; upload an unprotected PDF"; no text -> "PDF contains no
+  extractable text; it may be a scanned PDF (scanned/image-only PDFs are not
+  supported)"; damaged -> "PDF could not be read; the file may be damaged";
+- EPUB (standard library `zipfile` + `html.parser`): `META-INF/container.xml`
+  -> OPF -> spine order (title/author from the OPF), falling back to all
+  `.xhtml/.html/.htm` entries in name order when the OPF is unusable;
+  script/style/head are skipped. At most 2000 zip entries ("EPUB has too many
+  entries to be processed safely"); entries are read with a bounded read that
+  ignores the declared size. `META-INF/rights.xml` or any `encryption.xml`
+  `CipherReference` that is not a font (`.otf/.ttf/.woff/.woff2`, i.e. IDPF
+  font obfuscation) -> "EPUB is DRM-protected or encrypted; upload a DRM-free
+  EPUB"; no text -> "EPUB contains no extractable text"; damaged -> "EPUB
+  could not be read; the file may be damaged".
+
+Extracted text is whitespace-normalised (`normalize_extracted_text`: NUL and
+control characters dropped, runs of spaces collapsed, at most one blank line).
+`GET /v1/research/jobs` and `GET /v1/research/jobs/{id}` return
+`content_sha256` and, for document sources, `document` (=
+`metadata.document`: `format`, `title`, `author`, `page_count`,
+`chapter_count`, `section_count`, `image_count`, `image_skipped`,
+`text_chars`, `parser`, `split_version`). `duplicate_of` appears only in the
+upload response. Only `PostgresResearchRepository` implements these methods
+(there is no Supabase research repository). `pypdf` is a backend dependency
+(`backend/pyproject.toml`, BSD-3-Clause, pinned `>=6.21.2,<7`: 6.21.2 is the
+first release with fixes for all published pypdf advisories as of
+2026-10-21, mostly denial-of-service on malformed PDFs; the 20 MB upload cap
+bounds the input). The dependency change is a `dependency_change` blocker in
+`deploy/backend_release_preflight.py`: an operator reviews it and the release
+needs a fresh release venv, which the staged release flow builds.
+
+**Retention.** Document sources are `keep_source`, so the worker cleanup never
+deletes their original or figures. In addition `get_sources_due_cleanup`
+never selects any source with unresolved research: an open
+`research_feature_gaps` row (by `research_source_id` or through its
+candidate; `resolved_at is null` and status not `resolved_existing` /
+`resolved_derived` / `informational`), a queued
+`research_source_reextractions` row, a `strategy_candidates` row in
+`needs_feature`, or (document sources) a job that is not `completed`. The
+cleanup loop in `workers/research.py` also skips `keep_source`/`document`
+rows defensively. Removing a kept source remains an explicit operator action.
+
+## Research Vision provider
+
+Research Vision sends selected video/image frames and document figures to the `vision` role in batches (`RESEARCH_VISION_BATCH_SIZE`) through `AIProviderClient.call_vision()`. The provider is chosen by `RESEARCH_VISION_PROVIDER`:
+
+- `deepseek` (default): `deepseek-flash` through the chat completions API, thinking disabled, `max_tokens` 6000. The user message `content` is an array: the prompt text, then per image a text block `Image reference: frame_id=<id>` followed by an `image_url` block with a base64 data URL (`detail: "auto"`). The MIME type of the data URL is detected from the image bytes (JPEG/PNG/GIF/WebP); images appear only in the user message. DeepSeek offers only `response_format=json_object`, so `VISION_RESPONSE_SCHEMA` is embedded in the system text and `parse_vision_response()` validates the answer strictly. Timeout 180 s. Before anything is sent, the documented limits are enforced and fail closed with `VisionImageRejectedError` (no call, no cost): at most 600 images per request, at most 32 MiB base64 per image, at most 8192 px per side (4096 px from 15 images per request), request body at most 48 MiB, and a pixel size must be readable from the image header. An empty answer or `finish_reason=length` raises.
+- `gemini`: `gemini-3.8-flash` through the Interactions API with the schema as `response_format` (the previous behaviour).
+
+There is no automatic fallback: an error from the selected provider follows the normal job retry path and never calls the other provider. `call_vision()` checks the role kill switch (`ai_role_enabled("vision")`) and the global/provider AI budget guard before the request; the spec is resolved with `resolve_model_spec("vision", settings)` (`backend/app/ai/catalog.py`), which leaves every other role unchanged. A pre-call cost bound counts each image as at most 1 024 input tokens for DeepSeek (vision guide; images are billed as input tokens) and 2 048 for other providers: `max_cost_usd(spec=…, input_tokens=…, image_count=n)`. The real cost comes from the reported `usage` like any DeepSeek call.
+
+Document figures (`frame_kind='document_image'`, `docs/research-document-books.md`) rank with `source_image` frames: first in selection, not limited by the scene/trigger quotas and not subject to the video spacing rule, but still under `RESEARCH_VISION_MAX_FRAMES` and exact-duplicate rejection. A figure's prompt context is the start of its own section, and its summary is attached to `metadata.segment_index` (labelled `[figure frame_id=N]`, up to 12 figures per section) instead of by timestamp; a document section never borrows frames by timestamp. Video frames keep the timestamp matching.
+
 ## Research Vision content-filter isolation
 
-Research Vision sends selected video/image frames to Gemini in batches (`RESEARCH_VISION_BATCH_SIZE`). Provider content filters are respected, never circumvented: images and prompts are not altered to get past a refusal and refused content is not sent to another provider.
+Provider content filters are respected, never circumvented: images and prompts are not altered to get past a refusal and refused content is not sent to another provider.
 
 - **Copyright-safe prompt.** `VISION_SYSTEM` asks only for short labels in `visible_text` (symbol/timeframe/axis/price-level labels, indicator names, short chart annotations and short strategy notes). Slides, paragraphs, book/article pages, subtitles and other substantial text are summarized by their trading meaning instead of being transcribed. The existing evidence-vs-claims safety constraints are unchanged.
-- **Detection.** `ProviderContentFilterError` (a `ProviderCallError` subclass) is raised only for HTTP 400 responses whose body contains `copyright/recitation content` or `may contain material that resembles existing copyrighted works` (case-insensitive). Every other 400 stays an ordinary `ProviderCallError`; a content-filter refusal is never retried inside the HTTP retry loop.
+- **Detection.** `ProviderContentFilterError` (a `ProviderCallError` subclass) is raised for Gemini only for HTTP 400 responses whose body contains `copyright/recitation content` or `may contain material that resembles existing copyrighted works` (case-insensitive). Every other 400 stays an ordinary `ProviderCallError`; a content-filter refusal is never retried inside the HTTP retry loop. For DeepSeek it is raised only for the documented `finish_reason=content_filter` ("content was omitted due to a flag from our content filters", stored with `http_status` 200); DeepSeek documents no HTTP error body for content refusals, so every DeepSeek HTTP error stays an ordinary `ProviderCallError`.
 - **Isolation.** A refused multi-frame subset is bisected in order (first half first) and only refused halves are split further, so `[A,B,C,D]` with `C` blocked costs `ABCD → AB, CD → C, D`. A batch of n frames needs at most 2n−1 provider calls; the bound is enforced. Successful subsets are saved immediately with their real `ai_usage`; refusals report no usage and no token counts are invented. Any non-filter error (network, transient provider, invalid JSON/missing frames, database) keeps the existing job retry behavior, and subsets already saved are not resent.
 - **Terminal frames.** A refused single frame is persisted once with `analyzed_at` set and `metadata.vision_processing = {status: "provider_content_filtered", terminal: true, reason: "provider_content_filter", provider, model, http_status, provider_message, visual_evidence_available: false, processed_at}` and no `metadata.vision`. `analyzed_at` therefore means "vision processing is terminal" (it was already set for unselected frames); genuine visual evidence is `metadata.vision` with `vision_processing.status = "analyzed"` (older rows have only `metadata.vision`). A selected frame is pending only while it has neither outcome, so restarts never resend analyzed or filtered frames.
 - **Continuation.** `complete_vision()` accepts any mix of analyzed and filtered frames. Only analyzed frames feed `build_segment_visual_summaries()`; filtered frames contribute nothing. Source metadata `vision` records `selected_frames`, `analyzed_frames`, `content_filtered_frames`, `skipped_frames`, `segments_with_visuals` and `visual_evidence` (`complete` / `partial` / `transcript_only`), and the job moves to `extract_rules` (DeepSeek extraction, then the `research_rules_critic` review). If every frame was refused the source continues transcript-only; an image source without any transcript/notes then fails closed at rule extraction because no evidence exists.
-- **Logs.** `[research] vision_content_filtered job_id=… frame_id=… provider=gemini reason=provider_content_filter terminal=true`, `[research] vision_batch_isolated …` and `[research] vision_ready … analyzed=… content_filtered=… transcript_only=…`.
+- **Logs.** `[research] vision_content_filtered job_id=… frame_id=… provider=<deepseek|gemini> reason=provider_content_filter terminal=true`, `[research] vision_batch_isolated …` and `[research] vision_ready … analyzed=… content_filtered=… transcript_only=…`.
 
 ### Recovering one failed vision job
 
@@ -324,6 +476,137 @@ cd /opt/tradingcenter/app/backend
 ~~~
 
 The script refuses unless the job exists, is `failed` at stage `analyze_visuals`, its source is `failed` and not cleaned up (`source_deleted_at` is null), transcript segments and frames exist, and every frame that still needs vision is present on disk. The guarded update re-checks status/stage/cleanup under a row lock and then sets the job to `ready_for_analysis` at `analyze_visuals` with `attempt_count = 0`, no lease/worker and no error, and the source to `ready_for_analysis` with a `metadata.vision_recovery` provenance record (previous error/attempts and frame counts). Media, transcript, frames and existing analyzed/filtered results are kept. There is no multi-job or all-failed option, and nothing PAPER/LIVE, Risk Guard or Champion related is touched. Failed sources are cleaned up after `RESEARCH_FAILED_RETENTION_HOURS` (default 24h) unless retained, after which recovery is refused and the source must be re-submitted.
+
+## Document rule extraction (whole PDF/EPUB books)
+
+Contract: `docs/research-document-books.md` (migration 098). Status: on
+branch `feat/research-document-books`, not merged, not deployed, nothing
+verified on the VPS.
+
+For a `source_type = 'document'` source, `_process_rule_extraction()` in
+`backend/app/workers/research.py` branches to
+`_process_document_rule_extraction()`. Video, image and text sources keep the
+single-call extraction unchanged. The pure helpers live in
+`backend/app/services/research_document_analysis.py`, the persistence in the
+"Research documents" section of `PostgresResearchRepository`.
+
+- **One call per section.** Sections are the `research_segments` rows in
+  reading order. Each gets one `research_rules` call (DeepSeek Flash, the same
+  role and model, reasoning `low`, 16 000 output tokens). The prompt holds the
+  section text with its locator (`SECTION i [pages 41-47 | Part II > ...]`),
+  the section's figure analyses marked `VISUAL EVIDENCE` (`FIGURE <frame id>`)
+  and the upload notes marked `USER NOTES (operator-supplied, not book text)`.
+  Evidence above `RESEARCH_RULE_MAX_EVIDENCE_CHARS` raises an error. It is
+  never truncated.
+- **Checkpoints.** Every section result is a `completed` row in
+  `research_document_section_analyses` (`analysis_kind = 'rules'`). The
+  fingerprint is the sha256 of the section `text_sha256`, a figure-summary sha
+  (visual summary, frame ids, figure texts), the model, `doc-rules-v1` and
+  `RULE_FEATURE_SCHEMA_VERSION`. A pure locator or metadata change reuses the
+  row. A restart reruns only the section that was in flight. A forced schema
+  re-extraction (`should_force_provider_reextraction`) adds the re-extraction
+  id to the fingerprint, so it re-reads the book instead of reusing.
+- **Cost reservation.** Before each call the conservative maximum
+  (`max_cost_usd` with every prompt byte counted as a token and 16 000 output
+  tokens, about 0.04 USD for a full 60 000-character section) is reserved on
+  the section row by `reserve_document_section_cost()`, under advisory lock
+  `research_document_ai_budget` in one transaction. Two limits apply.
+  `RESEARCH_DOCUMENT_DAILY_COST_LIMIT_USD` (1.00) covers today's UTC
+  `ai_usage` rows with purpose `research_document_%`, every open reservation
+  and the unsettled amounts updated today, across all document sources.
+  `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD` (3.00) covers this source's
+  recorded, reserved and unsettled cost over all days. After the call:
+  - success: `record_document_section_call()` adds an `ai_usage` row
+    (purpose `research_document_rules`, `research_job_id`), adds the real
+    cost to the section and releases that call's hold in one transaction;
+    `finish_document_section()` then stores the section result;
+  - answer cut at the output-token limit (`finish_reason=length`): the call
+    is recorded the same way and the section is **split, not retried**: its
+    text is cut in two at the boundary nearest the middle (blank line, line
+    break, sentence end, whitespace; `split_section_text()`, the halves
+    concatenate to the original) and each half is analysed on its own, with
+    its own reservation, at most `SECTION_SPLIT_MAX_DEPTH` = 2 levels (four
+    parts). The section's stored result is then `{"parts": [...]}`. If even
+    the smallest part hits the limit, the section is finished as `skipped`
+    (error `output_token_limit`), terminal for its fingerprint and never sent
+    again on resume; the book continues and is marked incomplete
+    (`metadata.rule_extraction_deepseek.document_sections.analysis_complete
+    = false`, `sections_skipped`). Verified need: on 2026-10-22 one section
+    of a real thesis PDF hit the 16 000-token limit three times in a row,
+    which with the earlier retry-the-job behaviour failed the whole book;
+  - `AIBudgetBlockedError` (global guard, no request was made): the hold is
+    released;
+  - timeout or provider error (outcome unknown): the hold is kept as
+    `unsettled_cost_usd` and counts as spent once;
+  - answer received but invalid JSON: the real cost is recorded, the hold
+    released and the job goes through the normal retry path.
+
+  At the start of every claim, `settle_stale_document_reservations()` turns a
+  reservation left by a crashed call into unsettled cost. The global
+  `AIBudgetGuard` still applies to every call.
+- **Budget stop.** When the daily cap blocks a section, the job goes back to
+  `ready_for_analysis` at `extract_rules` with `available_at` = next UTC
+  midnight. The claim's attempt is given back and
+  `progress_detail.document.status = 'paused_budget'`. When the per-source cap
+  blocks, the job and source fail with an error that names
+  `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD`, and the status is
+  `source_cost_cap`. In both cases the finished sections are kept, the
+  blocked section's row stays `pending` and the job is never completed with
+  unanalysed sections.
+- **Lease.** The job keeps the normal `RESEARCH_WORKER_LEASE_MINUTES` lease,
+  and `heartbeat_document_job()` renews it after every section. The renewal
+  is conditional on `worker_id` and status `extracting_rules`, and it also
+  writes `progress_pct` (70-89 while analysing, 90 at the end) and
+  `progress_detail.document = {status, sections_done, sections_total,
+  cost_usd}`. A failed renewal means the lease was lost, and the worker stops
+  without completing. The design does not process N sections per claim.
+- **Validation of each answer** (`validate_section_extraction`). The answer
+  is first normalised with the existing `normalize_extraction`, one candidate
+  at a time. Then:
+  - a citation quote must occur in the section text, whitespace-normalised
+    and case-sensitive. A quote with `figure_frame_id` must occur in that
+    frame's stored vision summary, visible text or annotations. A quote with
+    `user_note` must occur in the notes. Any other quote is dropped;
+  - every numeric parameter of an entry or exit rule must appear in a kept
+    book or figure quote of that rule. This covers the rule value and the
+    period embedded in the feature name (`rsi_14` → 14). Number words count;
+    zero and categorical values are exempt. A rule with an unstated
+    parameter loses the value, moves to `unresolved_rules` and gets the
+    blocker `document_parameters_missing`;
+  - history lookbacks, `max_hold_minutes` and numbers in the stop and target
+    references are checked against all of the candidate's kept book
+    citations. An unstated history lookback removes the `history_spec`, so
+    the normal `needs_feature` path follows. Each unstated parameter is
+    listed in `parameters_missing`;
+  - user notes never state a parameter and never count as book evidence;
+  - a candidate without a kept `source_text` or `visual` citation becomes
+    `evidence.kind = 'hypothesis'` with blocker
+    `document_hypothesis_without_source_citation`.
+
+  `claim_candidate_validation_job()` never moves a candidate with either
+  document blocker to `queued_backtest`. Such a candidate stays `draft` as a
+  research idea.
+- **Merge.** `merge_section_results()` makes no AI call. Candidates with an
+  identical normalised rule set (direction, entry, exit and unresolved rules
+  without rationale, and required features) become one candidate with every
+  citation. The result is capped at `RESEARCH_DOCUMENT_MAX_CANDIDATES` (24).
+  The order is fixed: source rules before hypotheses, then more book
+  citations, then the earliest section, then the title. The merged result is
+  stored as `metadata.rule_extraction_deepseek`, which is what the critic
+  reviews, without a second `ai_usage` row. The candidates then go through
+  `save_segment_concepts`, `save_strategy_candidates` and the unchanged
+  `complete_rule_extraction` to `backtest_candidates`.
+  `document_candidate_record()` keeps the `candidate_record` id and adds the
+  contract's `kind`, `document`, `citations` (with locator), `parameters_stated`,
+  `parameters_missing` and `user_notes_used`.
+- **Critic.** For a document, `research_review.py` builds the review evidence
+  from the cited sections only (`build_document_review_evidence`). When the
+  full sections do not fit the evidence limit, it sends labelled excerpts of
+  1 500 characters on each side of every citation. When even those do not
+  fit, the review fails visibly instead of receiving truncated evidence.
+- **Not covered.** The timeframe (`timeframe_minutes`) is not checked against
+  quotes; books rarely state it in minutes. Nothing here touches PAPER, LIVE,
+  Risk Guard or execution.
 
 ## Research candidate validation
 
@@ -569,7 +852,7 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED=true`. The run works through every
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
-Since the Strategy Lab change (2026-10-21; Test-Robot on the `ae79b4f` release on the VPS since 2026-10-21) a nightly
+Since the Strategy Lab change (2026-10-21; Test-Robot on the `569e7a7` release on the VPS since 2026-10-21) a nightly
 `run` (not `run --requested` or `--entry`) first resumes interrupted
 Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
 due (`strategy_lab_maintenance`; never fatal for the tests);
@@ -3923,7 +4206,7 @@ The repository now contains the complete controlled path from source research to
 - BTC/USD and ETH/USD market ingestion, deterministic Quant, support/resistance and Market Regime v2;
 - Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
 - Post-Trade Learning, forward outcome labels and AI-shadow evaluation;
-- multimodal Research Learning for video, YouTube, image and text sources;
+- multimodal Research Learning for video, YouTube, image and text sources, and whole text-PDF / DRM-free EPUB books as `document` sources (see "Research source uploads");
 - deterministic Feature Builder / Feature Engine v2 with source-grounded stateful history specs;
 - purged/embargoed walk-forward evaluation, checkpoints/resume and isolated Research Runner;
 - Historical Validation, Evidence Policy v1, immutable Strategy Versions, Challenger Registry, PAPER Shadow and Promotion Gate v2;

@@ -233,7 +233,7 @@ symbols, so do not change the runtime setting merely to validate these assets.
 
 **Migration 095 (`095_strategy_lab_proposals.sql`):** adds `strategy_lab_proposals` (AI strategy proposals and their lifecycle from proposal to approval and build), `strategy_lab_discovery_runs` (every discovery attempt with its cost, skip reason and lessons) and the append-only `strategy_lab_proposal_events` audit. The API's `/v1/strategy-lab/*` endpoints and `GET /v1/research/profiles` read them, and the Test-Robot writes discovery runs, so apply it before moving the API or the Test-Robot: `--apply-explicit 095_strategy_lab_proposals.sql --acknowledge-legacy-ledger`. **Applied on the VPS on 2026-10-21** (Deploy VPS `migrate`, `MIGRATE_OK 3aa99ab…`; API on `ae79b4f`). Research only; see `docs/strategy-lab-ai-discovery.md`.
 
-**Migration 097 (`097_strategy_lab_ai_reservations.sql`):** adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` for the Strategy Lab AI cost reservation (reserve the call's conservative maximum before each DeepSeek call, release after booking, keep an unknown outcome as unsettled). The API's `/v1/strategy-lab/proposals` and the Test-Robot's discovery read and write them, so apply it before moving either: Deploy VPS `migrate` with that file, or `--apply-explicit 097_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`. Not yet applied on the VPS. See `docs/strategy-lab-ai-discovery.md`, "AI cost cap".
+**Migration 097 (`097_strategy_lab_ai_reservations.sql`):** adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` for the Strategy Lab AI cost reservation (reserve the call's conservative maximum before each DeepSeek call, release after booking, keep an unknown outcome as unsettled). The API's `/v1/strategy-lab/proposals` and the Test-Robot's discovery read and write them, so apply it before moving either: Deploy VPS `migrate` with that file, or `--apply-explicit 097_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`. **Applied on the VPS on 2026-10-21** (Deploy VPS `migrate`, `MIGRATE_OK 569e7a7…`; API and Test-Robot on `569e7a7`). See `docs/strategy-lab-ai-discovery.md`, "AI cost cap".
 
 **Migration 093 (`093_research_ai_proposals.sql`):** adds `research_ai_proposals`, the Test-Robot's DeepSeek proposal (one allow-listed parameter change) for a rejected or no-trade research test, with its approval and the queued rerun entry. The Research Hub reads and approves it, the robot writes it and queues approved reruns, so apply it before moving the API or enabling the nightly timer: `--apply-explicit 093_research_ai_proposals.sql --acknowledge-legacy-ledger`. **Applied on the VPS** (the ledger had it on 2026-10-21; the GitHub "Deploy VPS" `migrate` run of 2026-10-21 on `702a653e` reported `skip applied` and `MIGRATE_OK`). See `docs/architecture.md`, "Nightly run, AI proposals and approved reruns".
 
@@ -427,7 +427,7 @@ Known cohorts differ from the seed by legacy `entry_cash_pct` sizing semantics. 
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
 | Execution provenance | Point-in-time Kraken WebSocket market snapshots (bid/ask/last) persisted at PAPER execution events; position episode identity tracking (opened_at/closed_at per agent+symbol) for append-only audit provenance |
-| Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
+| Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing; a whole text PDF (no OCR) or DRM-free EPUB book becomes one `document` source with the stored original, full-text sections with page/chapter locators, extracted figures, duplicate detection and `keep_source` retention (`docs/research-document-books.md`, `docs/architecture.md` "Research source uploads") |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
 | Capability Operationalization Policy | Deterministic B1 policy decisions for capability gaps: auto-build eligibility, operator/re-extraction routing and append-only provenance; no proposal/build/PAPER/LIVE authority |
@@ -486,7 +486,7 @@ Post-trade learning
 Research is a separate authority domain:
 
 ```text
-Video / YouTube / Image / Text
+Video / YouTube / Image / Text / PDF / EPUB
         |
         v
 Research ingestion
@@ -566,9 +566,10 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 
 ### Research Learning
 
-- `backend/app/services/research_ingestion.py` — source validation/storage.
+- `backend/app/services/research_ingestion.py` — source validation/storage; `parse_document()` turns a text PDF (`pypdf`) or EPUB (standard library) into sections (`doc-split-v1`) and figures.
 - `backend/app/services/research_media.py` / `research_vision.py` — media processing.
 - `backend/app/services/research_rules.py` — source-grounded rule extraction/review.
+- `backend/app/services/research_document_analysis.py` — PDF/EPUB books: section-by-section extraction with checkpoints, cost reservation, citation/parameter checks and a deterministic merge (`docs/research-document-books.md`).
 - `backend/app/services/research_feature_builder.py` — feature resolution.
 - `backend/app/services/research_feature_engine.py` — deterministic feature execution.
 - `backend/app/services/research_validation.py` — historical candidate validation.
@@ -580,7 +581,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 
 Unknown concepts are not silently guessed. They flow into a feature-resolution/re-extraction path and fail closed when deterministic source-grounded semantics cannot be established.
 
-Research Vision respects provider content filters instead of bypassing them. When Gemini refuses a vision batch with its copyright/recitation content filter, the batch is split deterministically until the refused frame(s) are isolated; each refused frame is persisted as terminal `provider_content_filtered` (no visual evidence, never resent) while the rest of the batch is analyzed normally. The source continues to rule extraction with the transcript plus the remaining visual evidence, or transcript-only when every frame was refused. A job that already FAILED at `analyze_visuals` can be requeued explicitly, one job at a time, with `backend/scripts/recover_research_vision_job.py --job-id <uuid> [--apply]`; see `docs/architecture.md`.
+Research Vision runs on DeepSeek Flash by default (`RESEARCH_VISION_PROVIDER=deepseek`, images as base64 `image_url` data URLs, schema in the prompt and validated strictly); `RESEARCH_VISION_PROVIDER=gemini` selects Gemini instead. There is no automatic fallback between them. Research Vision respects provider content filters instead of bypassing them. When the provider refuses a vision batch (Gemini's copyright/recitation filter, or DeepSeek's `finish_reason=content_filter`), the batch is split deterministically until the refused frame(s) are isolated; each refused frame is persisted as terminal `provider_content_filtered` (no visual evidence, never resent) while the rest of the batch is analyzed normally. The source continues to rule extraction with the transcript plus the remaining visual evidence, or transcript-only when every frame was refused. A job that already FAILED at `analyze_visuals` can be requeued explicitly, one job at a time, with `backend/scripts/recover_research_vision_job.py --job-id <uuid> [--apply]`; see `docs/architecture.md`.
 
 ### Required-component gate and PAPER agent diagnostics
 
@@ -896,7 +897,8 @@ Current architecture:
 - **DeepSeek** — quantitative interpretation over deterministic market metrics.
 - **Claude Macro** — macro/cross-asset interpretation, optionally grounded by deterministic point-in-time FRED observations.
 - **Claude Critic** — independent risk review; may reduce risk or block entry, never create a trade.
-- **Gemini** — optional news/event classification and Research vision processing where configured.
+- **DeepSeek Research vision** — the `vision` role on `deepseek-flash` (default `RESEARCH_VISION_PROVIDER=deepseek`); see `docs/architecture.md`, "Research Vision provider".
+- **Gemini** — optional news/event classification, and Research vision only when `RESEARCH_VISION_PROVIDER=gemini` (never as an automatic fallback).
 - **OpenAI Research Critic** — Research Learning evidence review through the `research_rules_critic` role; provider selection comes from the model catalog and no legacy Kimi API key is required.
 - **OpenAI** — optional synthesis/explanation, excluded from the deterministic trading score.
 - **DeepSeek Research proposal** — the `research_proposal` role: after a rejected or no-trade Test-Robot entry, one budget-guarded DeepSeek Flash call (JSON mode) for exactly one allow-listed parameter change, recorded in `ai_usage` as `research:proposal`, stored in `research_ai_proposals`, applied only after approval in the Research Hub; kill switch `RESEARCH_AI_PROPOSAL_ENABLED`.

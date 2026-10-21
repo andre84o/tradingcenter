@@ -3,10 +3,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import socket
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
-from app.ai.catalog import get_model_spec
+from app.ai.budget import AIBudgetBlockedError
+from app.ai.catalog import (
+    get_model_spec,
+    max_cost_usd,
+    max_input_tokens_for,
+    resolve_model_spec,
+)
 from app.ai.providers import (
     AIProviderClient,
     ai_role_provider_configured,
@@ -90,6 +97,27 @@ from app.services.research_rules import (
     candidate_record,
     concepts_by_segment,
     extract_rules_with_deepseek,
+    parse_json_payload,
+)
+from app.services.research_document_analysis import (
+    DOCUMENT_ANALYSIS_KIND_RULES,
+    DOCUMENT_EXTRACTION_SYSTEM,
+    DOCUMENT_RULES_MAX_OUTPUT_TOKENS,
+    DOCUMENT_RULES_PROMPT_VERSION,
+    apply_document_blockers,
+    build_section_evidence,
+    document_candidate_record,
+    document_extraction_prompt,
+    figures_by_section,
+    is_document_source,
+    SECTION_SPLIT_MAX_DEPTH,
+    merge_section_results,
+    section_fingerprint,
+    section_index,
+    section_part,
+    section_results,
+    split_section_text,
+    validate_section_extraction,
 )
 from app.services.research_schema_reextraction import (
     INSUFFICIENT_SOURCE_EVIDENCE_REASON,
@@ -1255,7 +1283,7 @@ async def _process_vision(
             )
         )
         providers = AIProviderClient(settings)
-        vision_spec = get_model_spec("vision")
+        vision_spec = resolve_model_spec("vision", settings)
 
         async def save_analyzed(
             batch,
@@ -1447,6 +1475,17 @@ async def _process_rule_extraction(
 
     job = claimed["job"]
     source = claimed["source"]
+    if is_document_source(source):
+        # PDF/EPUB: one call per section with checkpoints and a cost
+        # reservation (docs/research-document-books.md).
+        return await _process_document_rule_extraction(
+            repository=repository,
+            settings=settings,
+            worker_id=worker_id,
+            job=job,
+            source=source,
+            providers=AIProviderClient(settings),
+        )
     job_id = UUID(str(job["id"]))
     source_id = UUID(str(source["id"]))
     attempt = int(job["attempt_count"])
@@ -1703,6 +1742,595 @@ async def _process_rule_extraction(
             )
         print(
             "[research] rule_error "
+            f"job_id={job_id} "
+            f"status={status} "
+            f"error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 0
+
+
+def next_utc_midnight(now: datetime | None = None) -> datetime:
+    current = now or datetime.now(timezone.utc)
+    current = current.astimezone(timezone.utc)
+    return datetime(
+        current.year,
+        current.month,
+        current.day,
+        tzinfo=timezone.utc,
+    ) + timedelta(days=1)
+
+
+def _document_progress_pct(done: int, total: int) -> int:
+    if total <= 0:
+        return 70
+    return min(89, 70 + int(20 * done / total))
+
+
+async def _call_document_part(
+    *,
+    repository,
+    providers,
+    settings,
+    spec,
+    job_id: UUID,
+    source_id: UUID,
+    analysis_id,
+    part_segment: dict,
+    section_figures: dict,
+    user_notes: str,
+    reextraction_focus,
+    fingerprint: str,
+    document_detail,
+    done: int,
+    total: int,
+    now=None,
+) -> dict:
+    """One research_rules call for a whole section or one part of it.
+
+    Returns {"status": "ok", "result": ...}, {"status": "truncated"} when the
+    answer hit the output-token limit (its cost is recorded; the caller
+    splits the text), or {"status": "stopped"} when a cost cap paused or
+    failed the job (already persisted; the stage returns). Other failures
+    are recorded on the section and raised to the job retry path."""
+    index = section_index(part_segment)
+    evidence = build_section_evidence(
+        part_segment,
+        figures=section_figures,
+        user_notes=user_notes,
+        max_chars=settings.research_rule_max_evidence_chars,
+    )
+    prompt = document_extraction_prompt(
+        evidence_bundle=evidence,
+        max_candidates=settings.research_rule_max_candidates,
+        reextraction_focus=reextraction_focus,
+    )
+    amount = max_cost_usd(
+        spec=spec,
+        input_tokens=max_input_tokens_for(DOCUMENT_EXTRACTION_SYSTEM, prompt),
+        output_tokens=DOCUMENT_RULES_MAX_OUTPUT_TOKENS,
+    )
+    hold = await repository.reserve_document_section_cost(
+        analysis_id=analysis_id,
+        source_id=source_id,
+        amount=amount,
+        daily_limit=settings.research_document_daily_cost_limit_usd,
+        source_limit=settings.research_document_max_source_cost_usd,
+    )
+    if not hold["reserved"]:
+        reason = str(hold.get("reason") or "not_reserved")
+        if reason == "daily_cost_cap":
+            resume_at = next_utc_midnight(now)
+            await repository.pause_document_job_for_budget(
+                job_id=job_id,
+                source_id=source_id,
+                available_at=resume_at,
+                progress_detail=await document_detail(
+                    "paused_budget",
+                    resume_at=resume_at.isoformat(),
+                    daily_used_usd=str(hold.get("daily_used")),
+                    daily_limit_usd=str(hold.get("daily_limit")),
+                    next_call_max_cost_usd=str(amount),
+                ),
+            )
+            print(
+                "[research] document_paused_budget "
+                f"job_id={job_id} sections_done={done}/{total} "
+                f"resume_at={resume_at.isoformat()}",
+                flush=True,
+            )
+            return {"status": "stopped"}
+        if reason == "source_cost_cap":
+            error = (
+                "Document source AI cost cap reached: "
+                f"{hold.get('source_used')} USD used, the next "
+                f"call may cost up to {amount} USD, cap "
+                f"{hold.get('source_limit')} USD "
+                "(RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD); "
+                f"{done} of {total} sections analysed"
+            )
+            await repository.fail_document_job(
+                job_id=job_id,
+                source_id=source_id,
+                error=error,
+                progress_detail=await document_detail(
+                    "source_cost_cap",
+                    source_used_usd=str(hold.get("source_used")),
+                    source_limit_usd=str(hold.get("source_limit")),
+                ),
+            )
+            print(
+                "[research] document_source_cost_cap "
+                f"job_id={job_id} sections_done={done}/{total}",
+                flush=True,
+            )
+            return {"status": "stopped"}
+        raise ResearchRuleError(
+            f"Document section {index} cost could not be reserved: {reason}"
+        )
+
+    try:
+        result = await providers.call(
+            role="research_rules",
+            system=DOCUMENT_EXTRACTION_SYSTEM,
+            prompt=prompt,
+            reasoning_effort_override="low",
+            max_output_tokens_override=DOCUMENT_RULES_MAX_OUTPUT_TOKENS,
+        )
+    except AIBudgetBlockedError as exc:
+        # Refused before any request: nothing can have been charged.
+        await repository.fail_document_section(
+            analysis_id=analysis_id,
+            reserved_amount=amount,
+            unsettled=False,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
+    except BaseException as exc:
+        # Timeout, provider error or cancellation: a charge cannot be ruled
+        # out, so the reservation stays counted as spent.
+        await repository.fail_document_section(
+            analysis_id=analysis_id,
+            reserved_amount=amount,
+            unsettled=True,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
+
+    usage = {
+        "provider": result.provider,
+        "model": result.model,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "cached_tokens": result.cached_tokens,
+        "cost_usd": result.estimated_cost_usd,
+    }
+    if result.finish_reason == "length":
+        # The answer was cut at the output-token limit: record its real cost
+        # and let the caller split the text instead of retrying the same call.
+        await repository.record_document_section_call(
+            analysis_id=analysis_id,
+            job_id=job_id,
+            reserved_amount=amount,
+            usage=usage,
+        )
+        return {"status": "truncated"}
+    try:
+        section_result = validate_section_extraction(
+            parse_json_payload(result.text),
+            segment=part_segment,
+            figures=section_figures,
+            user_notes=user_notes,
+            max_candidates=settings.research_rule_max_candidates,
+        )
+        section_result["analysis_fingerprint"] = fingerprint
+        part_label = (part_segment.get("metadata") or {}).get("analysis_part")
+        if part_label:
+            section_result["analysis_part"] = part_label
+    except Exception as exc:
+        await repository.fail_document_section(
+            analysis_id=analysis_id,
+            reserved_amount=amount,
+            unsettled=False,
+            error=f"{type(exc).__name__}: {exc}",
+            job_id=job_id,
+            usage=usage,
+        )
+        raise
+    await repository.record_document_section_call(
+        analysis_id=analysis_id,
+        job_id=job_id,
+        reserved_amount=amount,
+        usage=usage,
+    )
+    return {"status": "ok", "result": section_result}
+
+
+async def _process_document_rule_extraction(
+    *,
+    repository,
+    settings,
+    worker_id: str,
+    job: dict,
+    source: dict,
+    providers,
+    now=None,
+) -> int:
+    """Section-by-section rule extraction for a PDF/EPUB source.
+
+    docs/research-document-books.md: every section without a completed row
+    for its current fingerprint gets one research_rules call, preceded by a
+    cost reservation and followed by deterministic citation/parameter
+    validation. The lease is renewed after every section (heartbeat), so a
+    long book keeps it; a lost lease stops the run without completing. After
+    the last section the deterministic merge feeds the existing candidate
+    persistence and the job continues to backtest_candidates unchanged.
+    """
+    job_id = UUID(str(job["id"]))
+    source_id = UUID(str(source["id"]))
+    attempt = int(job["attempt_count"])
+    kind = DOCUMENT_ANALYSIS_KIND_RULES
+
+    try:
+        segments = await repository.get_transcript_segments(
+            job_id=job_id
+        )
+        if not segments:
+            raise ResearchRuleError(
+                "Research document job has no sections"
+            )
+        frames = await repository.get_vision_frames(job_id=job_id)
+        figures = figures_by_section(segments, frames)
+        metadata = (
+            source.get("metadata")
+            if isinstance(source.get("metadata"), dict)
+            else {}
+        )
+        input_metadata = (
+            metadata.get("input")
+            if isinstance(metadata.get("input"), dict)
+            else {}
+        )
+        document_metadata = (
+            metadata.get("document")
+            if isinstance(metadata.get("document"), dict)
+            else {}
+        )
+        user_notes = str(input_metadata.get("manual_text") or "")
+        spec = get_model_spec("research_rules")
+
+        queued_reextraction = (
+            await repository.get_queued_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            )
+        )
+        force_provider_extraction = should_force_provider_reextraction(
+            queued_reextraction
+        )
+        reextraction_focus: dict = {}
+        reextraction_token = None
+        if force_provider_extraction and isinstance(
+            queued_reextraction, dict
+        ):
+            # A forced re-extraction must re-read the sections, so it gets
+            # its own fingerprint instead of reusing completed rows.
+            reextraction_token = str(queued_reextraction.get("id") or "")
+            if queued_reextraction.get("trigger_candidate_id"):
+                trigger_candidate = await repository.get_strategy_candidate(
+                    candidate_id=UUID(
+                        str(queued_reextraction["trigger_candidate_id"])
+                    )
+                )
+                reextraction_focus = build_reextraction_focus(
+                    trigger_candidate
+                )
+
+        await repository.settle_stale_document_reservations(
+            source_id=source_id,
+            analysis_kind=kind,
+        )
+        rows = await repository.list_document_section_analyses(
+            source_id=source_id,
+            analysis_kind=kind,
+        )
+        # completed and skipped are terminal for a fingerprint: reused on
+        # resume, never sent to the provider again.
+        completed_rows = {
+            (int(row["segment_index"]), str(row["analysis_fingerprint"])): row
+            for row in rows
+            if str(row.get("status")) in ("completed", "skipped")
+            and isinstance(row.get("result"), dict)
+        }
+
+        total = len(segments)
+        done = 0
+        results: list[dict] = []
+        skipped_sections: list[int] = []
+
+        def reuse(row: dict) -> None:
+            results.extend(section_results(row["result"]))
+            if str(row.get("status")) == "skipped":
+                skipped_sections.append(int(row["segment_index"]))
+
+        async def document_detail(status: str, **extra) -> dict:
+            progress = await repository.get_document_section_progress(
+                source_id=source_id,
+                analysis_kind=kind,
+            )
+            return {
+                "document": {
+                    "status": status,
+                    "sections_done": done,
+                    "sections_total": total,
+                    "cost_usd": str(progress["cost_usd"]),
+                    **extra,
+                }
+            }
+
+        async def heartbeat(status: str, pct: int | None = None) -> bool:
+            return await repository.heartbeat_document_job(
+                job_id=job_id,
+                worker_id=worker_id,
+                lease_minutes=settings.research_worker_lease_minutes,
+                progress_pct=(
+                    _document_progress_pct(done, total)
+                    if pct is None
+                    else pct
+                ),
+                progress_detail=await document_detail(status),
+            )
+
+        for segment in segments:
+            index = section_index(segment)
+            section_figures = figures.get(index, {})
+            fingerprint = section_fingerprint(
+                segment,
+                model=spec.model,
+                figures=section_figures,
+                reextraction_token=reextraction_token,
+            )
+            reused = completed_rows.get((index, fingerprint))
+            if reused is not None:
+                reuse(reused)
+                done += 1
+                continue
+
+            analysis = await repository.get_or_create_document_section_analysis(
+                source_id=source_id,
+                segment_index=index,
+                analysis_kind=kind,
+                analysis_fingerprint=fingerprint,
+            )
+            analysis_id = analysis["id"]
+            if str(analysis.get("status")) in (
+                "completed",
+                "skipped",
+            ) and isinstance(analysis.get("result"), dict):
+                reuse(analysis)
+                done += 1
+                continue
+
+            # A section is sent whole; if the answer hits the output-token
+            # limit it is split in two at a paragraph boundary and each half
+            # is analysed on its own (at most SECTION_SPLIT_MAX_DEPTH levels).
+            # Every call is reserved, recorded and released individually.
+            pending_parts: list[tuple[dict, int, str]] = [(segment, 0, "1/1")]
+            part_results: list[dict] = []
+            section_skipped_reason: str | None = None
+            while pending_parts:
+                part_segment, depth, label = pending_parts.pop(0)
+                outcome = await _call_document_part(
+                    repository=repository,
+                    providers=providers,
+                    settings=settings,
+                    spec=spec,
+                    job_id=job_id,
+                    source_id=source_id,
+                    analysis_id=analysis_id,
+                    part_segment=part_segment,
+                    section_figures=section_figures,
+                    user_notes=user_notes,
+                    reextraction_focus=reextraction_focus,
+                    fingerprint=fingerprint,
+                    document_detail=document_detail,
+                    done=done,
+                    total=total,
+                    now=now,
+                )
+                if outcome["status"] == "stopped":
+                    return 0
+                if outcome["status"] == "ok":
+                    part_results.append(outcome["result"])
+                    continue
+                halves = (
+                    split_section_text(str(part_segment.get("transcript") or ""))
+                    if depth < SECTION_SPLIT_MAX_DEPTH
+                    else None
+                )
+                if halves is None:
+                    section_skipped_reason = (
+                        "output_token_limit: the smallest part of this section "
+                        "still exceeded the output-token limit"
+                    )
+                    break
+                print(
+                    "[research] document_section_split "
+                    f"job_id={job_id} section={index} part={label} "
+                    f"depth={depth + 1}",
+                    flush=True,
+                )
+                pending_parts[0:0] = [
+                    (section_part(segment, halves[0], f"{label}.a"), depth + 1, f"{label}.a"),
+                    (section_part(segment, halves[1], f"{label}.b"), depth + 1, f"{label}.b"),
+                ]
+
+            stored = (
+                part_results[0]
+                if len(part_results) == 1 and section_skipped_reason is None
+                else {"segment_index": index, "parts": part_results}
+            )
+            await repository.finish_document_section(
+                analysis_id=analysis_id,
+                status="skipped" if section_skipped_reason else "completed",
+                result=stored,
+                error=section_skipped_reason,
+            )
+            results.extend(part_results)
+            if section_skipped_reason:
+                skipped_sections.append(index)
+            done += 1
+            print(
+                "[research] document_section_done "
+                f"job_id={job_id} section={index} "
+                f"sections_done={done}/{total} parts={len(part_results)} "
+                f"skipped={bool(section_skipped_reason)}",
+                flush=True,
+            )
+            if not await heartbeat("analyzing"):
+                print(
+                    "[research] document_lease_lost "
+                    f"job_id={job_id} sections_done={done}/{total}",
+                    flush=True,
+                )
+                return 0
+
+        if done != total:
+            raise ResearchRuleError(
+                f"Document rule extraction is incomplete: {done} of {total} "
+                "sections analysed"
+            )
+
+        merged = merge_section_results(
+            results,
+            max_candidates=settings.research_document_max_candidates,
+            document_title=str(document_metadata.get("title") or ""),
+        )
+        merged["document_sections"] = {
+            "sections_total": total,
+            "sections_analysed": total - len(skipped_sections),
+            # Sections whose smallest part still exceeded the output limit:
+            # the book is reported as incomplete, never as fully analysed.
+            "sections_skipped": sorted(set(skipped_sections)),
+            "analysis_complete": not skipped_sections,
+            "prompt_version": DOCUMENT_RULES_PROMPT_VERSION,
+            "model": spec.model,
+        }
+        await repository.save_document_rule_extraction(
+            source_id=source_id,
+            payload=merged,
+        )
+        finalized = attach_reviews(
+            merged,
+            {
+                "reviews": {},
+                "source_notes": [
+                    "Critic review runs independently and is advisory only."
+                ],
+            },
+        )
+        final_candidates = [
+            apply_document_blockers(candidate)
+            for candidate in (finalized.get("candidates") or [])
+        ]
+        concepts = finalized.get("concepts") or []
+        segments_by_index = {
+            section_index(segment): segment for segment in segments
+        }
+        records = [
+            document_candidate_record(
+                source=source,
+                candidate_index=position,
+                candidate=candidate,
+                concepts=concepts,
+                source_summary=str(finalized.get("source_summary") or ""),
+                segments_by_index=segments_by_index,
+            )
+            for position, candidate in enumerate(final_candidates)
+        ]
+        await repository.save_segment_concepts(
+            job_id=job_id,
+            concepts_by_segment=concepts_by_segment(concepts),
+        )
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=records,
+        )
+        adapter_eligible_count = sum(
+            1
+            for candidate in final_candidates
+            if candidate.get("eligible_for_rule_adapter")
+        )
+        hypothesis_count = sum(
+            1
+            for record in records
+            if record["evidence"].get("kind") == "hypothesis"
+        )
+        if not await heartbeat("completed", pct=90):
+            print(
+                "[research] document_lease_lost "
+                f"job_id={job_id} before_completion=true",
+                flush=True,
+            )
+            return 0
+        await repository.complete_rule_extraction(
+            job_id=job_id,
+            source_id=source_id,
+            candidate_count=len(records),
+            adapter_eligible_count=adapter_eligible_count,
+            concept_count=len(concepts),
+            review_status=(
+                "pending"
+                if records
+                and settings.research_rule_review_enabled
+                and ai_role_provider_configured(
+                    settings,
+                    "research_rules_critic",
+                )
+                else "skipped"
+            ),
+        )
+        completed_reextractions = (
+            await repository.complete_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+            )
+        )
+        if completed_reextractions:
+            print(
+                "[research] schema_reextract_completed "
+                f"source_id={source_id} "
+                f"schema={RULE_FEATURE_SCHEMA_VERSION} "
+                "execution_authority=false",
+                flush=True,
+            )
+        print(
+            "[research] document_rules_ready "
+            f"job_id={job_id} sections={total} "
+            f"candidates={len(records)} "
+            f"hypotheses={hypothesis_count} "
+            f"adapter_eligible={adapter_eligible_count} "
+            "dropped_by_cap="
+            f"{merged['document_merge']['candidates_dropped_by_cap']}",
+            flush=True,
+        )
+        return 1
+    except Exception as exc:
+        status = await repository.fail_or_retry_job(
+            job_id=job_id,
+            source_id=source_id,
+            error=f"{type(exc).__name__}: {exc}",
+            retry_delay_seconds=research_retry_delay_seconds(attempt),
+            retry_status="ready_for_analysis",
+        )
+        if status == "failed":
+            await repository.fail_schema_reextraction(
+                source_id=source_id,
+                target_schema_version=RULE_FEATURE_SCHEMA_VERSION,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        print(
+            "[research] document_rule_error "
             f"job_id={job_id} "
             f"status={status} "
             f"error={type(exc).__name__}: {exc}",
@@ -2159,6 +2787,13 @@ async def run_research_ingest_cycle() -> dict[str, int]:
     for source in cleanup_rows:
         storage_key = source.get("storage_key")
         if not storage_key:
+            continue
+        # Defence in depth: the selection already excludes kept sources;
+        # a kept original (every document source) is never deleted here.
+        if (
+            source.get("retention_mode") == "keep_source"
+            or source.get("source_type") == "document"
+        ):
             continue
         source_id = UUID(str(source["id"]))
         try:

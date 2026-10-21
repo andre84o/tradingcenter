@@ -1,0 +1,262 @@
+# Research Learning: whole PDF/EPUB books
+
+Status: deployed 2026-10-21 on `b40f3f4` (main). Migration
+`098_research_document_books.sql` applied through the Deploy VPS workflow
+(`migrate`), the API switched with `deploy-api`, and
+`tradingcenter-research`, `tradingcenter-research-review` and
+`tradingcenter-research-runner` moved to the `b40f3f4` release by hand
+(all `active`, `NRestarts=0`). Not yet verified: a real document upload and
+live DeepSeek text/vision calls with this code, and the Postgres integration
+tests (`TEST_DATABASE_URL`).
+
+Goal: Research Learning reads a whole trading book (PDF or EPUB), including
+its figures, section by section, and turns it into traceable strategy
+candidates without silently dropping text, without guessing parameters and
+without redoing finished work after an interruption. Nothing here activates
+PAPER or LIVE, changes Risk Guard or grants execution authority: candidates
+enter the existing candidate-validation path exactly like video candidates.
+
+## Source model
+
+| Input | `source_type` | Limit | Notes |
+| --- | --- | --- | --- |
+| Pasted strategy text | `text` | `RESEARCH_MAX_SOURCE_TEXT_CHARS` (12 000) | unchanged |
+| PDF / EPUB file | `document` | `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` (20 MB) | no character cap on the book; sections are analysed one by one |
+
+A document source is **one** `research_sources` row
+(`source_type='document'`, `job_type='multimodal_learning'`,
+`retention_mode='keep_source'`, `storage_key` = the stored original under
+`uploads/<source_id>/source.pdf|.epub`, `content_sha256` = SHA-256 of the
+original bytes, `mime_type` = `application/pdf` or `application/epub+zip`).
+
+`research_sources.metadata.document`:
+
+```json
+{
+  "format": "pdf | epub",
+  "title": "...", "author": "...",
+  "page_count": 312,            // pdf only
+  "chapter_count": 24,          // epub spine documents, or pdf outline chapters
+  "section_count": 57,
+  "image_count": 41,            // extracted figures stored as document_image frames
+  "image_skipped": {"too_small": 12, "duplicate": 3, "cap": 0,
+                    "unsupported_format": 2, "unknown_size": 0,
+                    "too_large": 0, "missing": 0, "budget": 0},
+  "text_chars": 612345,
+  "parser": {"name": "pypdf", "version": "6.x"} | {"name": "epub-stdlib", "version": "1"},
+  "split_version": "doc-split-v1"
+}
+```
+
+User notes sent with the upload stay in `metadata.input.manual_text` and are
+always presented to the AI as `USER NOTES (operator-supplied, not book text)`;
+they can never be cited as book evidence.
+
+## Sections (`research_segments`)
+
+One row per section part, `segment_index` 0..n-1 in reading order,
+`start_seconds = end_seconds = 0`, `transcript` = the section text (full, never
+truncated), and:
+
+```json
+"metadata": {
+  "source_kind": "document",
+  "format": "pdf | epub",
+  "locator": {
+    "pdf": {"page_start": 41, "page_end": 47},
+    "epub": {"chapter_index": 3, "chapter_title": "...", "href": "OEBPS/ch03.xhtml"},
+    "heading_path": ["Part II", "Chapter 7 Breakouts", "Volume confirmation"],
+    "part": 1, "parts": 2
+  },
+  "char_start": 120400, "char_end": 151020,
+  "text_sha256": "...",
+  "split_version": "doc-split-v1"
+}
+```
+
+Splitting (`doc-split-v1`): chapters first (EPUB spine documents; PDF outline
+entries when present, otherwise page runs), then headings inside a chapter,
+then paragraph boundaries so that no section exceeds
+`RESEARCH_DOCUMENT_SECTION_MAX_CHARS` (default 24 000, well under the 60 000
+evidence limit so section text plus its figures and notes fit). A split never
+cuts inside a paragraph unless a single paragraph is longer than the cap;
+then it cuts at a sentence boundary and records `part`/`parts`. Every
+character of extracted text belongs to exactly one section
+(`char_start`/`char_end` are contiguous); a test asserts the concatenation
+equals the extracted text, and the parser itself fails closed if it does not.
+
+Implementation details (`parse_document` in
+`backend/app/services/research_ingestion.py`):
+
+* The extracted text is the chapter texts (PDF: page texts) joined by one
+  blank line; the separator belongs to the preceding section, so a section's
+  text may end with `\n\n`.
+* Pages and `chapter_index` are 1-based. `chapter_count` is the number of
+  EPUB spine documents with text, or of PDF outline chapters; it is `null`
+  for a PDF without an outline (one page run). A single top-level outline
+  entry with two or more children is the book title; its children are the
+  chapters. Text before the first outline chapter is a front-matter section
+  with an empty `heading_path`.
+* Cut preference inside a chapter longer than the cap: headings (EPUB
+  `h1`-`h3`; PDF outline sub-entries located on their page; without an
+  outline, conservatively detected `Chapter/Part/Section/Appendix N ...` and
+  `N.N Title` lines), PDF page starts, blank-line paragraphs, line breaks,
+  sentence ends, hard cut at whitespace. Adjacent pieces are packed up to the
+  cap. A PDF text layer has no paragraph marks, so for PDFs a line break is the
+  paragraph boundary.
+* `part`/`parts` give the section's position within its chapter (1/1 when
+  the chapter is one section).
+* `heading_path` is the heading stack in effect at the section start.
+
+## Figures (`research_frames`, `frame_kind='document_image'`)
+
+Images embedded in the PDF pages / EPUB items are stored under
+`frames/<source_id>/doc-<n>.<ext>`, `timestamp_seconds = 0`, and
+`metadata = {"segment_index": i, "locator": {...page or chapter...},
+"image_sha256": "...", "width": w, "height": h}`. Tiny images (icons,
+bullets; below `RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS`), exact duplicates and
+images above `RESEARCH_DOCUMENT_MAX_IMAGES` are skipped and counted in
+`metadata.document.image_skipped` — never silently. Only figures Research
+Vision accepts are stored: JPEG, PNG, GIF or WebP detected from the bytes,
+pixel size readable from the header, each side at most 8192 px, at most
+32 MiB. Further counters: `unsupported_format` (cannot be stored without an
+image library: JPEG 2000, CCITT, JBIG2, raw CMYK, image masks, non-default
+`/Decode`, SVG, BMP, ...), `unknown_size` (header unreadable), `too_large`
+(a side over 8192 px, over 32 MiB, or raw pixels over 64 MiB before PNG
+encoding), `missing` (EPUB target absent, external or a data URI) and
+`budget` (EPUB images that no longer fit the uncompressed budget; all
+chapter text is read before any image, so the budget never drops text). Frame metadata also carries `source_kind: "document"` and `mime_type`.
+PDF figures are stored as their JPEG bytes or re-encoded as PNG (standard
+library); a PDF figure belongs to the section containing the start of its
+page, an EPUB figure to the section containing its place in the chapter (a
+text-less spine document such as a cover attaches to the next text).
+
+The existing vision stage analyses them (selection keeps `document_image`
+like `source_image`). Visual summaries are attached to the frame's
+`metadata.segment_index` (not by timestamp) and stored in that section's
+`research_segments.visual_summary` / `metadata.vision_frame_ids`.
+
+## Vision provider
+
+`RESEARCH_VISION_PROVIDER` = `deepseek` (default, `deepseek-flash` through the
+OpenAI-compatible chat completions API with `image_url` data URLs) or
+`gemini`. There is no automatic fallback: a DeepSeek failure follows the
+normal retry path and never triggers a Gemini call. The `vision` role keeps
+the same response schema (`VISION_RESPONSE_SCHEMA`); with DeepSeek the schema
+is given in the prompt and validated strictly by `parse_vision_response`.
+Images are priced at up to 1 024 tokens each (DeepSeek vision guide) in the
+pre-call cost bound.
+
+## Section-by-section rule extraction
+
+Job stages for a document: `analyze_visuals` (when figures exist) →
+`extract_rules` → `backtest_candidates` → unchanged validation.
+
+`extract_rules` for a document processes sections in order. For each section
+without a `completed` row in `research_document_section_analyses`
+(`analysis_kind='rules'`, current fingerprint):
+
+1. Reserve the conservative maximum cost of the call (`max_cost_usd`) under
+   advisory lock `research_document_ai_budget`, inside both
+   `RESEARCH_DOCUMENT_DAILY_COST_LIMIT_USD` (all document sources, UTC day:
+   `ai_usage` rows with purpose `research_document_%` plus open reservations
+   and unsettled amounts) and `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD` (this
+   source, all days). The global AI budget guard still applies on the call.
+2. If the reservation does not fit: stop, keep finished sections, set the job
+   back to `ready_for_analysis` with `available_at` = next UTC day (daily cap)
+   or leave it `failed` with a clear error (per-source cap), and record
+   `progress_detail.document = {status: "paused_budget" | "source_cost_cap", sections_done, sections_total}`.
+   The source is never reported as fully analysed.
+3. Call `research_rules` (DeepSeek) with one section's evidence: the section
+   text with its locator, the section's figure summaries (marked as visual
+   evidence) and the user notes (marked as operator-supplied).
+4. Persist the section result and real cost (`ai_usage` purpose
+   `research_document_rules`) and release the reservation; an unknown outcome
+   keeps the reservation as unsettled (counted as spent, never twice).
+5. An answer cut at the output-token limit is recorded, then the section is
+   split in two at a paragraph boundary and each half analysed separately
+   (at most two levels, four parts). If the smallest part still hits the
+   limit the section is `skipped` (terminal, never re-sent) and the book is
+   reported incomplete (`document_sections.analysis_complete = false`,
+   `sections_skipped`), not failed.
+
+Fingerprint = sha256 of (section `text_sha256`, figure summary sha, model,
+prompt version, `RULE_FEATURE_SCHEMA_VERSION`). A restart reruns only the
+section that was in flight.
+
+After the last section, a deterministic merge (no AI call) combines section
+candidates into book candidates (same normalised rule set → one candidate
+with all citations), caps them at `RESEARCH_DOCUMENT_MAX_CANDIDATES`, and
+writes them through the existing `save_strategy_candidates` /
+`complete_rule_extraction`. The critic review receives the cited sections only.
+
+### Citations, parameters and hypotheses
+
+Each extracted rule must carry citations
+`[{segment_index, quote, figure_frame_id?}]`. Deterministic checks after
+parsing:
+
+* A `quote` must occur in the cited section text (whitespace-normalised,
+  case-sensitive) — or, for `figure_frame_id`, in that figure's stored vision
+  summary/visible text. Otherwise the citation is dropped.
+* `evidence_type` per rule: `source_text` (book text quote), `visual`
+  (figure only), `user_note`, or `ai_inference`.
+* Every numeric trading parameter (candle counts, indicator periods,
+  thresholds, stop/target distances) must appear in a kept citation of that
+  rule. A number that does not is removed and listed in
+  `parameters_missing`; the AI is instructed to leave unknown parameters
+  null, never to guess.
+* A candidate with no kept `source_text`/`visual` citation is stored as a
+  research idea: `evidence.kind = "hypothesis"`, status `draft`, never
+  eligible for the rule adapter and never presented as a source rule.
+
+`strategy_candidates.evidence` for a document candidate adds:
+
+```json
+{
+  "kind": "source_rule | hypothesis",
+  "document": {"source_id": "...", "content_sha256": "...", "format": "pdf"},
+  "citations": [{"segment_index": 12, "locator": {...}, "quote": "...", "evidence_type": "source_text"}],
+  "parameters_stated": {"rsi_period": 14},
+  "parameters_missing": ["breakout lookback candles"],
+  "user_notes_used": false
+}
+```
+
+## Duplicates
+
+On upload the SHA-256 of the original is compared with the owner's existing
+sources (index `research_sources_owner_sha256_idx`). An identical file whose
+source is not `failed` is not stored again: the endpoint returns the existing
+source with `duplicate_of`. A failed one may be uploaded again.
+The response is `{source, job, duplicate_of}`; the check runs before the book
+is parsed and again under an advisory lock in `create_document_source`, so two
+concurrent uploads of one file create one source. `GET /v1/research/jobs` and
+`GET /v1/research/jobs/{id}` return `content_sha256` and, for documents,
+`document` (= `metadata.document`).
+
+## Retention
+
+Document sources are stored with `retention_mode='keep_source'`. The cleanup
+selection additionally never deletes the original or frames of any source
+with unresolved research: an open `research_feature_gaps` row, a queued
+`research_source_reextractions` row, a candidate in `needs_feature`, or an
+unfinished document analysis. Removing a kept source remains an explicit
+operator action.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` | 20971520 | upload size; EPUB uncompressed budget |
+| `RESEARCH_DOCUMENT_SECTION_MAX_CHARS` | 24000 | max characters per section |
+| `RESEARCH_DOCUMENT_MAX_IMAGES` | 200 | figures stored per document |
+| `RESEARCH_DOCUMENT_IMAGE_MIN_PIXELS` | 40000 | smaller images are skipped as decoration |
+| `RESEARCH_DOCUMENT_DAILY_COST_LIMIT_USD` | 1.00 | all document AI calls per UTC day |
+| `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD` | 3.00 | lifetime AI cost per document source |
+| `RESEARCH_DOCUMENT_MAX_CANDIDATES` | 24 | merged candidates per book |
+| `RESEARCH_VISION_PROVIDER` | `deepseek` | `deepseek` or `gemini`; no automatic fallback |
+
+## Not in this version
+
+OCR of scanned pages, DRM removal, LIVE/PAPER effects of any kind.

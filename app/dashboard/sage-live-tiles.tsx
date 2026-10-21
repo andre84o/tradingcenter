@@ -913,6 +913,7 @@ function openInResearchHub(target: HubTarget) {
 function LabStrategyRow({ s }: { s: LabStrategy }) {
   const t = useT();
   const ls = t.lab.strategy;
+  const locale = useDateLocale();
   const run = latestRun(s);
   const ret = run ? num(run.metrics.return_pct) : null;
   const runs =
@@ -921,6 +922,12 @@ function LabStrategyRow({ s }: { s: LabStrategy }) {
       : s.history.single_run
         ? ls.singleRun
         : fill(ls.runs, { n: s.history.run_count });
+  const createdIso = s.created_at ?? s.origin.created_at;
+  const created = createdIso
+    ? fill(ls.createdOn, {
+        date: new Date(createdIso).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }),
+      })
+    : null;
   return (
     <Expandable
       title={
@@ -934,7 +941,7 @@ function LabStrategyRow({ s }: { s: LabStrategy }) {
               ) : null}
             </span>
             <span className="block text-xs text-slate-500">
-              {[s.lineage, s.history.symbols.join(", ") || null, runs].filter(Boolean).join(" · ")}
+              {[s.lineage, s.history.symbols.join(", ") || null, runs, created].filter(Boolean).join(" · ")}
             </span>
           </span>
           <Chip tone={reusabilityTone(s.reusability.status)}>
@@ -1173,16 +1180,19 @@ function LabRunRow({ run }: { run: LabRun }) {
   );
 }
 
-/** Strategy Lab + Champion & shadows + Challengers (demo order). */
+/** Strategy Lab + Champion & shadows, then `beforeChallengers`, then Challengers. */
 export function ResearchTiles({
   apiUrl,
   maxH,
   labWorkflow,
+  beforeChallengers,
 }: {
   apiUrl: string;
   maxH: { strategy?: number; champion?: number; challengers?: number };
   /** Strategy Lab's AI proposal workflow, shown above the strategy library. */
   labWorkflow?: ReactNode;
+  /** Tiles placed between Champion & shadows and Challengers (the Research Hub). */
+  beforeChallengers?: ReactNode;
 }) {
   const t = useT();
   // Strategy Lab: one entry per strategy with every run, one request per
@@ -1513,6 +1523,8 @@ export function ResearchTiles({
         </>
         )}
       </Tile>
+
+      {beforeChallengers}
 
       {/* CHALLENGERS */}
       <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={challengersOpen ? maxH.challengers : undefined}>
@@ -1899,6 +1911,12 @@ function sourceStyle(type: string | undefined) {
 // Stable form keys; labels come from t.learning.ingestion.sourceTypes.
 const SOURCE_TYPES = ["youtube", "url", "file", "text"] as const;
 type SourceType = (typeof SOURCE_TYPES)[number];
+// Mirrors the video/image allow-lists and PDF support in backend research_ingestion.
+const UPLOAD_ACCEPT = [
+  ".mp4,.mov,.webm,.mkv,.m4v,video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v",
+  ".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp",
+  ".pdf,application/pdf,.epub,application/epub+zip",
+].join(",");
 
 /** Compact add-source form wired to the real upload / url endpoints. */
 function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void }) {
@@ -1944,7 +1962,10 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
         });
       }
       const payload = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(payload?.detail || t.learning.addSource.addFailed);
+      if (!res.ok) {
+        const detail = payload?.detail;
+        throw new Error(typeof detail === "string" && detail ? detail : t.learning.addSource.addFailed);
+      }
       setUrl("");
       setFile(null);
       setNotes("");
@@ -2002,7 +2023,13 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
             />
           ) : type === "file" ? (
             <>
-              <input ref={fileRef} type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <input
+                ref={fileRef}
+                type="file"
+                accept={UPLOAD_ACCEPT}
+                className="hidden"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
@@ -2011,6 +2038,7 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
               >
                 📎 {file ? file.name : t.learning.addSource.chooseFile}
               </button>
+              <p className="text-xs" style={{ color: "#475569" }}>{t.learning.addSource.fileHint}</p>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}

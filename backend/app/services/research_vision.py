@@ -197,6 +197,24 @@ def _row_timestamp(row: dict[str, Any]) -> float:
     return float(row.get("timestamp_seconds") or 0)
 
 
+# Frames extracted from a document (PDF/EPUB figures). They carry
+# metadata.segment_index instead of a meaningful timestamp (always 0).
+DOCUMENT_IMAGE_KIND = "document_image"
+
+
+def frame_segment_index(frame: dict[str, Any]) -> int | None:
+    """The document section a figure belongs to, or None for video frames."""
+
+    value = _metadata(frame).get("segment_index")
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        index = int(value)
+    except (TypeError, ValueError):
+        return None
+    return index if index >= 0 else None
+
+
 def select_vision_frames(
     frames: list[dict[str, Any]],
     *,
@@ -217,6 +235,7 @@ def select_vision_frames(
 
     kind_limits = {
         "source_image": max_frames,
+        DOCUMENT_IMAGE_KIND: max_frames,
         "transcript_trigger": min(
             max_frames,
             max_trigger_frames,
@@ -229,6 +248,7 @@ def select_vision_frames(
     }
     kind_order = (
         "source_image",
+        DOCUMENT_IMAGE_KIND,
         "transcript_trigger",
         "scene",
         "periodic",
@@ -250,7 +270,19 @@ def select_vision_frames(
                 for row in frames
                 if str(row.get("frame_kind")) == kind
             ],
-            key=_row_timestamp,
+            key=(
+                # Document figures: reading order (section, then id).
+                (
+                    lambda row: (
+                        frame_segment_index(row)
+                        if frame_segment_index(row) is not None
+                        else -1,
+                        int(row["id"]),
+                    )
+                )
+                if kind == DOCUMENT_IMAGE_KIND
+                else _row_timestamp
+            ),
         )
         for kind in kind_order
     }
@@ -318,7 +350,11 @@ def select_vision_frames(
                 continue
 
             timestamp = _row_timestamp(row)
-            if any(
+            # Document figures have no timeline (timestamp 0), so the video
+            # spacing rule does not apply to them, and they do not block
+            # video frames either.
+            is_document = kind == DOCUMENT_IMAGE_KIND
+            if not is_document and any(
                 abs(timestamp - previous)
                 < minimum_spacing_seconds
                 for previous in selected_times
@@ -336,7 +372,8 @@ def select_vision_frames(
                 "content_sha256": digest,
             }
             selected.append(prepared)
-            selected_times.append(timestamp)
+            if not is_document:
+                selected_times.append(timestamp)
             seen_hashes.add(digest)
             selected_by_kind[kind] += 1
             record(
@@ -364,6 +401,9 @@ def select_vision_frames(
     selected.sort(
         key=lambda row: (
             _row_timestamp(row),
+            frame_segment_index(row)
+            if frame_segment_index(row) is not None
+            else -1,
             int(row["id"]),
         )
     )
@@ -436,6 +476,36 @@ def transcript_context_for_timestamp(
     return "\n".join(pieces)[:max_chars]
 
 
+def vision_frame_context(
+    frame: dict[str, Any],
+    segments: list[dict[str, Any]],
+    *,
+    max_chars: int = 1800,
+) -> str:
+    """Context text for one frame.
+
+    A document figure gets the beginning of its own section (by
+    ``metadata.segment_index``); a video frame keeps the nearby transcript by
+    timestamp.
+    """
+
+    segment_index = frame_segment_index(frame)
+    if segment_index is None:
+        return transcript_context_for_timestamp(
+            segments,
+            timestamp_seconds=_row_timestamp(frame),
+            max_chars=max_chars,
+        )
+    for segment in segments:
+        try:
+            index = int(segment.get("segment_index"))
+        except (TypeError, ValueError):
+            continue
+        if index == segment_index:
+            return str(segment.get("transcript") or "").strip()[:max_chars]
+    return ""
+
+
 def _batch_prompt(
     frames: list[dict[str, Any]],
     contexts: dict[int, str],
@@ -452,6 +522,26 @@ def _batch_prompt(
     ]
     for row in frames:
         frame_id = int(row["id"])
+        segment_index = frame_segment_index(row)
+        if segment_index is not None:
+            lines.extend(
+                [
+                    (
+                        f"frame_id={frame_id} "
+                        f"kind={row.get('frame_kind')} "
+                        f"document_section={segment_index}"
+                    ),
+                    (
+                        "section_text_excerpt="
+                        + (
+                            contexts.get(frame_id)
+                            or "(no section text)"
+                        )
+                    ),
+                    "",
+                ]
+            )
+            continue
         lines.extend(
             [
                 (
@@ -502,7 +592,7 @@ def parse_vision_response(
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ResearchVisionError(
-            "Gemini vision returned invalid JSON"
+            "Vision provider returned invalid JSON"
         ) from exc
 
     raw_frames = (
@@ -512,7 +602,7 @@ def parse_vision_response(
     )
     if not isinstance(raw_frames, list):
         raise ResearchVisionError(
-            "Gemini vision response has no frames array"
+            "Vision provider response has no frames array"
         )
 
     normalized: list[dict[str, Any]] = []
@@ -609,7 +699,7 @@ def parse_vision_response(
             expected_frame_ids - seen
         )
         raise ResearchVisionError(
-            "Gemini vision response is missing frame ids: "
+            "Vision provider response is missing frame ids: "
             + ",".join(str(value) for value in missing)
         )
 
@@ -627,9 +717,9 @@ async def analyze_vision_batch(
     data_dir: str,
 ) -> tuple[list[dict[str, Any]], ProviderResult]:
     contexts = {
-        int(row["id"]): transcript_context_for_timestamp(
+        int(row["id"]): vision_frame_context(
+            row,
             transcript_segments,
-            timestamp_seconds=_row_timestamp(row),
         )
         for row in frames
     }
@@ -663,7 +753,7 @@ async def analyze_vision_batch(
             }
         )
 
-    result = await providers.call_gemini_vision(
+    result = await providers.call_vision(
         role="vision",
         system=VISION_SYSTEM,
         prompt=_batch_prompt(
@@ -767,11 +857,49 @@ async def analyze_vision_batch_isolating_content_filter(
     return stats
 
 
+# A document section can hold many figures; video segments keep 3 frames.
+VIDEO_SEGMENT_MAX_FRAMES = 3
+VIDEO_SEGMENT_SUMMARY_MAX_CHARS = 2500
+DOCUMENT_SECTION_MAX_FIGURES = 12
+DOCUMENT_SECTION_SUMMARY_MAX_CHARS = 8000
+
+
+def _useful_vision(vision: dict[str, Any]) -> bool:
+    return bool(
+        vision.get("relevant")
+        or vision.get("chart_visible")
+        or vision.get("visible_text")
+    )
+
+
+def _vision_evidence_text(vision: dict[str, Any]) -> str:
+    summary = str(vision.get("summary") or "").strip()
+    visible_text = [
+        str(value).strip()
+        for value in (vision.get("visible_text") or [])
+        if str(value).strip()
+    ][:20]
+    parts: list[str] = []
+    if summary:
+        parts.append(summary)
+    if visible_text:
+        parts.append("Visible text: " + " | ".join(visible_text))
+    return " ".join(parts)
+
+
 def build_segment_visual_summaries(
     segments: list[dict[str, Any]],
     analyzed_frames: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """Visual summaries per segment.
+
+    Frames with ``metadata.segment_index`` (document figures) are attached to
+    that segment by index, labelled ``[figure frame_id=N]``; they never take
+    part in timestamp matching. Video frames keep the timestamp matching.
+    """
+
     prepared: list[tuple[float, dict[str, Any], dict[str, Any]]] = []
+    by_segment_index: dict[int, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
     for frame in analyzed_frames:
         # A content-filtered frame has no visual evidence by definition.
         if is_vision_content_filtered(frame):
@@ -788,6 +916,12 @@ def build_segment_visual_summaries(
         )
         if not vision:
             continue
+        segment_index = frame_segment_index(frame)
+        if segment_index is not None:
+            by_segment_index.setdefault(segment_index, []).append(
+                (frame, vision)
+            )
+            continue
         prepared.append(
             (
                 _row_timestamp(frame),
@@ -798,6 +932,46 @@ def build_segment_visual_summaries(
 
     summaries: list[dict[str, Any]] = []
     for segment in segments:
+        segment_figures = by_segment_index.get(
+            int(segment["segment_index"])
+        )
+        if segment_figures is not None:
+            figure_lines: list[str] = []
+            figure_ids: list[int] = []
+            for frame, vision in sorted(
+                segment_figures,
+                key=lambda item: int(item[0]["id"]),
+            ):
+                if not _useful_vision(vision):
+                    continue
+                evidence = _vision_evidence_text(vision)
+                if not evidence:
+                    continue
+                if len(figure_ids) >= DOCUMENT_SECTION_MAX_FIGURES:
+                    break
+                figure_ids.append(int(frame["id"]))
+                figure_lines.append(
+                    f"[figure frame_id={int(frame['id'])}] {evidence}"
+                )
+            if figure_lines:
+                summaries.append(
+                    {
+                        "segment_index": int(segment["segment_index"]),
+                        "visual_summary": "\n".join(figure_lines)[
+                            :DOCUMENT_SECTION_SUMMARY_MAX_CHARS
+                        ],
+                        "vision_frame_ids": figure_ids,
+                    }
+                )
+            continue
+        if str(
+            (segment.get("metadata") or {}).get("source_kind")
+            if isinstance(segment.get("metadata"), dict)
+            else ""
+        ) == "document":
+            # A document section without own figures never borrows frames
+            # by timestamp (all document timestamps are 0).
+            continue
         start = float(
             segment.get("start_seconds") or 0
         )

@@ -477,6 +477,299 @@ class PostgresResearchRepository:
                 f"Research text source completion failed: {exc}"
             ) from exc
 
+    # ------------------------------------------------ document sources
+    # docs/research-document-books.md: a PDF/EPUB book is one `document`
+    # source with stored original, sections and document_image frames.
+
+    _DUPLICATE_SOURCE_SQL = """
+        select s.*
+        from public.research_sources s
+        where s.owner_user_id = %s
+          and s.content_sha256 = %s
+          and s.status <> 'failed'
+        order by s.created_at, s.id
+        limit 1
+    """
+
+    async def _source_with_job(
+        self, cur, source: dict[str, Any]
+    ) -> dict[str, Any]:
+        await cur.execute(
+            """
+            select *
+            from public.research_jobs
+            where source_id = %s
+            order by created_at
+            limit 1
+            """,
+            (source["id"],),
+        )
+        job = await cur.fetchone()
+        return {
+            "source": dict(source),
+            "job": dict(job) if job is not None else None,
+        }
+
+    async def find_duplicate_source(
+        self,
+        *,
+        owner_user_id: UUID,
+        content_sha256: str,
+    ) -> dict[str, Any] | None:
+        """The owner's existing non-failed source with the same file."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        self._DUPLICATE_SOURCE_SQL,
+                        (owner_user_id, content_sha256),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        return None
+                    return await self._source_with_job(cur, row)
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research duplicate check failed: {exc}"
+            ) from exc
+
+    async def create_document_source(
+        self,
+        *,
+        source_id: UUID,
+        owner_user_id: UUID,
+        original_filename: str,
+        mime_type: str,
+        content_sha256: str,
+        manual_text: str = "",
+    ) -> dict[str, Any]:
+        """Insert the document source + queued job, or return the existing
+        duplicate (with ``duplicate_of``) under a per-owner/file lock so
+        two concurrent uploads of one file create one source."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        (f"research_document:{owner_user_id}:{content_sha256}",),
+                    )
+                    await cur.execute(
+                        self._DUPLICATE_SOURCE_SQL,
+                        (owner_user_id, content_sha256),
+                    )
+                    existing = await cur.fetchone()
+                    if existing is not None:
+                        payload = await self._source_with_job(cur, existing)
+                        payload["duplicate_of"] = str(existing["id"])
+                        return payload
+                    await cur.execute(
+                        """
+                        insert into public.research_sources (
+                            id, owner_user_id, source_type,
+                            original_filename, mime_type, content_sha256,
+                            retention_mode, status, metadata
+                        )
+                        values (
+                            %s, %s, 'document',
+                            %s, %s, %s,
+                            'keep_source', 'ingesting', %s
+                        )
+                        returning *
+                        """,
+                        (
+                            source_id,
+                            owner_user_id,
+                            original_filename,
+                            mime_type,
+                            content_sha256,
+                            Jsonb(
+                                {
+                                    "input": {
+                                        "content_kind": "document",
+                                        "manual_text": manual_text,
+                                        "manual_text_chars": len(
+                                            manual_text
+                                        ),
+                                    }
+                                }
+                            ),
+                        ),
+                    )
+                    source = dict(await cur.fetchone())
+                    await cur.execute(
+                        """
+                        insert into public.research_jobs (
+                            source_id, owner_user_id,
+                            job_type, status, stage, progress_pct
+                        )
+                        values (
+                            %s, %s,
+                            'multimodal_learning', 'queued', 'ingest', 0
+                        )
+                        returning *
+                        """,
+                        (source_id, owner_user_id),
+                    )
+                    job = dict(await cur.fetchone())
+            return {"source": source, "job": job}
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document source creation failed: {exc}"
+            ) from exc
+
+    async def complete_document_source(
+        self,
+        *,
+        source_id: UUID,
+        storage_key: str,
+        content_sha256: str,
+        size_bytes: int,
+        mime_type: str,
+        title: str | None,
+        document_metadata: dict[str, Any],
+        sections: list[dict[str, Any]],
+        figures: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """One transaction: source, every section, every figure, job stage.
+
+        ``sections``: ``{segment_index, transcript, metadata}``;
+        ``figures``: ``{frame_index, storage_key, metadata}`` with
+        ``metadata.segment_index``. The job goes to ``analyze_visuals``
+        when figures exist, otherwise straight to ``extract_rules``.
+        """
+        if not sections:
+            raise ResearchRepositoryError(
+                "Research document has no sections"
+            )
+        stage, progress = (
+            ("analyze_visuals", 55) if figures else ("extract_rules", 70)
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set storage_key = %s,
+                               content_sha256 = %s,
+                               size_bytes = %s,
+                               mime_type = %s,
+                               title = coalesce(title, %s),
+                               retention_mode = 'keep_source',
+                               metadata = coalesce(metadata, '{}'::jsonb)
+                                 || jsonb_build_object('document', %s::jsonb),
+                               status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                           and source_type = 'document'
+                        returning *
+                        """,
+                        (
+                            storage_key,
+                            content_sha256,
+                            size_bytes,
+                            mime_type,
+                            title,
+                            Jsonb(_json_safe(document_metadata)),
+                            source_id,
+                        ),
+                    )
+                    source = await cur.fetchone()
+                    if source is None:
+                        raise ResearchRepositoryError(
+                            "Research document source disappeared during upload"
+                        )
+                    await cur.execute(
+                        "select id from public.research_jobs where source_id = %s",
+                        (source_id,),
+                    )
+                    job_row = await cur.fetchone()
+                    if job_row is None:
+                        raise ResearchRepositoryError(
+                            "Research document job disappeared during upload"
+                        )
+                    job_id = job_row["id"]
+                    await cur.execute(
+                        "delete from public.research_segments where source_id = %s",
+                        (source_id,),
+                    )
+                    await cur.executemany(
+                        """
+                        insert into public.research_segments (
+                            source_id, job_id, segment_index,
+                            start_seconds, end_seconds,
+                            transcript, metadata
+                        )
+                        values (%s, %s, %s, 0, 0, %s, %s)
+                        """,
+                        [
+                            (
+                                source_id,
+                                job_id,
+                                int(section["segment_index"]),
+                                section["transcript"],
+                                Jsonb(_json_safe(section["metadata"])),
+                            )
+                            for section in sections
+                        ],
+                    )
+                    await cur.execute(
+                        "delete from public.research_frames where job_id = %s",
+                        (job_id,),
+                    )
+                    if figures:
+                        await cur.executemany(
+                            """
+                            insert into public.research_frames (
+                                source_id, job_id, frame_kind,
+                                frame_index, timestamp_seconds,
+                                storage_key, trigger_terms, metadata
+                            )
+                            values (
+                                %s, %s, 'document_image',
+                                %s, 0,
+                                %s, '[]'::jsonb, %s
+                            )
+                            """,
+                            [
+                                (
+                                    source_id,
+                                    job_id,
+                                    int(figure["frame_index"]),
+                                    figure["storage_key"],
+                                    Jsonb(_json_safe(figure["metadata"])),
+                                )
+                                for figure in figures
+                            ],
+                        )
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = %s,
+                               progress_pct = %s,
+                               attempt_count = 0,
+                               started_at = coalesce(started_at, now()),
+                               updated_at = now(),
+                               error = null
+                         where id = %s
+                        returning *
+                        """,
+                        (stage, progress, job_id),
+                    )
+                    job = await cur.fetchone()
+                    if job is None:
+                        raise ResearchRepositoryError(
+                            "Research document job disappeared during upload"
+                        )
+            return {"source": dict(source), "job": dict(job)}
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document completion failed: {exc}"
+            ) from exc
+
     async def create_url_source(
         self,
         *,
@@ -555,7 +848,12 @@ class PostgresResearchRepository:
                             s.size_bytes,
                             s.duration_seconds,
                             s.retention_mode,
-                            s.source_deleted_at
+                            s.source_deleted_at,
+                            s.content_sha256,
+                            case
+                              when s.source_type = 'document'
+                              then s.metadata -> 'document'
+                            end as document
                         from public.research_jobs j
                         join public.research_sources s
                           on s.id = j.source_id
@@ -596,7 +894,12 @@ class PostgresResearchRepository:
                             s.size_bytes,
                             s.duration_seconds,
                             s.retention_mode,
-                            s.source_deleted_at
+                            s.source_deleted_at,
+                            s.content_sha256,
+                            case
+                              when s.source_type = 'document'
+                              then s.metadata -> 'document'
+                            end as document
                         from public.research_jobs j
                         join public.research_sources s
                           on s.id = j.source_id
@@ -1882,6 +2185,20 @@ class PostgresResearchRepository:
                                'queued_backtest',
                                'backtesting',
                                'walk_forward'
+                           )
+                           -- Document hypotheses and document rules whose
+                           -- stated parameters are missing stay draft: they
+                           -- are research ideas, never rule-adapter input.
+                           and not (
+                               coalesce(
+                                 evidence
+                                   -> 'deterministic_testability'
+                                   -> 'adapter_blockers',
+                                 '[]'::jsonb
+                               ) ?| array[
+                                 'document_hypothesis_without_source_citation',
+                                 'document_parameters_missing'
+                               ]
                            )
                         """,
                         (job["source_id"],),
@@ -6375,6 +6692,45 @@ class PostgresResearchRepository:
                         where s.storage_key is not null
                           and s.source_deleted_at is null
                           and s.retention_mode <> 'keep_source'
+                          -- Never delete a source with unresolved research
+                          -- (docs/research-document-books.md, Retention).
+                          and not exists (
+                            select 1
+                            from public.research_feature_gaps g
+                            left join public.strategy_candidates gc
+                              on gc.id = g.candidate_id
+                            where (
+                                g.research_source_id = s.id
+                                or gc.research_source_id = s.id
+                              )
+                              and g.resolved_at is null
+                              and g.status not in (
+                                'resolved_existing',
+                                'resolved_derived',
+                                'informational'
+                              )
+                          )
+                          and not exists (
+                            select 1
+                            from public.research_source_reextractions r
+                            where r.research_source_id = s.id
+                              and r.status = 'queued'
+                          )
+                          and not exists (
+                            select 1
+                            from public.strategy_candidates c
+                            where c.research_source_id = s.id
+                              and c.status = 'needs_feature'
+                          )
+                          and not (
+                            s.source_type = 'document'
+                            and exists (
+                              select 1
+                              from public.research_jobs dj
+                              where dj.source_id = s.id
+                                and dj.status <> 'completed'
+                            )
+                          )
                           and (
                             (
                               s.status = 'completed'
@@ -6572,6 +6928,747 @@ class PostgresResearchRepository:
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research lease recovery failed: {exc}"
+            ) from exc
+
+    # ------------------------------------------------------------------
+    # Research documents: section analyses and AI cost reservation
+    # (docs/research-document-books.md, migration 098). One row per
+    # (source, section, analysis kind, fingerprint) in
+    # research_document_section_analyses. A completed row is reused on
+    # resume; every provider call first reserves its conservative maximum
+    # cost under advisory lock 'research_document_ai_budget'.
+    # ------------------------------------------------------------------
+
+    _DOCUMENT_SECTION_COLUMNS = """
+        id, source_id, segment_index, analysis_kind, analysis_fingerprint,
+        status, attempt_count, reserved_cost_usd, unsettled_cost_usd,
+        cost_usd, result, error, created_at, updated_at, completed_at
+    """
+
+    async def list_document_section_analyses(
+        self,
+        *,
+        source_id: UUID,
+        analysis_kind: str,
+    ) -> list[dict[str, Any]]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"""
+                        select {self._DOCUMENT_SECTION_COLUMNS}
+                        from public.research_document_section_analyses
+                        where source_id = %s
+                          and analysis_kind = %s
+                        order by segment_index, created_at, id
+                        """,
+                        (source_id, analysis_kind),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section list failed: {exc}"
+            ) from exc
+
+    async def get_or_create_document_section_analysis(
+        self,
+        *,
+        source_id: UUID,
+        segment_index: int,
+        analysis_kind: str,
+        analysis_fingerprint: str,
+    ) -> dict[str, Any]:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.research_document_section_analyses (
+                            source_id,
+                            segment_index,
+                            analysis_kind,
+                            analysis_fingerprint
+                        )
+                        values (%s, %s, %s, %s)
+                        on conflict (
+                            source_id,
+                            segment_index,
+                            analysis_kind,
+                            analysis_fingerprint
+                        ) do nothing
+                        """,
+                        (
+                            source_id,
+                            segment_index,
+                            analysis_kind,
+                            analysis_fingerprint,
+                        ),
+                    )
+                    await cur.execute(
+                        f"""
+                        select {self._DOCUMENT_SECTION_COLUMNS}
+                        from public.research_document_section_analyses
+                        where source_id = %s
+                          and segment_index = %s
+                          and analysis_kind = %s
+                          and analysis_fingerprint = %s
+                        """,
+                        (
+                            source_id,
+                            segment_index,
+                            analysis_kind,
+                            analysis_fingerprint,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ResearchRepositoryError(
+                            "Research document section row is missing"
+                        )
+                    return dict(row)
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section create failed: {exc}"
+            ) from exc
+
+    async def settle_stale_document_reservations(
+        self,
+        *,
+        source_id: UUID,
+        analysis_kind: str,
+    ) -> int:
+        """Turn reservations left by an interrupted call into unsettled cost.
+
+        Called by the worker that holds this source's job lease, before it
+        analyses any section: no other call of this source can be in flight,
+        so an open reservation belongs to a call whose outcome is unknown.
+        It keeps counting as spent, exactly once."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock("
+                        "hashtextextended('research_document_ai_budget', 0))"
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set unsettled_cost_usd =
+                                 unsettled_cost_usd + reserved_cost_usd,
+                               reserved_cost_usd = 0,
+                               status = case
+                                 when status = 'reserved' then 'failed'
+                                 else status
+                               end,
+                               error = coalesce(
+                                 error,
+                                 'call interrupted; outcome unknown'
+                               ),
+                               updated_at = now()
+                         where source_id = %s
+                           and analysis_kind = %s
+                           and reserved_cost_usd > 0
+                        returning id
+                        """,
+                        (source_id, analysis_kind),
+                    )
+                    return len(await cur.fetchall())
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document stale reservation settle failed: {exc}"
+            ) from exc
+
+    @staticmethod
+    async def _document_budget_used(
+        cur: Any,
+        *,
+        source_id: UUID,
+    ) -> dict[str, Decimal]:
+        await cur.execute(
+            """
+            select
+              (select coalesce(sum(cost_usd), 0)
+                 from public.ai_usage
+                where purpose like 'research_document_%%'
+                  and created_at >= date_trunc('day', now() at time zone 'UTC')
+                                    at time zone 'UTC')
+              +
+              (select coalesce(sum(reserved_cost_usd), 0)
+                 from public.research_document_section_analyses
+                where reserved_cost_usd > 0)
+              +
+              (select coalesce(sum(unsettled_cost_usd), 0)
+                 from public.research_document_section_analyses
+                where unsettled_cost_usd > 0
+                  and updated_at >= date_trunc('day', now() at time zone 'UTC')
+                                    at time zone 'UTC')
+              as daily_used,
+              (select coalesce(
+                        sum(cost_usd + reserved_cost_usd + unsettled_cost_usd),
+                        0
+                      )
+                 from public.research_document_section_analyses
+                where source_id = %s)
+              as source_used
+            """,
+            (source_id,),
+        )
+        row = await cur.fetchone()
+        return {
+            "daily_used": Decimal(str(row["daily_used"] or 0)),
+            "source_used": Decimal(str(row["source_used"] or 0)),
+        }
+
+    async def reserve_document_section_cost(
+        self,
+        *,
+        analysis_id: UUID,
+        source_id: UUID,
+        amount: Decimal,
+        daily_limit: Decimal,
+        source_limit: Decimal,
+    ) -> dict[str, Any]:
+        """Atomically reserve one call's maximum cost.
+
+        Under advisory lock 'research_document_ai_budget' and in one
+        transaction: the UTC day's document spend (ai_usage purpose
+        research_document_%, open reservations, unsettled amounts) plus
+        ``amount`` must fit ``daily_limit``, and this source's lifetime spend
+        (recorded + reserved + unsettled) plus ``amount`` must fit
+        ``source_limit``. Returns {reserved, reason, daily_used, source_used}."""
+        amount = Decimal(str(amount))
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "select pg_advisory_xact_lock("
+                        "hashtextextended('research_document_ai_budget', 0))"
+                    )
+                    used = await self._document_budget_used(
+                        cur, source_id=source_id
+                    )
+                    outcome = {
+                        "reserved": False,
+                        "reason": None,
+                        "amount": amount,
+                        "daily_used": used["daily_used"],
+                        "daily_limit": Decimal(str(daily_limit)),
+                        "source_used": used["source_used"],
+                        "source_limit": Decimal(str(source_limit)),
+                    }
+                    if used["source_used"] + amount > Decimal(str(source_limit)):
+                        outcome["reason"] = "source_cost_cap"
+                        return outcome
+                    if used["daily_used"] + amount > Decimal(str(daily_limit)):
+                        outcome["reason"] = "daily_cost_cap"
+                        return outcome
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = 'reserved',
+                               reserved_cost_usd = reserved_cost_usd + %s,
+                               attempt_count = attempt_count + 1,
+                               error = null,
+                               updated_at = now()
+                         where id = %s
+                           and source_id = %s
+                           and status <> 'completed'
+                        returning id
+                        """,
+                        (amount, analysis_id, source_id),
+                    )
+                    if await cur.fetchone() is None:
+                        outcome["reason"] = "section_not_reservable"
+                        return outcome
+                    outcome["reserved"] = True
+                    return outcome
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document cost reservation failed: {exc}"
+            ) from exc
+
+    async def complete_document_section(
+        self,
+        *,
+        analysis_id: UUID,
+        job_id: UUID,
+        result: dict[str, Any],
+        reserved_amount: Decimal,
+        provider: str,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        cached_tokens: int,
+        cost_usd: Any,
+        purpose: str = "research_document_rules",
+    ) -> None:
+        """Store the section result and real cost, record ai_usage and
+        release the reservation in one transaction."""
+        if not purpose.startswith("research_document_"):
+            raise ValueError(
+                "Document AI usage purpose must start with research_document_"
+            )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.ai_usage (
+                            research_job_id, provider, model, input_tokens,
+                            output_tokens, cached_tokens, cost_usd, purpose
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            job_id,
+                            provider,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cached_tokens,
+                            cost_usd,
+                            purpose,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = 'completed',
+                               result = %s,
+                               cost_usd = cost_usd + %s,
+                               reserved_cost_usd = greatest(
+                                 reserved_cost_usd - %s, 0
+                               ),
+                               error = null,
+                               completed_at = now(),
+                               updated_at = now()
+                         where id = %s
+                        returning id
+                        """,
+                        (
+                            Jsonb(_json_safe(result)),
+                            Decimal(str(cost_usd or 0)),
+                            Decimal(str(reserved_amount)),
+                            analysis_id,
+                        ),
+                    )
+                    if await cur.fetchone() is None:
+                        raise ResearchRepositoryError(
+                            "Research document section row is missing"
+                        )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section completion failed: {exc}"
+            ) from exc
+
+    async def record_document_section_call(
+        self,
+        *,
+        analysis_id: UUID,
+        job_id: UUID,
+        reserved_amount: Decimal,
+        usage: dict[str, Any],
+        purpose: str = "research_document_rules",
+    ) -> None:
+        """Record one finished call of a section that is analysed in parts
+        (or whose answer hit the output limit): ai_usage row, real cost on
+        the row and release of that call's reservation, in one transaction.
+        The section stays open ('pending') until it is finished."""
+        if not purpose.startswith("research_document_"):
+            raise ValueError(
+                "Document AI usage purpose must start with research_document_"
+            )
+        cost = Decimal(str(usage.get("cost_usd") or 0))
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.ai_usage (
+                            research_job_id, provider, model, input_tokens,
+                            output_tokens, cached_tokens, cost_usd, purpose
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            job_id,
+                            usage.get("provider"),
+                            usage.get("model"),
+                            int(usage.get("input_tokens") or 0),
+                            int(usage.get("output_tokens") or 0),
+                            int(usage.get("cached_tokens") or 0),
+                            cost,
+                            purpose,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = 'pending',
+                               cost_usd = cost_usd + %s,
+                               reserved_cost_usd = greatest(
+                                 reserved_cost_usd - %s, 0
+                               ),
+                               updated_at = now()
+                         where id = %s
+                           and status <> 'completed'
+                        returning id
+                        """,
+                        (cost, Decimal(str(reserved_amount)), analysis_id),
+                    )
+                    if await cur.fetchone() is None:
+                        raise ResearchRepositoryError(
+                            "Research document section row is missing"
+                        )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section call save failed: {exc}"
+            ) from exc
+
+    async def finish_document_section(
+        self,
+        *,
+        analysis_id: UUID,
+        status: str,
+        result: dict[str, Any],
+        error: str | None = None,
+    ) -> None:
+        """Close a section whose calls were all recorded with
+        record_document_section_call: 'completed', or 'skipped' when even the
+        smallest part exceeded the output limit (terminal for this
+        fingerprint; the book is then reported as incomplete)."""
+        if status not in ("completed", "skipped"):
+            raise ValueError("Document section can only finish as completed or skipped")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = %s,
+                               result = %s,
+                               error = %s,
+                               completed_at = now(),
+                               updated_at = now()
+                         where id = %s
+                           and reserved_cost_usd = 0
+                        returning id
+                        """,
+                        (
+                            status,
+                            Jsonb(_json_safe(result)),
+                            None if error is None else str(error)[:2000],
+                            analysis_id,
+                        ),
+                    )
+                    if await cur.fetchone() is None:
+                        raise ResearchRepositoryError(
+                            "Research document section cannot finish: row "
+                            "missing or a reservation is still open"
+                        )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section finish failed: {exc}"
+            ) from exc
+
+    async def fail_document_section(
+        self,
+        *,
+        analysis_id: UUID,
+        reserved_amount: Decimal,
+        unsettled: bool,
+        error: str,
+        job_id: UUID | None = None,
+        usage: dict[str, Any] | None = None,
+        purpose: str = "research_document_rules",
+    ) -> None:
+        """Release a reservation after a failed section.
+
+        ``unsettled``: the call may have been charged without a known cost,
+        so the reserved amount keeps counting as spent. ``usage``: the call
+        finished (cost known) but its answer was unusable; the real cost is
+        recorded in ai_usage and on the row."""
+        amount = Decimal(str(reserved_amount))
+        cost = Decimal(str((usage or {}).get("cost_usd") or 0))
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    if usage is not None:
+                        await cur.execute(
+                            """
+                            insert into public.ai_usage (
+                                research_job_id, provider, model,
+                                input_tokens, output_tokens, cached_tokens,
+                                cost_usd, purpose
+                            )
+                            values (%s, %s, %s, %s, %s, %s, %s, %s)
+                            """,
+                            (
+                                job_id,
+                                usage.get("provider"),
+                                usage.get("model"),
+                                int(usage.get("input_tokens") or 0),
+                                int(usage.get("output_tokens") or 0),
+                                int(usage.get("cached_tokens") or 0),
+                                cost,
+                                purpose,
+                            ),
+                        )
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = 'failed',
+                               unsettled_cost_usd = unsettled_cost_usd
+                                 + case when %s
+                                     then least(%s, reserved_cost_usd)
+                                     else 0 end,
+                               reserved_cost_usd = greatest(
+                                 reserved_cost_usd - %s, 0
+                               ),
+                               cost_usd = cost_usd + %s,
+                               error = %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            unsettled,
+                            amount,
+                            amount,
+                            cost,
+                            str(error)[:2000],
+                            analysis_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section failure save failed: {exc}"
+            ) from exc
+
+    async def get_document_section_progress(
+        self,
+        *,
+        source_id: UUID,
+        analysis_kind: str,
+    ) -> dict[str, Any]:
+        """Counts per status and this source's document AI cost so far
+        (recorded, plus reserved + unsettled), all fingerprints."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select
+                          count(*) filter (where status = 'completed')
+                            as completed,
+                          count(*) filter (where status = 'failed') as failed,
+                          count(*) filter (where status = 'reserved')
+                            as reserved,
+                          count(*) filter (where status = 'pending') as pending,
+                          coalesce(sum(cost_usd), 0) as cost_usd,
+                          coalesce(
+                            sum(reserved_cost_usd + unsettled_cost_usd), 0
+                          ) as open_cost_usd
+                        from public.research_document_section_analyses
+                        where source_id = %s
+                          and analysis_kind = %s
+                        """,
+                        (source_id, analysis_kind),
+                    )
+                    row = dict(await cur.fetchone() or {})
+                    return {
+                        "completed": int(row.get("completed") or 0),
+                        "failed": int(row.get("failed") or 0),
+                        "reserved": int(row.get("reserved") or 0),
+                        "pending": int(row.get("pending") or 0),
+                        "cost_usd": Decimal(str(row.get("cost_usd") or 0)),
+                        "open_cost_usd": Decimal(
+                            str(row.get("open_cost_usd") or 0)
+                        ),
+                    }
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document progress read failed: {exc}"
+            ) from exc
+
+    async def heartbeat_document_job(
+        self,
+        *,
+        job_id: UUID,
+        worker_id: str,
+        lease_minutes: int,
+        progress_pct: int,
+        progress_detail: dict[str, Any],
+    ) -> bool:
+        """Renew this worker's lease on a document job and store progress.
+
+        Returns False when the job is no longer owned by ``worker_id`` (the
+        lease expired and was recovered): the caller must stop."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set lease_until = now()
+                                 + (%s * interval '1 minute'),
+                               progress_pct = %s,
+                               progress_detail =
+                                 coalesce(progress_detail, '{}'::jsonb) || %s,
+                               updated_at = now()
+                         where id = %s
+                           and worker_id = %s
+                           and status = 'extracting_rules'
+                        returning id
+                        """,
+                        (
+                            lease_minutes,
+                            max(0, min(100, int(progress_pct))),
+                            Jsonb(_json_safe(progress_detail)),
+                            job_id,
+                            worker_id,
+                        ),
+                    )
+                    return await cur.fetchone() is not None
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document heartbeat failed: {exc}"
+            ) from exc
+
+    async def pause_document_job_for_budget(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        available_at: datetime,
+        progress_detail: dict[str, Any],
+    ) -> None:
+        """Daily document budget reached: back to ready_for_analysis at the
+        same stage, resumable at ``available_at``. The pause does not use up
+        an attempt (the claim's attempt is given back)."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'ready_for_analysis',
+                               stage = 'extract_rules',
+                               attempt_count = greatest(attempt_count - 1, 0),
+                               available_at = %s,
+                               lease_until = null,
+                               worker_id = null,
+                               progress_detail =
+                                 coalesce(progress_detail, '{}'::jsonb) || %s,
+                               error = null,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            available_at,
+                            Jsonb(_json_safe(progress_detail)),
+                            job_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'ready_for_analysis',
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (source_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document budget pause failed: {exc}"
+            ) from exc
+
+    async def fail_document_job(
+        self,
+        *,
+        job_id: UUID,
+        source_id: UUID,
+        error: str,
+        progress_detail: dict[str, Any],
+    ) -> None:
+        """Terminal document failure (per-source cost cap): job and source
+        failed with a clear error; finished sections stay stored."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_jobs
+                           set status = 'failed',
+                               error = %s,
+                               lease_until = null,
+                               worker_id = null,
+                               progress_detail =
+                                 coalesce(progress_detail, '{}'::jsonb) || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            str(error)[:2000],
+                            Jsonb(_json_safe(progress_detail)),
+                            job_id,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set status = 'failed',
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (source_id,),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document job failure save failed: {exc}"
+            ) from exc
+
+    async def save_document_rule_extraction(
+        self,
+        *,
+        source_id: UUID,
+        payload: dict[str, Any],
+    ) -> None:
+        """Store the merged book extraction as metadata.rule_extraction_deepseek
+        (what the critic reviews) without a second ai_usage row: the cost is
+        already recorded per section."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_sources
+                           set metadata = metadata || %s,
+                               updated_at = now()
+                         where id = %s
+                        """,
+                        (
+                            Jsonb(
+                                {
+                                    "rule_extraction_deepseek": _json_safe(
+                                        payload
+                                    )
+                                }
+                            ),
+                            source_id,
+                        ),
+                    )
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document extraction save failed: {exc}"
             ) from exc
 
 

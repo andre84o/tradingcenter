@@ -242,8 +242,8 @@ const SECTIONS = [
   { id: "sg-intel", key: "intel" },
   { id: "sg-edge", key: "edge" },
   { id: "sg-strategy", key: "strategy" },
-  { id: "sg-challengers", key: "challengers" },
   { id: "sg-research-hub", key: "researchHub" },
+  { id: "sg-challengers", key: "challengers" },
   { id: "sg-cost-drag", key: "costDrag" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
@@ -829,15 +829,14 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* 6. STRATEGY LAB + CHAMPION & SHADOWS + CHALLENGERS */}
+            {/* 6. STRATEGY LAB + CHAMPION & SHADOWS, RESEARCH HUB (research test cards,
+                detail popup and AI explanation), then CHALLENGERS */}
             <ResearchTiles
               apiUrl={apiUrl}
               maxH={{ strategy: H.strategy, champion: H.champion, challengers: H.challengers }}
               labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
+              beforeChallengers={<ResearchHub apiUrl={apiUrl} />}
             />
-
-            {/* 6b. RESEARCH HUB — research test cards, detail popup and AI explanation */}
-            <ResearchHub apiUrl={apiUrl} />
 
             {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles

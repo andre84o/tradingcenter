@@ -254,7 +254,13 @@ from app.services.quant_repository import QuantRepositoryError
 from app.services.research_ingestion import (
     ResearchIngestionError,
     classify_upload,
+    DOCUMENT_MIME_TYPES,
+    DOCUMENT_UPLOAD_KINDS,
     delete_stored_source,
+    parse_document,
+    read_uploaded_document,
+    remove_document_files,
+    store_document_files,
     store_uploaded_image,
     store_uploaded_video,
     validate_source_notes,
@@ -3180,6 +3186,105 @@ async def research_source_url(
         ) from exc
 
 
+async def _research_document_upload(
+    *,
+    settings,
+    repository,
+    upload: UploadFile,
+    document_kind: str,
+    source_id: UUID,
+    owner_user_id: UUID,
+    manual_text: str,
+):
+    """Store a PDF/EPUB as one `document` source.
+
+    Order: bounded read -> sha256 duplicate check (no parse, nothing stored)
+    -> parse in a thread (rejections leave no rows) -> source row -> files
+    -> one transaction with sections, figures and the job stage. Files are
+    removed again on any failure after they were written.
+    """
+    document_bytes = await read_uploaded_document(
+        upload=upload,
+        max_bytes=settings.research_max_document_upload_bytes,
+    )
+    content_sha256 = hashlib.sha256(document_bytes).hexdigest()
+    duplicate = await repository.find_duplicate_source(
+        owner_user_id=owner_user_id,
+        content_sha256=content_sha256,
+    )
+    if duplicate is not None:
+        return {**duplicate, "duplicate_of": str(duplicate["source"]["id"])}
+
+    parsed = await asyncio.to_thread(
+        parse_document,
+        document_kind,
+        document_bytes,
+        section_max_chars=settings.research_document_section_max_chars,
+        max_images=settings.research_document_max_images,
+        image_min_pixels=settings.research_document_image_min_pixels,
+        max_uncompressed_bytes=settings.research_max_document_upload_bytes,
+    )
+    mime_type = DOCUMENT_MIME_TYPES[document_kind]
+    created = await repository.create_document_source(
+        source_id=source_id,
+        owner_user_id=owner_user_id,
+        original_filename=str(
+            upload.filename or f"document.{document_kind}"
+        )[:500],
+        mime_type=mime_type,
+        content_sha256=content_sha256,
+        manual_text=manual_text,
+    )
+    if created.get("duplicate_of"):
+        # A concurrent upload of the same file won the race.
+        return created
+
+    try:
+        storage_key, figure_keys = await asyncio.to_thread(
+            store_document_files,
+            data_dir=settings.research_data_dir,
+            source_id=source_id,
+            kind=document_kind,
+            data=document_bytes,
+            figures=parsed.figures,
+        )
+        return await repository.complete_document_source(
+            source_id=source_id,
+            storage_key=storage_key,
+            content_sha256=content_sha256,
+            size_bytes=len(document_bytes),
+            mime_type=mime_type,
+            title=parsed.title,
+            document_metadata=parsed.document_metadata(),
+            sections=[
+                {
+                    "segment_index": section.segment_index,
+                    "transcript": section.text,
+                    "metadata": section.segment_metadata(parsed.format),
+                }
+                for section in parsed.sections
+            ],
+            figures=[
+                {
+                    "frame_index": figure.figure_index,
+                    "storage_key": key,
+                    "metadata": figure.frame_metadata(),
+                }
+                for figure, key in zip(parsed.figures, figure_keys)
+            ],
+        )
+    except BaseException:
+        try:
+            await asyncio.to_thread(
+                remove_document_files,
+                data_dir=settings.research_data_dir,
+                source_id=source_id,
+            )
+        except Exception:
+            pass
+        raise
+
+
 @protected_api.post("/research/sources/upload")
 async def research_source_upload(
     file: UploadFile | None = File(None),
@@ -3200,20 +3305,37 @@ async def research_source_upload(
         )
         if file is None and not manual_text:
             raise ResearchIngestionError(
-                "Provide a video, image, or strategy text"
+                "Provide a video, image, text PDF, EPUB, or strategy text"
+            )
+
+        upload_kind = (
+            "text"
+            if file is None
+            else classify_upload(
+                file.filename,
+                file.content_type,
+            )
+        )
+        if file is not None and upload_kind in DOCUMENT_UPLOAD_KINDS:
+            # A whole PDF/EPUB book: one `document` source with the stored
+            # original, full-text sections and figures (no character cap;
+            # docs/research-document-books.md). No AI call here.
+            return await _research_document_upload(
+                settings=settings,
+                repository=repository,
+                upload=file,
+                document_kind=upload_kind,
+                source_id=source_id,
+                owner_user_id=owner_user_id,
+                manual_text=manual_text,
             )
 
         if file is None:
-            upload_kind = "text"
             original_filename = "strategy-notes.txt"
             mime_type = "text/plain"
             source_type = "text"
             job_type = "multimodal_learning"
         else:
-            upload_kind = classify_upload(
-                file.filename,
-                file.content_type,
-            )
             original_filename = str(
                 file.filename
                 or (
