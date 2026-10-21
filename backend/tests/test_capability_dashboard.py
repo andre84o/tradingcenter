@@ -413,3 +413,69 @@ def test_blocked_remediation_carries_its_stored_reason() -> None:
     )
     assert case["workflow"]["status"] == "blocked"
     assert case["workflow"]["reason"] == "rejected_candidate_not_remediable"
+
+
+def test_bull_trap_sequence_needs_source_history_not_a_new_primitive() -> None:
+    case = _case(
+        normalized_feature_key="bull_trap_sequence",
+        candidate_id="c341e049-7217-5e14-9bfb-b4aec4fb03ed",
+        candidate_status="rejected",
+        candidate_rejection_reason="long_only_spot_adapter",
+        gap_status="reextract_required",
+        ir_target={
+            "builder_status": "reextract_required",
+            "builder_reason": (
+                "feature_engine_v2_requires_source_grounded_history_spec"
+            ),
+        },
+        missing_requirements=[
+            {
+                "key": "feature.bull_trap_sequence",
+                "type": "capability",
+                "role": "target",
+            }
+        ],
+        registry_status="proposed",
+        registry_kind="proposed",
+        capability_registry_fingerprint="observation-registry",
+        current_registry_fingerprint="current-registry",
+        approval_status="OPERATOR_APPROVED",
+        requested_action="REVIEW_FEATURE_SPEC",
+        remediation_event_type="remediation_blocked",
+        remediation_reason="rejected_candidate_not_remediable",
+    )
+    assert case["problem"] == {
+        "class": "incomplete_research_input",
+        "cause_code": "source_parameters_not_grounded",
+        "certainty": "verified",
+        "hypotheses": [],
+        "severity": "medium",
+        "impact_code": "blocks_candidate_research_validation",
+    }
+    assert case["action"]["auto_repair_allowed_by_class"] is False
+    assert case["action"]["code"] == "reextract_source"
+    assert case["workflow"]["status"] == "blocked"
+    assert case["workflow"]["reason"] == "rejected_candidate_not_remediable"
+    assert case["verification_code"] == "gap_reobserved_resolved"
+    assert {"code": "observed_with_current_registry", "value": False} in case["facts"]
+    assert {"code": "paper_live_impact", "value": "none"} in case["facts"]
+
+
+def test_other_target_capability_gaps_keep_missing_capability_diagnosis() -> None:
+    case = _case(
+        normalized_feature_key="unimplemented_indicator",
+        missing_requirements=[
+            {
+                "key": "feature.unimplemented_indicator",
+                "type": "capability",
+                "role": "target",
+            }
+        ],
+        gap_status="spec_ready",
+        ir_target={
+            "builder_status": "spec_ready",
+            "builder_reason": "generated_spec_requires_engine_support",
+        },
+    )
+    assert case["problem"]["class"] == "missing_capability"
+    assert case["problem"]["cause_code"] == "feature_missing"

@@ -914,3 +914,44 @@ def test_rolling_feature_warmup_for_adx_and_ema50() -> None:
         )
         assert actual is not None
         assert float(actual) >= 0
+
+
+def test_bull_trap_sequence_without_source_history_stays_unresolved() -> None:
+    candidate = _candidate(
+        required_features=["bull_trap_sequence"],
+        unresolved_rules={
+            "entry_rules": [
+                {
+                    "timeframe_minutes": 15,
+                    "feature": "bull_trap_sequence",
+                    "operator": "eq",
+                    "value": True,
+                }
+            ],
+            "exit_rules": [],
+        },
+        feature_specs=[
+            {
+                "feature_key": "bull_trap_sequence",
+                "mode": "stateful_sequence",
+                "value_type": "boolean",
+                "primitive_features": ["candle_high", "candle_close"],
+                "required_context": [
+                    "breakout_reference",
+                    "failure_policy",
+                    "reversal_confirmation",
+                ],
+            }
+        ],
+    )
+    result = build_candidate_feature_resolution(candidate)
+    rule_spec = result["candidate"]["genome"]["rule_spec"]
+    assert result["ready_for_revalidation"] is False
+    assert rule_spec["required_features"] == ["bull_trap_sequence"]
+    assert "bull_trap_sequence" not in rule_spec.get("feature_adapters", {})
+    resolution = result["summary"]["resolutions"][0]
+    assert resolution["status"] == "reextract_required"
+    assert resolution["kind"] == "proposed"
+    assert resolution["reason"] == (
+        "feature_engine_v2_requires_source_grounded_history_spec"
+    )

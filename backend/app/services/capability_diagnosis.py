@@ -122,6 +122,9 @@ _RULE_NOT_PRESERVED = (
     "feature_support_exists_but_original_rule_definition_was_not_preserved"
 )
 _UNVERIFIED_SEMANTICS = "deterministic_semantics_not_yet_verified"
+_SOURCE_GROUNDED_HISTORY_REASON = (
+    "feature_engine_v2_requires_source_grounded_history_spec"
+)
 _ACTIVE_JOB_STATUSES = {
     "queued",
     "downloading",
@@ -256,6 +259,18 @@ def classify_problem(row: dict[str, Any]) -> dict[str, Any]:
             return {
                 "class": "missing_capability",
                 "cause_code": "primitive_missing",
+                "certainty": "verified",
+                "hypotheses": [],
+            }
+        if (
+            builder_status == "reextract_required"
+            and builder_reason == _SOURCE_GROUNDED_HISTORY_REASON
+        ):
+            # The history DSL exists; the candidate still lacks a verified
+            # source-grounded sequence. This is not proof of missing code.
+            return {
+                "class": "incomplete_research_input",
+                "cause_code": "source_parameters_not_grounded",
                 "certainty": "verified",
                 "hypotheses": [],
             }
