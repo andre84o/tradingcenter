@@ -110,9 +110,13 @@ from app.services.research_document_analysis import (
     document_extraction_prompt,
     figures_by_section,
     is_document_source,
+    SECTION_SPLIT_MAX_DEPTH,
     merge_section_results,
     section_fingerprint,
     section_index,
+    section_part,
+    section_results,
+    split_section_text,
     validate_section_extraction,
 )
 from app.services.research_schema_reextraction import (
@@ -1763,6 +1767,185 @@ def _document_progress_pct(done: int, total: int) -> int:
     return min(89, 70 + int(20 * done / total))
 
 
+async def _call_document_part(
+    *,
+    repository,
+    providers,
+    settings,
+    spec,
+    job_id: UUID,
+    source_id: UUID,
+    analysis_id,
+    part_segment: dict,
+    section_figures: dict,
+    user_notes: str,
+    reextraction_focus,
+    fingerprint: str,
+    document_detail,
+    done: int,
+    total: int,
+    now=None,
+) -> dict:
+    """One research_rules call for a whole section or one part of it.
+
+    Returns {"status": "ok", "result": ...}, {"status": "truncated"} when the
+    answer hit the output-token limit (its cost is recorded; the caller
+    splits the text), or {"status": "stopped"} when a cost cap paused or
+    failed the job (already persisted; the stage returns). Other failures
+    are recorded on the section and raised to the job retry path."""
+    index = section_index(part_segment)
+    evidence = build_section_evidence(
+        part_segment,
+        figures=section_figures,
+        user_notes=user_notes,
+        max_chars=settings.research_rule_max_evidence_chars,
+    )
+    prompt = document_extraction_prompt(
+        evidence_bundle=evidence,
+        max_candidates=settings.research_rule_max_candidates,
+        reextraction_focus=reextraction_focus,
+    )
+    amount = max_cost_usd(
+        spec=spec,
+        input_tokens=max_input_tokens_for(DOCUMENT_EXTRACTION_SYSTEM, prompt),
+        output_tokens=DOCUMENT_RULES_MAX_OUTPUT_TOKENS,
+    )
+    hold = await repository.reserve_document_section_cost(
+        analysis_id=analysis_id,
+        source_id=source_id,
+        amount=amount,
+        daily_limit=settings.research_document_daily_cost_limit_usd,
+        source_limit=settings.research_document_max_source_cost_usd,
+    )
+    if not hold["reserved"]:
+        reason = str(hold.get("reason") or "not_reserved")
+        if reason == "daily_cost_cap":
+            resume_at = next_utc_midnight(now)
+            await repository.pause_document_job_for_budget(
+                job_id=job_id,
+                source_id=source_id,
+                available_at=resume_at,
+                progress_detail=await document_detail(
+                    "paused_budget",
+                    resume_at=resume_at.isoformat(),
+                    daily_used_usd=str(hold.get("daily_used")),
+                    daily_limit_usd=str(hold.get("daily_limit")),
+                    next_call_max_cost_usd=str(amount),
+                ),
+            )
+            print(
+                "[research] document_paused_budget "
+                f"job_id={job_id} sections_done={done}/{total} "
+                f"resume_at={resume_at.isoformat()}",
+                flush=True,
+            )
+            return {"status": "stopped"}
+        if reason == "source_cost_cap":
+            error = (
+                "Document source AI cost cap reached: "
+                f"{hold.get('source_used')} USD used, the next "
+                f"call may cost up to {amount} USD, cap "
+                f"{hold.get('source_limit')} USD "
+                "(RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD); "
+                f"{done} of {total} sections analysed"
+            )
+            await repository.fail_document_job(
+                job_id=job_id,
+                source_id=source_id,
+                error=error,
+                progress_detail=await document_detail(
+                    "source_cost_cap",
+                    source_used_usd=str(hold.get("source_used")),
+                    source_limit_usd=str(hold.get("source_limit")),
+                ),
+            )
+            print(
+                "[research] document_source_cost_cap "
+                f"job_id={job_id} sections_done={done}/{total}",
+                flush=True,
+            )
+            return {"status": "stopped"}
+        raise ResearchRuleError(
+            f"Document section {index} cost could not be reserved: {reason}"
+        )
+
+    try:
+        result = await providers.call(
+            role="research_rules",
+            system=DOCUMENT_EXTRACTION_SYSTEM,
+            prompt=prompt,
+            reasoning_effort_override="low",
+            max_output_tokens_override=DOCUMENT_RULES_MAX_OUTPUT_TOKENS,
+        )
+    except AIBudgetBlockedError as exc:
+        # Refused before any request: nothing can have been charged.
+        await repository.fail_document_section(
+            analysis_id=analysis_id,
+            reserved_amount=amount,
+            unsettled=False,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
+    except BaseException as exc:
+        # Timeout, provider error or cancellation: a charge cannot be ruled
+        # out, so the reservation stays counted as spent.
+        await repository.fail_document_section(
+            analysis_id=analysis_id,
+            reserved_amount=amount,
+            unsettled=True,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise
+
+    usage = {
+        "provider": result.provider,
+        "model": result.model,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "cached_tokens": result.cached_tokens,
+        "cost_usd": result.estimated_cost_usd,
+    }
+    if result.finish_reason == "length":
+        # The answer was cut at the output-token limit: record its real cost
+        # and let the caller split the text instead of retrying the same call.
+        await repository.record_document_section_call(
+            analysis_id=analysis_id,
+            job_id=job_id,
+            reserved_amount=amount,
+            usage=usage,
+        )
+        return {"status": "truncated"}
+    try:
+        section_result = validate_section_extraction(
+            parse_json_payload(result.text),
+            segment=part_segment,
+            figures=section_figures,
+            user_notes=user_notes,
+            max_candidates=settings.research_rule_max_candidates,
+        )
+        section_result["analysis_fingerprint"] = fingerprint
+        part_label = (part_segment.get("metadata") or {}).get("analysis_part")
+        if part_label:
+            section_result["analysis_part"] = part_label
+    except Exception as exc:
+        await repository.fail_document_section(
+            analysis_id=analysis_id,
+            reserved_amount=amount,
+            unsettled=False,
+            error=f"{type(exc).__name__}: {exc}",
+            job_id=job_id,
+            usage=usage,
+        )
+        raise
+    await repository.record_document_section_call(
+        analysis_id=analysis_id,
+        job_id=job_id,
+        reserved_amount=amount,
+        usage=usage,
+    )
+    return {"status": "ok", "result": section_result}
+
+
 async def _process_document_rule_extraction(
     *,
     repository,
@@ -1851,16 +2034,24 @@ async def _process_document_rule_extraction(
             source_id=source_id,
             analysis_kind=kind,
         )
+        # completed and skipped are terminal for a fingerprint: reused on
+        # resume, never sent to the provider again.
         completed_rows = {
             (int(row["segment_index"]), str(row["analysis_fingerprint"])): row
             for row in rows
-            if str(row.get("status")) == "completed"
+            if str(row.get("status")) in ("completed", "skipped")
             and isinstance(row.get("result"), dict)
         }
 
         total = len(segments)
         done = 0
         results: list[dict] = []
+        skipped_sections: list[int] = []
+
+        def reuse(row: dict) -> None:
+            results.extend(section_results(row["result"]))
+            if str(row.get("status")) == "skipped":
+                skipped_sections.append(int(row["segment_index"]))
 
         async def document_detail(status: str, **extra) -> dict:
             progress = await repository.get_document_section_progress(
@@ -1901,28 +2092,10 @@ async def _process_document_rule_extraction(
             )
             reused = completed_rows.get((index, fingerprint))
             if reused is not None:
-                results.append(reused["result"])
+                reuse(reused)
                 done += 1
                 continue
 
-            evidence = build_section_evidence(
-                segment,
-                figures=section_figures,
-                user_notes=user_notes,
-                max_chars=settings.research_rule_max_evidence_chars,
-            )
-            prompt = document_extraction_prompt(
-                evidence_bundle=evidence,
-                max_candidates=settings.research_rule_max_candidates,
-                reextraction_focus=reextraction_focus,
-            )
-            amount = max_cost_usd(
-                spec=spec,
-                input_tokens=max_input_tokens_for(
-                    DOCUMENT_EXTRACTION_SYSTEM, prompt
-                ),
-                output_tokens=DOCUMENT_RULES_MAX_OUTPUT_TOKENS,
-            )
             analysis = await repository.get_or_create_document_section_analysis(
                 source_id=source_id,
                 segment_index=index,
@@ -1930,156 +2103,88 @@ async def _process_document_rule_extraction(
                 analysis_fingerprint=fingerprint,
             )
             analysis_id = analysis["id"]
-            if str(analysis.get("status")) == "completed" and isinstance(
-                analysis.get("result"), dict
-            ):
-                results.append(analysis["result"])
+            if str(analysis.get("status")) in (
+                "completed",
+                "skipped",
+            ) and isinstance(analysis.get("result"), dict):
+                reuse(analysis)
                 done += 1
                 continue
 
-            hold = await repository.reserve_document_section_cost(
-                analysis_id=analysis_id,
-                source_id=source_id,
-                amount=amount,
-                daily_limit=settings.research_document_daily_cost_limit_usd,
-                source_limit=settings.research_document_max_source_cost_usd,
-            )
-            if not hold["reserved"]:
-                reason = str(hold.get("reason") or "not_reserved")
-                if reason == "daily_cost_cap":
-                    resume_at = next_utc_midnight(now)
-                    await repository.pause_document_job_for_budget(
-                        job_id=job_id,
-                        source_id=source_id,
-                        available_at=resume_at,
-                        progress_detail=await document_detail(
-                            "paused_budget",
-                            resume_at=resume_at.isoformat(),
-                            daily_used_usd=str(hold.get("daily_used")),
-                            daily_limit_usd=str(hold.get("daily_limit")),
-                            next_call_max_cost_usd=str(amount),
-                        ),
-                    )
-                    print(
-                        "[research] document_paused_budget "
-                        f"job_id={job_id} sections_done={done}/{total} "
-                        f"resume_at={resume_at.isoformat()}",
-                        flush=True,
-                    )
-                    return 0
-                if reason == "source_cost_cap":
-                    error = (
-                        "Document source AI cost cap reached: "
-                        f"{hold.get('source_used')} USD used, the next "
-                        f"section may cost up to {amount} USD, cap "
-                        f"{hold.get('source_limit')} USD "
-                        "(RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD); "
-                        f"{done} of {total} sections analysed"
-                    )
-                    await repository.fail_document_job(
-                        job_id=job_id,
-                        source_id=source_id,
-                        error=error,
-                        progress_detail=await document_detail(
-                            "source_cost_cap",
-                            source_used_usd=str(hold.get("source_used")),
-                            source_limit_usd=str(hold.get("source_limit")),
-                        ),
-                    )
-                    print(
-                        "[research] document_source_cost_cap "
-                        f"job_id={job_id} sections_done={done}/{total}",
-                        flush=True,
-                    )
-                    return 0
-                raise ResearchRuleError(
-                    f"Document section {index} cost could not be reserved: "
-                    f"{reason}"
-                )
-
-            try:
-                result = await providers.call(
-                    role="research_rules",
-                    system=DOCUMENT_EXTRACTION_SYSTEM,
-                    prompt=prompt,
-                    reasoning_effort_override="low",
-                    max_output_tokens_override=(
-                        DOCUMENT_RULES_MAX_OUTPUT_TOKENS
-                    ),
-                )
-            except AIBudgetBlockedError as exc:
-                # Refused before any request: nothing can have been charged.
-                await repository.fail_document_section(
-                    analysis_id=analysis_id,
-                    reserved_amount=amount,
-                    unsettled=False,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-                raise
-            except BaseException as exc:
-                # Timeout, provider error or cancellation: a charge cannot be
-                # ruled out, so the reservation stays counted as spent.
-                await repository.fail_document_section(
-                    analysis_id=analysis_id,
-                    reserved_amount=amount,
-                    unsettled=True,
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-                raise
-
-            usage = {
-                "provider": result.provider,
-                "model": result.model,
-                "input_tokens": result.input_tokens,
-                "output_tokens": result.output_tokens,
-                "cached_tokens": result.cached_tokens,
-                "cost_usd": result.estimated_cost_usd,
-            }
-            try:
-                if result.finish_reason == "length":
-                    raise ResearchRuleError(
-                        "DeepSeek document rule JSON was truncated at the "
-                        "output-token limit"
-                    )
-                section_result = validate_section_extraction(
-                    parse_json_payload(result.text),
-                    segment=segment,
-                    figures=section_figures,
-                    user_notes=user_notes,
-                    max_candidates=settings.research_rule_max_candidates,
-                )
-                section_result["analysis_fingerprint"] = fingerprint
-            except Exception as exc:
-                await repository.fail_document_section(
-                    analysis_id=analysis_id,
-                    reserved_amount=amount,
-                    unsettled=False,
-                    error=f"{type(exc).__name__}: {exc}",
+            # A section is sent whole; if the answer hits the output-token
+            # limit it is split in two at a paragraph boundary and each half
+            # is analysed on its own (at most SECTION_SPLIT_MAX_DEPTH levels).
+            # Every call is reserved, recorded and released individually.
+            pending_parts: list[tuple[dict, int, str]] = [(segment, 0, "1/1")]
+            part_results: list[dict] = []
+            section_skipped_reason: str | None = None
+            while pending_parts:
+                part_segment, depth, label = pending_parts.pop(0)
+                outcome = await _call_document_part(
+                    repository=repository,
+                    providers=providers,
+                    settings=settings,
+                    spec=spec,
                     job_id=job_id,
-                    usage=usage,
+                    source_id=source_id,
+                    analysis_id=analysis_id,
+                    part_segment=part_segment,
+                    section_figures=section_figures,
+                    user_notes=user_notes,
+                    reextraction_focus=reextraction_focus,
+                    fingerprint=fingerprint,
+                    document_detail=document_detail,
+                    done=done,
+                    total=total,
+                    now=now,
                 )
-                raise
+                if outcome["status"] == "stopped":
+                    return 0
+                if outcome["status"] == "ok":
+                    part_results.append(outcome["result"])
+                    continue
+                halves = (
+                    split_section_text(str(part_segment.get("transcript") or ""))
+                    if depth < SECTION_SPLIT_MAX_DEPTH
+                    else None
+                )
+                if halves is None:
+                    section_skipped_reason = (
+                        "output_token_limit: the smallest part of this section "
+                        "still exceeded the output-token limit"
+                    )
+                    break
+                print(
+                    "[research] document_section_split "
+                    f"job_id={job_id} section={index} part={label} "
+                    f"depth={depth + 1}",
+                    flush=True,
+                )
+                pending_parts[0:0] = [
+                    (section_part(segment, halves[0], f"{label}.a"), depth + 1, f"{label}.a"),
+                    (section_part(segment, halves[1], f"{label}.b"), depth + 1, f"{label}.b"),
+                ]
 
-            await repository.complete_document_section(
-                analysis_id=analysis_id,
-                job_id=job_id,
-                result=section_result,
-                reserved_amount=amount,
-                provider=result.provider,
-                model=result.model,
-                input_tokens=result.input_tokens,
-                output_tokens=result.output_tokens,
-                cached_tokens=result.cached_tokens,
-                cost_usd=result.estimated_cost_usd,
+            stored = (
+                part_results[0]
+                if len(part_results) == 1 and section_skipped_reason is None
+                else {"segment_index": index, "parts": part_results}
             )
-            results.append(section_result)
+            await repository.finish_document_section(
+                analysis_id=analysis_id,
+                status="skipped" if section_skipped_reason else "completed",
+                result=stored,
+                error=section_skipped_reason,
+            )
+            results.extend(part_results)
+            if section_skipped_reason:
+                skipped_sections.append(index)
             done += 1
             print(
                 "[research] document_section_done "
                 f"job_id={job_id} section={index} "
-                f"sections_done={done}/{total} "
-                f"candidates={len(section_result.get('candidates') or [])} "
-                f"cost_usd={result.estimated_cost_usd}",
+                f"sections_done={done}/{total} parts={len(part_results)} "
+                f"skipped={bool(section_skipped_reason)}",
                 flush=True,
             )
             if not await heartbeat("analyzing"):
@@ -2090,7 +2195,7 @@ async def _process_document_rule_extraction(
                 )
                 return 0
 
-        if done != total or len(results) != total:
+        if done != total:
             raise ResearchRuleError(
                 f"Document rule extraction is incomplete: {done} of {total} "
                 "sections analysed"
@@ -2103,6 +2208,11 @@ async def _process_document_rule_extraction(
         )
         merged["document_sections"] = {
             "sections_total": total,
+            "sections_analysed": total - len(skipped_sections),
+            # Sections whose smallest part still exceeded the output limit:
+            # the book is reported as incomplete, never as fully analysed.
+            "sections_skipped": sorted(set(skipped_sections)),
+            "analysis_complete": not skipped_sections,
             "prompt_version": DOCUMENT_RULES_PROMPT_VERSION,
             "model": spec.model,
         }

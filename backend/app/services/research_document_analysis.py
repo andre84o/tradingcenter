@@ -253,6 +253,55 @@ def section_fingerprint(
     ).hexdigest()
 
 
+SECTION_SPLIT_MIN_CHARS = 2000
+SECTION_SPLIT_MAX_DEPTH = 2
+
+
+def split_section_text(text: str) -> tuple[str, str] | None:
+    """Split a section's text in two at the boundary nearest the middle,
+    preferring a blank line, then a line break, then a sentence end, then
+    whitespace. Used when one call's answer hit the output-token limit.
+    Returns None when the text is too short to split usefully. The halves
+    concatenate to the original text exactly (nothing is dropped)."""
+    if len(text) < SECTION_SPLIT_MIN_CHARS:
+        return None
+    middle = len(text) // 2
+    window = len(text) // 3
+    for separator in ("\n\n", "\n", ". ", " "):
+        before = text.rfind(separator, middle - window, middle)
+        after = text.find(separator, middle, middle + window)
+        candidates = [
+            position + len(separator)
+            for position in (before, after)
+            if position != -1
+        ]
+        if candidates:
+            cut = min(candidates, key=lambda position: abs(position - middle))
+            if 0 < cut < len(text):
+                return text[:cut], text[cut:]
+    return text[:middle], text[middle:]
+
+
+def section_part(segment: dict[str, Any], text: str, label: str) -> dict[str, Any]:
+    """A view of one section restricted to part of its text, keeping the
+    section's index and locator so citations still point at the section."""
+    part = dict(segment)
+    part["transcript"] = text
+    metadata = dict(_metadata(segment))
+    metadata["analysis_part"] = label
+    part["metadata"] = metadata
+    return part
+
+
+def section_results(stored: dict[str, Any]) -> list[dict[str, Any]]:
+    """The per-call results stored for one section: a plain result, or
+    {"parts": [...]} when the section was analysed in parts."""
+    parts = stored.get("parts")
+    if isinstance(parts, list):
+        return [item for item in parts if isinstance(item, dict)]
+    return [stored]
+
+
 def build_section_evidence(
     segment: dict[str, Any],
     *,

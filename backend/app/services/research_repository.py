@@ -7265,6 +7265,120 @@ class PostgresResearchRepository:
                 f"Research document section completion failed: {exc}"
             ) from exc
 
+    async def record_document_section_call(
+        self,
+        *,
+        analysis_id: UUID,
+        job_id: UUID,
+        reserved_amount: Decimal,
+        usage: dict[str, Any],
+        purpose: str = "research_document_rules",
+    ) -> None:
+        """Record one finished call of a section that is analysed in parts
+        (or whose answer hit the output limit): ai_usage row, real cost on
+        the row and release of that call's reservation, in one transaction.
+        The section stays open ('pending') until it is finished."""
+        if not purpose.startswith("research_document_"):
+            raise ValueError(
+                "Document AI usage purpose must start with research_document_"
+            )
+        cost = Decimal(str(usage.get("cost_usd") or 0))
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.ai_usage (
+                            research_job_id, provider, model, input_tokens,
+                            output_tokens, cached_tokens, cost_usd, purpose
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            job_id,
+                            usage.get("provider"),
+                            usage.get("model"),
+                            int(usage.get("input_tokens") or 0),
+                            int(usage.get("output_tokens") or 0),
+                            int(usage.get("cached_tokens") or 0),
+                            cost,
+                            purpose,
+                        ),
+                    )
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = 'pending',
+                               cost_usd = cost_usd + %s,
+                               reserved_cost_usd = greatest(
+                                 reserved_cost_usd - %s, 0
+                               ),
+                               updated_at = now()
+                         where id = %s
+                           and status <> 'completed'
+                        returning id
+                        """,
+                        (cost, Decimal(str(reserved_amount)), analysis_id),
+                    )
+                    if await cur.fetchone() is None:
+                        raise ResearchRepositoryError(
+                            "Research document section row is missing"
+                        )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section call save failed: {exc}"
+            ) from exc
+
+    async def finish_document_section(
+        self,
+        *,
+        analysis_id: UUID,
+        status: str,
+        result: dict[str, Any],
+        error: str | None = None,
+    ) -> None:
+        """Close a section whose calls were all recorded with
+        record_document_section_call: 'completed', or 'skipped' when even the
+        smallest part exceeded the output limit (terminal for this
+        fingerprint; the book is then reported as incomplete)."""
+        if status not in ("completed", "skipped"):
+            raise ValueError("Document section can only finish as completed or skipped")
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        update public.research_document_section_analyses
+                           set status = %s,
+                               result = %s,
+                               error = %s,
+                               completed_at = now(),
+                               updated_at = now()
+                         where id = %s
+                           and reserved_cost_usd = 0
+                        returning id
+                        """,
+                        (
+                            status,
+                            Jsonb(_json_safe(result)),
+                            None if error is None else str(error)[:2000],
+                            analysis_id,
+                        ),
+                    )
+                    if await cur.fetchone() is None:
+                        raise ResearchRepositoryError(
+                            "Research document section cannot finish: row "
+                            "missing or a reservation is still open"
+                        )
+        except ResearchRepositoryError:
+            raise
+        except Exception as exc:
+            raise ResearchRepositoryError(
+                f"Research document section finish failed: {exc}"
+            ) from exc
+
     async def fail_document_section(
         self,
         *,

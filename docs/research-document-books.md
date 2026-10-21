@@ -173,6 +173,12 @@ without a `completed` row in `research_document_section_analyses`
 4. Persist the section result and real cost (`ai_usage` purpose
    `research_document_rules`) and release the reservation; an unknown outcome
    keeps the reservation as unsettled (counted as spent, never twice).
+5. An answer cut at the output-token limit is recorded, then the section is
+   split in two at a paragraph boundary and each half analysed separately
+   (at most two levels, four parts). If the smallest part still hits the
+   limit the section is `skipped` (terminal, never re-sent) and the book is
+   reported incomplete (`document_sections.analysis_complete = false`,
+   `sections_skipped`), not failed.
 
 Fingerprint = sha256 of (section `text_sha256`, figure summary sha, model,
 prompt version, `RULE_FEATURE_SCHEMA_VERSION`). A restart reruns only the

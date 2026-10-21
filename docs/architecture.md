@@ -516,15 +516,30 @@ single-call extraction unchanged. The pure helpers live in
   and the unsettled amounts updated today, across all document sources.
   `RESEARCH_DOCUMENT_MAX_SOURCE_COST_USD` (3.00) covers this source's
   recorded, reserved and unsettled cost over all days. After the call:
-  - success: `complete_document_section()` stores the result, adds an
-    `ai_usage` row (purpose `research_document_rules`, `research_job_id`) and
-    releases the hold in one transaction;
+  - success: `record_document_section_call()` adds an `ai_usage` row
+    (purpose `research_document_rules`, `research_job_id`), adds the real
+    cost to the section and releases that call's hold in one transaction;
+    `finish_document_section()` then stores the section result;
+  - answer cut at the output-token limit (`finish_reason=length`): the call
+    is recorded the same way and the section is **split, not retried**: its
+    text is cut in two at the boundary nearest the middle (blank line, line
+    break, sentence end, whitespace; `split_section_text()`, the halves
+    concatenate to the original) and each half is analysed on its own, with
+    its own reservation, at most `SECTION_SPLIT_MAX_DEPTH` = 2 levels (four
+    parts). The section's stored result is then `{"parts": [...]}`. If even
+    the smallest part hits the limit, the section is finished as `skipped`
+    (error `output_token_limit`), terminal for its fingerprint and never sent
+    again on resume; the book continues and is marked incomplete
+    (`metadata.rule_extraction_deepseek.document_sections.analysis_complete
+    = false`, `sections_skipped`). Verified need: on 2026-10-22 one section
+    of a real thesis PDF hit the 16 000-token limit three times in a row,
+    which with the earlier retry-the-job behaviour failed the whole book;
   - `AIBudgetBlockedError` (global guard, no request was made): the hold is
     released;
   - timeout or provider error (outcome unknown): the hold is kept as
     `unsettled_cost_usd` and counts as spent once;
-  - answer received but unusable (truncated or invalid JSON): the real cost is
-    recorded and the hold released.
+  - answer received but invalid JSON: the real cost is recorded, the hold
+    released and the job goes through the normal retry path.
 
   At the start of every claim, `settle_stale_document_reservations()` turns a
   reservation left by a crashed call into unsettled cost. The global

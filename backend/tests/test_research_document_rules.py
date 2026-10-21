@@ -386,9 +386,16 @@ def test_review_evidence_uses_cited_sections_only_and_never_truncates() -> None:
 
 
 class FakeProviders:
-    def __init__(self, *, fail_on: set[int] | None = None) -> None:
+    def __init__(self, *, fail_on: set[int] | None = None, truncate_above: dict[int, int] | None = None,
+                 truncate_first: dict[int, int] | None = None) -> None:
+        # section index -> the first N answers for it hit the output limit
+        self.truncate_first = dict(truncate_first or {})
         self.calls: list[int] = []
         self.fail_on = set(fail_on or ())
+        # section index -> the answer hits the output limit while the
+        # section text sent is longer than this many characters
+        self.truncate_above = dict(truncate_above or {})
+        self.sent_chars: list[tuple[int, int]] = []
 
     async def call(self, **kwargs) -> ProviderResult:
         assert kwargs["role"] == "research_rules"
@@ -397,6 +404,17 @@ class FakeProviders:
         self.calls.append(index)
         if index in self.fail_on:
             raise TimeoutError("provider timed out")
+        body = kwargs["prompt"].split("BOOK TEXT (cite with this segment_index):", 1)[1]
+        self.sent_chars.append((index, len(body)))
+        truncated_first = self.truncate_first.get(index, 0) > 0
+        if truncated_first:
+            self.truncate_first[index] -= 1
+        if truncated_first or (index in self.truncate_above and len(body) > self.truncate_above[index]):
+            return ProviderResult(
+                role="research_rules", provider="deepseek", model="deepseek-flash",
+                text='{"candidates": [', input_tokens=9000, output_tokens=16000, cached_tokens=0,
+                search_queries=0, source_urls=[], estimated_cost_usd=Decimal("0.01"), finish_reason="length",
+            )
         if index in (0, 1):
             quote = "the RSI(14) drops below 30"
             payload = {
@@ -511,6 +529,20 @@ class FakeRepository:
         row.update(status="completed", result=json.loads(json.dumps(result, default=str)))
         row["cost_usd"] += Decimal(str(cost_usd))
         row["reserved_cost_usd"] = max(Decimal(0), row["reserved_cost_usd"] - reserved_amount)
+
+    async def record_document_section_call(self, *, analysis_id, job_id, reserved_amount, usage,
+                                           purpose="research_document_rules"):
+        row = self.rows[analysis_id]
+        assert row["status"] != "completed"
+        self.ai_usage.append({"purpose": purpose, "cost_usd": Decimal(str(usage["cost_usd"])), "job_id": job_id})
+        row["cost_usd"] += Decimal(str(usage["cost_usd"]))
+        row["reserved_cost_usd"] = max(Decimal(0), row["reserved_cost_usd"] - reserved_amount)
+        row["status"] = "pending"
+
+    async def finish_document_section(self, *, analysis_id, status, result, error=None):
+        row = self.rows[analysis_id]
+        assert row["reserved_cost_usd"] == 0
+        row.update(status=status, result=json.loads(json.dumps(result, default=str)), error=error)
 
     async def fail_document_section(self, *, analysis_id, reserved_amount, unsettled, error, job_id=None, usage=None,
                                     purpose="research_document_rules"):
@@ -816,3 +848,62 @@ def test_document_reservation_in_postgres() -> None:
                 await conn.execute("delete from public.research_sources where id = %s", (source_id,))
 
     asyncio.run(check())
+
+
+def long_segments():
+    paragraph = (
+        "Psychology. Trading is mostly about patience and discipline, and a "
+        "trader who waits for the setup does better than one who chases. "
+    ) * 6
+    long_text = "\n\n".join([paragraph] * 12)
+    assert len(long_text) > 6000
+    return [make_segment(0, TEXTS[0]), make_segment(1, TEXTS[1]), make_segment(2, long_text)]
+
+
+def test_section_over_the_output_limit_is_split_not_retried() -> None:
+    repository = FakeRepository(long_segments())
+    providers = FakeProviders(truncate_first={2: 1})
+    assert run(repository, providers) == 1
+    # whole section once (cut at the output limit), then its two halves
+    assert providers.calls == [0, 1, 2, 2, 2]
+    sent = [chars for index, chars in providers.sent_chars if index == 2]
+    assert sent[0] > max(sent[1:])
+    # every call, including the truncated one, is recorded once
+    assert len(repository.ai_usage) == 5
+    row = next(r for r in repository.rows.values() if r["segment_index"] == 2)
+    assert row["status"] == "completed"
+    assert [part["analysis_part"] for part in row["result"]["parts"]] == ["1/1.a", "1/1.b"]
+    assert row["reserved_cost_usd"] == 0
+    sections = repository.extraction["document_sections"]
+    assert sections["analysis_complete"] is True and sections["sections_skipped"] == []
+    assert repository.kinds().count("complete") == 1
+
+
+def test_section_still_too_long_after_splitting_is_skipped_and_book_marked_incomplete() -> None:
+    repository = FakeRepository(long_segments())
+    providers = FakeProviders(truncate_above={2: 0})
+    assert run(repository, providers) == 1
+    # whole section, first half, first quarter: then the depth limit stops it
+    assert providers.calls.count(2) == 3
+    row = next(r for r in repository.rows.values() if r["segment_index"] == 2)
+    assert row["status"] == "skipped"
+    assert "output_token_limit" in row["error"]
+    sections = repository.extraction["document_sections"]
+    assert sections["analysis_complete"] is False
+    assert sections["sections_skipped"] == [2]
+    assert sections["sections_analysed"] == 2
+    # a resumed run never sends the skipped section again
+    again = FakeProviders(truncate_above={2: 0})
+    run(repository, again)
+    assert 2 not in again.calls
+
+
+def test_split_section_text_keeps_every_character() -> None:
+    from app.services.research_document_analysis import split_section_text
+
+    text = "\n\n".join(f"Paragraph {i}. " + "word " * 120 for i in range(10))
+    halves = split_section_text(text)
+    assert halves is not None
+    assert halves[0] + halves[1] == text
+    assert abs(len(halves[0]) - len(halves[1])) < len(text) // 3
+    assert split_section_text("short text") is None
