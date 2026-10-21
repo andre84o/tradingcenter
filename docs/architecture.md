@@ -742,7 +742,8 @@ the semi-automatic test loop:
   (`pending`), *Körs* (`running`), *Klar* (`completed`), *Misslyckad*
   (`rejected` or `failed`), *Saknar data* (`skipped_insufficient_data`).
   The mapping is pure code in `app/dashboard/research-hub-model.ts`.
-- **Popup:** trades, net PnL, evidence level, the rejection reason or error,
+- **Popup:** (`AgentModal`, full screen with square edges below `md`, a
+  centered rounded card from `md` up) trades, net PnL, evidence level, the rejection reason or error,
   the missing data, an applied change, DeepSeek's explanation and proposed
   change, and "Godkänn förslag och kör igen" when the proposal can be
   approved; approving queues the next step, closes the popup and shows the
@@ -3186,7 +3187,7 @@ TradingCenter's learning, research and self-repair serve one purpose: long-term 
 
 ## Portfolio period P&L (dashboard)
 
-`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v2`, `backend/app/services/portfolio_pnl.py`) reports the colony's PAPER figures over a period for the Portfolio tile's Day / Week / Month presets and calendar range. Everything comes from persisted rows; nothing is estimated, and a missing source is returned as `available=false` with its reason.
+`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v2`, `backend/app/services/portfolio_pnl.py`) reports the colony's PAPER figures over a period for the Portfolio tile's Day / Week / Month presets and calendar range (the calendar popover fills the screen with square edges below `md`). Everything comes from persisted rows; nothing is estimated, and a missing source is returned as `available=false` with its reason.
 
 - **P&L.** Start equity is the first persisted `colony_daily_risk` baseline on or after `start`, the same start-of-day rows the colony daily loss guard reads. End equity is the live colony net equity when the period ends today, otherwise the baseline of the day after `end`. Missing rows return `insufficient_history`; the response states which dates were actually used.
 - **Loss.** From the same equity series: the worst single day (next day-start minus day-start, or live minus today's start) with its date, that day's cap (`COLONY_MAX_DAILY_LOSS_PCT` × that day's start equity) and utilization, plus peak-to-trough max drawdown with the dates. Only consecutive baseline days count as a day; gaps are counted, not bridged.

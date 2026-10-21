@@ -199,7 +199,10 @@ export function PortfolioPeriodControl({
         <PopoverContent
           align="end"
           sideOffset={8}
-          className="w-auto rounded-2xl border p-3 shadow-lg ring-0"
+          // Below md the calendar fills the screen with square edges; the
+          // !important utilities override Base UI's inline anchor position.
+          positionerClassName="max-md:fixed! max-md:inset-0! max-md:transform-none! max-md:translate-none!"
+          className="w-auto rounded-2xl border p-3 shadow-lg ring-0 max-md:h-full max-md:w-full max-md:rounded-none max-md:border-0 max-md:px-4 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] max-md:pt-[max(1rem,env(safe-area-inset-top))]"
           style={{ background: SAGE.SURFACE, borderColor: SAGE.BORDER, color: "#1f2937" }}
         >
           <Calendar

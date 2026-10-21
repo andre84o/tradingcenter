@@ -3363,7 +3363,8 @@ export function ColonyTile({
   );
 }
 
-/** Centered modal rendered on document.body (escapes the tile's scroll clipping).
+/** Modal rendered on document.body (escapes the tile's scroll clipping):
+ *  full screen with square edges below md, a centered rounded card from md up.
  *  Also used by the Research Hub (research-hub.tsx). */
 export function AgentModal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
@@ -3383,7 +3384,7 @@ export function AgentModal({ onClose, children }: { onClose: () => void; childre
   if (!mounted) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[1000] flex items-center justify-center md:p-4"
       style={{ background: "rgba(15, 23, 42, 0.35)" }}
       onClick={onClose}
       role="dialog"
@@ -3392,7 +3393,7 @@ export function AgentModal({ onClose, children }: { onClose: () => void; childre
       {/* The modal is portaled to <body>, outside .sage-dashboard; the class is
           repeated here so the scoped Sage scrollbar styling applies inside. */}
       <div
-        className="sage-dashboard flex h-[min(85vh,760px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border p-5 shadow-2xl"
+        className="sage-dashboard flex h-full w-full flex-col overflow-hidden px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] shadow-2xl md:h-[min(85vh,760px)] md:max-w-2xl md:rounded-2xl md:border md:p-5"
         style={{ background: SURFACE, borderColor: BORDER, color: "#1f2937" }}
         onClick={(e) => e.stopPropagation()}
       >

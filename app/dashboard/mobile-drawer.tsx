@@ -1,6 +1,7 @@
 "use client";
 
 // Shared slide-in drawer + header trigger for the mobile dashboard menus.
+// The drawer covers the full screen with square edges.
 // The section menu slides in from the left (trigger far left in the header),
 // the main/system menu from the right (hamburger far right in the header).
 
@@ -62,10 +63,10 @@ export function MobileDrawer({
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
-        className={`absolute top-0 flex h-full w-[86%] max-w-sm flex-col bg-white shadow-2xl outline-none transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+        className={`absolute top-0 flex h-full w-full flex-col bg-white outline-none transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
           left
-            ? `left-0 rounded-r-3xl border-r ${open ? "translate-x-0" : "-translate-x-full"}`
-            : `right-0 rounded-l-3xl border-l ${open ? "translate-x-0" : "translate-x-full"}`
+            ? `left-0 ${open ? "translate-x-0" : "-translate-x-full"}`
+            : `right-0 ${open ? "translate-x-0" : "translate-x-full"}`
         }`}
         style={{ borderColor: SAGE.BORDER }}
       >

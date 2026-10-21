@@ -903,6 +903,8 @@ The authenticated dashboard exposes:
 - Challenger/Champion history;
 - live/replay trading chart.
 
+Below the `md` breakpoint (768 px) every popup covers the full screen with square edges: the agent and Research Hub popup (`AgentModal`), the agent dialog in `overview-content.tsx`, the Portfolio calendar range picker and the two mobile menu drawers. From `md` up they keep their centered, rounded look. Tooltips and the Research Hub select list stay small by design.
+
 The dashboard and sign-in page are available in Swedish (default) and English; see `docs/dashboard-i18n.md` for where the texts live and the translation rules.
 
 The Tauri 2 Windows shell wraps the same Next.js application. It has no direct trading authority. The current packaged runtime still expects a local `node.exe`.
