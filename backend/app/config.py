@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     # GitHub Actions, never on the VPS, and ends in a draft pull request.
     capability_repair_agent_enabled: bool = False
     capability_repair_github_token: str = ""
+    # HMAC key that signs each approved repair manifest; the same value is
+    # the CAPABILITY_REPAIR_SIGNING_KEY secret of the GitHub environment
+    # "capability-repair". Without it no repair is approved or dispatched.
+    capability_repair_signing_key: str = ""
     capability_repair_github_repo: str = "andre84o/tradingcenter"
     capability_repair_workflow: str = "capability-repair-agent.yml"
     capability_repair_budget_usd: float = 5.0

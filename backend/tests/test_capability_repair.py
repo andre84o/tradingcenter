@@ -11,7 +11,6 @@ from app.services.capability_repair import (
     advance_repair_job,
     build_repair_job,
     check_repair_approval,
-    diff_violations,
     repair_brief,
     running_release_sha,
 )
@@ -144,19 +143,12 @@ def test_job_binds_issue_plan_commit_scope_budget_and_operator() -> None:
 
 def test_brief_is_bounded_and_states_limits() -> None:
     issue, analysis, _ = _ready()
-    job = {**build_repair_job(issue=issue, analysis=analysis, operator_id=OWNER, base_commit=None, budget_usd=5), "id": "j"}
+    job = {**build_repair_job(issue=issue, analysis=analysis, operator_id=OWNER, base_commit="a" * 40, budget_usd=5), "id": "j"}
     brief = repair_brief(job=job, issue=issue, analysis=analysis)
     assert "Ändra aldrig:" in brief
     assert "backend/app/services/*risk*" in brief
     assert "du committar, pushar, mergar och driftsätter inte" in brief
     assert len(brief) <= 20100
-
-
-def test_diff_scope_violations() -> None:
-    assert diff_violations(["backend/app/services/research_feature_builder.py"], max_files=6) == []
-    problems = diff_violations(["backend/app/services/risk.py"] + [f"docs/x{i}.md" for i in range(6)], max_files=6)
-    assert "outside_scope:backend/app/services/risk.py" in problems
-    assert any(p.startswith("too_many_files") for p in problems)
 
 
 def test_release_sha_comes_from_the_release_path() -> None:

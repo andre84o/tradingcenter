@@ -16,7 +16,10 @@ from app.main import app
 from app.services import capability_repair_worker as worker
 from app.services.capability_analysis import validate_analysis
 from app.services.capability_repair_github import CapabilityRepairGithubError
+from app.services.capability_repair_policy import POLICY_VERSION, verify_manifest
 
+
+BASE = "b" * 40
 
 ANSWER = json.dumps(
     {
@@ -44,6 +47,7 @@ def _settings(**overrides):
         capability_auto_diagnosis_owner_user_id="",
         capability_repair_agent_enabled=True,
         capability_repair_github_token="test-token",
+        capability_repair_signing_key="test-signing-key",
         capability_repair_github_repo="andre84o/tradingcenter",
         capability_repair_workflow="capability-repair-agent.yml",
         capability_repair_budget_usd=5.0,
@@ -186,6 +190,7 @@ def _client(monkeypatch, *, rows=None, settings=None, provider=None):
     monkeypatch.setattr(main_module, "_capability_repair_repository", lambda settings: store)
     monkeypatch.setattr(main_module, "_research_explain_ai_client", lambda settings: provider)
     monkeypatch.setattr(main_module, "_record_research_ai_usage", no_usage)
+    monkeypatch.setattr(main_module, "running_release_sha", lambda: BASE)
     return TestClient(app), store, provider
 
 
@@ -344,9 +349,16 @@ def test_plan_rejection_falls_back_to_prompt(monkeypatch) -> None:
 
 
 class FakeGithub:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, changed_on_main=None, compare_error=False):
         self.fail = fail
         self.dispatched = []
+        self.changed_on_main = changed_on_main or []
+        self.compare_error = compare_error
+
+    async def changed_files(self, *, base, head="main"):
+        if self.compare_error:
+            raise CapabilityRepairGithubError("base is not on main")
+        return list(self.changed_on_main)
 
     async def dispatch(self, **kwargs):
         if self.fail:
@@ -386,7 +398,14 @@ def _worker_setup(*, rows=None):
             "attempt_count": 0,
             "max_attempts": 1,
             "budget_usd": Decimal("5"),
-            "scope": {"allowed_paths": [], "forbidden_paths": [], "max_changed_files": 6},
+            "approval_fingerprint": "f" * 64,
+            "base_commit": BASE,
+            "scope": {
+                "policy_version": POLICY_VERSION,
+                "approved_files": ["backend/app/services/research_feature_builder.py"],
+                "affected_candidates": [],
+                "max_changed_files": 6,
+            },
         }
     )
     return FakeResearch(rows), store
@@ -416,8 +435,18 @@ def test_worker_dispatches_once_with_the_bound_brief() -> None:
     )
     assert store.jobs[0]["status"] == "dispatched"
     assert store.jobs[0]["branch"].startswith("capability-repair/")
-    assert github.dispatched[0]["plan_fingerprint"] == store.jobs[0]["plan_fingerprint"]
-    assert "Gränser" in github.dispatched[0]["brief"]
+    sent = github.dispatched[0]
+    manifest = verify_manifest(
+        encoded=sent["manifest"],
+        signature=sent["signature"],
+        key="test-signing-key",
+        job_id=sent["job_id"],
+        brief=sent["brief"],
+    )
+    assert manifest["plan_fingerprint"] == store.jobs[0]["plan_fingerprint"]
+    assert manifest["base_commit"] == BASE
+    assert manifest["approved_files"] == ["backend/app/services/research_feature_builder.py"]
+    assert "Gränser" in sent["brief"]
     assert "test-token" not in github.dispatched[0]["brief"]
     # The next round follows the run instead of dispatching again.
     asyncio.run(
@@ -490,3 +519,99 @@ def test_auto_diagnosis_is_off_by_default_and_capped() -> None:
         explain._record_usage = original
     assert (first, second) == (1, 0)
     assert provider.calls == 1
+
+
+def _cancelled_with(github, **job_changes):
+    research, store = _worker_setup()
+    store.jobs[0].update(job_changes)
+    asyncio.run(
+        worker.process_capability_repair(
+            research_repository=research, settings=_settings(), worker_id="w", store=store, github=github
+        )
+    )
+    assert github.dispatched == []
+    assert store.jobs[0]["status"] == "cancelled"
+    return store.jobs[0]["status_reason"]
+
+
+def test_approved_file_changed_on_main_cancels_as_stale() -> None:
+    github = FakeGithub(changed_on_main=["backend/app/services/research_feature_builder.py"])
+    assert _cancelled_with(github) == "stale_base_commit"
+
+
+def test_unrelated_change_on_main_still_dispatches_on_the_approved_commit() -> None:
+    research, store = _worker_setup()
+    github = FakeGithub(changed_on_main=["app/dashboard/page.tsx"])
+    asyncio.run(
+        worker.process_capability_repair(
+            research_repository=research, settings=_settings(), worker_id="w", store=store, github=github
+        )
+    )
+    assert store.jobs[0]["status"] == "dispatched"
+
+
+def test_base_not_on_main_cancels() -> None:
+    assert _cancelled_with(FakeGithub(compare_error=True)) == "base_commit_unverifiable"
+
+
+def test_old_policy_version_requires_new_approval() -> None:
+    scope = {
+        "policy_version": "capability-repair-policy-v1",
+        "approved_files": ["backend/app/services/research_feature_builder.py"],
+        "affected_candidates": [],
+    }
+    assert _cancelled_with(FakeGithub(), scope=scope) == "policy_changed_reapproval_required"
+
+
+def test_job_without_base_commit_is_never_dispatched() -> None:
+    assert _cancelled_with(FakeGithub(), base_commit=None) == "base_commit_invalid"
+
+
+def test_no_signing_key_disables_the_agent(monkeypatch) -> None:
+    client, store, _ = _client(monkeypatch, settings=_settings(capability_repair_signing_key=""))
+    try:
+        body = client.get("/v1/research/capability-notices").json()
+        assert body["repair"]["agent_enabled"] is False
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_unknown_base_commit_refuses_approval(monkeypatch) -> None:
+    client, store, _ = _client(monkeypatch)
+    monkeypatch.setattr(main_module, "running_release_sha", lambda: None)
+    try:
+        issue, analysis = _analyzed(client)
+        response = client.post(
+            f"/v1/research/capability-notices/{issue['id']}/repair",
+            json={
+                "analysis_id": analysis["id"],
+                "plan_fingerprint": analysis["plan_fingerprint"],
+                "evidence_fingerprint": issue["evidence_fingerprint"],
+            },
+        )
+        assert response.status_code == 409 and response.json()["detail"] == "base_commit_unknown"
+        assert store.jobs == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_approved_job_binds_commit_files_and_candidates(monkeypatch) -> None:
+    client, store, _ = _client(monkeypatch)
+    try:
+        issue, analysis = _analyzed(client)
+        client.post(
+            f"/v1/research/capability-notices/{issue['id']}/repair",
+            json={
+                "analysis_id": analysis["id"],
+                "plan_fingerprint": analysis["plan_fingerprint"],
+                "evidence_fingerprint": issue["evidence_fingerprint"],
+            },
+        )
+        job = store.jobs[0]
+        assert job["base_commit"] == BASE
+        assert job["scope"]["approved_files"] == ["backend/app/services/research_feature_builder.py"]
+        assert job["scope"]["affected_candidates"] == [issue["cases"][0]["candidate_id"]]
+        assert job["scope"]["policy_version"] == POLICY_VERSION
+        assert job["scope"]["merge_allowed"] is False and job["scope"]["deploy_allowed"] is False
+    finally:
+        app.dependency_overrides.clear()
