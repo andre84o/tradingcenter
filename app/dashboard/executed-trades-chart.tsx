@@ -8,7 +8,7 @@ import type {
   UTCTimestamp,
 } from "lightweight-charts";
 
-import { apiGet, Chip, Tile, TileTitle, useLoad } from "./sage-live-tiles";
+import { apiGet, Chip, CollapsibleHeader, Tile, TileTitle, useLoad } from "./sage-live-tiles";
 import { fill as fillText, useDateLocale } from "@/app/i18n/labels";
 import { useT } from "@/app/i18n/useT";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
@@ -300,6 +300,7 @@ export function ExecutedTradesChartTile({
 }) {
   const [symbol, setSymbol] = useState(symbols.includes("BTC/USD") ? "BTC/USD" : symbols[0] ?? "BTC/USD");
   const [latestOpen, toggleLatest] = usePersistentOpen("latest-trades-open");
+  const [chartOpen, toggleChart] = usePersistentOpen("market-chart-open");
   const [interval, setInterval] = useState(15);
   const [rangeMinutes, setRangeMinutes] = useState(4320);
   const t = useT().portfolio.chart;
@@ -369,23 +370,30 @@ export function ExecutedTradesChartTile({
 
   return (
     <>
-      <Tile id="sg-actions" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <TileTitle>{t.title}</TileTitle>
-            <p className="mt-1 text-xs text-slate-500">{t.subtitle}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1">
-            {symbols.map((sym) => (
-              <button key={sym} type="button" onClick={() => setSymbol(sym)}
-                aria-pressed={symbol === sym}
-                className="rounded-md px-2.5 py-1.5 text-xs font-semibold"
-                style={{ background: symbol === sym ? "#216c50" : "#f1f5f9", color: symbol === sym ? "#fff" : "#475569" }}>
-                {sym}
-              </button>
-            ))}
-          </div>
-        </div>
+      <Tile id="sg-actions" className="md:col-span-6 xl:col-span-12" maxH={chartOpen ? maxH : undefined}>
+        <CollapsibleHeader
+          open={chartOpen}
+          onToggle={toggleChart}
+          title={t.title}
+          className="flex-wrap"
+          right={
+            chartOpen && (
+              <span className="flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>
+                {symbols.map((sym) => (
+                  <button key={sym} type="button" onClick={() => setSymbol(sym)}
+                    aria-pressed={symbol === sym}
+                    className="rounded-md px-2.5 py-1.5 text-xs font-semibold"
+                    style={{ background: symbol === sym ? "#216c50" : "#f1f5f9", color: symbol === sym ? "#fff" : "#475569" }}>
+                    {sym}
+                  </button>
+                ))}
+              </span>
+            )
+          }
+        />
+        {chartOpen && (
+        <>
+        <p className="mb-3 mt-1 text-xs text-slate-500">{t.subtitle}</p>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1" aria-label={t.ariaTimeframe}>
             {controls(TIMEFRAMES.map((t) => ({ label: t.label, value: t.value })), interval, setInterval)}
@@ -408,6 +416,8 @@ export function ExecutedTradesChartTile({
             intervalMinutes={interval} context={`${symbol}:${interval}:${rangeMinutes}`} />
         ) : (
           <p className="py-12 text-sm text-slate-500">{t.noCandles}</p>
+        )}
+        </>
         )}
       </Tile>
       <Tile id="sg-latest" className="md:col-span-6 xl:col-span-12" maxH={latestOpen ? latestMaxH : undefined}>

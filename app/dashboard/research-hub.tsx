@@ -24,7 +24,8 @@ import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
-import { AgentModal, Chip, Label, Status, Tile, TileTitle, apiGet, useLoad } from "./sage-live-tiles";
+import { AgentModal, Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad } from "./sage-live-tiles";
+import { usePersistentOpen } from "./use-persistent-open";
 import {
   HUB_PROFILES_PATH,
   HUB_QUEUE_PATH,
@@ -123,6 +124,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const tr = t.researchHub;
   const supabase = useMemo(() => createClient(), []);
+  const [hubOpen, toggleHub] = usePersistentOpen("research-hub-open");
   const [profileKey, setProfileKey] = useState("");
   const [symbolChoice, setSymbolChoice] = useState("");
   const [starting, setStarting] = useState(false);
@@ -213,10 +215,12 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
 
   return (
     <Tile id="sg-research-hub" className="md:col-span-6 xl:col-span-12">
-      <div className="mb-3">
-        <TileTitle>{tr.title}</TileTitle>
-        <p className="mt-0.5 text-xs text-slate-500">{tr.subtitle}</p>
+      <div className={hubOpen ? "mb-3" : ""}>
+        <CollapsibleHeader open={hubOpen} onToggle={toggleHub} title={tr.title} />
+        {hubOpen && <p className="mt-0.5 text-xs text-slate-500">{tr.subtitle}</p>}
       </div>
+      {hubOpen && (
+      <>
 
       {/* Start form: profile and symbol only. Timeframe, period and cadence
           come from the backend profile and are shown, not chosen. */}
@@ -345,6 +349,8 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           })
         )}
       </div>
+      </>
+      )}
 
       {open && (
         <ResearchHubDetail

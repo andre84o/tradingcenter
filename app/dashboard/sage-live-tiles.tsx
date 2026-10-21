@@ -88,12 +88,15 @@ export function CollapsibleHeader({
   open,
   onToggle,
   title,
+  titleExtra,
   right,
   className = "",
 }: {
   open: boolean;
   onToggle: () => void;
   title: string;
+  /** Controls next to the title (e.g. a refresh button); clicks on them do not toggle. */
+  titleExtra?: ReactNode;
   right?: ReactNode;
   className?: string;
 }) {
@@ -101,21 +104,28 @@ export function CollapsibleHeader({
   const hint = fill(open ? t.collapseTile : t.expandTile, { title });
   return (
     <div className={`flex cursor-pointer items-center justify-between gap-2 ${className}`} onClick={onToggle} title={hint}>
-      <span
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={hint}
-        className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onToggle();
-          }
-        }}
-      >
-        <TileTitle>{title}</TileTitle>
-        <CollapseChevron open={open} />
+      <span className="flex min-w-0 items-center gap-2">
+        <span
+          role="button"
+          tabIndex={0}
+          aria-expanded={open}
+          aria-label={hint}
+          className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onToggle();
+            }
+          }}
+        >
+          <TileTitle>{title}</TileTitle>
+          <CollapseChevron open={open} />
+        </span>
+        {titleExtra && (
+          <span className="flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+            {titleExtra}
+          </span>
+        )}
       </span>
       {right}
     </div>
@@ -1209,6 +1219,9 @@ export function ResearchTiles({
   });
 
   const ch = useChallengers(apiUrl);
+  const [strategyOpen, toggleStrategy] = usePersistentOpen("strategy-lab-open");
+  const [championOpen, toggleChampion] = usePersistentOpen("champion-open");
+  const [challengersOpen, toggleChallengers] = usePersistentOpen("challengers-open");
   const latestChampion = ch.data?.history?.[0] ?? null;
   const challengers = ch.data?.challengers ?? [];
   const shadowed = challengers.filter((c) => c.paper_shadow_runs?.length > 0);
@@ -1218,11 +1231,18 @@ export function ResearchTiles({
   return (
     <>
       {/* STRATEGY LAB — with sparklines */}
-      <Tile id="sg-strategy" className="md:col-span-4 xl:col-span-8" maxH={maxH.strategy}>
-        <div className="sticky -top-5 z-10 -mx-5 -mt-5 mb-3 flex items-center justify-between px-5 pb-3 pt-5" style={{ background: SURFACE }}>
-          <span className="flex items-center gap-2">
-            <TileTitle>Strategy Lab</TileTitle>
-            {/* Soft refresh: the current rows stay visible until the reload lands. */}
+      <Tile
+        id="sg-strategy"
+        className={`md:col-span-4 xl:col-span-8${strategyOpen ? "" : " self-start"}`}
+        maxH={strategyOpen ? maxH.strategy : undefined}
+      >
+        <div className={stickyHeader(strategyOpen, "mb-3 pb-3")} style={{ background: SURFACE }}>
+          <CollapsibleHeader
+            open={strategyOpen}
+            onToggle={toggleStrategy}
+            title="Strategy Lab"
+            titleExtra={
+            /* Soft refresh: the current rows stay visible until the reload lands. */
             <button
               type="button"
               onClick={strategies.reload}
@@ -1246,13 +1266,18 @@ export function ResearchTiles({
                 <path d="M13.5 2.5v3h-3" />
               </svg>
             </button>
-          </span>
-          {latestChampion && (
-            <span className="max-w-[60%] truncate" title={`${latestChampion.lineage} ${latestChampion.strategy_version}`}>
-              <Chip tone="accent">champion {latestChampion.lineage}</Chip>
-            </span>
-          )}
+            }
+            right={
+              latestChampion && (
+                <span className="max-w-[60%] truncate" title={`${latestChampion.lineage} ${latestChampion.strategy_version}`}>
+                  <Chip tone="accent">champion {latestChampion.lineage}</Chip>
+                </span>
+              )
+            }
+          />
         </div>
+        {strategyOpen && (
+        <>
         <label className="mb-2 flex items-center gap-2 text-xs text-slate-500">
           <input
             type="checkbox"
@@ -1422,11 +1447,18 @@ export function ResearchTiles({
             </div>
           )}
         </div>
+        </>
+        )}
       </Tile>
 
       {/* CHAMPION & SHADOWS */}
-      <Tile className="md:col-span-2 xl:col-span-4" maxH={maxH.champion}>
-        <TileTitle>Champion &amp; shadows</TileTitle>
+      <Tile
+        className={`md:col-span-2 xl:col-span-4${championOpen ? "" : " self-start"}`}
+        maxH={championOpen ? maxH.champion : undefined}
+      >
+        <CollapsibleHeader open={championOpen} onToggle={toggleChampion} title="Champion & shadows" />
+        {championOpen && (
+        <>
         <ChampionHealthPanel apiUrl={apiUrl} />
         {latestChampion ? (
           <div className="mt-3 rounded-xl p-3" style={{ background: SURFACE_ALT }}>
@@ -1468,14 +1500,20 @@ export function ResearchTiles({
             );
           })}
         </div>
+        </>
+        )}
       </Tile>
 
       {/* CHALLENGERS */}
-      <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={maxH.challengers}>
-        <div className="mb-3 flex items-center justify-between">
-          <TileTitle>Challengers</TileTitle>
-          <Chip tone="neutral">{t.lab.observational}</Chip>
-        </div>
+      <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={challengersOpen ? maxH.challengers : undefined}>
+        <CollapsibleHeader
+          open={challengersOpen}
+          onToggle={toggleChallengers}
+          title="Challengers"
+          className={challengersOpen ? "mb-3" : ""}
+          right={<Chip tone="neutral">{t.lab.observational}</Chip>}
+        />
+        {challengersOpen && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-2">
             {challengers.length === 0 ? (
@@ -1593,6 +1631,7 @@ export function ResearchTiles({
             </div>
           </div>
         </div>
+        )}
       </Tile>
     </>
   );
