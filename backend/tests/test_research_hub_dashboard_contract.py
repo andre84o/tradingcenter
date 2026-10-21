@@ -1,8 +1,8 @@
-"""Research Hub dashboard view: wiring contract and the node card tests.
+"""Research Hub dashboard view: wiring contract and the node model tests.
 
 The repository has no React test runner; like the other dashboard contract
 tests this reads the component source, and it runs the dependency-free
-`node --test` suite for the card/modal/AI logic in research-hub-model.ts.
+`node --test` suite for the job/form/approve logic in research-hub-model.ts.
 """
 
 import re
@@ -30,79 +30,89 @@ def test_research_hub_is_its_own_dashboard_section():
     assert "advisor" not in hub.lower()
 
 
-def test_cards_are_only_the_added_ones_and_open_the_modal():
+def test_form_has_only_strategy_and_symbol_and_backend_owns_the_rules():
+    hub = _read("app/dashboard/research-hub.tsx")
+    model = _read("app/dashboard/research-hub-model.ts")
+    form = hub.split("<form", 1)[1].split("</form>", 1)[0]
+    assert form.count("<Select") == 2
+    assert "label={tr.form.strategy}" in form and "label={tr.form.symbol}" in form
+    # No timeframe or period choice in the UI; the profile shows them.
+    for removed in ("MultiSelect", "tr.form.timeframe", "tr.form.period", "HUB_TIMEFRAMES", "HUB_PERIODS"):
+        assert removed not in hub and removed not in model
+    assert "apiGet<{ profiles: HubProfile[] }>(apiUrl, HUB_PROFILES_PATH" in hub
+    assert 'data-testid="research-hub-rules"' in form
+    assert 'HUB_PROFILES_PATH = "/v1/research/profiles"' in model
+
+
+def test_start_only_appends_to_the_queue():
     hub = _read("app/dashboard/research-hub.tsx")
     model = _read("app/dashboard/research-hub-model.ts")
     main = _read("backend/app/main.py")
-    assert 'HUB_CARDS_PATH = "/v1/research/hub/cards"' in model
-    assert "apiGet<{ cards: HubCard[] }>(apiUrl, HUB_CARDS_PATH" in hub
-    # The full experiment list only feeds the "Lägg till kort" picker.
-    assert hub.count("HUB_EXPERIMENTS_PATH, await getToken()") == 1
-    picker = hub.split("function ResearchHubPicker", 1)[1].split(
-        "function ResearchHubDetail", 1
-    )[0]
-    assert "HUB_EXPERIMENTS_PATH" in picker
-    assert "addCardRequest(id, await requireAccessToken(supabase))" in picker
-    assert "removeCardRequest(await requireAccessToken(supabase))" in hub
-    assert 'data-testid="research-hub-card"' in hub
-    assert 'data-testid="research-hub-card-remove"' in hub
-    assert "onClick={() => setOpenId(e.id)}" in hub
-    assert "{open && (\n        <ResearchHubDetail" in hub
-    assert "<AgentModal onClose={onClose}>" in hub
-    for route in (
-        '@protected_api.get("/research/hub/cards")',
-        '@protected_api.post("/research/hub/cards")',
-        '@protected_api.delete("/research/hub/cards/{experiment_id}")',
-    ):
-        assert route in main
+    assert 'HUB_QUEUE_PATH = "/v1/research/queue"' in model
+    assert "startRequest(profile.key, symbol, await requireAccessToken(supabase))" in hub
+    assert re.search(r'<button\s+type="submit"\s+disabled=\{!profile \|\| !symbol \|\| starting\}', hub)
+    assert '@protected_api.post("/research/queue")' in main
+    assert '@protected_api.get("/research/queue")' in main
+    assert '@protected_api.get("/research/profiles")' in main
+    # The API only writes a queue entry; nothing in it starts the robot.
+    queue_add = main.split('@protected_api.post("/research/queue")', 1)[1].split("@protected_api", 1)[0]
+    for forbidden in ("subprocess", "run_entry", "cmd_run", "systemctl"):
+        assert forbidden not in queue_add
 
 
-def test_stored_explanation_is_shown_when_the_popup_opens():
-    hub = _read("app/dashboard/research-hub.tsx")
-    detail = hub.split("function ResearchHubDetail", 1)[1]
-    assert "const shown = fresh ?? e.explanation;" in detail
-    assert 'data-testid="research-hub-explanation"' in detail
-    assert "{(!shown || outdated) && (" in detail
-
-
-def test_ai_button_posts_to_the_explain_endpoint():
-    hub = _read("app/dashboard/research-hub.tsx")
-    model = _read("app/dashboard/research-hub-model.ts")
-    main = _read("backend/app/main.py")
-    assert 'HUB_EXPLAIN_PATH = "/v1/research/explain"' in model
-    assert "`${apiUrl}${HUB_EXPLAIN_PATH}`" in hub
-    assert "explainRequest(e.id, await requireAccessToken(supabase))" in hub
-    assert "onClick={explain}" in hub
-    assert '@protected_api.post("/research/explain")' in main
-    # All writes go through one helper: explain, add, remove, approve.
-    assert hub.count("fetch(") == 1
-    assert hub.count("await send(") == 4
-
-
-def test_start_button_is_disabled_with_a_tooltip():
+def test_cards_are_queue_jobs_with_five_states_and_open_the_modal():
     hub = _read("app/dashboard/research-hub.tsx")
     i18n = _read("app/i18n/dashboard/research.ts")
-    assert re.search(r'<button\s+type="submit"\s+disabled', hub)
-    assert "title={tr.form.startDisabled}" in hub
-    assert (
-        'startDisabled: "Kön är inte tillgänglig än. Använd skripten tills vidare."'
-        in i18n
-    )
-    assert "queue/add" not in hub
+    assert "apiGet<{ jobs: HubJob[] }>(apiUrl, HUB_QUEUE_PATH" in hub
+    assert 'data-testid="research-hub-card"' in hub
+    assert "onClick={() => setOpenId(job.id)}" in hub
+    assert "{open && (\n        <ResearchHubDetail" in hub
+    assert "<AgentModal onClose={onClose}>" in hub
+    sv = i18n.split("\n  sv: {", 1)[1].split("\n  en: {", 1)[0]
+    for text in ('pending: "Väntar"', 'completed: "Klar"', 'failed: "Misslyckad"',
+                 'missing_data: "Saknar data"', 'running: "Körs"'):
+        assert text in sv
+    # The hand-picked experiment cards are gone from the UI.
+    for removed in ("HUB_CARDS_PATH", "ResearchHubPicker", "HUB_EXPLAIN_PATH"):
+        assert removed not in hub
+
+
+def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
+    hub = _read("app/dashboard/research-hub.tsx")
+    model = _read("app/dashboard/research-hub-model.ts")
+    main = _read("backend/app/main.py")
+    i18n = _read("app/i18n/dashboard/research.ts")
+    detail = hub.split("function ResearchHubDetail", 1)[1]
+    assert "tr.modal.trades" in detail and "tr.modal.pnl" in detail
+    assert 'data-testid="research-hub-proposal"' in detail
+    assert 'data-testid="research-hub-explanation"' in detail
+    assert "{canApprove(proposal) && (" in detail
+    assert "approveRequest(await requireAccessToken(supabase))" in detail
+    assert "/v1/research/proposals/${encodeURIComponent(proposalId)}/approve" in model
+    assert '@protected_api.post("/research/proposals/{proposal_id}/approve")' in main
+    assert "queue_approved_rerun(queue, approved)" in main
+    assert 'approve: "Godkänn förslag och kör igen"' in i18n
+    # Approving closes the modal and shows the queued entry.
+    assert "setOpenId(null);\n            setToast(" in hub
+    assert hub.count("fetch(") == 1
+    assert hub.count("await send(") == 2
 
 
 def test_research_hub_texts_exist_in_both_languages():
     i18n = _read("app/i18n/dashboard/research.ts")
     translations = _read("app/i18n/translations.ts")
-    sv, en = i18n.split("\n  en: {", 1)
-    keys = lambda text: re.findall(r"^\s+([A-Za-z0-9\"-]+):", text, re.M)
-    assert keys(sv.split("\n  sv: {", 1)[1]) == keys(en)
+    sv, en = i18n.split("\n  sv: {", 1)[1].split("\n  en: {", 1)
+
+    def keys(block: str) -> list[str]:
+        return re.findall(r"^\s+([a-z_][A-Za-z_0-9]*):", block, flags=re.M)
+
+    assert keys(sv) == keys(en)
     assert "researchHub: research.sv," in translations
     assert "researchHub: research.en," in translations
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_card_modal_and_ai_logic_node_suite():
+def test_job_form_and_approve_logic_node_suite():
     result = subprocess.run(
         ["node", "--test", "app/dashboard/research-hub-model.test.ts"],
         cwd=ROOT,
@@ -112,20 +122,3 @@ def test_card_modal_and_ai_logic_node_suite():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "# fail 0" in result.stdout
-
-
-def test_rejected_card_shows_the_ai_proposal_and_approve_queues_it():
-    hub = _read("app/dashboard/research-hub.tsx")
-    model = _read("app/dashboard/research-hub-model.ts")
-    main = _read("backend/app/main.py")
-    i18n = _read("app/i18n/dashboard/research.ts")
-    detail = hub.split("function ResearchHubDetail", 1)[1]
-    assert 'data-testid="research-hub-proposal"' in detail
-    assert "{canApprove(proposal) && (" in detail
-    assert "approveRequest(await requireAccessToken(supabase))" in detail
-    assert "/v1/research/proposals/${encodeURIComponent(proposalId)}/approve" in model
-    assert '@protected_api.post("/research/proposals/{proposal_id}/approve")' in main
-    assert 'approve: "Godkänn förslag och kör igen"' in i18n
-    assert 'queuedToast: "Nytt test köat.' in i18n
-    # Approving closes the modal and shows the message.
-    assert "setOpenId(null);\n            setToast(tr.modal.queuedToast);" in hub

@@ -115,8 +115,12 @@ def test_propose_sends_the_requested_prompt_and_records_cost(monkeypatch):
     ))
     call = providers.calls[0]
     assert call["role"] == "research_proposal"
-    assert call["prompt"].startswith("Du är en trading-expert. Här är resultatet av ett strategitest: ")
-    assert "föreslå en konkret åtgärd (t.ex. 'sänk stop-loss till 0,5 ATR')" in call["prompt"]
+    assert call["prompt"].startswith("Du är en trading-expert. Här är resultatet: ")
+    assert "Föreslå EN parameter att ändra" in call["prompt"]
+    assert (
+        "[stoppavstånd min/max, stoppbuffert, ATR-stopp, trail-ATR, "
+        "trail-aktivering, maxhålltid, volymtröskel]" in call["prompt"]
+    )
     assert "JSON" in call["system"]
     assert '"stop_min_distance_atr"' in call["prompt"]
     assert result["status"] == "proposed" and result["provider"] == "deepseek"

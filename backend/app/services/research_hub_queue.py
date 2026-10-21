@@ -1,0 +1,247 @@
+"""Research Hub on top of the Test-Robot queue.
+
+The Research Hub shows one card per queued test (job) and may only append to
+the queue: a new profile test on step 0, or the rerun of an approved AI
+proposal on the profile's next step. Running, validating and calling DeepSeek
+stay in the robot (nightly), so the API never starts a heavy process.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from app.services.research_queue import Queue, QueueError, now_iso
+from app.services.research_test_profiles import (
+    PROFILES,
+    ResearchProfileError,
+    TEST_STEPS,
+    get_profile,
+    has_next_step,
+    profile_entry,
+)
+
+# A profile test already exists unless it failed (reset it) or was skipped
+# for missing data (the data may have arrived since).
+_ACTIVE_STATUSES = {"pending", "running", "completed", "rejected"}
+
+
+class HubQueueConflict(ValueError):
+    """The request would duplicate a test or has no next step."""
+
+
+def _number(value: Any) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _sum(values: list[Decimal | None]) -> str | None:
+    present = [v for v in values if v is not None]
+    return format(sum(present), "f") if present else None
+
+
+def job_result(entry: dict[str, Any]) -> dict[str, Any] | None:
+    result = entry.get("result")
+    if not isinstance(result, dict):
+        return None
+    per_symbol = result.get("per_symbol") or {}
+    trades = [
+        int(m.get("trade_count") or 0) for m in per_symbol.values() if isinstance(m, dict)
+    ]
+    return {
+        "trade_count": sum(trades) if trades else None,
+        "net_pnl_usd": _sum([_number((m or {}).get("net_pnl_usd")) for m in per_symbol.values()]),
+        "candidate_status": result.get("candidate_status"),
+        "rejection_reason": result.get("rejection_reason"),
+        "evidence_level": (result.get("evidence_level") or {}).get("evidence_level"),
+        "per_symbol": per_symbol,
+        "experiment_ids": [e.get("experiment_id") for e in result.get("experiments") or []],
+        "candidate_id": result.get("candidate_id"),
+    }
+
+
+def _proposal(entry: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The entry's AI proposal; the database row holds the approval state."""
+    queued = entry.get("ai_proposal") if isinstance(entry.get("ai_proposal"), dict) else None
+    if stored is None and queued is None:
+        return None
+    source = {**(queued or {}), **(stored or {})}
+    status = str(source.get("status") or "")
+    step = entry.get("step")
+    next_step = (
+        isinstance(step, int) and has_next_step(step) if entry.get("profile") else True
+    )
+
+    def text(value: Any) -> str | None:
+        return None if value is None else format(Decimal(str(value)).normalize(), "f")
+
+    return {
+        "id": str(source["id"]) if stored else source.get("proposal_id"),
+        "status": status,
+        "explanation": source.get("explanation"),
+        "parameter": source.get("parameter"),
+        "current_value": text(source.get("current_value")),
+        "proposed_value": text(source.get("proposed_value")),
+        "invalid_reason": source.get("invalid_reason"),
+        "rerun_entry_id": source.get("rerun_entry_id"),
+        "has_next_step": next_step,
+        "can_approve": bool(
+            stored
+            and status == "proposed"
+            and source.get("parameter")
+            and source.get("proposed_value") is not None
+            and next_step
+        ),
+    }
+
+
+def queue_jobs(
+    payload: dict[str, Any],
+    *,
+    proposals: dict[str, dict[str, Any]] | None = None,
+    names: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """One job per queue entry, newest first, for the Research Hub cards.
+
+    ``proposals`` maps queue entry id to its research_ai_proposals row and
+    ``names`` maps candidate id to its strategy name and number.
+    """
+    proposals = proposals or {}
+    names = names or {}
+    jobs = []
+    for entry in reversed(payload.get("entries") or []):
+        profile = PROFILES.get(entry.get("profile") or "")
+        step = entry.get("step")
+        result = job_result(entry)
+        name = names.get(str((result or {}).get("candidate_id") or "")) or {}
+        error = entry.get("error") if isinstance(entry.get("error"), dict) else None
+        check = entry.get("data_check") if isinstance(entry.get("data_check"), dict) else None
+        jobs.append(
+            {
+                "id": entry["id"],
+                "profile": entry.get("profile"),
+                "profile_label": profile["label"] if profile else entry["strategy_family"],
+                "strategy_family": entry["strategy_family"],
+                "spec_version": entry["spec_version"],
+                "step": step,
+                "step_kind": (
+                    TEST_STEPS[step]["kind"]
+                    if isinstance(step, int) and 0 <= step < len(TEST_STEPS)
+                    else None
+                ),
+                "test_period": entry["test_period"],
+                "symbols": entry["symbols"],
+                "status": entry["status"],
+                "added_at": entry.get("added_at"),
+                "started_at": entry.get("started_at"),
+                "finished_at": entry.get("finished_at"),
+                "current_step": entry.get("current_step"),
+                "error": (
+                    {"step": error.get("step"), "reason": error.get("reason"),
+                     "returncode": error.get("returncode")}
+                    if error else None
+                ),
+                "missing_data": (check or {}).get("missing") if not (check or {}).get("ok", True) else None,
+                "parameter_overrides": entry.get("parameter_overrides"),
+                "parent_id": entry.get("parent_id"),
+                "strategy_full_name": name.get("full_name"),
+                "strategy_number": name.get("strategy_number"),
+                "result": result,
+                "ai_proposal": _proposal(entry, proposals.get(entry["id"])),
+            }
+        )
+    return jobs
+
+
+def add_profile_test(queue: Queue, *, profile: str, symbol: str) -> dict[str, Any]:
+    """Append step 0 of a profile for one symbol (the robot runs it)."""
+    get_profile(profile)
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        for existing in payload["entries"]:
+            if (
+                existing.get("profile") == profile
+                and existing.get("step") == 0
+                and existing.get("symbols") == [symbol]
+                and not existing.get("parameter_overrides")
+                and existing.get("status") in _ACTIVE_STATUSES
+            ):
+                raise HubQueueConflict(
+                    f"{profile} {symbol} step 0 is already {existing['status']} "
+                    f"({existing['id']})"
+                )
+        entry = profile_entry(
+            profile,
+            symbol=symbol,
+            existing_ids={e["id"] for e in payload["entries"]},
+        )
+        entry["added_at"] = now_iso()
+        entry["added_by"] = "research-hub"
+        payload["entries"].append(entry)
+        return dict(entry)
+
+    return queue.update(mutate)
+
+
+def parent_entry(queue: Queue, entry_id: str) -> dict[str, Any] | None:
+    for entry in queue.load()["entries"]:
+        if entry["id"] == entry_id:
+            return entry
+    return None
+
+
+def check_rerun_possible(parent: dict[str, Any] | None) -> None:
+    if parent is not None and parent.get("profile") and not has_next_step(int(parent["step"])):
+        raise HubQueueConflict(
+            f"{parent['id']} is on the last test step; there is no unused "
+            "period for a rerun"
+        )
+
+
+def queue_approved_rerun(
+    queue: Queue,
+    proposal: dict[str, Any],
+    *,
+    today: date | None = None,
+) -> str:
+    """Append the rerun of an approved proposal once (idempotent per
+    proposal) and return its entry id."""
+    from app.services.research_ai_proposals import rerun_entry
+
+    def mutate(payload: dict[str, Any]) -> str:
+        for existing in payload["entries"]:
+            if existing.get("proposal_id") == str(proposal["id"]):
+                return existing["id"]
+        parent = next(
+            (e for e in payload["entries"] if e["id"] == proposal["queue_entry_id"]),
+            None,
+        )
+        entry = rerun_entry(
+            proposal,
+            existing_ids={e["id"] for e in payload["entries"]},
+            today=today or datetime.now(timezone.utc).date(),
+            parent=parent,
+        )
+        entry["added_at"] = now_iso()
+        entry["added_by"] = "research-hub-approval"
+        payload["entries"].append(entry)
+        return entry["id"]
+
+    return queue.update(mutate)
+
+
+__all__ = [
+    "HubQueueConflict",
+    "QueueError",
+    "ResearchProfileError",
+    "add_profile_test",
+    "check_rerun_possible",
+    "parent_entry",
+    "queue_approved_rerun",
+    "queue_jobs",
+]

@@ -388,8 +388,11 @@ only differs when the two checkouts differ.
 
 ### Research orchestrator
 
-**Status:** implemented 2026-10-20, tested only in CI, **not yet run on the
-VPS**. Research-only, zero PAPER/LIVE authority. An operator can start it
+**Status:** implemented 2026-10-20. Run once on the VPS on 2026-10-20 from
+the research clone (breakout-trend-v2 v2, 2020–2021, BTC/USD) and stopped by
+the operator during validation because breakout-trend-v2 was being fixed;
+no entry has completed on the VPS yet. Research-only, zero PAPER/LIVE
+authority. An operator can start it
 from the research clone; since the AI-proposal change (migration 093) it
 can also run nightly from `tradingcenter-research-orchestrator.timer`
 (02:00 Europe/Stockholm, installed but not yet enabled on the VPS; see
@@ -416,9 +419,13 @@ checkout so the clone stays clean; example in
 | `spec_version` | The runner's frozen `--spec`, e.g. `v2` |
 | `test_period` | `{"start": "2020-01-01", "end": "2021-12-31"}` |
 | `symbols` | e.g. `["BTC/USD"]` |
-| `status` | `pending`, `running`, `completed`, `rejected` or `failed` |
+| `status` | `pending`, `running`, `completed`, `rejected`, `failed` or `skipped_insufficient_data` |
 | `intelligence_poll_seconds` | Optional override, see below |
 | `diagnose_days` | Optional `diagnose --days` (default: the runner's) |
+| `profile`, `step` | A research profile test (see "Research test profiles" below): family, spec, period and poll must match the profile and step exactly |
+
+The queue module (format, validation, locks) is
+`backend/app/services/research_queue.py`, shared by the robot and the API.
 
 The robot writes `started_at`, `finished_at`, `current_step`,
 `run_environment`, `runner`, `result`, `error`, `proposed_verdict` and
@@ -464,7 +471,8 @@ top of the caller's (`set -a; source /etc/tradingcenter/.env; set +a`):
 A non-zero step marks the entry `failed` with the step and log, and the
 robot continues with the next entry. An entry left `running` by a run that
 died is marked `failed` (`orphaned_running_entry`) by the next run, never
-guessed; `reset <id>` puts a failed entry back to `pending`. A completed or
+guessed; `reset <id>` puts a `failed` or `skipped_insufficient_data` entry
+back to `pending`. A completed or
 rejected test is never rerun: a new period or spec is a new entry.
 
 **Outcome.** `rejected` when candidate validation rejected the candidate,
@@ -533,7 +541,9 @@ run on the VPS**. Research only; no PAPER, Risk Guard, v3 or Champion state.
 (oneshot, user `andre`, `PYTHONPATH` = its own checkout, no start timeout)
 runs `run_research_orchestrator.py run` from
 `tradingcenter-research-orchestrator.timer` every night at 02:00
-Europe/Stockholm (`Persistent=true`). `sudo bash
+Europe/Stockholm (`Persistent=true`). Before each entry it runs the pre-run
+data check (see "Research test profiles"): an entry without the candles
+for its period is marked `skipped_insufficient_data` and the run continues. `sudo bash
 deploy/setup-research-orchestrator.sh <release-sha>` installs both units,
 pins the service to a staged release with a `90-tradingcenter-release.conf`
 drop-in (`WorkingDirectory`, `PYTHONPATH` and `ExecStart` on the release)
@@ -546,11 +556,16 @@ while one holds the run lock) and never reruns a rejected entry by itself.
 `completed` without a single trade, the robot calls the
 `research_proposal` AI role (DeepSeek Flash, thinking off, 700 output
 tokens, JSON mode; kill switch `RESEARCH_AI_PROPOSAL_ENABLED`, default
-`true`) once, with the prompt "Du är en trading-expert. Här är resultatet av
-ett strategitest: [DATA]. Förklara på enkel svenska vad problemet är och
-föreslå en konkret åtgärd (t.ex. 'sänk stop-loss till 0,5 ATR'). Svara kort
-och konkret." plus the rule that the action must be exactly one change of a
-parameter in `tillatna_parametrar`. `[DATA]` is the entry, the outcome
+`true`) once, with the prompt (`research-ai-proposal-v2`, the operator's
+wording of 2026-10-21) "Du är en trading-expert. Här är resultatet: [DATA].
+Förklara på enkel svenska vad problemet är. Föreslå EN parameter att ändra
+(t.ex. stop-loss) och ett nytt värde. Välj parametern från denna lista:
+[stoppavstånd min/max, stoppbuffert, ATR-stopp, trail-ATR,
+trail-aktivering, maxhålltid, volymtröskel]." plus the rule to use the exact
+name from `tillatna_parametrar` and a value inside its bounds; the system
+prompt asks for the JSON object `{"forklaring", "parameter",
+"nytt_varde"}`, which is stored as structured data. `[DATA]` is the entry
+(with `teststeg` for a profile test), the outcome
 (candidate status, rejection reason, evidence level, per-symbol metrics,
 rule pass rates) and the allow-listed parameters the strategy has, with
 their current values and bounds
@@ -573,17 +588,22 @@ outcome.
 the strategy does not use, or a minimum stop distance above the maximum,
 fails closed.
 
-**Approval and rerun.** The Research Hub shows a card's latest proposal;
+**Approval and rerun.** The Research Hub shows a job's proposal;
 "Godkänn förslag och kör igen" calls
-`POST /v1/research/proposals/{id}/approve`, which only marks a `proposed`
-proposal `approved` (409 otherwise) and starts nothing. At the start of the
-next `run` the robot turns every approved proposal into one new `pending`
-entry (`<parent>-ai<n>`) with `parameter_overrides` (the parent's overrides
-plus the approved change), `parent_id` and `proposal_id`, on **the next
-unused period of the same length** (starting the day after the parent's
-end); only when that period would not be complete before today is the
-parent's period reused, recorded as `period_reused: true`. The proposal is
-then `queued` with the new entry id, so it is queued once. The entry passes
+`POST /v1/research/proposals/{id}/approve` (409 unless `proposed`). It never
+runs anything. For a **profile test** it appends, at once, one `pending`
+entry on the profile's **next test step** (step 0 → 1 → 2) with
+`parameter_overrides` (the parent's overrides plus the approved change),
+`parent_id` and `proposal_id`, and marks the proposal `queued` with the new
+entry id; on the last step there is no unused period, so the approve is
+refused (409) and the button is not shown. If the API cannot write the
+queue, the proposal stays `approved` and the next `run` queues it the same
+way. For a **free-form operator entry** the next `run` turns the approved
+proposal into an entry (`<parent>-ai<n>`) on the next unused period of the
+same length (starting the day after the parent's end; only when that period
+would not be complete before today is the parent's period reused, recorded
+as `period_reused: true`). Both paths use
+`research_ai_proposals.rerun_entry` and queue a proposal once. The entry passes
 `RESEARCH_PARAMETER_OVERRIDES` to the runner, whose candidate selection
 (`run_breakout_trend_candidates._selected`, shared by all five runners)
 builds a **derived candidate**: the frozen candidate with the change, its
@@ -599,6 +619,79 @@ explanation, parameter, current and proposed value, provider, model,
 tokens, cost, approval and queue timestamps, rerun entry id). The API's
 approve endpoint and the Research Hub cards read it, and the robot writes
 it, so apply it before moving the API or enabling the timer.
+
+### Research test profiles and the semi-automatic test loop
+
+**Status:** implemented 2026-10-21, tested in CI and against a local
+PostgreSQL; **not yet deployed or run on the VPS** (needs `deploy-api` and
+the nightly timer, see below). Research only; no PAPER, Risk Guard, v3,
+Champion or LIVE authority.
+
+The backend owns the test rules, so a wrong combination of strategy,
+timeframe and period cannot be queued from the UI, and a parameter change
+is only ever proven on data it was not derived from
+(`backend/app/services/research_test_profiles.py`, `research-test-profiles-v1`).
+
+**Test steps** (fixed, sequential, non-overlapping): step 0 in-sample
+2020-01-01 – 2021-12-31, step 1 out-of-sample 2022-01-01 – 2023-12-31,
+step 2 out-of-sample 2024-01-01 – 2026-06-30. A new test starts at step 0;
+an approved AI proposal is tested on the next step only; after step 2 there
+is no rerun.
+
+**Profiles** (profile → frozen candidate, timeframe, replay cadence;
+symbols BTC/USD, ETH/USD, XRP/USD, DOGE/USD each):
+
+| Profile | Lineage, spec | Timeframe | `INTELLIGENCE_POLL_SECONDS` |
+|---|---|---|---|
+| `breakout-trend-v2` | `breakout-trend-v2-1h` v2 | 1h | 3600 (every closed 1h candle) |
+| `trend-following` | `trend-following-1d` v3 | 1d | 900 (as the validated v3 runs) |
+| `mean-reversion` | `mean-reversion-60m` v6 | 1h | 900 (v6 sets a 15-minute research cadence) |
+
+A profile entry carries `profile` and `step`, and `research_queue.validate_entry`
+refuses it unless family, spec, period, poll and symbols are exactly the
+profile's; the robot also refuses it (`failed`) when the resolved
+candidate's signal timeframe is not the profile's. Free-form entries from
+the operator's `add --id …` keep working unchanged.
+
+**Pre-run data check** (`backend/app/services/research_data_check.py`,
+`data-check-v1`). Before validating an entry the robot reads
+`historical_candles` (exchange `MARKET_DATA_PROVIDER`) for every symbol and
+every timeframe the genome needs (a synthesized research timeframe on its
+source): the first candle at most one day (or two candles) after the period
+start, the last one at most that long before its end, and at least 90 % of
+the expected candles. Otherwise the entry becomes
+`skipped_insufficient_data` with `data_check` (`missing`, e.g.
+`DOGE/USD 1440m: no_candles`), the reason is logged and the run continues
+with the next entry; nothing is raised. A skipped test can be queued again
+once the data exists.
+
+**Queue API** (Research Hub; it only appends to the queue, the nightly robot
+runs every test):
+
+- `GET /v1/research/profiles`: the profiles with timeframe, symbols and steps.
+- `GET /v1/research/queue`: one job per entry, newest first, with status,
+  step, period, result (trades, net PnL, evidence level, rejection reason),
+  missing data, the strategy's human name and the AI proposal with its
+  approval state from `research_ai_proposals` (`can_approve` only for a
+  `proposed` proposal with a next step).
+- `POST /v1/research/queue` `{"profile", "symbol"}`: appends step 0 (409
+  when that profile, symbol and step is already pending, running,
+  completed or rejected; 400 for an unknown profile or symbol).
+- `POST /v1/research/proposals/{id}/approve`: see "Approval and rerun".
+
+The API and the robot both run as `andre` and share the queue file through
+the same locks; the path is `RESEARCH_ORCHESTRATOR_QUEUE_PATH` (default
+`/var/lib/tradingcenter/research-orchestrator/queue.json`).
+
+```bash
+$PY scripts/run_research_orchestrator.py --queue $Q add --profile breakout-trend-v2 --symbol BTC/USD   # step 0, same as "Starta test"
+```
+
+**Tests.** `backend/tests/test_research_test_profiles.py` (steps, every
+profile resolves to its candidate and timeframe, tampered entries fail,
+next step and last step, data-check rules and a PostgreSQL read, the run
+skipping an entry without data and continuing, queue jobs, API start and
+approve).
 
 ### Research Hub (dashboard)
 
@@ -616,33 +709,34 @@ The dashboard section **Research Hub** (`app/dashboard/research-hub.tsx`,
 nav id `sg-research-hub`, texts in `app/i18n/dashboard/research.ts`) is a
 separate view, not part of Strategy Lab and not the Strategy Advisor:
 
-- **Start form:** dropdowns for strategy family (`breakout-trend-v2`,
-  `trend-following`, `mean-reversion`), timeframe, period and symbol, and a
-  **disabled** "Starta test" button with the tooltip "Kön är inte
-  tillgänglig än. Använd skripten tills vidare." The Test-Robot queue
-  (above) is a JSON file on the VPS without an API, so tests still start
-  from `run_research_orchestrator.py`.
-- **Cards are only the ones the operator added.** The hub starts empty.
-  "Lägg till kort" opens a list of existing walk-forward tests
-  (`GET /v1/research/experiments?experiment_type=walk_forward&limit=200`,
-  filtered by the form's strategy and symbol, without tests that already are
-  cards); "Lägg till" stores the choice with `POST /v1/research/hub/cards`
-  (`{"experiment_id": …}`, idempotent, 404 for an unknown experiment) and the
-  × on a card removes it with `DELETE /v1/research/hub/cards/{id}` (the
-  experiment and its explanations stay). The cards are read from
-  `GET /v1/research/hub/cards` every 30 seconds and are shared by every
-  browser, because they live in the database (`research_hub_cards`).
-- **Card content:** strategy name, lineage, symbol, trade count and a
-  status chip with a colour dot: yellow
-  *Körs* (`status = running`), red *Avvisad* (`summary.evidence_level`
-  `REJECTED`/`TESTED_NOT_SUPPORTED`) or *Misslyckad* (`status = failed`),
-  green *Klar* otherwise. The mapping is pure code in
-  `app/dashboard/research-hub-model.ts`.
-- **Popup:** trades, net PnL, compound return, win rate, Sharpe (annualised
-  window Sharpe from `GET /v1/research/experiments/{id}/windows`, the same
-  formula as the research report), max drawdown (worst window), evidence
-  level and exit reasons (from `summary.diagnosis` when the run was
-  persisted with a diagnosis, else `summary.exit_reason_counts`).
+Since 2026-10-21 (research test profiles, above) the hub is the front of
+the semi-automatic test loop:
+
+- **Start form:** only *Strategi* (the profiles from
+  `GET /v1/research/profiles`) and *Symbol* (that profile's symbols). The
+  timeframe and the step-0 period are shown as text, never chosen.
+  "Starta test" calls `POST /v1/research/queue` and shows "Test köat som
+  … Det körs i natt kl. 02:00."; nothing runs from the dashboard.
+- **Cards are the queue jobs** (`GET /v1/research/queue`, every 30 seconds):
+  name (the strategy's human name once the robot created it, else the
+  profile), profile, symbol, step, trades and a status chip: *Väntar*
+  (`pending`), *Körs* (`running`), *Klar* (`completed`), *Misslyckad*
+  (`rejected` or `failed`), *Saknar data* (`skipped_insufficient_data`).
+  The mapping is pure code in `app/dashboard/research-hub-model.ts`.
+- **Popup:** trades, net PnL, evidence level, the rejection reason or error,
+  the missing data, an applied change, DeepSeek's explanation and proposed
+  change, and "Godkänn förslag och kör igen" when the proposal can be
+  approved; approving queues the next step, closes the popup and shows the
+  queued entry id.
+- **No longer in the UI:** the hand-picked experiment cards ("Lägg till
+  kort"), the timeframe and period dropdowns and the per-experiment
+  "Förklara med AI" button. Their endpoints (`/v1/research/hub/cards`,
+  `/v1/research/explain`) and migration 092's tables stay in the API, unused
+  by the dashboard.
+
+Before 2026-10-21 the hub worked as described below (kept for the endpoints
+that still exist):
+
 - **"Förklara med AI":** `POST /v1/research/explain` with
   `{"experiment_id": …}` (or `{"summary": {...}}`, at most 20,000
   characters). The API loads the experiment and its windows, sends a compact
@@ -699,9 +793,9 @@ cost recording, stored answer, gating, card endpoints),
 `backend/tests/test_research_hub_repository.py` (migration 092 and the
 repository against PostgreSQL) and
 `backend/tests/test_research_hub_dashboard_contract.py` (section wiring,
-only added cards, add and remove, disabled start button, modal with the
-stored answer, explain call, both languages). The card, add/remove and
-AI-request logic is covered by
+form with strategy and symbol only, start only appends to the queue, job
+cards with the five states, popup with result, explanation and approve,
+both languages). The job, form and approve logic is covered by
 `app/dashboard/research-hub-model.test.ts` with Node's built-in runner
 (`npm test`, no extra dependencies); the pytest contract test runs it when
 `node` is installed, so CI exercises it. `tsconfig.json` sets

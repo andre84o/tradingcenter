@@ -3,142 +3,127 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  HUB_CARDS_PATH,
-  HUB_EXPERIMENTS_PATH,
-  addCardRequest,
+  HUB_PROFILES_PATH,
+  HUB_QUEUE_PATH,
   approvePath,
   approveRequest,
   canApprove,
-  cardState,
-  cardTone,
-  detailMetrics,
-  exitReasons,
-  explainRequest,
-  pickableExperiments,
-  removeCardPath,
-  removeCardRequest,
-  tradeCount,
-  windowSharpe,
-  type HubExperiment,
+  jobMetrics,
+  jobName,
+  jobState,
+  jobTone,
+  selectedProfile,
+  selectedSymbol,
+  startRequest,
+  type HubJob,
+  type HubProfile,
+  type JobProposal,
 } from "./research-hub-model.ts";
 
-const base: HubExperiment = {
-  id: "e1",
-  name: "breakout-trend-v2 A BTC/USD",
-  status: "completed",
-  symbol: "BTC/USD",
-  lineage: "breakout-trend-v2-1h",
-  strategy_type: "research_rule_spec_v1",
-  summary: {
-    strategy: {
-      trade_count: 12,
-      net_pnl_usd: "4.25",
-      compound_return_pct: "3.1",
-      win_rate_pct: "41.7",
-      worst_max_drawdown_pct: "2.4",
-    },
-    evidence_level: "EXPLORATORY_SIGNAL",
+const profiles: HubProfile[] = [
+  {
+    key: "breakout-trend-v2",
+    label: "Breakout trend v2 (1h)",
+    strategy_family: "breakout-trend-v2-1h",
+    spec_version: "v2",
+    timeframe: "1h",
+    timeframe_minutes: 60,
+    symbols: ["BTC/USD", "ETH/USD"],
+    steps: [{ step: 0, kind: "in_sample", start: "2020-01-01", end: "2021-12-31" }],
   },
+  {
+    key: "trend-following",
+    label: "Trend following v3 (1d)",
+    strategy_family: "trend-following-1d",
+    spec_version: "v3",
+    timeframe: "1d",
+    timeframe_minutes: 1440,
+    symbols: ["ETH/USD"],
+    steps: [{ step: 0, kind: "in_sample", start: "2020-01-01", end: "2021-12-31" }],
+  },
+];
+
+const proposal: JobProposal = {
+  id: "p1",
+  status: "proposed",
+  explanation: "Stoppet ligger för nära.",
+  parameter: "stop_min_distance_atr",
+  current_value: "1",
+  proposed_value: "0.6",
+  invalid_reason: null,
+  rerun_entry_id: null,
+  has_next_step: true,
+  can_approve: true,
 };
 
-test("cards are green when completed, red when rejected or failed, yellow when running", () => {
-  assert.equal(cardState(base), "completed");
-  assert.equal(cardTone(cardState(base)), "pos");
-  const rejected = { ...base, summary: { ...base.summary, evidence_level: "REJECTED" } };
-  assert.equal(cardState(rejected), "rejected");
-  assert.equal(cardTone(cardState(rejected)), "neg");
-  assert.equal(cardState({ ...base, status: "failed" }), "failed");
-  assert.equal(cardTone("failed"), "neg");
-  assert.equal(cardState({ ...base, status: "running" }), "running");
-  assert.equal(cardTone("running"), "warn");
+const job: HubJob = {
+  id: "breakout-trend-v2-btc-usd-s0",
+  profile: "breakout-trend-v2",
+  profile_label: "Breakout trend v2 (1h)",
+  strategy_family: "breakout-trend-v2-1h",
+  spec_version: "v2",
+  step: 0,
+  step_kind: "in_sample",
+  test_period: { start: "2020-01-01", end: "2021-12-31" },
+  symbols: ["BTC/USD"],
+  status: "rejected",
+  result: { trade_count: 0, net_pnl_usd: "0", evidence_level: "REJECTED", rejection_reason: "insufficient_trades" },
+  ai_proposal: proposal,
+};
+
+test("queue statuses map to the five card states", () => {
+  assert.equal(jobState({ status: "pending" }), "pending");
+  assert.equal(jobState({ status: "running" }), "running");
+  assert.equal(jobState({ status: "completed" }), "completed");
+  assert.equal(jobState({ status: "rejected" }), "failed");
+  assert.equal(jobState({ status: "failed" }), "failed");
+  assert.equal(jobState({ status: "skipped_insufficient_data" }), "missing_data");
+  assert.equal(jobTone("pending"), "warn");
+  assert.equal(jobTone("completed"), "pos");
+  assert.equal(jobTone("failed"), "neg");
+  assert.equal(jobTone("missing_data"), "neutral");
 });
 
-test("card and modal read the persisted summary", () => {
-  assert.equal(tradeCount(base), 12);
-  assert.equal(tradeCount({ ...base, summary: { trade_count: 3 } }), 3);
-  assert.deepEqual(detailMetrics(base), {
-    trades: 12,
-    netPnlUsd: 4.25,
-    compoundReturnPct: 3.1,
-    winRatePct: 41.7,
-    maxDrawdownPct: 2.4,
-    evidenceLevel: "EXPLORATORY_SIGNAL",
+test("card name and metrics", () => {
+  assert.equal(jobName(job), "Breakout trend v2 (1h)");
+  assert.equal(jobName({ ...job, strategy_full_name: "Björn Bengtsson" }), "Björn Bengtsson");
+  assert.deepEqual(jobMetrics(job), {
+    trades: 0,
+    netPnlUsd: 0,
+    evidenceLevel: "REJECTED",
+    rejectionReason: "insufficient_trades",
+  });
+  assert.deepEqual(jobMetrics({ result: null }), {
+    trades: null,
+    netPnlUsd: null,
+    evidenceLevel: null,
+    rejectionReason: null,
   });
 });
 
-test("exit reasons prefer the persisted diagnosis", () => {
-  const withDiagnosis = {
-    ...base,
-    summary: {
-      ...base.summary,
-      exit_reason_counts: { signal_exit: 1 },
-      diagnosis: { trade_diagnosis: [{ exit_reasons: { research_atr_trailing_stop_exit: 7 } }] },
-    },
-  };
-  assert.deepEqual(exitReasons(withDiagnosis), { research_atr_trailing_stop_exit: 7 });
-  assert.deepEqual(
-    exitReasons({ ...base, summary: { exit_reason_counts: { signal_exit: 1 } } }),
-    { signal_exit: 1 },
-  );
+test("the form picks a profile and one of its symbols only", () => {
+  assert.equal(selectedProfile(profiles, "")?.key, "breakout-trend-v2");
+  assert.equal(selectedProfile(profiles, "trend-following")?.key, "trend-following");
+  assert.equal(selectedProfile([], "x"), null);
+  assert.equal(selectedSymbol(profiles[0], "ETH/USD"), "ETH/USD");
+  // A symbol the newly chosen profile does not have falls back to its first.
+  assert.equal(selectedSymbol(profiles[1], "BTC/USD"), "ETH/USD");
 });
 
-test("window Sharpe matches the report formula", () => {
-  const windows = [1, 3, -1, 5].map((r, i) => ({
-    test_start: `2022-0${i + 1}-01T00:00:00Z`,
-    test_end: new Date(Date.parse(`2022-0${i + 1}-01T00:00:00Z`) + 90 * 86_400_000).toISOString(),
-    strategy_return_pct: String(r),
-  }));
-  // mean 2, sample sd sqrt(20/3), annualised by sqrt(365/90).
-  const expected = (2 / Math.sqrt(20 / 3)) * Math.sqrt(365 / 90);
-  assert.ok(Math.abs((windowSharpe(windows) ?? 0) - expected) < 1e-9);
-  assert.equal(windowSharpe(windows.slice(0, 1)), null);
-});
-
-test("the add list matches the form and skips tests that already are cards", () => {
-  const eth = { ...base, id: "e2", symbol: "ETH/USD" };
-  const trend = { ...base, id: "e3", lineage: "trend-following-1d" };
-  const rows = [base, eth, trend];
-  assert.deepEqual(pickableExperiments(rows, "", "").map((e) => e.id), ["e1", "e2", "e3"]);
-  assert.deepEqual(pickableExperiments(rows, "breakout-trend-v2", "").map((e) => e.id), ["e1", "e2"]);
-  assert.deepEqual(pickableExperiments(rows, "", "ETH/USD").map((e) => e.id), ["e2"]);
-  assert.deepEqual(pickableExperiments(rows, "", "", ["e1", "e3"]).map((e) => e.id), ["e2"]);
-});
-
-test("adding and removing a card call the hub endpoints", () => {
-  const add = addCardRequest("e1", "tok");
-  assert.equal(add.method, "POST");
-  assert.deepEqual(JSON.parse(String(add.body)), { experiment_id: "e1" });
-  assert.equal(HUB_CARDS_PATH, "/v1/research/hub/cards");
-  assert.equal(removeCardPath("e1"), "/v1/research/hub/cards/e1");
-  const remove = removeCardRequest("tok");
-  assert.equal(remove.method, "DELETE");
-  assert.equal(remove.body, undefined);
-});
-
-test("the AI call posts the experiment id to the explain endpoint", () => {
-  const init = explainRequest("e1", "tok");
+test("start sends a profile and a symbol, nothing else", () => {
+  const init = startRequest("breakout-trend-v2", "BTC/USD", "tok");
   assert.equal(init.method, "POST");
-  assert.deepEqual(JSON.parse(String(init.body)), { experiment_id: "e1" });
+  assert.deepEqual(JSON.parse(String(init.body)), { profile: "breakout-trend-v2", symbol: "BTC/USD" });
   assert.equal((init.headers as Record<string, string>).Authorization, "Bearer tok");
-  assert.equal(HUB_EXPERIMENTS_PATH, "/v1/research/experiments?experiment_type=walk_forward&limit=200");
+  assert.equal(HUB_QUEUE_PATH, "/v1/research/queue");
+  assert.equal(HUB_PROFILES_PATH, "/v1/research/profiles");
 });
 
-test("only a proposed AI proposal can be approved, through the approve endpoint", () => {
-  const proposal = {
-    id: "p1",
-    status: "proposed" as const,
-    explanation: "Stoppet ligger för nära.",
-    parameter: "stop_min_distance_atr",
-    current_value: "1",
-    proposed_value: "0.6",
-    created_at: "2026-10-21T00:00:00Z",
-    rerun_entry_id: null,
-  };
+test("only an approvable proposal shows the button", () => {
   assert.equal(canApprove(proposal), true);
-  assert.equal(canApprove({ ...proposal, status: "invalid", parameter: null, proposed_value: null }), false);
-  assert.equal(canApprove({ ...proposal, status: "approved" }), false);
-  assert.equal(canApprove({ ...proposal, status: "queued", rerun_entry_id: "x-ai1" }), false);
+  assert.equal(canApprove({ ...proposal, can_approve: false, has_next_step: false }), false);
+  assert.equal(canApprove({ ...proposal, id: null }), false);
   assert.equal(canApprove(null), false);
-  assert.equal(approvePath("p1"), "/v1/research/proposals/p1/approve");
+  assert.equal(approvePath("a b"), "/v1/research/proposals/a%20b/approve");
   assert.equal(approveRequest("tok").method, "POST");
 });

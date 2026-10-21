@@ -103,6 +103,30 @@ class PostgresResearchHubRepository:
                 f"Research Hub cards unavailable: {type(exc).__name__}"
             ) from exc
 
+    async def strategy_names(
+        self, *, candidate_ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Candidate id -> human name and number, for the queue job cards."""
+        ids = [i for i in candidate_ids if i]
+        if not ids:
+            return {}
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select id::text as id, full_name, strategy_number
+                          from public.strategy_candidates
+                         where id::text = any(%s)
+                        """,
+                        (ids,),
+                    )
+                    return {row["id"]: dict(row) for row in await cur.fetchall()}
+        except Exception as exc:
+            raise ResearchHubRepositoryError(
+                f"Strategy names unavailable: {type(exc).__name__}"
+            ) from exc
+
     async def add_card(
         self, *, experiment_id: UUID, added_by: str | None
     ) -> bool:
