@@ -7,6 +7,13 @@ from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.ai.providers import AIProviderClient, ProviderResult
+from app.services.research_direction import (
+    is_parked_direction,
+    normalize_direction,
+    normalize_pair_key,
+    pair_id_for,
+    short_side_park_summary,
+)
 
 
 class ResearchRuleError(RuntimeError):
@@ -145,6 +152,8 @@ FEATURE_VALUE_GUIDANCE = {
     "market_structure_shift_bullish": "boolean",
     "market_structure_shift_bearish": "boolean",
 }
+# Legacy reference only: extraction now emits exactly one side per
+# candidate (see app.services.research_direction.normalize_direction).
 SUPPORTED_DIRECTIONS = {
     "long",
     "short",
@@ -482,7 +491,11 @@ def extraction_prompt(
             {
                 "title": "short strategy hypothesis name",
                 "hypothesis": "falsifiable statement",
-                "direction": "long|short|both",
+                "direction": "long|short",
+                "pair_id": (
+                    "short shared id for the long and the short "
+                    "side of one two-sided strategy, else null"
+                ),
                 "trading_style": "day|swing|unspecified",
                 "entry_rules": [
                     {
@@ -690,6 +703,17 @@ Supported comparison operators:
 {sorted(SUPPORTED_OPERATORS)}
 
 Extract at most {max_candidates} distinct strategy hypotheses.
+
+DIRECTION (mandatory): every candidate is exactly one side, "long" or
+"short". Never return "both". When the source describes a two-sided strategy
+(for example buy the upside breakout and sell the downside breakout), return
+TWO candidates: one "long" and one "short", each with its own entry_rules,
+exit_rules, risk_rules, evidence and citations taken from the part of the
+source that describes that side, and the same short "pair_id" string on
+both. A one-sided candidate has "pair_id": null. If the source does not make
+clear which side a rule belongs to, do not guess a side: return the candidate
+with "direction": "unspecified" and say why in uncertainties. Both sides
+count toward the candidate limit.
 
 {focus_block}
 
@@ -899,11 +923,16 @@ def normalize_extraction(
         if not title or not hypothesis:
             continue
 
-        direction = str(
-            raw.get("direction") or "both"
-        ).strip().lower()
-        if direction not in SUPPORTED_DIRECTIONS:
-            direction = "both"
+        # Never default to "both" and never guess a side: anything other
+        # than long/short is kept but marked ambiguous (parked later).
+        direction, direction_ambiguous = normalize_direction(
+            raw.get("direction")
+        )
+        pair_key = (
+            normalize_pair_key(raw.get("pair_id"))
+            if not direction_ambiguous
+            else None
+        )
 
         style = str(
             raw.get("trading_style")
@@ -1176,6 +1205,8 @@ def normalize_extraction(
                 "title": title,
                 "hypothesis": hypothesis,
                 "direction": direction,
+                "direction_ambiguous": direction_ambiguous,
+                "pair_key": pair_key,
                 "trading_style": style,
                 **rule_sets,
                 "risk_rules": {
@@ -1695,11 +1726,20 @@ def candidate_record(
         "research-video-"
         + digest[:12]
     )
+    direction, direction_ambiguous = normalize_direction(
+        candidate.get("direction")
+    )
+    if candidate.get("direction_ambiguous"):
+        direction_ambiguous = True
+    pair_key = (
+        normalize_pair_key(candidate.get("pair_key"))
+        if not direction_ambiguous
+        else None
+    )
+    pair_id = pair_id_for(source_id, pair_key)
     rule_spec = {
         "version": "research_rule_spec_v1",
-        "direction": candidate.get(
-            "direction"
-        ),
+        "direction": direction,
         "trading_style": candidate.get(
             "trading_style"
         ),
@@ -1735,7 +1775,8 @@ def candidate_record(
         "exit_logic": "any",
     }
 
-    return {
+    parked = is_parked_direction(direction)
+    record = {
         "id": candidate_id,
         "extraction_schema_version": RULE_FEATURE_SCHEMA_VERSION,
         "title": candidate["title"],
@@ -1747,12 +1788,12 @@ def candidate_record(
             "statement": candidate[
                 "hypothesis"
             ],
-            "direction": candidate.get(
-                "direction"
-            ),
+            "direction": direction,
             "trading_style": candidate.get(
                 "trading_style"
             ),
+            "direction_ambiguous": direction_ambiguous,
+            "pair_id": pair_id,
             "uncertainties": candidate.get(
                 "uncertainties"
             )
@@ -1846,9 +1887,41 @@ def candidate_record(
                     "advisory_only"
                 ),
             },
+            "direction": {
+                "direction": direction,
+                "direction_ambiguous": direction_ambiguous,
+                "pair_id": pair_id,
+                "pair_key": pair_key,
+                "parked": parked,
+            },
         },
         "status": "draft",
     }
+    return park_non_long_record(record)
+
+
+def park_non_long_record(record: dict[str, Any]) -> dict[str, Any]:
+    """A short or ambiguous candidate is parked at creation, never queued
+    for the long-only validation and never rejected for its side."""
+    direction_info = (record.get("evidence") or {}).get("direction") or {}
+    direction = direction_info.get("direction") or (
+        (record.get("genome") or {}).get("rule_spec") or {}
+    ).get("direction")
+    if not is_parked_direction(direction):
+        record["status"] = "draft"
+        record.pop("validation_summary", None)
+        return record
+    record["status"] = "needs_feature"
+    record["validation_summary"] = short_side_park_summary(
+        candidate=record,
+        direction=direction,
+        ambiguous=direction_info.get("direction_ambiguous"),
+        base={
+            "lineage": record.get("lineage"),
+            "strategy_type": record.get("strategy_type"),
+        },
+    )
+    return record
 
 
 def concepts_by_segment(

@@ -116,9 +116,14 @@ Feature Builder's above `reextract_required` reason, Capability Center now
 reports `incomplete_research_input / source_parameters_not_grounded`, not
 `missing_capability / feature_missing`, while preserving the raw gap code.
 This is diagnosis only. Other missing capabilities, primitives and external
-data are classified as before. The existing candidate remains `rejected`
-for `long_only_spot_adapter`; its recorded B2.1 remediation remains
-`remediation_blocked / rejected_candidate_not_remediable`. The UI must not
+data are classified as before. The existing candidate was `rejected`
+for `long_only_spot_adapter`; when that is its only hard blocker, migration
+`099_research_short_side_parking.sql` (2026-10-22, see "Short-side gap"
+below) moves it to the parked state `needs_feature / short_side_execution`,
+and this gap is then shown `closed_no_action` / `candidate_parked_short_side`
+behind the short-side gap. Its recorded B2.1 remediation remains
+`remediation_blocked / rejected_candidate_not_remediable`; nothing reopens
+it. The UI must not
 claim that re-extraction is queued or that the gap is resolved. A new
 source-grounded candidate/spec and a later resolved A3 re-observation would
 be required to close the capability gap. No old candidate is reopened,
@@ -238,12 +243,46 @@ top of it.
 | `awaiting_merge`, `awaiting_deploy`, `awaiting_verification` | pr | PR open; merged; merge commit contained in the running release |
 | `awaiting_verification` | pr | also: B3 generated the feature or remediation finished, no newer observation yet |
 | `blocked`, `failed` | blocked | remediation blocked, re-extraction failed or exhausted, approved action without automation, remediation or repair did not resolve |
-| `closed_no_action` | closed | operator rejected, or the candidate is rejected/archived/failed (no longer tested; severity none, action `candidate_closed`) |
+| `closed_no_action` | closed | operator rejected, or the candidate is rejected/archived/failed (no longer tested; severity none, action `candidate_closed`), or another gap of a candidate parked for short-side execution (waiting on `candidate_parked_short_side`, action `candidate_parked_short_side`) |
 | `resolved_verified` | resolved | the latest observation classifies the gap as resolved |
 
 "Pågår" (working) is never shown for `AUTO_BUILDABLE`, an approval, a
 re-read request or a recorded need. "Löst" is never shown for an AI answer
 or a PR.
+
+### Short-side gap (2026-10-22)
+
+Status: implemented in the repository with migration
+`099_research_short_side_parking.sql`; not yet deployed or verified on the
+VPS. Contract: `docs/research-document-books.md`, "Direction".
+
+Short and ambiguous research candidates are parked as `needs_feature` with
+`validation_summary.feature_gap.feature = 'short_side_execution'` instead of
+being rejected for `long_only_spot_adapter`. Each one has a gap row written
+by the research repository (not by the Feature Builder or A3):
+`normalized_feature_key = 'short_side_execution'`, `status = 'blocked'`,
+`gap_domain = 'external_gap'`, `gap_code = 'SHORT_SIDE_EXECUTION_MISSING'`,
+`resolver_version = capability_classifier_version = 'short-side-park-v1'`,
+`capability_ir.missing_requirements = [execution.short_side (target),
+analysis.backtest.short_side_adapter (dependency)]`. The dashboard query
+also returns `candidate_parked_feature`.
+
+Diagnosis: class `missing_capability`, cause
+`short_side_execution_missing` (verified), status
+`needs_external_development`, owner operator, waiting on
+`short_side_execution`, no script, action `build_short_side_execution`,
+impact `short_side_candidate_parked`, so ten parked short strategies show
+one issue "short side execution". It is never auto-repaired:
+`auto_repair_allowed_by_class` is false (`NEVER_AUTO_REPAIR_CAUSES`),
+`assess_repair` refuses the class, and the automatic AI analysis only takes
+`registry_mapping`/`unknown`/`code_defect`/`stale_metadata`. The B1 input
+(`list_capability_gap_observation_rows`) and the backfill input skip
+resolver `short-side-park-v1`, so no B1/B2/B3 step or re-classification
+touches it. The other gaps of a parked candidate are `closed_no_action`
+(waiting on `candidate_parked_short_side`). The A3 classifier and B1 policy
+are unchanged. Short execution itself needs an explicit operator decision
+and a separate change of PAPER/LIVE, Risk Guard and the backtest adapter;
+nothing here enables it.
 
 ### Grouping
 
@@ -639,5 +678,7 @@ with fakes), `test_capability_repair_run_binding.py` (one run per dispatch,
 OIDC, the authorize endpoint, concurrency and audit against PostgreSQL),
 `test_capability_repair_policy.py` (policy, check script, `test-gate`,
 workflow structure), `test_strategy_scoped_isolation.py`,
-`test_capability_center_dashboard_contract.py`, and
+`test_capability_center_dashboard_contract.py`,
+`test_research_direction_parking.py` (short-side gap diagnosis, no auto
+repair, parked candidates' other gaps closed), and
 `app/dashboard/capability-center-model.test.ts` (`npm test`).

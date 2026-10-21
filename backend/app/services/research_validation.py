@@ -12,6 +12,10 @@ from uuid import UUID
 from app.config import Settings
 from app.domain.models import BacktestMode
 from app.services.backtest import run_multitimeframe_backtest
+from app.services.research_direction import (
+    is_parked_direction,
+    short_side_park_summary,
+)
 from app.services.research_rules import entry_rule_contradictions
 from app.services.research_test_profiles import RESEARCH_WINDOW_CAPITAL_USD
 from app.services.research_validation_checkpoint import (
@@ -1110,8 +1114,10 @@ async def validate_strategy_candidate(
     hard_blockers: list[str] = []
     if contradictions:
         hard_blockers.append("contradictory_entry_rules")
-    if direction != "long":
-        hard_blockers.append("long_only_spot_adapter")
+    # The adapter is long-only spot. A short or ambiguous candidate is not
+    # rejected for its side: it is parked below (needs_feature,
+    # short_side_execution) unless another hard blocker rejects it.
+    direction_parked = is_parked_direction(direction)
 
     required_timeframes = set(
         required_timeframes_for_genome(genome)
@@ -1222,7 +1228,24 @@ async def validate_strategy_candidate(
         "rule_trading_style": rule_trading_style,
     }
 
+    if direction_parked and not hard_blockers:
+        return "needs_feature", short_side_park_summary(
+            candidate=candidate,
+            direction=direction,
+            ambiguous=bool(
+                (candidate.get("hypothesis") or {}).get("direction_ambiguous")
+                if isinstance(candidate.get("hypothesis"), dict)
+                else False
+            )
+            or None,
+            base=base_summary,
+        )
+
     if hard_blockers:
+        if direction_parked:
+            # Rejected for another blocker; the side is recorded last so the
+            # rejection reason stays the other blocker.
+            hard_blockers.append("long_only_spot_adapter")
         return "rejected", {
             **base_summary,
             "rejection_reason": hard_blockers[0],

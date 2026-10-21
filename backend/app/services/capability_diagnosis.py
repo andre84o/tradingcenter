@@ -138,6 +138,15 @@ _ACTIVE_JOB_STATUSES = {
 }
 _TERMINAL_CANDIDATE_STATUSES = {"rejected", "archived", "failed"}
 
+# Short-side parking (app.services.research_direction): a short or
+# ambiguous research candidate is parked as needs_feature with the feature
+# gap ``short_side_execution``. Its own gap row is a known external
+# capability gap (short execution + a short-capable backtest adapter), never
+# a defect and never auto-repaired. Its other feature gaps wait behind it.
+SHORT_SIDE_GAP_CODE = "SHORT_SIDE_EXECUTION_MISSING"
+SHORT_SIDE_FEATURE = "short_side_execution"
+SHORT_SIDE_CAUSE = "short_side_execution_missing"
+
 
 def _text(value: Any) -> str:
     return str(value or "").strip()
@@ -223,6 +232,14 @@ def classify_problem(row: dict[str, Any]) -> dict[str, Any]:
         return {
             "class": "resolved",
             "cause_code": "gap_resolved",
+            "certainty": "verified",
+            "hypotheses": [],
+        }
+
+    if code == SHORT_SIDE_GAP_CODE:
+        return {
+            "class": "missing_capability",
+            "cause_code": SHORT_SIDE_CAUSE,
             "certainty": "verified",
             "hypotheses": [],
         }
@@ -500,6 +517,17 @@ def _workflow(
     if problem_class == "resolved":
         return result("resolved_verified", "none", "nothing")
 
+    if problem["cause_code"] == SHORT_SIDE_CAUSE:
+        # Waits for a product decision and development (short execution
+        # and a short-capable backtest adapter); no script or worker step.
+        return result(
+            "needs_external_development", "operator", "short_side_execution"
+        )
+    if _text(row.get("candidate_parked_feature")) == SHORT_SIDE_FEATURE:
+        # Another gap of a candidate parked for its side: nothing to do
+        # until short execution exists (as for a closed candidate).
+        return result("closed_no_action", "none", "candidate_parked_short_side")
+
     if approval_current and approval_status == "OPERATOR_REJECTED":
         return result("closed_no_action", "none", "operator_rejected")
 
@@ -628,6 +656,7 @@ _ACTION_BY_CAUSE = {
     "builder_registry_disagreement": "investigate_builder_registry",
     "unclassified_resolver_state": "investigate_resolver",
     "unsupported_gap_code": "investigate_resolver",
+    SHORT_SIDE_CAUSE: "build_short_side_execution",
     "gap_resolved": "none",
 }
 
@@ -640,6 +669,8 @@ NEVER_AUTO_REPAIR_CLASSES = {
     "insufficient_test_history",
     "resolved",
 }
+# Causes that are never auto-repaired whatever their class.
+NEVER_AUTO_REPAIR_CAUSES = {SHORT_SIDE_CAUSE}
 
 
 def _source_label(row: dict[str, Any]) -> str | None:
@@ -704,9 +735,15 @@ def diagnose_capability_case(
     builder_status, builder_reason = _builder(row)
     action = _ACTION_BY_CAUSE.get(problem["cause_code"], "investigate_resolver")
     candidate_closed = workflow["waiting_on"] == "candidate_terminal"
+    candidate_parked = workflow["waiting_on"] == "candidate_parked_short_side"
     if candidate_closed:
         action = "candidate_closed"
-    auto_repair_blocked = problem["class"] in NEVER_AUTO_REPAIR_CLASSES
+    elif candidate_parked:
+        action = "candidate_parked_short_side"
+    auto_repair_blocked = (
+        problem["class"] in NEVER_AUTO_REPAIR_CLASSES
+        or problem["cause_code"] in NEVER_AUTO_REPAIR_CAUSES
+    )
 
     return {
         "id": f"case:{candidate_id}:{feature_key}",
@@ -724,6 +761,10 @@ def diagnose_capability_case(
             "impact_code": (
                 "candidate_closed"
                 if candidate_closed
+                else "candidate_parked_short_side"
+                if candidate_parked
+                else "short_side_candidate_parked"
+                if problem["cause_code"] == SHORT_SIDE_CAUSE
                 else "none"
                 if severity == "none"
                 else "blocks_candidate_research_validation"
