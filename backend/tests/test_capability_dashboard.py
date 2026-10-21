@@ -402,3 +402,14 @@ def test_open_case_leads_an_issue_with_closed_cases() -> None:
     )
     assert notices[0]["workflow"]["status"] == "awaiting_automatic_step"
     assert notices[0]["status_counts"] == {"awaiting_automatic_step": 1, "closed_no_action": 1}
+
+
+def test_blocked_remediation_carries_its_stored_reason() -> None:
+    case = _case(
+        approval_status="OPERATOR_APPROVED",
+        requested_action="REVIEW_FEATURE_SPEC",
+        remediation_event_type="remediation_blocked",
+        remediation_reason="rejected_candidate_not_remediable",
+    )
+    assert case["workflow"]["status"] == "blocked"
+    assert case["workflow"]["reason"] == "rejected_candidate_not_remediable"

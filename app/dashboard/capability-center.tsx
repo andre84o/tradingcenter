@@ -93,7 +93,10 @@ function useTexts() {
     status: (s: string) => labelFor(c.statuses, s),
     cls: (s: string) => labelFor(c.classes, s),
     owner: (s: string) => labelFor(c.owners, s),
-    waiting: (s: string) => labelFor(c.waiting, s),
+    waiting: (w: { waiting_on: string; reason?: string | null }) =>
+      fill(labelFor(c.waiting, w.waiting_on), {
+        reason: labelFor(c.remediationReasons, w.reason ?? "unknown"),
+      }),
     action: (s: string) => labelFor(c.actions, s),
     cause: (s: string) => labelFor(c.causes, s),
     problem: (i: CapabilityIssue) =>
@@ -152,7 +155,7 @@ function IssueCard({ issue, repair, onOpen }: { issue: CapabilityIssue; repair?:
         <Row k={c.card.recommendation}>{tx.action(issue.action.code)}</Row>
         <Row k={c.card.owner}>{tx.owner(issue.workflow.owner)}</Row>
         <Row k={c.card.cost}>{costText(issue, repair, c)}</Row>
-        <Row k={c.card.next}>{tx.waiting(issue.workflow.waiting_on)}</Row>
+        <Row k={c.card.next}>{tx.waiting(issue.workflow)}</Row>
       </div>
     </button>
   );
@@ -431,7 +434,7 @@ function CapabilityIssueDetail({
           {asm?.auto_repair_eligible && settings && <p className="text-xs text-slate-600">{fill(c.repair.estimate, { usd: usd4(settings.budget_usd) })}</p>}
         </Section>
         <Section q={c.detail.q9}>
-          <p>{tx.waiting(issue.workflow.waiting_on)}</p>
+          <p>{tx.waiting(issue.workflow)}</p>
           <p className="text-xs text-slate-600">
             {job ? `${c.detail.activeJob}: ${job.kind} ${job.id ?? ""} (${job.status}${job.leased ? ", leased" : ""})` : c.detail.noActiveJob}
             {" · "}

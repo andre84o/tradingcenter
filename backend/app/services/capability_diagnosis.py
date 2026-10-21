@@ -465,6 +465,7 @@ def _workflow(
         *,
         script: str | None = None,
         automatic: bool = False,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         return {
             "status": status,
@@ -473,6 +474,7 @@ def _workflow(
             "waiting_on": waiting_on,
             "script": script,
             "automatic": automatic,
+            "reason": reason,
             "active_job": active,
             "attempts": int(attempts) if attempts is not None else None,
             "max_attempts": max_reextraction_attempts,
@@ -497,7 +499,12 @@ def _workflow(
         return result("awaiting_verification", "research_worker", "reobservation")
 
     if remediation == "remediation_blocked":
-        return result("blocked", "operator", "remediation_blocked")
+        return result(
+            "blocked",
+            "operator",
+            "remediation_blocked",
+            reason=_text(row.get("remediation_reason")) or None,
+        )
     if reextraction == "failed":
         return result("failed", "developer", "reextraction_failed")
     if remediation == "remediation_queued" and reextraction == "completed":
