@@ -30,14 +30,6 @@ export const dashboard = {
       heatNone: "Heat —",
       footer: "{open} öppna · {retired} pensionerade · gen {gen}",
     },
-    fleet: {
-      title: "Flotta",
-      active: "Aktiva",
-      retired: "Pensionerade",
-      generations: "Generationer",
-      openRisk: "Öppen risk",
-      pos: "{n} pos",
-    },
     positions: {
       title: "Öppna positioner — live-risk",
       expand: "Visa öppna positioner",
@@ -208,14 +200,6 @@ export const dashboard = {
       heatStatus: "Heat {status}",
       heatNone: "Heat —",
       footer: "{open} open · {retired} retired · gen {gen}",
-    },
-    fleet: {
-      title: "Fleet",
-      active: "Active",
-      retired: "Retired",
-      generations: "Generations",
-      openRisk: "Open risk",
-      pos: "{n} pos",
     },
     positions: {
       title: "Open positions — live risk",

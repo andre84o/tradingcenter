@@ -409,21 +409,6 @@ export const learning = {
       footnote:
         "Staplarna visar snittlig förutsagd konfidens; prickarna visar observerad andel (grön över / röd under). Endast observationellt · {n} stängda trades · {date}.",
     },
-    regime: {
-      title: "Regim",
-      noMarketData: "Ingen marknadsdata.",
-      primary: "Primär",
-      direction: "Riktning",
-      volatility: "Volatilitet",
-      trendAgreement: "Trendsamstämmighet",
-      localEqualsMacro: "lokal = macro",
-      localBias: "Lokal bias",
-      macroBias: "Macro-bias",
-      symbol: "Symbol",
-      newsRegime: "Nyhetsregim",
-      timeframes: "{n} tidsramar · quant-bias",
-      endpointUnavailable: " (regim-endpoint ej tillgänglig)",
-    },
     enums: {
       jobStatus: {
         running: "pågår",
@@ -877,21 +862,6 @@ export const learning = {
       supportThin: "thin",
       footnote:
         "Reliability bars show mean predicted confidence; dots show observed rate (green above / red below). Observational only · {n} closed trades · {date}.",
-    },
-    regime: {
-      title: "Regime",
-      noMarketData: "No market data.",
-      primary: "Primary",
-      direction: "Direction",
-      volatility: "Volatility",
-      trendAgreement: "Trend agreement",
-      localEqualsMacro: "local = macro",
-      localBias: "Local bias",
-      macroBias: "Macro bias",
-      symbol: "Symbol",
-      newsRegime: "News regime",
-      timeframes: "{n} timeframes · quant bias",
-      endpointUnavailable: " (regime endpoint unavailable)",
     },
     enums: {
       jobStatus: {

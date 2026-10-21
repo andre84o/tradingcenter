@@ -29,7 +29,6 @@ import {
   ResearchTiles,
   LearningTiles,
   CalibrationTable,
-  RegimeTile,
   CorrelatedExposurePanel,
   ColonyTile,
   type ColonyAgent,
@@ -130,10 +129,8 @@ type AgentRow = ColonyAgent;
 
 /* Tile heights (px) measured from the demo at 1920px; overflow scrolls inside. */
 const H = {
-  /* +48 for the AI roster line in the portfolio tile; regime and fleet share its 1920px row. */
+  /* 300 + 48 for the AI roster line. */
   portfolio: 348,
-  regime: 348,
-  fleet: 348,
   positions: 285,
   colony: 440,
   advisor: 720,
@@ -376,19 +373,6 @@ export function SageDashboard({
   const aiAgents = monitoring?.ai_agents ?? [];
   const capSummary = useCapabilities(apiUrl).data?.summary ?? null;
 
-  /* --- Regime (derived from the real multi-timeframe quant bias) --- */
-  const regimeSymbol = symbols.includes("BTC/USD") ? "BTC/USD" : symbols[0] ?? null;
-  const regimeRows = quantRows.filter((q) => q.symbol === regimeSymbol);
-  const dirOf = (b: string | null | undefined) =>
-    b && /up|bull|long/.test(b) ? "bullish" : b && /down|bear|short/.test(b) ? "bearish" : "neutral";
-  const dirCounts = regimeRows.reduce<Record<string, number>>((acc, r) => {
-    const d = dirOf(r.bias);
-    acc[d] = (acc[d] ?? 0) + 1;
-    return acc;
-  }, {});
-  const regimeDirection = Object.entries(dirCounts).sort((x, y) => y[1] - x[1])[0]?.[0] ?? "neutral";
-  const trendAgreement = regimeRows.length > 0 ? (dirCounts[regimeDirection] ?? 0) / regimeRows.length : 0;
-
   /* --- Open positions: owning agent, by id from the colony roster --- */
   const agentById = new Map(agents.map((a) => [a.id, a]));
   const agentName = (id: string) => {
@@ -455,7 +439,7 @@ export function SageDashboard({
         <div className="min-w-0 flex-1 pt-4 md:pt-6">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-6 xl:grid-cols-12 xl:gap-5">
             {/* 1. PORTFOLIO OVERVIEW — hero tile */}
-            <Tile id="sg-portfolio" className="md:col-span-4 md:row-span-2 xl:col-span-12 xl:row-auto min-[1920px]:col-span-6" maxH={H.portfolio}>
+            <Tile id="sg-portfolio" className="md:col-span-6 xl:col-span-12" maxH={H.portfolio}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <TileTitle>{d.portfolio.title}</TileTitle>
                 <div className="flex flex-wrap items-center gap-2">
@@ -521,38 +505,6 @@ export function SageDashboard({
                   })}
                 </div>
               )}
-            </Tile>
-
-            {/* Market regime quick tile — deterministic regime (quant-bias fallback) */}
-            <RegimeTile
-              apiUrl={apiUrl}
-              symbol={regimeSymbol}
-              fallback={{ direction: regimeDirection, agreement: trendAgreement, timeframes: regimeRows.length }}
-              newsRegime={news.market_regime ?? null}
-              maxH={H.regime}
-            />
-
-            {/* Fleet micro tile */}
-            <Tile className="md:col-span-2 xl:col-span-6 min-[1920px]:col-span-3" maxH={H.fleet}>
-              <TileTitle>{d.fleet.title}</TileTitle>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <div>
-                  <Label>{d.fleet.active}</Label>
-                  <p className="text-lg font-semibold tabular-nums" style={{ color: ACCENT }}>{summary.active_agents}</p>
-                </div>
-                <div>
-                  <Label>{d.fleet.retired}</Label>
-                  <p className="text-lg font-semibold tabular-nums text-slate-500">{summary.dead_agents}</p>
-                </div>
-                <div>
-                  <Label>{d.fleet.generations}</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">{summary.generations}</p>
-                </div>
-                <div>
-                  <Label>{d.fleet.openRisk}</Label>
-                  <p className="text-sm font-semibold tabular-nums text-slate-800">{fill(d.fleet.pos, { n: summary.open_positions })}</p>
-                </div>
-              </div>
             </Tile>
 
             {/* 2. OPEN POSITIONS — wide live-risk table */}
