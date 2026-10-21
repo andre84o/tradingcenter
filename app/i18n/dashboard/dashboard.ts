@@ -19,7 +19,6 @@ export const dashboard = {
       ingestion: "Research-insamling",
       capability: "Kapacitetscenter",
       system: "System",
-      aiOps: "AI-budget & data",
     },
     portfolio: {
       title: "Portfölj",
@@ -172,7 +171,6 @@ export const dashboard = {
       ingestion: "Research ingestion",
       capability: "Capability center",
       system: "System",
-      aiOps: "AI budget & data",
     },
     portfolio: {
       title: "Portfolio",

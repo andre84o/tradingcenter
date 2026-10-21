@@ -31,6 +31,8 @@ export const portfolio = {
       noLosingDay: "ingen förlustdag",
       maxDrawdown: "Max drawdown −{value}",
       aiCost: "AI-kostnad",
+      aiDetails: "Detaljer",
+      aiDetailsTitle: "Visa AI-budget per leverantör",
     },
     ai: {
       title: "AI-budgetar",
@@ -106,6 +108,8 @@ export const portfolio = {
       noLosingDay: "no losing day",
       maxDrawdown: "Max drawdown −{value}",
       aiCost: "AI cost",
+      aiDetails: "Details",
+      aiDetailsTitle: "Show AI budget per provider",
     },
     ai: {
       title: "AI budgets",

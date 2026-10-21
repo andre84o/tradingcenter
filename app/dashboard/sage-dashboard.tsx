@@ -31,7 +31,9 @@ import {
   CalibrationTable,
   CorrelatedExposurePanel,
   ColonyTile,
-  CollapsibleTitle,
+  AgentModal,
+  CollapsibleHeader,
+  stickyHeader,
   type ColonyAgent,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
@@ -40,7 +42,7 @@ import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
-import { AiBudgetTile } from "./ai-budget-tile";
+import { AiBudgetDetails } from "./ai-budget-tile";
 import {
   PortfolioPeriodBoxes,
   PortfolioPeriodControl,
@@ -146,7 +148,6 @@ const H = {
   ingestion: 784,
   capability: 784,
   utilization: 560,
-  budgets: 560,
 };
 
 export type SageDashboardProps = {
@@ -246,7 +247,6 @@ const SECTIONS = [
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
   { id: "sg-system", key: "system" },
-  { id: "sg-ai-ops", key: "aiOps" },
   { id: "sg-actions", key: "actions" },
   { id: "sg-latest", key: "latest" },
 ] as const;
@@ -386,6 +386,8 @@ export function SageDashboard({
   const [edgeOpen, toggleEdge] = usePersistentOpen("edge-open");
   const [intelOpen, toggleIntel] = usePersistentOpen("intel-open");
   const [utilOpen, toggleUtil] = usePersistentOpen("utilization-open");
+  const [aiOpen, setAiOpen] = useState(false);
+  const closeAi = useCallback(() => setAiOpen(false), []);
   const [positionsOpen, togglePositions] = usePersistentOpen("positions-open");
 
   return (
@@ -472,6 +474,9 @@ export function SageDashboard({
                   dailyLossLimit,
                   dailyLossUtil,
                   aiDay,
+                  aiDayLimit: budget?.available ? num(budget.daily_limit_usd) || null : null,
+                  aiBlocked: budget?.blocked_reason ?? null,
+                  onAiDetails: () => setAiOpen(true),
                   footer: fill(d.portfolio.footer, {
                     open: summary.open_positions,
                     retired: summary.dead_agents,
@@ -504,6 +509,13 @@ export function SageDashboard({
                 </div>
               )}
             </Tile>
+
+            {/* AI budget popup, opened from the AI box in the Portfolio tile */}
+            {aiOpen && (
+              <AgentModal onClose={closeAi}>
+                <AiBudgetDetails budget={budget} onClose={closeAi} />
+              </AgentModal>
+            )}
 
             {/* 2. OPEN POSITIONS — wide live-risk table */}
             <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12">
@@ -829,11 +841,11 @@ export function SageDashboard({
             {/* 8. SYSTEM — utilization */}
             <Tile
               id="sg-system"
-              className={`md:col-span-3 xl:col-span-6${utilOpen ? "" : " self-start"}`}
+              className="md:col-span-6 xl:col-span-12"
               maxH={utilOpen ? H.utilization : undefined}
             >
-              <div className={`sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${utilOpen ? "pb-3" : ""}`} style={{ background: SURFACE }}>
-                <CollapsibleTitle open={utilOpen} onToggle={toggleUtil} title={d.utilization.title} />
+              <div className={stickyHeader(utilOpen, "pb-3")} style={{ background: SURFACE }}>
+                <CollapsibleHeader open={utilOpen} onToggle={toggleUtil} title={d.utilization.title} />
               </div>
               {utilOpen && (
               <>
@@ -989,9 +1001,6 @@ export function SageDashboard({
               </>
               )}
             </Tile>
-
-            {/* AI BUDGET — global guard + provider spend/guard telemetry */}
-            <AiBudgetTile budget={budget} maxH={H.budgets} />
 
             {/* Real market candles, RSI and executed PAPER fills only. Last on the page and
                 mounted only when scrolled near, so its polling does not slow the first load. */}

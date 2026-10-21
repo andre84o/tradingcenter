@@ -81,30 +81,52 @@ export function TileTitle({ children }: { children: ReactNode }) {
   return <h2 className="text-lg font-semibold tracking-tight text-slate-800">{children}</h2>;
 }
 
-/** Clickable tile title with a chevron, for tiles opened/closed via usePersistentOpen. */
-export function CollapsibleTitle({ open, onToggle, title }: { open: boolean; onToggle: () => void; title: string }) {
+/** Header row of a tile opened/closed via usePersistentOpen: the whole row
+ *  toggles, the title (with chevron) is the keyboard target, `right` holds
+ *  non-interactive chips. Interactive controls belong below the row. */
+export function CollapsibleHeader({
+  open,
+  onToggle,
+  title,
+  right,
+  className = "",
+}: {
+  open: boolean;
+  onToggle: () => void;
+  title: string;
+  right?: ReactNode;
+  className?: string;
+}) {
   const t = useT().common;
   const hint = fill(open ? t.collapseTile : t.expandTile, { title });
   return (
-    <span
-      role="button"
-      tabIndex={0}
-      aria-expanded={open}
-      aria-label={hint}
-      title={hint}
-      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
-      onClick={onToggle}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onToggle();
-        }
-      }}
-    >
-      <TileTitle>{title}</TileTitle>
-      <CollapseChevron open={open} />
-    </span>
+    <div className={`flex cursor-pointer items-center justify-between gap-2 ${className}`} onClick={onToggle} title={hint}>
+      <span
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={hint}
+        className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onToggle();
+          }
+        }}
+      >
+        <TileTitle>{title}</TileTitle>
+        <CollapseChevron open={open} />
+      </span>
+      {right}
+    </div>
   );
+}
+
+/** Pinned header band for an open, scrolling tile. A closed tile gets none:
+ *  it does not scroll, and the band's negative margins would paint over the
+ *  tile's rounded top border. */
+export function stickyHeader(open: boolean, extra = "") {
+  return open ? `sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${extra}` : "";
 }
 
 export function Label({ children }: { children: ReactNode }) {
@@ -2112,15 +2134,20 @@ export function LearningTiles({
         maxH={learningOpen ? maxH.learning : undefined}
       >
         {/* fixed header: title + which run is shown stay visible while findings scroll */}
-        <div className={`sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${learningOpen ? "mb-3 pb-1" : ""}`} style={{ background: SURFACE }}>
-          <div className={`flex items-center justify-between ${learningOpen ? "mb-2" : ""}`}>
-            <CollapsibleTitle open={learningOpen} onToggle={toggleLearning} title={t.learning.findings.title} />
-            {evidence && (
-              <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
-                {labelFor(t.learning.enums.evidencePolicy, evidence).toLowerCase()}
-              </Chip>
-            )}
-          </div>
+        <div className={stickyHeader(learningOpen, "mb-3 pb-1")} style={{ background: SURFACE }}>
+          <CollapsibleHeader
+            open={learningOpen}
+            onToggle={toggleLearning}
+            title={t.learning.findings.title}
+            className={learningOpen ? "mb-2" : ""}
+            right={
+              evidence && (
+                <Chip tone={evidence === "EVIDENCE_SUPPORTED" ? "pos" : evidence === "DATA_QUALITY_BLOCKED" ? "neg" : "neutral"}>
+                  {labelFor(t.learning.enums.evidencePolicy, evidence).toLowerCase()}
+                </Chip>
+              )
+            }
+          />
           {learningOpen && a && (
             <>
               <p className="mb-2 text-xs tabular-nums text-slate-500">
@@ -2255,7 +2282,7 @@ export function LearningTiles({
         className={`md:col-span-3 xl:col-span-6 2xl:col-span-3${closedCls(costDragOpen)}`}
         maxH={costDragOpen ? maxH.costDrag : undefined}
       >
-        <CollapsibleTitle open={costDragOpen} onToggle={toggleCostDrag} title={t.learning.costDrag.title} />
+        <CollapsibleHeader open={costDragOpen} onToggle={toggleCostDrag} title={t.learning.costDrag.title} />
         {costDragOpen && (
         <>
         {!hasDrag ? (
@@ -2369,11 +2396,14 @@ export function LearningTiles({
         maxH={ingestionOpen ? maxH.ingestion : undefined}
       >
         {/* fixed header: title + add-source stay visible while the jobs scroll */}
-        <div className={`sticky -top-5 z-10 -mx-5 -mt-5 px-5 pt-5 ${ingestionOpen ? "mb-3" : ""}`} style={{ background: SURFACE }}>
-          <div className={`flex items-center justify-between ${ingestionOpen ? "mb-3" : ""}`}>
-            <CollapsibleTitle open={ingestionOpen} onToggle={toggleIngestion} title={t.learning.ingestion.title} />
-            <Chip tone="neutral">{fill(t.learning.ingestion.jobs, { n: (jobs.data ?? []).length })}</Chip>
-          </div>
+        <div className={stickyHeader(ingestionOpen, "mb-3")} style={{ background: SURFACE }}>
+          <CollapsibleHeader
+            open={ingestionOpen}
+            onToggle={toggleIngestion}
+            title={t.learning.ingestion.title}
+            className={ingestionOpen ? "mb-3" : ""}
+            right={<Chip tone="neutral">{fill(t.learning.ingestion.jobs, { n: (jobs.data ?? []).length })}</Chip>}
+          />
           {ingestionOpen && <AddSource apiUrl={apiUrl} onQueued={jobs.reload} />}
         </div>
         {ingestionOpen && (

@@ -339,6 +339,10 @@ export type LiveBoxValues = {
   dailyLossLimit: number | null;
   dailyLossUtil: number | null;
   aiDay: number | null;
+  aiDayLimit: number | null;
+  aiBlocked: string | null;
+  /** Opens the full AI budget (providers, hourly meters, reliability). */
+  onAiDetails: () => void;
   footer: string;
 };
 
@@ -350,6 +354,13 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
   const box = "rounded-xl p-3";
   const boxStyle = { background: SAGE.SURFACE_ALT };
   const pending = remote && (loading || (!data && !error));
+  // The AI box opens the AI budget popup in both views; same box size as its neighbours.
+  const aiButton = `${box} text-left transition-shadow hover:shadow-sm focus-visible:outline focus-visible:outline-2`;
+  const aiDetailsLink = (
+    <span className="shrink-0 font-medium" style={{ color: SAGE.ACCENT }}>
+      {t.aiDetails} ›
+    </span>
+  );
   const dash = (title?: string) => (
     <p className="text-sm font-semibold tabular-nums text-slate-500" title={title}>
       {pending ? "…" : "—"}
@@ -358,6 +369,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
 
   /* ---------------- Day: live snapshot ---------------- */
   if (!remote) {
+    const aiUtil = live.aiDay !== null && live.aiDayLimit ? (live.aiDay / live.aiDayLimit) * 100 : null;
     return (
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <div className={box} style={boxStyle}>
@@ -389,11 +401,23 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
           </p>
         </div>
 
-        <div className={box} style={boxStyle}>
+        <button type="button" onClick={live.onAiDetails} title={t.aiDetailsTitle} className={aiButton} style={boxStyle}>
           <Label>{t.aiCostDay}</Label>
-          <p className="text-sm font-semibold tabular-nums text-slate-800">{live.aiDay !== null ? usd(live.aiDay, 2) : "—"}</p>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">{live.footer}</p>
-        </div>
+          <p className="text-sm font-semibold tabular-nums" style={{ color: live.aiBlocked ? SAGE.NEG : "#1e293b" }}>
+            {live.aiDay !== null ? usd(live.aiDay, 2) : "—"}
+            {live.aiDayLimit !== null && <span className="font-medium text-slate-500"> / {usd(live.aiDayLimit, 2)}</span>}
+          </p>
+          <div className="mt-2">
+            <Bar value={aiUtil ?? 0} tone={live.aiBlocked ? SAGE.NEG : SAGE.ACCENT} track={BAR_TRACK} />
+          </div>
+          <p className="mt-1 flex justify-between gap-2 text-xs tabular-nums text-slate-500">
+            <span className="truncate" style={live.aiBlocked ? { color: SAGE.NEG } : undefined}>
+              {live.aiBlocked ?? (aiUtil !== null ? fill(t.ofCap, { pct: aiUtil.toFixed(1) }) : tr.portfolio.ai.noDailyCap)}
+            </span>
+            {aiDetailsLink}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">{live.footer}</p>
+        </button>
       </div>
     );
   }
@@ -472,7 +496,7 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
         </p>
       </div>
 
-      <div className={box} style={boxStyle}>
+      <button type="button" onClick={live.onAiDetails} title={t.aiDetailsTitle} className={aiButton} style={boxStyle}>
         <Label>
           {t.aiCost}
           <Suffix period={period} />
@@ -482,8 +506,11 @@ export function PortfolioPeriodBoxes({ state, live }: { state: PeriodState; live
         ) : (
           dash(ai && !ai.available ? ai.reason : errTitle)
         )}
-        <p className="mt-2 text-xs text-slate-500 tabular-nums">{live.footer}</p>
-      </div>
+        <p className="mt-2 flex justify-between gap-2 text-xs text-slate-500 tabular-nums">
+          <span className="truncate">{live.footer}</span>
+          {aiDetailsLink}
+        </p>
+      </button>
     </div>
   );
 }

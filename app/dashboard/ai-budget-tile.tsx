@@ -2,8 +2,7 @@
 
 import type { ReactNode } from "react";
 import { SAGE, num, usd } from "./sage-ui";
-import { Chip, CollapsibleTitle, Empty, Label, Tile, type ChipTone } from "./sage-live-tiles";
-import { usePersistentOpen } from "./use-persistent-open";
+import { Chip, Empty, Label, type ChipTone } from "./sage-live-tiles";
 import type { PaperMonitoring } from "./paper-monitoring-section";
 import { fill as fillText } from "@/app/i18n/labels";
 import { useT } from "@/app/i18n/useT";
@@ -94,21 +93,28 @@ function statusChip(p: Provider, labels: ChipLabels): { tone: ChipTone; label: s
   }
 }
 
-export function AiBudgetTile({ budget, maxH }: { budget: AiBudget | undefined; maxH?: number }) {
-  const t = useT().portfolio.ai;
-  const [open, toggleOpen] = usePersistentOpen("ai-budget-open");
+/** Global guard state for the AI budget: blocked, guarded (ok) or no cap. */
+export function aiBudgetChip(
+  budget: AiBudget | undefined,
+  labels: { ok: string; blocked: string; guardOff: string },
+): { tone: ChipTone; label: string } {
+  const guarded = (num(budget?.daily_limit_usd) ?? 0) > 0 || (num(budget?.hourly_limit_usd) ?? 0) > 0;
+  if (budget?.blocked_reason) return { tone: "neg", label: labels.blocked };
+  return guarded ? { tone: "pos", label: labels.ok } : { tone: "neutral", label: labels.guardOff };
+}
+
+/** Full AI budget (global meters, providers, quant reliability) for the popup
+ *  opened from the AI box in the Portfolio tile. */
+export function AiBudgetDetails({ budget, onClose }: { budget: AiBudget | undefined; onClose: () => void }) {
+  const tr = useT();
+  const t = tr.portfolio.ai;
   const available = Boolean(budget?.available);
   const daySpend = num(budget?.daily_spend_usd) ?? 0;
   const dayLimit = num(budget?.daily_limit_usd) ?? 0;
   const hourSpend = num(budget?.hourly_spend_usd) ?? 0;
   const hourLimit = num(budget?.hourly_limit_usd) ?? 0;
-  const guarded = dayLimit > 0 || hourLimit > 0;
   const blocked = Boolean(budget?.blocked_reason);
-  const globalChip: { tone: ChipTone; label: string } = blocked
-    ? { tone: "neg", label: t.chip.blocked }
-    : guarded
-    ? { tone: "pos", label: t.chip.ok }
-    : { tone: "neutral", label: t.chip.guardOff };
+  const globalChip = aiBudgetChip(budget, t.chip);
 
   const providers = [...(budget?.providers ?? [])].sort(
     (a, b) => (num(b.daily_spend_usd) ?? 0) - (num(a.daily_spend_usd) ?? 0),
@@ -123,22 +129,26 @@ export function AiBudgetTile({ budget, maxH }: { budget: AiBudget | undefined; m
   const qRetryPct = qFirst > 0 ? (100 * qRetries) / qFirst : 0;
 
   return (
-    <Tile
-      id="sg-ai-ops"
-      className={`md:col-span-3 xl:col-span-6${open ? "" : " self-start"}`}
-      maxH={open ? maxH : undefined}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <CollapsibleTitle open={open} onToggle={toggleOpen} title={t.title} />
-        {available && <Chip tone={globalChip.tone}>{globalChip.label}</Chip>}
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex shrink-0 items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <span className="text-lg font-semibold text-slate-900">{t.title}</span>
+          {available && <Chip tone={globalChip.tone}>{globalChip.label}</Chip>}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={tr.common.close}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-black/[0.05]"
+        >
+          ✕
+        </button>
       </div>
 
-      {!open ? null : !available ? (
-        <div className="mt-3">
-          <Empty>{t.globalUnavailable}</Empty>
-        </div>
+      {!available ? (
+        <Empty>{t.globalUnavailable}</Empty>
       ) : (
-        <div className="mt-3 space-y-3">
+        <div className="sage-scroll min-h-0 flex-1 space-y-3 overflow-y-auto">
           {/* ---- headline: today's spend ---- */}
           <Card>
             <div className="flex items-end justify-between gap-2">
@@ -225,6 +235,6 @@ export function AiBudgetTile({ budget, maxH }: { budget: AiBudget | undefined; m
           )}
         </div>
       )}
-    </Tile>
+    </div>
   );
 }
