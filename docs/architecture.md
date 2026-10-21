@@ -472,7 +472,9 @@ A non-zero step marks the entry `failed` with the step and log, and the
 robot continues with the next entry. An entry left `running` by a run that
 died is marked `failed` (`orphaned_running_entry`) by the next run, never
 guessed; `reset <id>` puts a `failed` or `skipped_insufficient_data` entry
-back to `pending`. A completed or
+back to `pending`, and `remove <id>` removes a `pending`, `failed` or
+`skipped_insufficient_data` entry (the same rules as the Research Hub's
+"Kör igen" and "Ta bort", `research_hub_queue.reset_job`/`remove_job`). A completed or
 rejected test is never rerun: a new period or spec is a new entry.
 
 **Outcome.** `rejected` when candidate validation rejected the candidate,
@@ -685,6 +687,13 @@ runs every test):
   when that profile, symbol and step is already pending, running,
   completed or rejected; 400 for an unknown profile or symbol).
 - `POST /v1/research/proposals/{id}/approve`: see "Approval and rerun".
+- `POST /v1/research/queue/{id}/reset` ("Kör igen"): a `failed` or
+  `skipped_insufficient_data` job back to `pending` (409 for any other
+  status, 404 for an unknown id).
+- `DELETE /v1/research/queue/{id}` ("Ta bort"): removes a `pending`, `failed`
+  or `skipped_insufficient_data` job. Running, completed and rejected jobs
+  cannot be removed; they are the record of what was tested. The robot skips
+  an entry removed before or while it ran and continues.
 
 The API and the robot both run as `andre` and share the queue file through
 the same locks; the path is `RESEARCH_ORCHESTRATOR_QUEUE_PATH` (default
@@ -734,7 +743,9 @@ the semi-automatic test loop:
   the missing data, an applied change, DeepSeek's explanation and proposed
   change, and "Godkänn förslag och kör igen" when the proposal can be
   approved; approving queues the next step, closes the popup and shows the
-  queued entry id.
+  queued entry id. A failed or skipped job has "Kör igen" and, with a
+  confirmation, "Ta bort" (also for a pending job); both only change the
+  queue.
 - **No longer in the UI:** the hand-picked experiment cards ("Lägg till
   kort"), the timeframe and period dropdowns and the per-experiment
   "Förklara med AI" button. Their endpoints (`/v1/research/hub/cards`,

@@ -8,6 +8,10 @@ import {
   approvePath,
   approveRequest,
   canApprove,
+  removePath,
+  removeRequest,
+  resetPath,
+  resetRequest,
   jobMetrics,
   jobName,
   jobState,
@@ -126,4 +130,11 @@ test("only an approvable proposal shows the button", () => {
   assert.equal(canApprove(null), false);
   assert.equal(approvePath("a b"), "/v1/research/proposals/a%20b/approve");
   assert.equal(approveRequest("tok").method, "POST");
+});
+
+test("run again and remove only touch the queue job", () => {
+  assert.equal(resetPath("breakout-trend-v2-1h-v2-2020-2021-btc"), "/v1/research/queue/breakout-trend-v2-1h-v2-2020-2021-btc/reset");
+  assert.equal(removePath("a/b"), "/v1/research/queue/a%2Fb");
+  assert.equal(resetRequest("tok").method, "POST");
+  assert.equal(removeRequest("tok").method, "DELETE");
 });

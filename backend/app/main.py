@@ -81,8 +81,14 @@ from app.services.research_hub_queue import (
     parent_entry,
     queue_approved_rerun,
     queue_jobs,
+    remove_job,
+    reset_job,
 )
-from app.services.research_queue import Queue as ResearchQueue, QueueError
+from app.services.research_queue import (
+    Queue as ResearchQueue,
+    QueueEntryNotFound,
+    QueueError,
+)
 from app.services.research_test_profiles import (
     PROFILES_VERSION,
     ResearchProfileError,
@@ -2195,6 +2201,36 @@ async def research_queue_add(request: ResearchQueueAddRequest):
             status_code=503, detail="Research queue unavailable"
         ) from exc
     return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
+
+
+def _queue_job_change(change, entry_id: str):
+    settings = get_settings()
+    try:
+        return change(_research_queue(settings), entry_id)
+    except QueueEntryNotFound as exc:
+        raise HTTPException(status_code=404, detail="Queue job not found") from exc
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (QueueError, OSError) as exc:
+        raise HTTPException(
+            status_code=503, detail="Research queue unavailable"
+        ) from exc
+
+
+@protected_api.post("/research/queue/{entry_id}/reset")
+async def research_queue_reset(entry_id: str):
+    """"Kör igen": a failed or skipped_insufficient_data job back to
+    pending; the nightly robot runs it. Nothing runs from the API."""
+    entry = _queue_job_change(reset_job, entry_id)
+    return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
+
+
+@protected_api.delete("/research/queue/{entry_id}")
+async def research_queue_remove(entry_id: str):
+    """"Ta bort": remove a pending, failed or skipped_insufficient_data job.
+    Running, completed and rejected jobs stay as the test record."""
+    removed = _queue_job_change(remove_job, entry_id)
+    return {"removed": removed["id"], "status": removed["status"]}
 
 
 def _research_proposal_repository(settings):

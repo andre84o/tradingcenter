@@ -25,6 +25,11 @@ from app.services.research_test_profiles import (
 # A profile test already exists unless it failed (reset it) or was skipped
 # for missing data (the data may have arrived since).
 _ACTIVE_STATUSES = {"pending", "running", "completed", "rejected"}
+# "Ta bort": a job that never produced a result. Running, completed and
+# rejected jobs stay as the record of what was tested.
+REMOVABLE_STATUSES = {"pending", "failed", "skipped_insufficient_data"}
+# "Kör igen": back to pending; a finished test is never rerun as is.
+RESETTABLE_STATUSES = {"failed", "skipped_insufficient_data"}
 
 
 class HubQueueConflict(ValueError):
@@ -153,6 +158,8 @@ def queue_jobs(
                 "strategy_number": name.get("strategy_number"),
                 "result": result,
                 "ai_proposal": _proposal(entry, proposals.get(entry["id"])),
+                "can_remove": entry["status"] in REMOVABLE_STATUSES,
+                "can_reset": entry["status"] in RESETTABLE_STATUSES,
             }
         )
     return jobs
@@ -183,6 +190,44 @@ def add_profile_test(queue: Queue, *, profile: str, symbol: str) -> dict[str, An
         entry["added_at"] = now_iso()
         entry["added_by"] = "research-hub"
         payload["entries"].append(entry)
+        return dict(entry)
+
+    return queue.update(mutate)
+
+
+def remove_job(queue: Queue, entry_id: str) -> dict[str, Any]:
+    """Remove one job that never produced a result (QueueEntryNotFound for
+    an unknown id, HubQueueConflict for any other status)."""
+    from app.services.research_queue import find_entry
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        entry = find_entry(payload, entry_id)
+        if entry["status"] not in REMOVABLE_STATUSES:
+            raise HubQueueConflict(
+                f"{entry_id} is {entry['status']}; only pending, failed or "
+                "skipped_insufficient_data jobs can be removed"
+            )
+        payload["entries"].remove(entry)
+        return dict(entry)
+
+    return queue.update(mutate)
+
+
+def reset_job(queue: Queue, entry_id: str) -> dict[str, Any]:
+    """Put a failed or skipped job back to pending for the next run."""
+    from app.services.research_queue import find_entry
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        entry = find_entry(payload, entry_id)
+        if entry["status"] not in RESETTABLE_STATUSES:
+            raise HubQueueConflict(
+                f"{entry_id} is {entry['status']}; only failed or "
+                "skipped_insufficient_data jobs can run again"
+            )
+        entry.update(
+            {"status": "pending", "reset_at": now_iso(), "error": None,
+             "current_step": None, "finished_at": None}
+        )
         return dict(entry)
 
     return queue.update(mutate)
@@ -244,4 +289,6 @@ __all__ = [
     "parent_entry",
     "queue_approved_rerun",
     "queue_jobs",
+    "remove_job",
+    "reset_job",
 ]

@@ -681,11 +681,19 @@ def cmd_run(args) -> int:
                     "error": {"reason": "interrupted", "detail": str(exc)},
                 })
                 raise
+            except QueueEntryNotFound:
+                # Removed from the Research Hub before it started.
+                print(f"entry={entry['id']} removed before it ran", flush=True)
+                continue
             except Exception as exc:
-                final = queue.update_entry(entry["id"], {
-                    "status": "failed", "finished_at": _now(),
-                    "error": {"reason": type(exc).__name__, "detail": str(exc)},
-                })
+                try:
+                    final = queue.update_entry(entry["id"], {
+                        "status": "failed", "finished_at": _now(),
+                        "error": {"reason": type(exc).__name__, "detail": str(exc)},
+                    })
+                except QueueEntryNotFound:
+                    print(f"entry={entry['id']} removed while it ran", flush=True)
+                    continue
             done += 1
             print(f"entry={final['id']} status={final['status']}"
                   + (" proposed_verdict=TESTED_NOT_SUPPORTED"
@@ -814,21 +822,29 @@ def cmd_add_profile(args) -> int:
     return 0
 
 
+def cmd_remove(args) -> int:
+    """Remove a pending, failed or skipped_insufficient_data entry (as the
+    Research Hub's "Ta bort"); running, completed and rejected entries stay."""
+    from app.services.research_hub_queue import HubQueueConflict, remove_job
+
+    try:
+        removed = remove_job(Queue(args.queue), args.id)
+    except (HubQueueConflict, QueueEntryNotFound) as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"removed {removed['id']} ({removed['status']})")
+    return 0
+
+
 def cmd_reset(args) -> int:
-    """Put a failed entry, or one skipped for missing data, back to pending.
-    Completed and rejected entries stay as they are: rerunning a finished
-    test is a new entry."""
+    """Put a failed entry, or one skipped for missing data, back to pending
+    (as the Research Hub's "Kör igen"). Completed and rejected entries stay
+    as they are: rerunning a finished test is a new entry."""
+    from app.services.research_hub_queue import HubQueueConflict, reset_job
 
-    def mutate(payload):
-        entry = find_entry(payload, args.id)
-        if entry["status"] not in {"failed", "skipped_insufficient_data"}:
-            raise SystemExit(
-                f"entry {args.id} is {entry['status']}; only failed or "
-                "skipped_insufficient_data entries reset"
-            )
-        entry.update({"status": "pending", "reset_at": _now()})
-
-    Queue(args.queue).update(mutate)
+    try:
+        reset_job(Queue(args.queue), args.id)
+    except (HubQueueConflict, QueueEntryNotFound) as exc:
+        raise SystemExit(str(exc)) from exc
     print(f"reset {args.id}")
     return 0
 
@@ -869,9 +885,13 @@ def main() -> None:
         "reset", help="Set a failed or skipped_insufficient_data entry back to pending."
     )
     reset.add_argument("id")
+    remove = sub.add_parser(
+        "remove", help="Remove a pending, failed or skipped_insufficient_data entry."
+    )
+    remove.add_argument("id")
     args = parser.parse_args()
     handlers = {"run": cmd_run, "plan": cmd_plan, "list": cmd_list,
-                "add": cmd_add, "reset": cmd_reset}
+                "add": cmd_add, "reset": cmd_reset, "remove": cmd_remove}
     try:
         raise SystemExit(handlers[args.command](args))
     except QueueError as exc:
