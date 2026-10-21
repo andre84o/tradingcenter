@@ -217,6 +217,7 @@ class Settings(BaseSettings):
     research_data_dir: str = "/opt/tradingcenter/data/research"
     research_max_upload_bytes: int = 8589934592
     research_max_image_upload_bytes: int = 20971520
+    research_max_document_upload_bytes: int = 20971520
     research_max_source_text_chars: int = 12000
     research_worker_poll_seconds: int = 10
     research_isolated_runner_enabled: bool = False
@@ -1084,6 +1085,10 @@ class Settings(BaseSettings):
         if self.research_max_image_upload_bytes <= 0:
             raise ValueError(
                 "RESEARCH_MAX_IMAGE_UPLOAD_BYTES must be positive"
+            )
+        if self.research_max_document_upload_bytes <= 0:
+            raise ValueError(
+                "RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES must be positive"
             )
         if self.research_max_source_text_chars < 1000:
             raise ValueError(

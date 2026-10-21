@@ -254,7 +254,12 @@ from app.services.quant_repository import QuantRepositoryError
 from app.services.research_ingestion import (
     ResearchIngestionError,
     classify_upload,
+    DOCUMENT_MIME_TYPES,
+    DOCUMENT_UPLOAD_KINDS,
+    combine_source_text,
     delete_stored_source,
+    extract_document_text,
+    read_uploaded_document,
     store_uploaded_image,
     store_uploaded_video,
     validate_source_notes,
@@ -3200,20 +3205,55 @@ async def research_source_upload(
         )
         if file is None and not manual_text:
             raise ResearchIngestionError(
-                "Provide a video, image, or strategy text"
+                "Provide a video, image, text PDF, EPUB, or strategy text"
             )
 
+        upload_kind = (
+            "text"
+            if file is None
+            else classify_upload(
+                file.filename,
+                file.content_type,
+            )
+        )
+        text_digest_bytes: bytes | None = None
+
         if file is None:
-            upload_kind = "text"
             original_filename = "strategy-notes.txt"
             mime_type = "text/plain"
             source_type = "text"
             job_type = "multimodal_learning"
-        else:
-            upload_kind = classify_upload(
-                file.filename,
-                file.content_type,
+        elif upload_kind in DOCUMENT_UPLOAD_KINDS:
+            # Text PDFs and DRM-free EPUBs are routed exactly like pasted
+            # strategy text: text only (no OCR, no vision, no AI call here).
+            document_kind = upload_kind
+            document_bytes = await read_uploaded_document(
+                upload=file,
+                max_bytes=settings.research_max_document_upload_bytes,
             )
+            document_text = await asyncio.to_thread(
+                extract_document_text,
+                document_kind,
+                document_bytes,
+                max_chars=settings.research_max_source_text_chars,
+                max_uncompressed_bytes=(
+                    settings.research_max_document_upload_bytes
+                ),
+            )
+            manual_text = combine_source_text(
+                manual_text,
+                document_text,
+                max_chars=settings.research_max_source_text_chars,
+            )
+            text_digest_bytes = document_bytes
+            upload_kind = "text"
+            original_filename = str(
+                file.filename or f"strategy.{document_kind}"
+            )[:500]
+            mime_type = DOCUMENT_MIME_TYPES[document_kind]
+            source_type = "text"
+            job_type = "multimodal_learning"
+        else:
             original_filename = str(
                 file.filename
                 or (
@@ -3245,7 +3285,12 @@ async def research_source_upload(
         )
 
         if upload_kind == "text":
-            encoded = manual_text.encode("utf-8")
+            # PDF sources hash/size the uploaded file, like image/video.
+            encoded = (
+                text_digest_bytes
+                if text_digest_bytes is not None
+                else manual_text.encode("utf-8")
+            )
             return await repository.complete_text_source(
                 source_id=source_id,
                 manual_text=manual_text,

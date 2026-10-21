@@ -1899,6 +1899,12 @@ function sourceStyle(type: string | undefined) {
 // Stable form keys; labels come from t.learning.ingestion.sourceTypes.
 const SOURCE_TYPES = ["youtube", "url", "file", "text"] as const;
 type SourceType = (typeof SOURCE_TYPES)[number];
+// Mirrors the video/image allow-lists and PDF support in backend research_ingestion.
+const UPLOAD_ACCEPT = [
+  ".mp4,.mov,.webm,.mkv,.m4v,video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v",
+  ".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp",
+  ".pdf,application/pdf,.epub,application/epub+zip",
+].join(",");
 
 /** Compact add-source form wired to the real upload / url endpoints. */
 function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void }) {
@@ -1944,7 +1950,10 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
         });
       }
       const payload = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(payload?.detail || t.learning.addSource.addFailed);
+      if (!res.ok) {
+        const detail = payload?.detail;
+        throw new Error(typeof detail === "string" && detail ? detail : t.learning.addSource.addFailed);
+      }
       setUrl("");
       setFile(null);
       setNotes("");
@@ -2002,7 +2011,13 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
             />
           ) : type === "file" ? (
             <>
-              <input ref={fileRef} type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <input
+                ref={fileRef}
+                type="file"
+                accept={UPLOAD_ACCEPT}
+                className="hidden"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
@@ -2011,6 +2026,7 @@ function AddSource({ apiUrl, onQueued }: { apiUrl: string; onQueued: () => void 
               >
                 📎 {file ? file.name : t.learning.addSource.chooseFile}
               </button>
+              <p className="text-xs" style={{ color: "#475569" }}>{t.learning.addSource.fileHint}</p>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
