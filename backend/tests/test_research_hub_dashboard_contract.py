@@ -67,7 +67,10 @@ def test_cards_are_queue_jobs_with_five_states_and_open_the_modal():
     assert 'data-testid="research-hub-card"' in hub
     assert "onClick={() => setOpenId(job.id)}" in hub
     assert "{open && (\n        <ResearchHubDetail" in hub
-    assert "<AgentModal onClose={onClose}>" in hub
+    # The modal fills the screen on mobile (below sm), centered from sm up.
+    assert "<AgentModal onClose={onClose} fullScreenOnMobile>" in hub
+    tiles = _read("app/dashboard/sage-live-tiles.tsx")
+    assert "h-[100dvh]" in tiles and "sm:h-[min(85vh,760px)] sm:max-w-2xl" in tiles
     sv = i18n.split("\n  sv: {", 1)[1].split("\n  en: {", 1)[0]
     for text in ('pending: "Väntar"', 'completed: "Klar"', 'failed: "Misslyckad"',
                  'missing_data: "Saknar data"', 'running: "Körs"'):

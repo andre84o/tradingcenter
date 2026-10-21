@@ -748,7 +748,9 @@ the semi-automatic test loop:
   approved; approving queues the next step, closes the popup and shows the
   queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
-  queue.
+  queue. On mobile (below the `sm` breakpoint) the popup fills the screen
+  (`AgentModal fullScreenOnMobile`, safe-area padding); from `sm` up it is
+  the centered modal shared with the colony agent popup.
 - **No longer in the UI:** the hand-picked experiment cards ("Lägg till
   kort"), the timeframe and period dropdowns and the per-experiment
   "Förklara med AI" button. Their endpoints (`/v1/research/hub/cards`,
