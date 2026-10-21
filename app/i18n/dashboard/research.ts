@@ -14,6 +14,9 @@ export const research = {
       noProfiles: "Inga forskningsprofiler tillgängliga.",
       queued: "Test köat som {entry}. Det körs i natt kl. 02:00.",
       startError: "Kunde inte lägga testet i kön: {error}",
+      labPrefix: "Strategy Lab · {label}",
+      labRules:
+        "Tidsram {timeframe} (från strategin). Strategy Lab-strategi: steg 0 in-sample {start} – {end}, sedan nästa period för steg 1 och 2. Steg 2 är holdout: data som AI:n aldrig sett.",
     },
     status: {
       pending: "Väntar",
@@ -39,6 +42,8 @@ export const research = {
       runNowRequested: "Startar strax",
       runNowToast: "{entry} startar nu i stället för i natt. Resultatet syns på kortet när testet är klart, oftast inom några minuter.",
       runNowError: "Kunde inte starta testet: {error}",
+      lab: "Strategy Lab",
+      holdout: "holdout",
     },
     empty: "Inga test i kön än. Välj strategi och symbol och klicka på \"Starta test\".",
     modal: {
@@ -81,6 +86,9 @@ export const research = {
       resetToast: "{entry} ligger i kön igen. Det körs i natt kl. 02:00.",
       removedToast: "{entry} är borttaget ur kön.",
       changeError: "Det gick inte: {error}",
+      nextStep: "Testa nästa period (oförändrad strategi)",
+      nextStepToast: "Nästa period efter {entry} är köad på samma kort. Den körs i natt kl. 02:00.",
+      holdoutNote: "Holdout: det här steget testar data som AI:n aldrig sett när strategin föreslogs.",
     },
   },
   en: {
@@ -95,6 +103,9 @@ export const research = {
       noProfiles: "No research profiles available.",
       queued: "Test queued as {entry}. It runs tonight at 02:00.",
       startError: "Could not queue the test: {error}",
+      labPrefix: "Strategy Lab · {label}",
+      labRules:
+        "Timeframe {timeframe} (from the strategy). Strategy Lab strategy: step 0 in-sample {start} – {end}, then the next period for steps 1 and 2. Step 2 is the holdout: data the AI never saw.",
     },
     status: {
       pending: "Waiting",
@@ -120,6 +131,8 @@ export const research = {
       runNowRequested: "Starting soon",
       runNowToast: "{entry} starts now instead of tonight. The result shows on the card when the test is done, usually within a few minutes.",
       runNowError: "Could not start the test: {error}",
+      lab: "Strategy Lab",
+      holdout: "holdout",
     },
     empty: "No tests queued yet. Choose a strategy and symbol and click \"Start test\".",
     modal: {
@@ -162,6 +175,9 @@ export const research = {
       resetToast: "{entry} is queued again. It runs tonight at 02:00.",
       removedToast: "{entry} is removed from the queue.",
       changeError: "That did not work: {error}",
+      nextStep: "Test the next period (unchanged strategy)",
+      nextStepToast: "The period after {entry} is queued on the same card. It runs tonight at 02:00.",
+      holdoutNote: "Holdout: this step tests data the AI never saw when it proposed the strategy.",
     },
   },
 } as const;

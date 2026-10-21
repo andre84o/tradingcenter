@@ -27,6 +27,9 @@ import {
   type HubJob,
   type HubProfile,
   type JobProposal,
+  nextStepPath,
+  nextStepRequest,
+  profileOptionLabel,
 } from "./research-hub-model.ts";
 
 const profiles: HubProfile[] = [
@@ -231,4 +234,11 @@ test("older results without the new fields stay unknown, several symbols get row
     { symbol: "BTC/USD", trades: 2, netPnlUsd: 2, returnPct: 1.5 },
     { symbol: "ETH/USD", trades: 1, netPnlUsd: -1, returnPct: null },
   ]);
+});
+
+test("Strategy Lab profiles and the next-step call", () => {
+  assert.equal(nextStepPath("strategy-lab-a-s0"), "/v1/research/queue/strategy-lab-a-s0/next-step");
+  assert.equal(nextStepRequest("tok").method, "POST");
+  assert.equal(profileOptionLabel({ label: "EMA (5m)", source: "strategy_lab" }, "Strategy Lab · {label}"), "Strategy Lab · EMA (5m)");
+  assert.equal(profileOptionLabel({ label: "Mean reversion v6 (1h)", source: "profile" }, "Strategy Lab · {label}"), "Mean reversion v6 (1h)");
 });

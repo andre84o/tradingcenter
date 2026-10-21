@@ -136,7 +136,13 @@ def resolve_runner(
     The family is the candidate lineage (e.g. ``breakout-trend-v2-1h``); the
     spec is the short version the runner's ``--spec`` takes (e.g. ``v2``).
     Fails closed when no allow-listed runner, or more than one, builds it.
+    A Strategy Lab family (``strategy-lab-<12 hex>``) is loaded from the
+    database by ``run_strategy_lab_candidates.py`` instead.
     """
+    from app.services.strategy_lab_spec import LINEAGE_PREFIX
+
+    if strategy_family.startswith(LINEAGE_PREFIX):
+        return _resolve_lab_runner(strategy_family, spec_version, overrides)
     matches = []
     for script, prefix in RUNNER_SCRIPTS:
         module = _runner_module(script)
@@ -173,6 +179,48 @@ def resolve_runner(
             "research_evaluation_interval_minutes"
         ),
         # The step 5b runners put the signal timeframe first.
+        "signal_interval_minutes": (
+            int(rules[0]["timeframe_minutes"]) if rules else None
+        ),
+    }
+
+
+LAB_RUNNER = "run_strategy_lab_candidates.py"
+
+
+def _lab_candidates(strategy_family: str, spec_version: str) -> list[dict[str, Any]]:
+    module = _runner_module(LAB_RUNNER)
+    try:
+        return module.load_candidates(strategy_family, spec_version)
+    except module.StrategyLabCandidateMissing as exc:
+        raise QueueError(str(exc)) from exc
+
+
+def _resolve_lab_runner(
+    strategy_family: str,
+    spec_version: str,
+    overrides: dict[str, Any] | None,
+) -> dict[str, Any]:
+    candidate = _lab_candidates(strategy_family, spec_version)[0]
+    if overrides:
+        from app.services.research_parameter_overrides import derive_candidate
+
+        candidate = derive_candidate(candidate, overrides)
+    rules = candidate["genome"].get("rule_spec", {}).get("entry_rules") or []
+    module = _runner_module(LAB_RUNNER)
+    return {
+        "script": LAB_RUNNER,
+        "spec_version": module.design_version(spec_version),
+        "spec": spec_version,
+        "family": strategy_family,
+        "label": candidate["label"],
+        "candidate_id": str(candidate["id"]),
+        "fingerprint": candidate["fingerprint"],
+        **({"parameter_overrides": dict(overrides)} if overrides else {}),
+        "evaluation_interval_minutes": candidate["genome"].get(
+            "research_evaluation_interval_minutes"
+        ),
+        # The compiler puts the signal timeframe first.
         "signal_interval_minutes": (
             int(rules[0]["timeframe_minutes"]) if rules else None
         ),
@@ -277,6 +325,8 @@ def step_commands(
     label = runner["label"]
     base = [sys.executable, script]
     spec = ["--spec", runner["spec"]]
+    if runner.get("family"):
+        spec = ["--family", runner["family"], *spec]
     diagnose = [*base, "diagnose", *spec, "--candidate", label,
                 "--output", str(run_dir / "diagnose.json")]
     if entry.get("diagnose_days"):
@@ -363,6 +413,7 @@ def outcome_from_outputs(
         # What the money figures are measured against (Research Hub).
         "window_capital_usd": format(RESEARCH_WINDOW_CAPITAL_USD, "f"),
         "window_test_days": _window_test_days(),
+        "costs": costs,
         "all_rules_pass_count": {
             item["symbol"]: item.get("all_rules_pass_count")
             for item in diagnosis.get("rule_pass_rates") or []
@@ -441,7 +492,12 @@ def _check_app_import() -> None:
 
 def _candidate_genome(entry: dict[str, Any], runner: dict[str, Any]) -> dict[str, Any]:
     module = _runner_module(runner["script"])
-    for candidate in module.build_candidates(runner["spec_version"]):
+    built = (
+        _lab_candidates(runner["family"], runner["spec"])
+        if runner.get("family")
+        else module.build_candidates(runner["spec_version"])
+    )
+    for candidate in built:
         if candidate["label"] == runner["label"] and candidate["lineage"] == entry["strategy_family"]:
             if entry.get("parameter_overrides"):
                 from app.services.research_parameter_overrides import derive_candidate
@@ -550,6 +606,125 @@ def import_approved_proposals(queue: Queue, *, today: date | None = None) -> lis
     return added
 
 
+def strategy_lab_services(settings):
+    """Repository, candidate repository, Capability Center bridge and data
+    check for the Strategy Lab builder (PostgreSQL only)."""
+    from app.services.research_repository import PostgresResearchRepository
+    from app.services.strategy_candidate_repository import PostgresStrategyCandidateRepository
+    from app.services.strategy_lab_proposals import (
+        CapabilityCenterBridge,
+        PostgresStrategyLabRepository,
+    )
+
+    candidates = PostgresStrategyCandidateRepository(database_url=settings.database_url)
+    return {
+        "repository": PostgresStrategyLabRepository(database_url=settings.database_url),
+        "candidate_repository": candidates,
+        "capability_center": CapabilityCenterBridge(
+            research_repository=PostgresResearchRepository(database_url=settings.database_url),
+            candidate_repository=candidates,
+            settings=settings,
+        ),
+        "data_check": lambda symbols, timeframes: build_data_check(settings, symbols, timeframes),
+    }
+
+
+async def build_data_check(settings, symbols: list[str], timeframes: list[int]) -> dict[str, Any]:
+    """Per timeframe: the symbols with candles for the test periods."""
+    from app.services.strategy_lab_discovery import testable_symbols_by_timeframe
+
+    return await testable_symbols_by_timeframe(
+        database_url=settings.database_url,
+        exchange=settings.market_data_provider.lower(),
+        symbols=symbols,
+        timeframes=timeframes,
+    )
+
+
+def strategy_lab_maintenance(queue: Queue, *, discover: bool = True, force: bool = False) -> dict[str, Any]:
+    """Resume interrupted Strategy Lab builds, then run discovery when it
+    is due. Never raises: a Strategy Lab problem must not stop the tests."""
+    import asyncio
+
+    from app.config import get_settings
+
+    settings = get_settings()
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        return {"status": "unavailable", "reason": "PostgreSQL is required"}
+    outcome: dict[str, Any] = {"resumed_builds": []}
+    try:
+        from app.services.strategy_lab_proposals import build_proposal
+
+        services = strategy_lab_services(settings)
+
+        async def resume() -> list[str]:
+            done = []
+            for row in await services["repository"].builds_to_resume():
+                built = await build_proposal(
+                    repository=services["repository"],
+                    candidate_repository=services["candidate_repository"],
+                    proposal_id=row["id"],
+                    actor="research-orchestrator",
+                    capability_center=services["capability_center"],
+                    data_check=services["data_check"],
+                )
+                done.append(f"{row['id']}={built['status']}")
+            return done
+
+        outcome["resumed_builds"] = asyncio.run(resume())
+    except Exception as exc:  # noqa: BLE001
+        outcome["resume_error"] = f"{type(exc).__name__}: {exc}"[:300]
+    if discover:
+        try:
+            outcome["discovery"] = run_strategy_lab_discovery(settings, queue, force=force)
+        except Exception as exc:  # noqa: BLE001
+            outcome["discovery"] = {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+    print("strategy_lab " + json.dumps(outcome, default=str, sort_keys=True), flush=True)
+    return outcome
+
+
+def run_strategy_lab_discovery(settings, queue: Queue, *, force: bool = False) -> dict[str, Any]:
+    import asyncio
+
+    from app.ai.providers import AIProviderClient
+    from app.services.research_explain import _record_usage
+    from app.services.strategy_lab_discovery import (
+        PostgresDiscoveryEvidenceReader,
+        run_discovery,
+        testable_universe,
+    )
+    from app.services.strategy_lab_proposals import PostgresStrategyLabRepository
+
+    exchange = settings.market_data_provider.lower()
+    try:
+        payload = queue.load()
+    except (QueueError, OSError):
+        payload = None
+
+    async def universe(symbols, timeframes):
+        return await testable_universe(
+            database_url=settings.database_url, exchange=exchange,
+            symbols=symbols, timeframes=timeframes,
+        )
+
+    async def record(answer, purpose):
+        await _record_usage(settings.database_url, answer, purpose)
+
+    return asyncio.run(
+        run_discovery(
+            settings=settings,
+            repository=PostgresStrategyLabRepository(database_url=settings.database_url),
+            reader=PostgresDiscoveryEvidenceReader(database_url=settings.database_url, exchange=exchange),
+            providers=AIProviderClient(settings),
+            queue_payload=payload,
+            trigger="manual" if force else "scheduled",
+            universe_loader=universe,
+            record_usage=record,
+            force=force,
+        )
+    )
+
+
 def data_check_for(entry: dict[str, Any], runner: dict[str, Any]) -> dict[str, Any] | None:
     """historical_candles coverage for the entry (research_data_check);
     None where there is no PostgreSQL to check (local runs, tests)."""
@@ -578,14 +753,50 @@ def check_profile_timeframe(entry: dict[str, Any], runner: dict[str, Any]) -> No
     """A profile owns the timeframe: the resolved candidate must have it."""
     if not entry.get("profile"):
         return
-    from app.services.research_test_profiles import get_profile
+    from app.services.research_test_profiles import (
+        get_profile,
+        is_lab_profile,
+        parse_lab_profile_key,
+    )
 
-    expected = get_profile(entry["profile"])["timeframe_minutes"]
+    if is_lab_profile(entry["profile"]):
+        expected = parse_lab_profile_key(entry["profile"])["timeframe_minutes"]
+        check_lab_symbols(entry)
+    else:
+        expected = get_profile(entry["profile"])["timeframe_minutes"]
     if runner.get("signal_interval_minutes") != expected:
         raise QueueError(
             f"entry {entry['id']}: candidate signal timeframe "
             f"{runner.get('signal_interval_minutes')} is not profile "
             f"{entry['profile']}'s {expected}"
+        )
+
+
+def check_lab_symbols(entry: dict[str, Any]) -> None:
+    """A Strategy Lab entry may only test symbols its proposal names
+    (the queue cannot check that without the database)."""
+    import asyncio
+
+    from app.config import get_settings
+    from app.services.strategy_lab_proposals import PostgresStrategyLabRepository
+
+    settings = get_settings()
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        return
+    proposal_id = entry.get("strategy_lab_proposal_id")
+    if not proposal_id:
+        raise QueueError(f"entry {entry['id']}: Strategy Lab entry without proposal id")
+    proposal = asyncio.run(
+        PostgresStrategyLabRepository(database_url=settings.database_url).get(
+            proposal_id=proposal_id
+        )
+    )
+    if proposal is None or proposal["status"] != "ready_for_test":
+        raise QueueError(f"entry {entry['id']}: Strategy Lab proposal is not ready for test")
+    outside = sorted(set(entry["symbols"]) - set(proposal.get("symbols") or []))
+    if outside:
+        raise QueueError(
+            f"entry {entry['id']}: {', '.join(outside)} not in the Strategy Lab proposal"
         )
 
 
@@ -676,6 +887,10 @@ def cmd_run(args) -> int:
                                   "reason": "orphaned_running_entry"},
                     })
         queue.update(orphaned)
+        if not getattr(args, "requested", False) and not args.entry:
+            # Strategy Lab: resume interrupted builds and propose new
+            # strategies (when enabled and due) before the tests run.
+            strategy_lab_maintenance(queue)
         import_approved_proposals(queue)
         done = 0
         while args.limit is None or done < args.limit:
@@ -718,6 +933,18 @@ def cmd_run(args) -> int:
                      else ""), flush=True)
     print(f"entries_run={done}")
     return 0
+
+
+def cmd_discover(args) -> int:
+    """Strategy Lab discovery now (and interrupted builds), outside the
+    nightly run. --force skips the interval and unchanged-evidence checks;
+    the flag, the daily cost cap, the open-proposal cap and the AI budget
+    still apply."""
+    _check_app_import()
+    queue = Queue(args.queue)
+    outcome = strategy_lab_maintenance(queue, force=args.force)
+    discovery = outcome.get("discovery") or {}
+    return 1 if discovery.get("status") == "failed" else 0
 
 
 def cmd_plan(args) -> int:
@@ -887,6 +1114,13 @@ def main() -> None:
     plan = sub.add_parser("plan", help="Show what run would do; runs nothing.")
     plan.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     sub.add_parser("list", help="One line per queue entry.")
+    discover = sub.add_parser(
+        "discover",
+        help="Strategy Lab: resume interrupted builds and propose new "
+        "strategies (needs STRATEGY_LAB_DISCOVERY_ENABLED).",
+    )
+    discover.add_argument("--force", action="store_true",
+                          help="Ignore the interval and unchanged-evidence checks.")
     add = sub.add_parser(
         "add",
         help="Append a pending entry: a profile test (--profile --symbol) "
@@ -912,6 +1146,7 @@ def main() -> None:
     remove.add_argument("id")
     args = parser.parse_args()
     handlers = {"run": cmd_run, "plan": cmd_plan, "list": cmd_list,
+                "discover": cmd_discover,
                 "add": cmd_add, "reset": cmd_reset, "remove": cmd_remove}
     try:
         raise SystemExit(handlers[args.command](args))

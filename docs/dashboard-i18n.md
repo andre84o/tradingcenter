@@ -17,7 +17,7 @@ on the dashboard; the choice is stored per browser in `localStorage`
   | Key | File | Covers |
   | --- | --- | --- |
   | `t.common` | `common.ts` | loading/unavailable states, `ago`, shared enum maps (agent lifecycle, trade side, decision action, exit reasons, direction, freshness) |
-  | `t.lab` | `lab.ts` | trade blotter, Strategy Lab (strategies with origin, test history, reusability status and Research Hub links in `t.lab.strategy`; A/B experiments, indicator stability), Champion & shadows, Challengers |
+  | `t.lab` | `lab.ts` | trade blotter, Strategy Lab (AI proposal workflow, discovery state and test results in `t.lab.workflow`; strategies with origin, test history, reusability status and Research Hub links in `t.lab.strategy`; A/B experiments, indicator stability), Champion & shadows, Challengers |
   | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, cost-drag/return attribution, confidence calibration (the Learning findings tile was removed; findings stay in the API) |
   | `t.colony` | `colony.ts` | Champion health, correlated exposure, decision detail, Agent colony, agent popup and trade history |
   | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Open positions, Market intelligence, Edge & calibration, Utilization and roster, AI agents (a line in the Portfolio tile; data freshness is shown only in the system panel), Strategy Advisor leftovers |

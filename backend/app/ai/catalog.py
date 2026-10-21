@@ -85,6 +85,18 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         None,
         deepseek_thinking="disabled",
     ),
+    # Strategy Lab discovery: at most a few new research hypotheses per run
+    # from a deterministic evidence pack (strategy_lab_discovery), from the
+    # Test-Robot only, at most once per STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS.
+    # Thinking on with low effort: the answer is a structured design that
+    # the backend validates strictly; the cap includes thinking tokens.
+    "strategy_discovery": ModelSpec(
+        "strategy_discovery",
+        "deepseek",
+        "deepseek-flash",
+        8000,
+        "low",
+    ),
     # Capability Center: structured root-cause analysis and repair plan for
     # one capability issue, from the deterministic diagnosis only. Operator
     # demand (or the default-off bounded automatic run); stored and reused

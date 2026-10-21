@@ -54,6 +54,7 @@ POST_TRADE_CREATED_BY = "post-trade-candidate-v2"
 AUTONOMOUS_CREATED_BY = "autonomous-strategy-evolution-v1"
 ADVISOR_CREATED_BY_PREFIX = "agent-strategy-advisor"
 MANUAL_DESIGN_VERSION = "manual-research-candidate-design-v1"
+STRATEGY_LAB_ORIGIN = "strategy_lab_ai"
 
 # Refusals that more validation evidence can clear (not a verdict).
 _NEEDS_VALIDATION_REFUSALS = {
@@ -208,6 +209,18 @@ def classify_origin(
             parent = _text(overrides.get("base_candidate_id"))
             source = {"parameter_overrides": _dict(overrides.get("overrides"))}
             basis.append("provenance.parameter_overrides.approved_in=research_hub")
+        elif evidence.get("origin") == STRATEGY_LAB_ORIGIN:
+            # Built from an AI proposal the operator approved in Strategy Lab.
+            creator = CREATOR_AI
+            creator_detail = "strategy_lab_discovery"
+            approved_by = CREATOR_OPERATOR
+            source_kind = "strategy_lab_proposal"
+            source = {
+                "strategy_lab_proposal_id": _text(provenance.get("strategy_lab_proposal_id")),
+                "discovery_run_id": _text(provenance.get("discovery_run_id")),
+                "ai_model": _text(provenance.get("ai_model")),
+            }
+            basis.append(f"evidence.origin={STRATEGY_LAB_ORIGIN}")
         elif evidence.get("origin") == "system_hypothesis":
             creator = CREATOR_SYSTEM
             creator_detail = "research_runner"
@@ -267,6 +280,14 @@ def research_hub_profile_for(candidate: dict[str, Any] | None) -> dict[str, Any]
         _text(evidence.get("design_version")) or _text(provenance.get("spec_version"))
     )
     derived = bool(_dict(provenance.get("parameter_overrides")))
+    if evidence.get("origin") == STRATEGY_LAB_ORIGIN and runner:
+        # A built Strategy Lab strategy is its own Research Hub profile.
+        return {
+            "key": f"{lineage}-{runner['spec']}",
+            "label": _text(candidate.get("title")) or lineage,
+            "spec_version": runner["spec"],
+            "exact": not derived,
+        }
     for key, profile in PROFILES.items():
         if profile["strategy_family"] != lineage:
             continue

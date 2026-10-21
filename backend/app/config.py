@@ -92,6 +92,20 @@ class Settings(BaseSettings):
     research_orchestrator_queue_path: str = (
         "/var/lib/tradingcenter/research-orchestrator/queue.json"
     )
+    # Strategy Lab discovery (strategy_discovery role, DeepSeek Flash): the
+    # Test-Robot proposes new research strategies at most once per interval,
+    # inside its own daily cost cap and the global AI budget. Off by default;
+    # turning it off stops discovery only. Building and testing always need
+    # the operator (STRATEGY_LAB_APPROVER_EMAILS; empty = nobody may approve).
+    strategy_lab_discovery_enabled: bool = False
+    strategy_lab_discovery_interval_hours: int = 24
+    strategy_lab_max_proposals_per_run: int = 2
+    strategy_lab_max_ai_calls_per_run: int = 2
+    strategy_lab_daily_cost_limit_usd: Decimal = Decimal("0.50")
+    strategy_lab_max_open_proposals: int = 6
+    strategy_lab_timeframes: str = "5,15,30,60,180,240,1440"
+    strategy_lab_extra_symbols: str = ""
+    strategy_lab_approver_emails: str = ""
     # Phase 3 autonomous learning integration. Both default off. The
     # autonomous hand-off needs the operator queue flag (same path, same
     # safety checks) and runs in the learning worker at most once per
@@ -336,6 +350,8 @@ class Settings(BaseSettings):
             return self.research_explain_ai_enabled
         if normalized == "research_proposal":
             return self.research_ai_proposal_enabled
+        if normalized == "strategy_discovery":
+            return self.strategy_lab_discovery_enabled
         if normalized == "capability_diagnosis":
             return self.capability_diagnosis_ai_enabled
         return True
@@ -350,6 +366,14 @@ class Settings(BaseSettings):
                 values.append(series_id)
                 seen.add(series_id)
         return values
+
+    @property
+    def strategy_lab_approver_email_list(self) -> list[str]:
+        return [
+            email.strip().lower()
+            for email in self.strategy_lab_approver_emails.split(",")
+            if email.strip()
+        ]
 
     @property
     def market_data_symbol_list(self) -> list[str]:
@@ -429,6 +453,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DATABASE_URL is required when DATABASE_BACKEND=postgres"
             )
+
+        for name, value, low, high in (
+            ("STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS", self.strategy_lab_discovery_interval_hours, 1, 24 * 30),
+            ("STRATEGY_LAB_MAX_PROPOSALS_PER_RUN", self.strategy_lab_max_proposals_per_run, 1, 5),
+            ("STRATEGY_LAB_MAX_AI_CALLS_PER_RUN", self.strategy_lab_max_ai_calls_per_run, 1, 3),
+            ("STRATEGY_LAB_MAX_OPEN_PROPOSALS", self.strategy_lab_max_open_proposals, 1, 50),
+        ):
+            if not low <= value <= high:
+                raise ValueError(f"{name} must be between {low} and {high}")
+        if self.strategy_lab_daily_cost_limit_usd < Decimal("0"):
+            raise ValueError("STRATEGY_LAB_DAILY_COST_LIMIT_USD cannot be negative")
 
         if self.paper_venue_shadow_liquidity_mode.strip().lower() not in {
             "maker",

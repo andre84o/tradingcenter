@@ -127,6 +127,12 @@ class ResearchHubCardRequest(BaseModel):
     experiment_id: UUID
 
 
+class StrategyLabRejectRequest(BaseModel):
+    """Strategy Lab "Reject": an optional reason for the audit trail."""
+
+    reason: str | None = Field(default=None, max_length=500)
+
+
 class CapabilityRepairApprovalRequest(BaseModel):
     """Capability Center "Godkänn AI-fix": approves exactly one plan.
 
