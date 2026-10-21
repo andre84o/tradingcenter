@@ -94,7 +94,10 @@ from app.services.research_queue import find_entry as _find_entry  # noqa: E402
 # The step 5b runner scripts and their spec-version prefixes (shared with
 # Strategy Lab, which names the runner of a candidate). Only these are run;
 # each exposes create/validate/report/diagnose/persist with --spec.
-from app.services.research_test_profiles import RUNNER_SCRIPTS  # noqa: E402,F401
+from app.services.research_test_profiles import (  # noqa: E402,F401
+    RESEARCH_WINDOW_CAPITAL_USD,
+    RUNNER_SCRIPTS,
+)
 
 STEPS = ("create", "validate", "report", "diagnose", "persist")
 
@@ -174,6 +177,17 @@ def resolve_runner(
             int(rules[0]["timeframe_minutes"]) if rules else None
         ),
     }
+
+
+def _window_test_days() -> int | None:
+    """The walk-forward test window length the runners validated with (same
+    settings and environment as their subprocesses)."""
+    try:
+        from app.config import get_settings
+
+        return int(get_settings().research_walk_forward_test_days)
+    except Exception:
+        return None
 
 
 def _runtime_default(field: str) -> int:
@@ -330,6 +344,7 @@ def outcome_from_outputs(
                 "window_count", "trade_count", "win_rate_pct", "average_r",
                 "compound_return_pct", "positive_windows",
                 "max_window_drawdown_pct", "exit_reasons", "net_pnl_usd",
+                "gross_pnl_usd", "fees_and_slippage_usd", "wins", "losses",
             )
         }
         for symbol, metrics in sorted((report.get("per_symbol") or {}).items())
@@ -345,6 +360,9 @@ def outcome_from_outputs(
         "checkpoint_fingerprint": validated.get("checkpoint_fingerprint"),
         "evidence_level": evidence,
         "per_symbol": per_symbol,
+        # What the money figures are measured against (Research Hub).
+        "window_capital_usd": format(RESEARCH_WINDOW_CAPITAL_USD, "f"),
+        "window_test_days": _window_test_days(),
         "all_rules_pass_count": {
             item["symbol"]: item.get("all_rules_pass_count")
             for item in diagnosis.get("rule_pass_rates") or []

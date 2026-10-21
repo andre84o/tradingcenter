@@ -36,6 +36,17 @@ export type JobProposal = {
   can_approve: boolean;
 };
 
+/** One symbol's figures in a job result (the robot's report). */
+export type SymbolResult = {
+  window_count?: number | null;
+  trade_count?: number | null;
+  net_pnl_usd?: number | string | null;
+  compound_return_pct?: number | string | null;
+  win_rate_pct?: number | string | null;
+  max_window_drawdown_pct?: number | string | null;
+  fees_and_slippage_usd?: number | string | null;
+};
+
 /** One queue entry as GET /v1/research/queue returns it. */
 export type HubJob = {
   id: string;
@@ -61,9 +72,19 @@ export type HubJob = {
   result?: {
     trade_count: number | null;
     net_pnl_usd: string | null;
+    /** Compounded over the windows; one-symbol jobs only. */
+    return_pct?: string | null;
+    win_rate_pct?: string | null;
+    max_drawdown_pct?: string | null;
+    fees_and_slippage_usd?: string | null;
+    window_count?: number | null;
+    /** Fresh capital every walk-forward window starts with. */
+    window_capital_usd?: string | null;
+    window_test_days?: number | null;
     candidate_status?: string | null;
     rejection_reason?: string | null;
     evidence_level?: string | null;
+    per_symbol?: Record<string, SymbolResult> | null;
   } | null;
   ai_proposal?: JobProposal | null;
   /** "Ta bort": pending, failed or skipped jobs (never running or finished). */
@@ -157,9 +178,28 @@ export function jobMetrics(job: Pick<HubJob, "result">) {
   return {
     trades: r ? toNumber(r.trade_count) : null,
     netPnlUsd: r ? toNumber(r.net_pnl_usd) : null,
+    returnPct: r ? toNumber(r.return_pct) : null,
+    winRatePct: r ? toNumber(r.win_rate_pct) : null,
+    maxDrawdownPct: r ? toNumber(r.max_drawdown_pct) : null,
+    feesUsd: r ? toNumber(r.fees_and_slippage_usd) : null,
+    windows: r ? toNumber(r.window_count) : null,
+    windowCapitalUsd: r ? toNumber(r.window_capital_usd) : null,
+    windowDays: r ? toNumber(r.window_test_days) : null,
     evidenceLevel: r?.evidence_level ?? null,
     rejectionReason: r?.rejection_reason ?? null,
   };
+}
+
+/** Per-symbol rows for a job tested on more than one symbol. */
+export function symbolRows(job: Pick<HubJob, "result">) {
+  const rows = Object.entries(job.result?.per_symbol ?? {});
+  if (rows.length < 2) return [];
+  return rows.map(([symbol, m]) => ({
+    symbol,
+    trades: toNumber(m.trade_count),
+    netPnlUsd: toNumber(m.net_pnl_usd),
+    returnPct: toNumber(m.compound_return_pct),
+  }));
 }
 
 /** The selected profile, falling back to the first one. */

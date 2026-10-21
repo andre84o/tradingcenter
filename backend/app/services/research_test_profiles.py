@@ -17,9 +17,15 @@ authority.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
 PROFILES_VERSION = "research-test-profiles-v1"
+
+# Every walk-forward test window in candidate validation starts a fresh
+# account with this capital (research_validation); a test's net PnL is the
+# sum over its windows, its return the windows compounded.
+RESEARCH_WINDOW_CAPITAL_USD = Decimal("100")
 
 # The step 5b runner scripts (backend/scripts/) and their spec-version
 # prefixes. The Test-Robot runs only these; Strategy Lab uses the prefix of a

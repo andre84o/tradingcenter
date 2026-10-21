@@ -23,7 +23,7 @@ import {
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 import { fill, useDateLocale } from "@/app/i18n/labels";
-import { SAGE, usd } from "./sage-ui";
+import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, Label, Status, Tile, TileTitle, apiGet, useLoad } from "./sage-live-tiles";
 import {
   HUB_PROFILES_PATH,
@@ -33,6 +33,7 @@ import {
   canApprove,
   jobChains,
   jobMetrics,
+  symbolRows,
   jobName,
   jobState,
   jobTone,
@@ -318,6 +319,9 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
                   <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-slate-500">
                     <Chip tone={tone}>{tr.status[state]}</Chip>
                     <span>{m.trades !== null ? fill(tr.card.trades, { n: m.trades }) : tr.card.noTrades}</span>
+                    {m.returnPct !== null && (
+                      <span style={{ color: m.returnPct >= 0 ? SAGE.POS : SAGE.NEG }}>{pct(m.returnPct, 2)}</span>
+                    )}
                     {job.ai_proposal && canApprove(job.ai_proposal) && <Chip tone="accent">{tr.card.proposal}</Chip>}
                     {now === "requested" && <Chip tone="warn">{tr.card.runNowRequested}</Chip>}
                   </span>
@@ -426,16 +430,39 @@ function ResearchHubDetail({
     }
   };
 
+  const tone = (v: number | null) => (v === null ? undefined : v >= 0 ? SAGE.POS : SAGE.NEG);
+  const capital = m.windowCapitalUsd !== null ? usd(m.windowCapitalUsd, 0) : null;
   const rows: { k: string; label: string; value: string; color?: string }[] = [
     { k: "trades", label: tr.modal.trades, value: m.trades !== null ? String(m.trades) : "—" },
     {
       k: "pnl",
       label: tr.modal.pnl,
       value: m.netPnlUsd !== null ? usd(m.netPnlUsd, 2) : "—",
-      color: m.netPnlUsd !== null ? (m.netPnlUsd >= 0 ? SAGE.POS : SAGE.NEG) : undefined,
+      color: tone(m.netPnlUsd),
     },
+    ...(m.returnPct !== null
+      ? [{ k: "return", label: tr.modal.returnPct, value: pct(m.returnPct, 2), color: tone(m.returnPct) }]
+      : []),
+    ...(capital && m.trades !== null
+      ? [
+          {
+            k: "capital",
+            label: tr.modal.capital,
+            value:
+              m.windows !== null
+                ? fill(tr.modal.capitalWindows, { usd: capital, n: m.windows })
+                : fill(tr.modal.capitalPerWindow, { usd: capital }),
+          },
+        ]
+      : []),
+    ...(m.winRatePct !== null ? [{ k: "win", label: tr.modal.winRate, value: `${m.winRatePct.toFixed(1)}%` }] : []),
+    ...(m.maxDrawdownPct !== null
+      ? [{ k: "dd", label: tr.modal.maxDrawdown, value: `${m.maxDrawdownPct.toFixed(2)}%`, color: SAGE.NEG }]
+      : []),
+    ...(m.feesUsd !== null ? [{ k: "fees", label: tr.modal.fees, value: usd(m.feesUsd, 2) }] : []),
     { k: "evidence", label: tr.modal.evidence, value: m.evidenceLevel ?? "—" },
   ];
+  const perSymbol = symbolRows(job);
 
   return (
     <AgentModal onClose={onClose}>
@@ -503,6 +530,39 @@ function ResearchHubDetail({
           ))}
         </div>
 
+        {capital && m.trades !== null && (
+          <p data-testid="research-hub-money-note" className="text-xs text-slate-500">
+            {m.windowDays !== null
+              ? fill(tr.modal.explainDays, { days: m.windowDays, usd: capital })
+              : fill(tr.modal.explain, { usd: capital })}
+          </p>
+        )}
+        {perSymbol.length > 0 && (
+          <table className="w-full text-xs tabular-nums">
+            <thead>
+              <tr className="text-slate-500">
+                <th className="pb-1 text-left font-medium">{tr.modal.symbol}</th>
+                <th className="pb-1 text-right font-medium">{tr.modal.trades}</th>
+                <th className="pb-1 text-right font-medium">{tr.modal.pnl}</th>
+                <th className="pb-1 text-right font-medium">{tr.modal.returnPct}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {perSymbol.map((r) => (
+                <tr key={r.symbol}>
+                  <td className="py-0.5 text-slate-700">{r.symbol}</td>
+                  <td className="py-0.5 text-right text-slate-600">{r.trades ?? "—"}</td>
+                  <td className="py-0.5 text-right" style={{ color: tone(r.netPnlUsd) }}>
+                    {r.netPnlUsd !== null ? usd(r.netPnlUsd, 2) : "—"}
+                  </td>
+                  <td className="py-0.5 text-right" style={{ color: tone(r.returnPct) }}>
+                    {r.returnPct !== null ? pct(r.returnPct, 2) : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         {state === "missing_data" && (
           <div data-testid="research-hub-missing-data" className="rounded-lg p-2 text-xs text-slate-600" style={{ background: SAGE.SURFACE_ALT }}>
             <Label>{tr.modal.missingData}</Label>

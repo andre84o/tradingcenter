@@ -205,6 +205,22 @@ def test_rejection_proposes_but_never_applies_a_verdict(tmp_path):
     )
 
 
+def test_outcome_records_window_capital_and_money_metrics(tmp_path, monkeypatch):
+    runner = orchestrator.resolve_runner("breakout-trend-v2-1h", "v2")
+    _write_outputs(tmp_path)
+    report = json.loads((tmp_path / "report.json").read_text())
+    report["candidates"][0]["per_symbol"]["BTC/USD"].update(
+        {"fees_and_slippage_usd": 4.5, "gross_pnl_usd": 4.9, "wins": 8, "losses": 7}
+    )
+    (tmp_path / "report.json").write_text(json.dumps(report))
+    monkeypatch.setattr(orchestrator, "_window_test_days", lambda: 90)
+    result = orchestrator.outcome_from_outputs(_entry(), runner, tmp_path)["result"]
+    assert result["window_capital_usd"] == "100"
+    assert result["window_test_days"] == 90
+    metrics = result["per_symbol"]["BTC/USD"]
+    assert metrics["fees_and_slippage_usd"] == 4.5 and metrics["wins"] == 8
+
+
 def test_no_proposal_for_positive_evidence_or_validated_candidate(tmp_path):
     runner = orchestrator.resolve_runner("breakout-trend-v2-1h", "v2")
     _write_outputs(tmp_path, level="EXPLORATORY_SIGNAL")

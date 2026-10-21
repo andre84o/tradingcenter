@@ -13,6 +13,7 @@ from app.config import Settings
 from app.domain.models import BacktestMode
 from app.services.backtest import run_multitimeframe_backtest
 from app.services.research_rules import entry_rule_contradictions
+from app.services.research_test_profiles import RESEARCH_WINDOW_CAPITAL_USD
 from app.services.research_validation_checkpoint import (
     CHECKPOINT_VERSION,
     index_validation_checkpoints,
@@ -1826,7 +1827,7 @@ async def validate_strategy_candidate(
                     genome=genome,
                     symbol=symbol,
                     base_interval_minutes=base_interval,
-                    initial_capital_usd=Decimal("100"),
+                    initial_capital_usd=RESEARCH_WINDOW_CAPITAL_USD,
                     fee_bps=settings.paper_fee_bps,
                     slippage_bps=settings.paper_slippage_bps,
                     mode=BacktestMode.RESEARCH,

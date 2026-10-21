@@ -480,8 +480,14 @@ rejected test is never rerun: a new period or spec is a new entry.
 **Outcome.** `rejected` when candidate validation rejected the candidate,
 otherwise `completed`. `result` holds the candidate id and status,
 `rejection_reason`, the `breakout-trend-evidence-label-v1` level from
-`report`, per-symbol trades, win rate, average R, compound return, exit
-reasons, `all_rules_pass_count` and the experiment ids.
+`report`, per-symbol trades, wins and losses, win rate, average R,
+compound return, net and gross PnL, fees and slippage, exit reasons,
+`all_rules_pass_count` and the experiment ids. Since 2026-10-21 it also
+stores `window_capital_usd` (the fresh capital every walk-forward window of
+candidate validation starts with, `RESEARCH_WINDOW_CAPITAL_USD = 100` in
+`research_test_profiles.py`, used by `research_validation`) and
+`window_test_days` (the run's `RESEARCH_WALK_FORWARD_TEST_DAYS`). A test's
+net PnL is the sum over its windows; its return compounds the windows.
 
 **Strategy Lab and diagnose.** `persist` stores one `research_experiments`
 row per symbol (Strategy Lab, through `GET /v1/research/strategies`, and
@@ -784,7 +790,7 @@ the semi-automatic test loop:
   `jobChains` in `app/dashboard/research-hub-model.ts`; approving never
   opens a new card. The card shows the first test's name (the strategy's
   human name once the robot created it, else the profile) with the latest
-  step's profile, symbol, step, trades, "N tidigare steg" and a status chip: *Väntar*
+  step's profile, symbol, step, trades, return in % (when stored), "N tidigare steg" and a status chip: *Väntar*
   (`pending`), *Körs* (`running`), *Klar* (`completed`), *Misslyckad*
   (`rejected` or `failed`), *Saknar data* (`skipped_insufficient_data`).
   The mapping is pure code in `app/dashboard/research-hub-model.ts`.
@@ -796,7 +802,16 @@ the semi-automatic test loop:
 - **Popup:** opens on the clicked card's latest step (or the linked job);
   with more than one step a row of step tabs ("Steg 0", "Steg 1", …)
   switches between them, each with its own derived strategy name. Per step:
-  trades, net PnL, evidence level, the rejection reason or error,
+  trades, net PnL, return (compounded over the windows), starting capital
+  ("100 $ per fönster × N fönster"), win rate, Max Drawdown, fees and
+  slippage, a sentence explaining that every window starts a fresh 100 $
+  account and that net PnL sums the windows after costs (from
+  `GET /v1/research/queue`'s `result`: `return_pct`, `win_rate_pct`,
+  `max_drawdown_pct` for one-symbol jobs, `fees_and_slippage_usd`,
+  `window_count`, `window_capital_usd`, `window_test_days`; results stored
+  before 2026-10-21 show only what they hold, with the capital from the
+  constant and no window length), a per-symbol table for a job tested on
+  several symbols, evidence level, the rejection reason or error,
   the missing data, an applied change, DeepSeek's explanation and proposed
   change, and "Godkänn förslag och kör igen" when the proposal can be
   approved; approving queues the next step on the same card, closes the
