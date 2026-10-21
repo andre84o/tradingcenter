@@ -3674,8 +3674,17 @@ export function ColonyTile({
 }
 
 /** Centered modal rendered on document.body (escapes the tile's scroll clipping).
- *  Also used by the Research Hub (research-hub.tsx). */
-export function AgentModal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+ *  Also used by the Research Hub (research-hub.tsx), which passes
+ *  `fullScreenOnMobile`: below `sm` the panel fills the screen. */
+export function AgentModal({
+  onClose,
+  children,
+  fullScreenOnMobile = false,
+}: {
+  onClose: () => void;
+  children: ReactNode;
+  fullScreenOnMobile?: boolean;
+}) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);
@@ -3693,7 +3702,7 @@ export function AgentModal({ onClose, children }: { onClose: () => void; childre
   if (!mounted) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] flex items-center justify-center p-4"
+      className={`fixed inset-0 z-[1000] flex items-center justify-center ${fullScreenOnMobile ? "p-0 sm:p-4" : "p-4"}`}
       style={{ background: "rgba(15, 23, 42, 0.35)" }}
       onClick={onClose}
       role="dialog"
@@ -3702,7 +3711,11 @@ export function AgentModal({ onClose, children }: { onClose: () => void; childre
       {/* The modal is portaled to <body>, outside .sage-dashboard; the class is
           repeated here so the scoped Sage scrollbar styling applies inside. */}
       <div
-        className="sage-dashboard flex h-[min(85vh,760px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border p-5 shadow-2xl"
+        className={
+          fullScreenOnMobile
+            ? "sage-dashboard flex h-[100dvh] w-full flex-col overflow-hidden px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:h-[min(85vh,760px)] sm:max-w-2xl sm:rounded-2xl sm:border sm:p-5 sm:shadow-2xl"
+            : "sage-dashboard flex h-[min(85vh,760px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border p-5 shadow-2xl"
+        }
         style={{ background: SURFACE, borderColor: BORDER, color: "#1f2937" }}
         onClick={(e) => e.stopPropagation()}
       >

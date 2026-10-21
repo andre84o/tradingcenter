@@ -560,6 +560,21 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
 
+**"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
+/v1/research/queue/{id}/run-now` sets `run_now_requested_at` on a `pending`
+entry and writes `run-now.request` next to the queue file; the API starts
+nothing. `deploy/systemd/tradingcenter-research-orchestrator-now.path`
+(`PathExists` on that file) starts
+`tradingcenter-research-orchestrator-now.service`, which removes the file
+(`ExecStartPre`) and runs `run_research_orchestrator.py run --requested`:
+only entries with `run_now_requested_at`, same user, same release pin and
+same run lock as the nightly run. A click during a run writes the file
+again, so one more run follows; if the nightly run holds the lock, the
+requested run exits and the nightly run takes the pending job. Starting an
+entry clears `run_now_requested_at`, and so does "Kör igen".
+`setup-research-orchestrator.sh` installs and pins both services and
+enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag.
+
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
 `research_proposal` AI role (DeepSeek Flash, thinking off, 700 output
@@ -636,8 +651,15 @@ Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED b1c6b223…`, rollback
 `702a653e`), then on `78ef98f` with "Kör igen" and "Ta bort" (#369, Deploy
 VPS run 21, green), nightly timer on the same release (see "Nightly run"
 above). The failed pre-profile entry `breakout-trend-v2-1h-v2-2020-2021-btc`
-was removed from the queue by the operator. A test started from the Research Hub and a completed nightly run are
-not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
+was removed from the queue by the operator. **Verified on the VPS on
+2026-10-21 on `78ef98f`:** two step-0 tests started from the Research Hub
+(`breakout-trend-v2-btc-usd-s0`, `mean-reversion-btc-usd-s0`, BTC/USD,
+2020-01-01..2021-12-31) ran through `tradingcenter-research-orchestrator.service`
+at 14:21 (a run outside the 02:00 schedule; `entries_run=2`, about 5.5
+minutes) with create, validate, report, diagnose and persist; both ended
+`rejected` with `proposed_verdict=TESTED_NOT_SUPPORTED` and a stored
+DeepSeek proposal (`ai_proposal=proposed`). A run triggered by the 02:00
+timer and an approved next-step rerun are not yet verified. Research only; no PAPER, Risk Guard, v3, Champion or LIVE
 authority.
 
 The backend owns the test rules, so a wrong combination of strategy,
@@ -678,8 +700,8 @@ the expected candles. Otherwise the entry becomes
 with the next entry; nothing is raised. A skipped test can be queued again
 once the data exists.
 
-**Queue API** (Research Hub; it only appends to the queue, the nightly robot
-runs every test):
+**Queue API** (Research Hub; it only writes the queue, the nightly robot or
+the "Kör nu" service runs every test):
 
 - `GET /v1/research/profiles`: the profiles with timeframe, symbols and steps.
 - `GET /v1/research/queue`: one job per entry, newest first, with status,
@@ -698,6 +720,10 @@ runs every test):
   or `skipped_insufficient_data` job. Running, completed and rejected jobs
   cannot be removed; they are the record of what was tested. The robot skips
   an entry removed before or while it ran and continues.
+- `POST /v1/research/queue/{id}/run-now` ("Kör nu"): marks a `pending` job
+  (`can_run_now`, `run_now_requested_at` in the job) and writes the run-now
+  request file (409 for any other status, 404 for an unknown id;
+  idempotent while the job waits). See the "Kör nu" (run now) paragraph above.
 
 The API and the robot both run as `andre` and share the queue file through
 the same locks; the path is `RESEARCH_ORCHESTRATOR_QUEUE_PATH` (default
@@ -737,23 +763,38 @@ the semi-automatic test loop:
   timeframe and the step-0 period are shown as text, never chosen.
   "Starta test" calls `POST /v1/research/queue` and shows "Test köat som
   … Det körs i natt kl. 02:00."; nothing runs from the dashboard.
-- **Cards are the queue jobs** (`GET /v1/research/queue`, every 30 seconds):
-  name (the strategy's human name once the robot created it, else the
-  profile), profile, symbol, step, trades and a status chip: *Väntar*
+- **Cards are test chains of queue jobs** (`GET /v1/research/queue`, every
+  30 seconds): a test and the reruns its approved proposals queued
+  (`parent_id`, the next test steps) share one card, grouped by
+  `jobChains` in `app/dashboard/research-hub-model.ts`; approving never
+  opens a new card. The card shows the first test's name (the strategy's
+  human name once the robot created it, else the profile) with the latest
+  step's profile, symbol, step, trades, "N tidigare steg" and a status chip: *Väntar*
   (`pending`), *Körs* (`running`), *Klar* (`completed`), *Misslyckad*
   (`rejected` or `failed`), *Saknar data* (`skipped_insufficient_data`).
   The mapping is pure code in `app/dashboard/research-hub-model.ts`.
-- **Links from Strategy Lab:** `#research-hub/job/<entry id>` opens that
-  job's popup and `#research-hub/profile/<key>` preselects the profile in
-  the start form (`parseHubHash` in `research-hub-model.ts`); closing the
-  popup drops the hash. A link never queues or approves anything.
-- **Popup:** trades, net PnL, evidence level, the rejection reason or error,
+- **Links from Strategy Lab:** `#research-hub/job/<entry id>` opens the
+  popup of that job's card on that job's step and `#research-hub/profile/<key>`
+  preselects the profile in the start form (`parseHubHash` in
+  `research-hub-model.ts`); closing the popup drops the hash. A link never
+  queues or approves anything.
+- **Popup:** opens on the clicked card's latest step (or the linked job);
+  with more than one step a row of step tabs ("Steg 0", "Steg 1", …)
+  switches between them, each with its own derived strategy name. Per step:
+  trades, net PnL, evidence level, the rejection reason or error,
   the missing data, an applied change, DeepSeek's explanation and proposed
   change, and "Godkänn förslag och kör igen" when the proposal can be
-  approved; approving queues the next step, closes the popup and shows the
-  queued entry id. A failed or skipped job has "Kör igen" and, with a
+  approved; approving queues the next step on the same card, closes the
+  popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue.
+- **"Kör nu" on the card:** a card whose latest step is `pending` has a
+  "Kör nu" button (POST `.../run-now`); once asked, the card shows
+  "Startar strax" until the robot sets it to *Körs* (the list reloads every
+  30 seconds). The popup is unchanged.
+- **Mobile popup:** On mobile (below the `sm` breakpoint) the popup fills the screen
+  (`AgentModal fullScreenOnMobile`, safe-area padding); from `sm` up it is
+  the centered modal shared with the colony agent popup.
 - **No longer in the UI:** the hand-picked experiment cards ("Lägg till
   kort"), the timeframe and period dropdowns and the per-experiment
   "Förklara med AI" button. Their endpoints (`/v1/research/hub/cards`,
@@ -819,7 +860,8 @@ cost recording, stored answer, gating, card endpoints),
 `backend/tests/test_research_hub_repository.py` (migration 092 and the
 repository against PostgreSQL) and
 `backend/tests/test_research_hub_dashboard_contract.py` (section wiring,
-form with strategy and symbol only, start only appends to the queue, job
+form with strategy and symbol only, start only appends to the queue, "Kör
+nu" only calls the run-now endpoint, job
 cards with the five states, popup with result, explanation and approve,
 both languages). The job, form and approve logic is covered by
 `app/dashboard/research-hub-model.test.ts` with Node's built-in runner

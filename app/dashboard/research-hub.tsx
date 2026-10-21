@@ -1,6 +1,10 @@
 "use client";
 
-// Research Hub: one card per Test-Robot queue job (GET /v1/research/queue).
+// Research Hub: one card per test chain of Test-Robot queue jobs
+// (GET /v1/research/queue): a test and the approved reruns on the next test
+// steps share one card, and the popup switches between the steps. "Kör nu"
+// on a waiting card only asks for an immediate run (POST .../run-now); the
+// API writes a request file and systemd starts the Test-Robot.
 // The backend owns the test rules (research profiles: strategy, timeframe,
 // cadence and the fixed test steps), so the form only picks a profile and a
 // symbol. "Starta test" and "Godkänn förslag och kör igen" only append to
@@ -27,6 +31,7 @@ import {
   approvePath,
   approveRequest,
   canApprove,
+  jobChains,
   jobMetrics,
   jobName,
   jobState,
@@ -35,11 +40,15 @@ import {
   removeRequest,
   resetPath,
   resetRequest,
+  runNowPath,
+  runNowRequest,
+  runNowState,
   selectedProfile,
   selectedSymbol,
   startRequest,
   HUB_TILE_ID,
   parseHubHash,
+  type HubChain,
   type HubJob,
   type HubProfile,
   type JobTone,
@@ -119,6 +128,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const [startError, setStartError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [runningNow, setRunningNow] = useState<string | null>(null);
 
   // Strategy Lab links here with "#research-hub/job/<id>" or
   // "#research-hub/profile/<key>": open that job's detail or preselect the
@@ -163,8 +173,10 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const profile = selectedProfile(profiles.data ?? [], profileKey);
   const symbol = selectedSymbol(profile, symbolChoice);
   const firstStep = profile?.steps[0] ?? null;
-  const rows = jobs.data ?? [];
-  const open = rows.find((j) => j.id === openId) ?? null;
+  const chains = useMemo(() => jobChains(jobs.data ?? []), [jobs.data]);
+  // openId is a job: a card opens its latest step, a Strategy Lab link the
+  // linked job; either way the popup shows that job's chain.
+  const open = chains.find((c) => c.jobs.some((j) => j.id === openId)) ?? null;
 
   const start = async () => {
     if (!profile || !symbol) return;
@@ -181,6 +193,20 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
       setStartError(err instanceof Error ? err.message : String(err));
     } finally {
       setStarting(false);
+    }
+  };
+
+  // "Kör nu": marks the job; systemd starts the robot for it.
+  const runNow = async (entryId: string) => {
+    setRunningNow(entryId);
+    try {
+      await send(`${apiUrl}${runNowPath(entryId)}`, runNowRequest(await requireAccessToken(supabase)));
+      setToast(fill(tr.card.runNowToast, { entry: entryId }));
+      jobs.reload();
+    } catch (err) {
+      setToast(fill(tr.card.runNowError, { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setRunningNow(null);
     }
   };
 
@@ -250,43 +276,67 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
       )}
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {rows.length === 0 ? (
+        {chains.length === 0 ? (
           <div className="col-span-full">
             <Status s={jobs} empty={tr.empty} />
           </div>
         ) : (
-          rows.map((job) => {
+          chains.map((chain) => {
+            // The card shows the chain's latest step under the first test's name.
+            const job = chain.latest;
+            const first = chain.jobs[0];
             const state = jobState(job);
             const tone = jobTone(state);
             const m = jobMetrics(job);
-            const name = jobName(job);
+            const name = jobName(first);
+            const now = runNowState(job);
             return (
-              <button
-                key={job.id}
-                type="button"
-                data-testid="research-hub-card"
-                onClick={() => setOpenId(job.id)}
-                aria-label={fill(tr.card.open, { name })}
-                className="flex min-w-0 flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors hover:bg-black/[0.03]"
+              <div
+                key={chain.id}
+                className="flex min-w-0 flex-col overflow-hidden rounded-xl border"
                 style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
               >
-                <span className="flex items-center gap-2">
-                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
-                  <span className="truncate text-sm font-semibold text-slate-800" title={job.id}>
-                    {name}
-                    {job.strategy_number ? <span className="ml-1.5 font-normal text-slate-400">#{job.strategy_number}</span> : null}
+                <button
+                  type="button"
+                  data-testid="research-hub-card"
+                  onClick={() => setOpenId(chain.latest.id)}
+                  aria-label={fill(tr.card.open, { name })}
+                  className="flex min-w-0 flex-1 flex-col gap-1.5 p-3 text-left transition-colors hover:bg-black/[0.03]"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
+                    <span className="truncate text-sm font-semibold text-slate-800" title={job.id}>
+                      {name}
+                      {first.strategy_number ? <span className="ml-1.5 font-normal text-slate-400">#{first.strategy_number}</span> : null}
+                    </span>
                   </span>
-                </span>
-                <span className="truncate text-xs text-slate-500">
-                  {job.profile_label} · {job.symbols.join(", ")}
-                  {job.step !== null ? ` · ${fill(tr.card.step, { n: job.step })}` : ""}
-                </span>
-                <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-slate-500">
-                  <Chip tone={tone}>{tr.status[state]}</Chip>
-                  <span>{m.trades !== null ? fill(tr.card.trades, { n: m.trades }) : tr.card.noTrades}</span>
-                  {job.ai_proposal && canApprove(job.ai_proposal) && <Chip tone="accent">{tr.card.proposal}</Chip>}
-                </span>
-              </button>
+                  <span className="truncate text-xs text-slate-500">
+                    {job.profile_label} · {job.symbols.join(", ")}
+                    {job.step !== null ? ` · ${fill(tr.card.step, { n: job.step })}` : ""}
+                    {chain.jobs.length > 1 ? ` · ${fill(tr.card.history, { n: chain.jobs.length - 1 })}` : ""}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-slate-500">
+                    <Chip tone={tone}>{tr.status[state]}</Chip>
+                    <span>{m.trades !== null ? fill(tr.card.trades, { n: m.trades }) : tr.card.noTrades}</span>
+                    {job.ai_proposal && canApprove(job.ai_proposal) && <Chip tone="accent">{tr.card.proposal}</Chip>}
+                    {now === "requested" && <Chip tone="warn">{tr.card.runNowRequested}</Chip>}
+                  </span>
+                </button>
+                {now === "available" && (
+                  <div className="px-3 pb-3">
+                    <button
+                      type="button"
+                      data-testid="research-hub-run-now"
+                      disabled={runningNow !== null}
+                      onClick={() => void runNow(job.id)}
+                      className="w-full rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                      style={{ background: SAGE.ACCENT }}
+                    >
+                      {runningNow === job.id ? tr.card.runNowStarting : tr.card.runNow}
+                    </button>
+                  </div>
+                )}
+              </div>
             );
           })
         )}
@@ -294,8 +344,10 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
 
       {open && (
         <ResearchHubDetail
+          key={openId}
           apiUrl={apiUrl}
-          job={open}
+          chain={open}
+          initialStepId={openId}
           onApproved={(entry) => {
             closeDetail();
             setToast(entry ? fill(tr.modal.queuedToast, { entry }) : tr.modal.approvedToast);
@@ -315,13 +367,15 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
 
 function ResearchHubDetail({
   apiUrl,
-  job,
+  chain,
+  initialStepId,
   onApproved,
   onChanged,
   onClose,
 }: {
   apiUrl: string;
-  job: HubJob;
+  chain: HubChain;
+  initialStepId: string | null;
   onApproved: (rerunEntryId: string | null) => void;
   onChanged: (message: string) => void;
   onClose: () => void;
@@ -332,6 +386,9 @@ function ResearchHubDetail({
   const supabase = useMemo(() => createClient(), []);
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
+  // Opens on the job that was clicked or linked; the step tabs switch.
+  const [stepId, setStepId] = useState<string | null>(initialStepId);
+  const job: HubJob = chain.jobs.find((j) => j.id === stepId) ?? chain.latest;
   const proposal = job.ai_proposal ?? null;
   const state = jobState(job);
   const m = jobMetrics(job);
@@ -381,7 +438,7 @@ function ResearchHubDetail({
   ];
 
   return (
-    <AgentModal onClose={onClose}>
+    <AgentModal onClose={onClose} fullScreenOnMobile>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-lg font-semibold text-slate-800" title={job.id}>
@@ -407,6 +464,32 @@ function ResearchHubDetail({
           </button>
         </span>
       </div>
+
+      {chain.jobs.length > 1 && (
+        <div data-testid="research-hub-steps" role="tablist" className="mt-3 flex flex-wrap gap-1.5">
+          {chain.jobs.map((j) => {
+            const selected = j.id === job.id;
+            return (
+              <button
+                key={j.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setStepId(j.id)}
+                className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
+                style={{
+                  borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
+                  background: selected ? "#e9f1ea" : SAGE.SURFACE,
+                  color: selected ? "#1f2937" : "#64748b",
+                }}
+              >
+                <span className="inline-block h-2 w-2 rounded-full" style={{ background: DOT[jobTone(jobState(j))] }} aria-hidden />
+                {j.step !== null ? fill(tr.card.step, { n: j.step }) : j.id}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="sage-scroll mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">

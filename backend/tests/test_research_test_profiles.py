@@ -433,3 +433,54 @@ def test_run_continues_when_a_job_is_removed_while_it_waits(tmp_path, monkeypatc
                                          limit=None, entry=None))
     entries = queue.load()["entries"]
     assert [(e["id"], e["status"]) for e in entries] == [(second["id"], "skipped_insufficient_data")]
+
+
+def test_api_run_now_marks_a_pending_job_and_writes_the_request_file(tmp_path, monkeypatch):
+    queue = Queue(tmp_path / "queue.json")
+    pending = add_profile_test(queue, profile="trend-following", symbol="ETH/USD")
+    done = _rejected(queue)
+    try:
+        client = _client(monkeypatch, tmp_path, FakeProposals([]))
+        jobs = {j["id"]: j for j in client.get("/v1/research/queue").json()["jobs"]}
+        assert jobs[pending["id"]]["can_run_now"] is True
+        assert jobs[pending["id"]]["run_now_requested_at"] is None
+        assert jobs[done["id"]]["can_run_now"] is False
+
+        response = client.post(f"/v1/research/queue/{pending['id']}/run-now")
+        assert response.status_code == 200, response.text
+        requested_at = response.json()["entry"]["run_now_requested_at"]
+        assert requested_at
+        request = json.loads(queue.run_now_path.read_text())
+        assert request == {"entry_id": pending["id"], "requested_at": requested_at}
+        # Idempotent while it waits; the job is still pending (nothing ran).
+        again = client.post(f"/v1/research/queue/{pending['id']}/run-now")
+        assert again.json()["entry"]["run_now_requested_at"] == requested_at
+        jobs = {j["id"]: j for j in client.get("/v1/research/queue").json()["jobs"]}
+        assert jobs[pending["id"]]["status"] == "pending"
+        assert jobs[pending["id"]]["run_now_requested_at"] == requested_at
+
+        assert client.post(f"/v1/research/queue/{done['id']}/run-now").status_code == 409
+        assert client.post("/v1/research/queue/nope/run-now").status_code == 404
+        assert not (tmp_path / "runs").exists()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_requested_run_takes_only_the_requested_jobs(tmp_path, monkeypatch):
+    first = profile_entry("trend-following", symbol="BTC/USD", existing_ids=set())
+    second = profile_entry("trend-following", symbol="ETH/USD", existing_ids={first["id"]})
+    queue = _queue(tmp_path, first, {**second, "run_now_requested_at": "2026-10-21T12:00:00+00:00"})
+    seen = []
+
+    def check(entry, runner):
+        seen.append(entry["id"])
+        return {"ok": False, "missing": ["x"]}
+
+    monkeypatch.setattr(orchestrator, "data_check_for", check)
+    monkeypatch.setattr(orchestrator, "import_approved_proposals", lambda q: [])
+    orchestrator.cmd_run(SimpleNamespace(queue=str(queue.path), output_dir=str(tmp_path / "runs"),
+                                         limit=None, entry=None, requested=True))
+    entries = {e["id"]: e for e in queue.load()["entries"]}
+    assert seen == [second["id"]]
+    assert entries[first["id"]]["status"] == "pending"
+    assert entries[second["id"]]["status"] == "skipped_insufficient_data"

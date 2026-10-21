@@ -12,6 +12,10 @@ import {
   removeRequest,
   resetPath,
   resetRequest,
+  runNowPath,
+  runNowRequest,
+  runNowState,
+  jobChains,
   jobMetrics,
   jobName,
   jobState,
@@ -137,4 +141,31 @@ test("run again and remove only touch the queue job", () => {
   assert.equal(removePath("a/b"), "/v1/research/queue/a%2Fb");
   assert.equal(resetRequest("tok").method, "POST");
   assert.equal(removeRequest("tok").method, "DELETE");
+});
+
+test("an approved rerun joins its parent's card", () => {
+  const step0: HubJob = { ...job, id: "a-s0" };
+  const step1: HubJob = { ...job, id: "a-s1", step: 1, status: "pending", parent_id: "a-s0", result: null };
+  const step2: HubJob = { ...job, id: "a-s2", step: 2, status: "pending", parent_id: "a-s1", result: null };
+  const other: HubJob = { ...job, id: "b-s0", symbols: ["ETH/USD"] };
+  // The API lists newest first.
+  const chains = jobChains([step2, other, step1, step0]);
+  assert.deepEqual(chains.map((c) => c.id), ["a-s0", "b-s0"]);
+  assert.deepEqual(chains[0].jobs.map((j) => j.id), ["a-s0", "a-s1", "a-s2"]);
+  assert.equal(chains[0].latest.id, "a-s2");
+  assert.deepEqual(chains[1].jobs.map((j) => j.id), ["b-s0"]);
+  // A parent no longer in the queue leaves the job on its own card.
+  assert.deepEqual(jobChains([{ ...step1, parent_id: "gone" }]).map((c) => c.id), ["a-s1"]);
+  // A parent cycle never loops and keeps every job.
+  const loop = jobChains([{ ...step0, parent_id: "a-s1" }, step1]);
+  assert.equal(loop.flatMap((c) => c.jobs).length, 2);
+});
+
+test("run now is offered for a waiting job and shows when it was asked", () => {
+  assert.equal(runNowPath("a/b"), "/v1/research/queue/a%2Fb/run-now");
+  assert.equal(runNowRequest("tok").method, "POST");
+  assert.equal(runNowState({ can_run_now: true, run_now_requested_at: null }), "available");
+  assert.equal(runNowState({ can_run_now: true, run_now_requested_at: "2026-10-21T12:00:00Z" }), "requested");
+  assert.equal(runNowState({ can_run_now: false, run_now_requested_at: null }), null);
+  assert.equal(runNowState({}), null);
 });

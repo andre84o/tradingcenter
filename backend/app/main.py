@@ -82,6 +82,7 @@ from app.services.research_hub_queue import (
     queue_approved_rerun,
     queue_jobs,
     remove_job,
+    request_run_now,
     reset_job,
 )
 from app.services.research_queue import (
@@ -2269,6 +2270,15 @@ async def research_queue_reset(entry_id: str):
     pending; the nightly robot runs it. Nothing runs from the API."""
     entry = _queue_job_change(reset_job, entry_id)
     return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
+
+
+@protected_api.post("/research/queue/{entry_id}/run-now")
+async def research_queue_run_now(entry_id: str):
+    """"Kör nu": mark a pending job and write the run-now request file. The
+    API runs nothing; the systemd path unit starts the Test-Robot for the
+    requested jobs (tradingcenter-research-orchestrator-now.service)."""
+    entry = _queue_job_change(request_run_now, entry_id)
+    return {"entry": entry, "queued_by": "research orchestrator run-now request"}
 
 
 @protected_api.delete("/research/queue/{entry_id}")
