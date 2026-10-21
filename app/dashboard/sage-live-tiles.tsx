@@ -2088,7 +2088,7 @@ export function LearningTiles({
   maxH,
 }: {
   apiUrl: string;
-  maxH: { costDrag?: number; ingestion?: number };
+  maxH: { ingestion?: number };
 }) {
   const t = useT();
   const dateLocale = useDateLocale();
@@ -2137,12 +2137,11 @@ export function LearningTiles({
 
   return (
     <>
-      {/* COST-DRAG ATTRIBUTION + sources */}
-      <Tile
-        id="sg-cost-drag"
-        className={`md:col-span-3 xl:col-span-4${closedCls(costDragOpen)}`}
-        maxH={costDragOpen ? maxH.costDrag : undefined}
-      >
+      {/* COST-DRAG ATTRIBUTION: no fixed height of its own; the grid row
+          stretches it to the height of its neighbours (ingestion,
+          capability). Closed, it shrinks to its header like the others. */}
+      <Tile id="sg-cost-drag" className={`md:col-span-3 xl:col-span-4${closedCls(costDragOpen)}`}>
+
         <CollapsibleHeader open={costDragOpen} onToggle={toggleCostDrag} title={t.learning.costDrag.title} />
         {costDragOpen && (
         <>
@@ -2152,24 +2151,29 @@ export function LearningTiles({
           </div>
         ) : (
           <>
-            <div className="mt-3 flex items-stretch gap-1">
+            <div className="mt-3 flex items-stretch gap-1.5">
               {dragSteps.map((step, i) => {
                 const isAnchor = i === 0 || i === dragSteps.length - 1;
-                const v = step.v;
+                // Anchors are returns; the steps between are costs (drag),
+                // shown as what they take away: −x%.
+                const shown = step.v === null ? null : isAnchor ? step.v : -step.v;
+                // Value and label inside one centred box (like the Capability
+                // Center buckets). Neutral surface and border; colour only in
+                // the value and a thin top accent (returns by sign, costs grey).
+                const valueColor =
+                  shown === null ? "#94a3b8" : isAnchor ? toneColor(shown) : shown < 0 ? "#a35d5d" : POS;
+                const accent = shown === null || !isAnchor ? "#cbd5e1" : toneColor(shown);
                 return (
-                  <div key={step.k} className="flex flex-1 flex-col items-center">
-                    <div
-                      className="flex h-16 w-full items-end justify-center rounded-lg p-1"
-                      style={{ background: isAnchor ? "#e2f1ea" : SURFACE_ALT }}
-                    >
-                      <span
-                        className="text-sm font-semibold tabular-nums"
-                        style={{ color: v === null ? "#94a3b8" : v >= 0 ? (isAnchor ? ACCENT : POS) : NEG }}
-                      >
-                        {v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`}
-                      </span>
-                    </div>
-                    <span className="mt-1 text-center text-xs text-slate-500">{step.label}</span>
+                  <div
+                    key={step.k}
+                    className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-lg border border-t-[3px] bg-white px-1 py-2 text-center"
+                    style={{ borderColor: BORDER, borderTopColor: accent }}
+                    title={step.label}
+                  >
+                    <span className="text-sm font-semibold leading-none tabular-nums" style={{ color: valueColor }}>
+                      {shown === null ? "—" : `${shown > 0 ? "+" : shown < 0 ? "−" : ""}${Math.abs(shown).toFixed(2)}%`}
+                    </span>
+                    <span className="mt-1 w-full truncate text-[11px] text-slate-600">{step.label}</span>
                   </div>
                 );
               })}
@@ -2177,7 +2181,7 @@ export function LearningTiles({
             {dragSteps[0].v !== null && dragSteps[4].v !== null && (
               <p className="mt-2 text-xs text-slate-500">
                 {fill(t.learning.costDrag.summaryPrefix, { market: dragSteps[0].v.toFixed(2) })}
-                <span className="font-semibold" style={{ color: ACCENT }}>
+                <span className="font-semibold" style={{ color: toneColor(dragSteps[4].v) }}>
                   {dragSteps[4].v.toFixed(2)}%
                 </span>
                 {t.learning.costDrag.summarySuffix}
@@ -2196,23 +2200,31 @@ export function LearningTiles({
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { k: "Raw", label: t.learning.costDrag.returns.raw, v: ra("mean_raw_return_pct") },
                 { k: "Net", label: t.learning.costDrag.returns.net, v: ra("mean_net_return_pct") },
                 { k: "Benchmark", label: t.learning.costDrag.returns.benchmark, v: ra("mean_benchmark_return_pct") },
                 { k: "Excess", label: t.learning.costDrag.returns.excess, v: ra("mean_excess_return_pct") },
-              ].map((x) => (
-                <div key={x.k} className="rounded-lg p-2" style={{ background: SURFACE_ALT }}>
-                  <Label>{x.label}</Label>
-                  <p
-                    className="text-sm font-semibold tabular-nums"
-                    style={{ color: x.v !== null && (x.k === "Excess" || x.k === "Net") ? toneColor(x.v) : "#334155" }}
+              ].map((x) => {
+                // Same box style as the cost steps: neutral surface, colour
+                // only in the value and the top accent (net/excess by sign).
+                const signed = x.v !== null && (x.k === "Excess" || x.k === "Net");
+                const color = x.v === null ? "#94a3b8" : signed ? toneColor(x.v) : "#334155";
+                return (
+                  <div
+                    key={x.k}
+                    className="flex min-w-0 flex-col items-center justify-center rounded-lg border border-t-[3px] bg-white px-1 py-2 text-center"
+                    style={{ borderColor: BORDER, borderTopColor: signed ? color : "#cbd5e1" }}
+                    title={x.label}
                   >
-                    {x.v !== null ? pct(x.v, 2) : "—"}
-                  </p>
-                </div>
-              ))}
+                    <span className="text-sm font-semibold leading-none tabular-nums" style={{ color }}>
+                      {x.v !== null ? pct(x.v, 2) : "—"}
+                    </span>
+                    <span className="mt-1 w-full truncate text-[11px] text-slate-600">{x.label}</span>
+                  </div>
+                );
+              })}
             </div>
             {ra("positive_excess_rate_pct") !== null && (
               <p className="mt-2 text-xs text-slate-500 tabular-nums">
@@ -2225,27 +2237,6 @@ export function LearningTiles({
           </div>
         )}
 
-        <div className="mt-4">
-          <Label>{t.learning.costDrag.researchSources}</Label>
-          <div className="mt-2 space-y-2">
-            {(jobs.data ?? []).length === 0 ? (
-              <Status s={jobs} empty={t.learning.costDrag.noResearchSources} />
-            ) : (
-              (jobs.data ?? []).slice(0, 4).map((j) => (
-                <div key={j.id}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm text-slate-700">{jobTitle(j, t.learning.ingestion.sourceFallback)}</span>
-                    <span className="shrink-0 text-xs text-slate-500">{j.source_type ?? ""}</span>
-                  </div>
-                  <div className="mt-1 flex items-center gap-2">
-                    <Bar value={j.progress_pct} tone={j.progress_pct >= 100 ? POS : ACCENT} />
-                    <span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{Math.round(j.progress_pct)}%</span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
         </>
         )}
       </Tile>

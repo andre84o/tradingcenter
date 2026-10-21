@@ -369,7 +369,7 @@ export const learning = {
       title: "Cost-drag-fördelning",
       empty: "Ingen cost-drag-fördelning i den senaste analysen.",
       steps: {
-        market: "Marknadsref.",
+        market: "Marknad",
         slippage: "Slippage",
         fees: "Avgifter",
         ai: "AI-kostnad",
@@ -387,8 +387,6 @@ export const learning = {
         excess: "Överavkastning",
       },
       positiveExcessRate: "andel positiv överavkastning",
-      researchSources: "Researchkällor",
-      noResearchSources: "Inga researchkällor.",
     },
     calibration: {
       loading: "Laddar kalibrering…",
@@ -812,7 +810,7 @@ export const learning = {
       title: "Cost-drag attribution",
       empty: "No cost-drag attribution in the latest analysis.",
       steps: {
-        market: "Market ref",
+        market: "Market",
         slippage: "Slippage",
         fees: "Fees",
         ai: "AI cost",
@@ -830,8 +828,6 @@ export const learning = {
         excess: "Excess",
       },
       positiveExcessRate: "positive-excess rate",
-      researchSources: "Research sources",
-      noResearchSources: "No research sources.",
     },
     calibration: {
       loading: "Loading calibration…",

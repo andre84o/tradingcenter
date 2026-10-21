@@ -144,7 +144,6 @@ const H = {
   strategy: 882,
   champion: 882,
   challengers: 210,
-  costDrag: 784,
   ingestion: 784,
   capability: 784,
   utilization: 560,
@@ -841,7 +840,7 @@ export function SageDashboard({
             {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles
               apiUrl={apiUrl}
-              maxH={{ costDrag: H.costDrag, ingestion: H.ingestion }}
+              maxH={{ ingestion: H.ingestion }}
             />
             <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 
