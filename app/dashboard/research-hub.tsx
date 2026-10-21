@@ -6,7 +6,7 @@
 // symbol. "Starta test" and "Godkänn förslag och kör igen" only append to
 // the queue; the nightly robot (02:00) runs the tests.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -38,6 +38,8 @@ import {
   selectedProfile,
   selectedSymbol,
   startRequest,
+  HUB_TILE_ID,
+  parseHubHash,
   type HubJob,
   type HubProfile,
   type JobTone,
@@ -117,6 +119,34 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const [startError, setStartError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Strategy Lab links here with "#research-hub/job/<id>" or
+  // "#research-hub/profile/<key>": open that job's detail or preselect the
+  // profile. Nothing is queued until the operator presses a button.
+  useEffect(() => {
+    const follow = () => {
+      const target = parseHubHash(window.location.hash);
+      if (!target) return;
+      if ("job" in target) setOpenId(target.job);
+      else {
+        setProfileKey(target.profile);
+        setSymbolChoice("");
+      }
+      document.getElementById(HUB_TILE_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    follow();
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+
+  // Closing the detail drops a Strategy Lab link from the URL, so a reload
+  // does not open it again and the same link works the next time.
+  const closeDetail = () => {
+    setOpenId(null);
+    if (parseHubHash(window.location.hash)) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  };
 
   const profiles = useLoad([apiUrl], async (getToken, force) => {
     const res = await apiGet<{ profiles: HubProfile[] }>(apiUrl, HUB_PROFILES_PATH, await getToken(), force);
@@ -267,16 +297,16 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
           apiUrl={apiUrl}
           job={open}
           onApproved={(entry) => {
-            setOpenId(null);
+            closeDetail();
             setToast(entry ? fill(tr.modal.queuedToast, { entry }) : tr.modal.approvedToast);
             jobs.reload();
           }}
           onChanged={(message) => {
-            setOpenId(null);
+            closeDetail();
             setToast(message);
             jobs.reload();
           }}
-          onClose={() => setOpenId(null)}
+          onClose={closeDetail}
         />
       )}
     </Tile>

@@ -37,21 +37,18 @@ def test_migration_numbers_both_tables_like_agent_number() -> None:
 
 
 def test_strategy_lab_shows_both_numbers() -> None:
-    identity = (REPO_ROOT / "app/dashboard/strategy-identity.ts").read_text(
-        encoding="utf-8"
-    )
-    assert "`#${strategy.strategy_number}`" in identity
     tiles = (REPO_ROOT / "app/dashboard/sage-live-tiles.tsx").read_text(
         encoding="utf-8"
     )
-    assert "strategyNumberLabel(s)" in tiles
-    assert "t.lab.strategy.run" in tiles
+    assert "#{s.strategy_number}" in tiles
+    assert "fill(ls.run, { n: run.experiment_number })" in tiles
     lab = (REPO_ROOT / "app/i18n/dashboard/lab.ts").read_text(encoding="utf-8")
     assert 'run: "körning {n}"' in lab and 'run: "run {n}"' in lab
     listing = Path("app/services/research_results_repository.py").read_text(
         encoding="utf-8"
     )
     assert "c.strategy_number as strategy_number" in listing
+    assert "e.experiment_number" in listing
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not configured")

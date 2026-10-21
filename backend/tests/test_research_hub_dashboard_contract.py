@@ -93,7 +93,7 @@ def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
     assert "queue_approved_rerun(queue, approved)" in main
     assert 'approve: "Godkänn förslag och kör igen"' in i18n
     # Approving closes the modal and shows the queued entry.
-    assert "setOpenId(null);\n            setToast(" in hub
+    assert "closeDetail();\n            setToast(" in hub
     assert hub.count("fetch(") == 1
     assert hub.count("await send(") == 3
 

@@ -899,6 +899,7 @@ The authenticated dashboard exposes:
 - learning analyses;
 - Research Learning jobs/candidates;
 - backtests, walk-forward and PAPER experiments;
+- Strategy Lab: one entry per strategy with its origin (who or what created it, from which source and hypothesis, which runner), every saved test run, a reusability status derived from the backend's Challenger/Promotion Gate rules (never from returns) and links to its Research Hub tests (`GET /v1/research/strategies`, read-only; see `docs/architecture.md`, "Strategy Lab: origin, test history and reusability");
 - market intelligence snapshots;
 - Challenger/Champion history;
 - live/replay trading chart.

@@ -91,15 +91,11 @@ from app.services.research_queue import (  # noqa: E402
 )
 from app.services.research_queue import find_entry as _find_entry  # noqa: E402
 
-# The step 5b runner scripts and their spec-version prefixes. Only these
-# are run; each exposes create/validate/report/diagnose/persist with --spec.
-RUNNER_SCRIPTS = (
-    ("run_breakout_trend_candidates.py", "breakout-trend-candidates"),
-    ("run_breakout_trend_v2_candidates.py", "breakout-trend-v2-candidates"),
-    ("run_trend_following_candidates.py", "trend-following-candidates"),
-    ("run_mean_reversion_candidates.py", "mean-reversion-candidates"),
-    ("run_liquidity_sweep_candidates.py", "liquidity-sweep-candidates"),
-)
+# The step 5b runner scripts and their spec-version prefixes (shared with
+# Strategy Lab, which names the runner of a candidate). Only these are run;
+# each exposes create/validate/report/diagnose/persist with --spec.
+from app.services.research_test_profiles import RUNNER_SCRIPTS  # noqa: E402,F401
+
 STEPS = ("create", "validate", "report", "diagnose", "persist")
 
 

@@ -21,6 +21,17 @@ from typing import Any
 
 PROFILES_VERSION = "research-test-profiles-v1"
 
+# The step 5b runner scripts (backend/scripts/) and their spec-version
+# prefixes. The Test-Robot runs only these; Strategy Lab uses the prefix of a
+# candidate's design_version to name its runner.
+RUNNER_SCRIPTS: tuple[tuple[str, str], ...] = (
+    ("run_breakout_trend_candidates.py", "breakout-trend-candidates"),
+    ("run_breakout_trend_v2_candidates.py", "breakout-trend-v2-candidates"),
+    ("run_trend_following_candidates.py", "trend-following-candidates"),
+    ("run_mean_reversion_candidates.py", "mean-reversion-candidates"),
+    ("run_liquidity_sweep_candidates.py", "liquidity-sweep-candidates"),
+)
+
 TEST_STEPS: tuple[dict[str, str | int], ...] = (
     {"step": 0, "kind": "in_sample", "start": "2020-01-01", "end": "2021-12-31"},
     {"step": 1, "kind": "out_of_sample", "start": "2022-01-01", "end": "2023-12-31"},

@@ -991,6 +991,237 @@ class PostgresResearchResultsRepository:
                 f"Research experiment listing failed: {exc}"
             ) from exc
 
+    async def get_strategy_lab_page(
+        self,
+        *,
+        include_untested: bool = False,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """One page of Strategy Lab strategies with every run, in four
+        queries whatever the page size (no query per strategy or run).
+
+        A strategy is a candidate; experiments without a candidate are
+        grouped by lineage. Pages are ordered by the latest run (or the
+        creation of an untested candidate), newest first.
+        """
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        with exp as (
+                          select e.candidate_id,
+                                 case when e.candidate_id is null
+                                      then e.lineage end as orphan_lineage,
+                                 count(*)::integer as experiment_count,
+                                 max(e.created_at) as last_tested_at
+                            from public.research_experiments e
+                           group by 1, 2
+                        ),
+                        strategies as (
+                          select c.id as candidate_id,
+                                 null::text as orphan_lineage,
+                                 coalesce(x.experiment_count, 0)
+                                   as experiment_count,
+                                 x.last_tested_at,
+                                 coalesce(x.last_tested_at, c.created_at)
+                                   as sort_at
+                            from public.strategy_candidates c
+                            left join exp x on x.candidate_id = c.id
+                           where %s or x.experiment_count is not null
+                          union all
+                          select null, x.orphan_lineage, x.experiment_count,
+                                 x.last_tested_at, x.last_tested_at
+                            from exp x
+                           where x.candidate_id is null
+                        )
+                        select *, count(*) over ()::integer as total_count
+                          from strategies
+                         order by sort_at desc,
+                                  candidate_id nulls last,
+                                  orphan_lineage
+                         limit %s
+                        offset %s
+                        """,
+                        (include_untested, limit, offset),
+                    )
+                    identities = [dict(r) for r in await cur.fetchall()]
+                    total = identities[0]["total_count"] if identities else 0
+                    candidate_ids = [
+                        r["candidate_id"]
+                        for r in identities
+                        if r["candidate_id"] is not None
+                    ]
+                    lineages = [
+                        r["orphan_lineage"]
+                        for r in identities
+                        if r["candidate_id"] is None
+                    ]
+                    candidates: list[dict[str, Any]] = []
+                    if candidate_ids:
+                        await cur.execute(
+                            """
+                            select
+                              c.id, c.origin_type, c.research_source_id,
+                              c.title, c.strategy_type, c.lineage,
+                              c.hypothesis, c.genome, c.evidence, c.status,
+                              jsonb_build_object(
+                                'final_status',
+                                  c.validation_summary->'final_status',
+                                'rejection_reason',
+                                  c.validation_summary->'rejection_reason',
+                                'failed_challenger_checks',
+                                  c.validation_summary
+                                    ->'failed_challenger_checks',
+                                'challenger_eligibility_version',
+                                  c.validation_summary
+                                    ->'challenger_eligibility_version',
+                                'challenger_eligibility',
+                                  c.validation_summary
+                                    ->'challenger_eligibility',
+                                'strategy_version',
+                                  c.validation_summary->'strategy_version'
+                              ) as validation_summary,
+                              c.full_name, c.last_name, c.strategy_number,
+                              c.created_at,
+                              case when rs.id is null then null
+                              else jsonb_build_object(
+                                'source_type', rs.source_type,
+                                'source_url', rs.source_url,
+                                'title', rs.title,
+                                'original_filename', rs.original_filename,
+                                'rule_review_status',
+                                  rs.metadata->'rule_review_state'
+                                    ->>'status'
+                              ) end as research_source,
+                              ch.challenger,
+                              ep.status as evidence_policy_status
+                            from public.strategy_candidates c
+                            left join public.research_sources rs
+                              on rs.id = c.research_source_id
+                            left join lateral (
+                              select jsonb_build_object(
+                                'id', h.id,
+                                'source_kind', h.source_kind,
+                                'strategy_version', sv.version,
+                                'latest_event', (
+                                  select ev.event_type
+                                    from public.challenger_events ev
+                                   where ev.challenger_id = h.id
+                                   order by ev.created_at desc, ev.id desc
+                                   limit 1
+                                ),
+                                'promotion_decision', (
+                                  select pg.decision
+                                    from public.promotion_gate_decisions pg
+                                   where pg.challenger_id = h.id
+                                   order by pg.created_at desc, pg.id desc
+                                   limit 1
+                                ),
+                                'paper_activated', exists (
+                                  select 1
+                                    from public.paper_strategy_activations a
+                                   where a.strategy_version_id
+                                         = h.strategy_version_id
+                                )
+                              ) as challenger
+                                from public.challengers h
+                                join public.strategy_versions sv
+                                  on sv.id = h.strategy_version_id
+                               where h.source_candidate_id = c.id
+                               order by h.created_at desc, h.id desc
+                               limit 1
+                            ) ch on true
+                            left join lateral (
+                              -- Same Evidence Policy lookup as
+                              -- strategy_proposal (research sources only).
+                              select e.status
+                                from public.learning_evidence_policy_evaluations e
+                               where c.origin_type = 'research_source'
+                                 and e.lineage = c.lineage
+                                 and e.strategy_version = any(
+                                       array_remove(
+                                         ARRAY[
+                                           nullif(c.genome->>'version', ''),
+                                           nullif(c.genome->>'lineage', ''),
+                                           nullif(
+                                             c.validation_summary
+                                               ->>'strategy_version',
+                                             ''
+                                           ),
+                                           nullif(c.lineage, '')
+                                         ],
+                                         null
+                                       )
+                                     )
+                               order by e.created_at desc, e.id desc
+                               limit 1
+                            ) ep on true
+                            where c.id = any(%s)
+                            """,
+                            (candidate_ids,),
+                        )
+                        candidates = [dict(r) for r in await cur.fetchall()]
+                    experiments: list[dict[str, Any]] = []
+                    if candidate_ids or lineages:
+                        # The summary without its heavy per-window and
+                        # diagnosis payloads; windows come from their table.
+                        await cur.execute(
+                            """
+                            select
+                              e.id, e.candidate_id, e.name,
+                              e.experiment_type, e.status, e.symbol,
+                              e.lineage, e.strategy_type, e.mode,
+                              e.evaluation_start, e.evaluation_end,
+                              e.strategy_version, e.experiment_number,
+                              e.created_at, e.completed_at,
+                              e.summary - 'windows' - 'diagnosis'
+                                - 'trades' - 'trade_audit' as summary,
+                              e.error_metadata,
+                              e.config_snapshot->'genome'->'rule_spec'
+                                ->'entry_rules'->0->>'timeframe_minutes'
+                                as timeframe_minutes,
+                              e.config_snapshot->'provenance'
+                                ->>'spec_version' as spec_version,
+                              e.config_snapshot->'provenance'
+                                ->'parameter_overrides'->'overrides'
+                                as parameter_overrides
+                            from public.research_experiments e
+                            where e.candidate_id = any(%s)
+                               or (e.candidate_id is null
+                                   and e.lineage = any(%s))
+                            order by e.created_at desc, e.id desc
+                            """,
+                            (candidate_ids, lineages),
+                        )
+                        experiments = [dict(r) for r in await cur.fetchall()]
+                    windows: list[dict[str, Any]] = []
+                    if experiments:
+                        await cur.execute(
+                            """
+                            select experiment_id, window_index, test_start,
+                                   test_end, strategy_return_pct,
+                                   trade_count, wins, losses
+                              from public.research_experiment_windows
+                             where experiment_id = any(%s)
+                             order by experiment_id, window_index
+                            """,
+                            ([e["id"] for e in experiments],),
+                        )
+                        windows = [dict(r) for r in await cur.fetchall()]
+                    return {
+                        "total": total,
+                        "identities": identities,
+                        "candidates": candidates,
+                        "experiments": experiments,
+                        "windows": windows,
+                    }
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Strategy Lab listing failed: {exc}"
+            ) from exc
+
     async def get_experiment(
         self,
         *,

@@ -1,0 +1,114 @@
+// Run: npm test (node --test, no extra dependencies).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  STRATEGY_LAB_PAGE_SIZE,
+  hubLink,
+  labStrategyName,
+  latestRun,
+  periodLabel,
+  reusabilityTone,
+  splitReason,
+  strategiesPath,
+  timeframeLabel,
+  type LabStrategy,
+} from "./strategy-lab-model.ts";
+import { hubHash, parseHubHash } from "./research-hub-model.ts";
+
+function strategy(overrides: Partial<LabStrategy> = {}): LabStrategy {
+  return {
+    id: "c1",
+    candidate_id: "c1",
+    title: "Trend following v3",
+    lineage: "trend-following-1d",
+    strategy_type: "research_rule_spec_v1",
+    candidate_status: "rejected",
+    strategy_full_name: "Isak Jonsson",
+    strategy_number: 12,
+    created_at: null,
+    last_tested_at: null,
+    origin: {
+      creator: "unknown",
+      creator_detail: null,
+      source_kind: "unknown",
+      source: null,
+      hypothesis: null,
+      hypothesis_source: null,
+      parent_candidate_id: null,
+      approved_by: null,
+      runner: null,
+      rule_definition: null,
+      created_at: null,
+      basis: [],
+    },
+    validation: { final_status: null, rejection_reason: null, failed_challenger_checks: [] },
+    reusability: {
+      status: "research_only",
+      reasons: [],
+      paper_runtime_compatible: null,
+      operator_approval_required: false,
+    },
+    challenger: null,
+    history: { run_count: 0, single_run: false, symbols: [], runs: [] },
+    research_hub: { available: true, profile: null, jobs: [] },
+    ...overrides,
+  };
+}
+
+test("strategies path pages on the server and only asks for untested on request", () => {
+  assert.equal(strategiesPath(0, false), `/v1/research/strategies?limit=${STRATEGY_LAB_PAGE_SIZE}&offset=0`);
+  assert.equal(strategiesPath(40, true, 5), "/v1/research/strategies?limit=5&offset=40&include_untested=true");
+  assert.equal(strategiesPath(-3, false, 5), "/v1/research/strategies?limit=5&offset=0");
+});
+
+test("name falls back from human name to title to lineage", () => {
+  assert.equal(labStrategyName(strategy()), "Isak Jonsson");
+  assert.equal(labStrategyName(strategy({ strategy_full_name: null })), "Trend following v3");
+  assert.equal(labStrategyName(strategy({ strategy_full_name: " ", title: null })), "trend-following-1d");
+  assert.equal(labStrategyName(strategy({ strategy_full_name: null, title: null, lineage: null })), "c1");
+});
+
+test("status tone never comes from returns", () => {
+  assert.equal(reusabilityTone("paper_eligible"), "pos");
+  assert.equal(reusabilityTone("eligible_for_challenger"), "accent");
+  assert.equal(reusabilityTone("requires_validation"), "warn");
+  assert.equal(reusabilityTone("reusable_for_testing"), "warn");
+  assert.equal(reusabilityTone("not_eligible"), "neg");
+  assert.equal(reusabilityTone("research_only"), "neutral");
+});
+
+test("timeframe, period and reason helpers handle missing data", () => {
+  assert.equal(timeframeLabel(1440), "1d");
+  assert.equal(timeframeLabel(240), "4h");
+  assert.equal(timeframeLabel(15), "15m");
+  assert.equal(timeframeLabel(null), null);
+  assert.equal(periodLabel({ evaluation_start: "2020-01-01T00:00:00Z", evaluation_end: "2021-12-31T00:00:00Z" }), "2020-01-01 – 2021-12-31");
+  assert.equal(periodLabel({ evaluation_start: null, evaluation_end: "2021-12-31" }), null);
+  assert.deepEqual(splitReason("rejection_reason:no_edge"), { key: "rejection_reason", value: "no_edge" });
+  assert.deepEqual(splitReason("paper_incompatible:a:b"), { key: "paper_incompatible", value: "a:b" });
+  assert.deepEqual(splitReason("needs_feature"), { key: "needs_feature", value: null });
+  assert.equal(latestRun(strategy()), null);
+});
+
+test("Research Hub link: jobs first, then profile, then none or unavailable", () => {
+  const job = { id: "trend-following-btc-usd-s0", status: "rejected", step: 0, symbols: ["BTC/USD"] };
+  const profile = { key: "trend-following", label: "Trend following v3 (1d)", spec_version: "v3", exact: true };
+  assert.deepEqual(hubLink(strategy({ research_hub: { available: true, profile, jobs: [job] } })), { kind: "jobs", jobs: [job] });
+  assert.deepEqual(hubLink(strategy({ research_hub: { available: true, profile, jobs: [] } })), {
+    kind: "profile",
+    profileKey: "trend-following",
+    exact: true,
+  });
+  assert.deepEqual(hubLink(strategy()), { kind: "none" });
+  assert.deepEqual(hubLink(strategy({ research_hub: { available: false, profile, jobs: [] } })), { kind: "unavailable" });
+});
+
+test("hub hash round-trips a job id or profile key", () => {
+  assert.equal(hubHash({ job: "trend-following-btc-usd-s0" }), "#research-hub/job/trend-following-btc-usd-s0");
+  assert.deepEqual(parseHubHash(hubHash({ job: "a b/c" })), { job: "a b/c" });
+  assert.deepEqual(parseHubHash("#research-hub/profile/mean-reversion"), { profile: "mean-reversion" });
+  assert.equal(parseHubHash("#sg-research-hub"), null);
+  assert.equal(parseHubHash(""), null);
+  assert.equal(parseHubHash("#research-hub/job/%E0%A4%A"), null);
+});
