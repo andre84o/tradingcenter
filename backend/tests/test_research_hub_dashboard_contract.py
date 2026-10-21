@@ -65,7 +65,11 @@ def test_cards_are_queue_jobs_with_five_states_and_open_the_modal():
     i18n = _read("app/i18n/dashboard/research.ts")
     assert "apiGet<{ jobs: HubJob[] }>(apiUrl, HUB_QUEUE_PATH" in hub
     assert 'data-testid="research-hub-card"' in hub
-    assert "onClick={() => setOpenId(job.id)}" in hub
+    # An approved rerun joins its parent's card (jobChains); the popup has
+    # one tab per test step.
+    assert "jobChains(jobs.data ?? [])" in hub
+    assert "onClick={() => setOpenId(chain.id)}" in hub
+    assert 'data-testid="research-hub-steps"' in hub
     assert "{open && (\n        <ResearchHubDetail" in hub
     # The modal fills the screen on mobile (below sm), centered from sm up.
     assert "<AgentModal onClose={onClose} fullScreenOnMobile>" in hub

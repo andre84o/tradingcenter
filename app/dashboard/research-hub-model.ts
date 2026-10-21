@@ -53,6 +53,8 @@ export type HubJob = {
   error?: { step?: string | null; reason?: string | null; returncode?: number | null } | null;
   missing_data?: string[] | null;
   parameter_overrides?: Record<string, string> | null;
+  /** The job whose approved AI proposal queued this one (next test step). */
+  parent_id?: string | null;
   strategy_full_name?: string | null;
   strategy_number?: number | null;
   result?: {
@@ -68,6 +70,9 @@ export type HubJob = {
   /** "Kör igen": failed or skipped jobs back to the queue. */
   can_reset?: boolean;
 };
+
+/** One card: a test and the approved reruns that followed it, oldest first. */
+export type HubChain = { id: string; jobs: HubJob[]; latest: HubJob };
 
 export type JobState = "pending" | "running" | "completed" | "failed" | "missing_data";
 export type JobTone = "warn" | "pos" | "neg" | "neutral";
@@ -96,6 +101,39 @@ export function jobTone(state: JobState): JobTone {
   if (state === "completed") return "pos";
   if (state === "missing_data") return "neutral";
   return "neg";
+}
+
+/**
+ * Cards per test chain, not per queue job: an approved proposal's rerun
+ * (`parent_id`) joins its parent's card instead of opening a new one. The
+ * chain id is the first job's id; jobs run oldest first and `latest` is
+ * what the card shows. Chains keep the API order (newest activity first).
+ */
+export function jobChains(jobs: HubJob[]): HubChain[] {
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const rootOf = (job: HubJob): string => {
+    let current = job;
+    const seen = new Set<string>([current.id]);
+    while (current.parent_id && byId.has(current.parent_id) && !seen.has(current.parent_id)) {
+      current = byId.get(current.parent_id)!;
+      seen.add(current.id);
+    }
+    return current.id;
+  };
+  const chains = new Map<string, HubJob[]>();
+  // The API lists newest first; reverse so each chain runs oldest first.
+  for (const job of [...jobs].reverse()) {
+    const root = rootOf(job);
+    chains.set(root, [...(chains.get(root) ?? []), job]);
+  }
+  const order = new Map<string, number>();
+  jobs.forEach((job, i) => {
+    const root = rootOf(job);
+    if (!order.has(root)) order.set(root, i);
+  });
+  return [...chains.entries()]
+    .sort(([a], [b]) => order.get(a)! - order.get(b)!)
+    .map(([id, members]) => ({ id, jobs: members, latest: members[members.length - 1] }));
 }
 
 /** Headline: the strategy's human name once the robot created it. */

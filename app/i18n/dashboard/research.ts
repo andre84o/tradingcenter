@@ -4,7 +4,7 @@
 export const research = {
   sv: {
     title: "Research Hub",
-    subtitle: "Test-Robotens kö: en kort per test. Backend bestämmer tidsram och testperioder; testen körs i natt kl. 02:00.",
+    subtitle: "Test-Robotens kö: ett kort per test, och ett godkänt förslag körs vidare på samma kort. Backend bestämmer tidsram och testperioder; testen körs i natt kl. 02:00.",
     form: {
       strategy: "Strategi",
       symbol: "Symbol",
@@ -32,6 +32,7 @@ export const research = {
       noTrades: "trades —",
       open: "Visa detaljer för {name}",
       step: "Steg {n}",
+      history: "{n} tidigare steg",
       proposal: "AI-förslag",
     },
     empty: "Inga test i kön än. Välj strategi och symbol och klicka på \"Starta test\".",
@@ -55,7 +56,7 @@ export const research = {
       approve: "Godkänn förslag och kör igen",
       approving: "Godkänner…",
       approveError: "Kunde inte godkänna: {error}",
-      queuedToast: "Nytt test köat som {entry} på nästa teststeg. Det körs i natt kl. 02:00.",
+      queuedToast: "Nästa teststeg är köat på samma kort ({entry}). Det körs i natt kl. 02:00.",
       approvedToast: "Förslaget är godkänt. Det läggs i kön vid nästa nattkörning (02:00).",
       reset: "Kör igen",
       remove: "Ta bort",
@@ -67,7 +68,7 @@ export const research = {
   },
   en: {
     title: "Research Hub",
-    subtitle: "The Test-Robot queue: one card per test. The backend sets timeframe and test periods; tests run tonight at 02:00.",
+    subtitle: "The Test-Robot queue: one card per test, and an approved proposal continues on the same card. The backend sets timeframe and test periods; tests run tonight at 02:00.",
     form: {
       strategy: "Strategy",
       symbol: "Symbol",
@@ -95,6 +96,7 @@ export const research = {
       noTrades: "trades —",
       open: "Show details for {name}",
       step: "Step {n}",
+      history: "{n} earlier step(s)",
       proposal: "AI proposal",
     },
     empty: "No tests queued yet. Choose a strategy and symbol and click \"Start test\".",
@@ -118,7 +120,7 @@ export const research = {
       approve: "Approve proposal and run again",
       approving: "Approving…",
       approveError: "Could not approve: {error}",
-      queuedToast: "New test queued as {entry} on the next test step. It runs tonight at 02:00.",
+      queuedToast: "The next test step is queued on the same card ({entry}). It runs tonight at 02:00.",
       approvedToast: "The proposal is approved. It is queued at the next nightly run (02:00).",
       reset: "Run again",
       remove: "Remove",

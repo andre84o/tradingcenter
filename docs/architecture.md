@@ -743,17 +743,23 @@ the semi-automatic test loop:
   timeframe and the step-0 period are shown as text, never chosen.
   "Starta test" calls `POST /v1/research/queue` and shows "Test köat som
   … Det körs i natt kl. 02:00."; nothing runs from the dashboard.
-- **Cards are the queue jobs** (`GET /v1/research/queue`, every 30 seconds):
-  name (the strategy's human name once the robot created it, else the
-  profile), profile, symbol, step, trades and a status chip: *Väntar*
+- **Cards are test chains of queue jobs** (`GET /v1/research/queue`, every
+  30 seconds): a test and the reruns its approved proposals queued
+  (`parent_id`, the next test steps) share one card, grouped by
+  `jobChains` in `app/dashboard/research-hub-model.ts`; approving never
+  opens a new card. The card shows the first test's name (the strategy's
+  human name once the robot created it, else the profile) with the latest
+  step's profile, symbol, step, trades, "N tidigare steg" and a status chip: *Väntar*
   (`pending`), *Körs* (`running`), *Klar* (`completed`), *Misslyckad*
   (`rejected` or `failed`), *Saknar data* (`skipped_insufficient_data`).
   The mapping is pure code in `app/dashboard/research-hub-model.ts`.
-- **Popup:** trades, net PnL, evidence level, the rejection reason or error,
+- **Popup:** opens on the chain's latest step; with more than one step a
+  row of step tabs ("Steg 0", "Steg 1", …) switches to the earlier ones,
+  each with its own derived strategy name. Per step: trades, net PnL, evidence level, the rejection reason or error,
   the missing data, an applied change, DeepSeek's explanation and proposed
   change, and "Godkänn förslag och kör igen" when the proposal can be
-  approved; approving queues the next step, closes the popup and shows the
-  queued entry id. A failed or skipped job has "Kör igen" and, with a
+  approved; approving queues the next step on the same card, closes the
+  popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue. On mobile (below the `sm` breakpoint) the popup fills the screen
   (`AgentModal fullScreenOnMobile`, safe-area padding); from `sm` up it is
