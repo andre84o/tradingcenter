@@ -1,12 +1,6 @@
 # Strategy Lab: AI strategy discovery, approval and automatic build
 
-**Status:** implemented on the branch `claude/zen-keller-j7l3zp`, 2026-10-21.
-It has been tested in CI-equivalent runs: the full backend suite against a
-fresh PostgreSQL with every migration including 095, `npm test` and
-`tsc --noEmit`. **It is not deployed and not verified on the VPS.**
-Discovery is **off** by default (`STRATEGY_LAB_DISCOVERY_ENABLED=false`).
-Approval stays closed until `STRATEGY_LAB_APPROVER_EMAILS` names the
-operator. Migration 095 must be applied before the API is moved.
+**Status:** implemented 2026-10-21 (#382, migration 095). **Deployed on the VPS on 2026-10-21:** migration 095 through Deploy VPS `migrate` (`MIGRATE_OK 3aa99ab…`), API on `ae79b4f` through `deploy-api` (`DEPLOY_API_OK ae79b4f…`, rollback `9cf6998`), Test-Robot and "Kör nu" pinned to the `ae79b4f` release with `setup-research-orchestrator.sh`; `STRATEGY_LAB_APPROVER_EMAILS` and `STRATEGY_LAB_DISCOVERY_ENABLED=true` set. **Verified on `ae79b4f`:** the first discovery run completed (1 DeepSeek call, 0.0032 USD) and both proposals were refused as `invalid_timeframe` because the AI wrote the strategy's own timeframe as a number; since the follow-up fix such a rule means `signal`. Approval, build and a Strategy Lab test are not yet verified in production.
 
 The flow uses existing parts of TradingCenter and adds no parallel system:
 
@@ -122,7 +116,7 @@ is repaired:
 
 - The indicator catalog: numeric features with bounds, sign-only MACD, booleans, enums, and price levels that may only be compared with each other.
 - Operators `gt gte lt lte between eq`.
-- Timeframes and symbols only from the testable universe. A confirmation timeframe must be above every strategy timeframe.
+- Timeframes and symbols only from the testable universe. A rule's timeframe is `signal` (the strategy's own timeframe; a number equal to a one-timeframe strategy's timeframe means the same) or a confirmation timeframe above every strategy timeframe.
 - Long-only spot: any `direction` other than long, or a `short`, `leverage`, `margin`, `code`, `python` or `script` field, makes the proposal invalid.
 - Bounded risk.
 - At least one supporting evidence id that exists in the pack. Unknown ids are dropped.
