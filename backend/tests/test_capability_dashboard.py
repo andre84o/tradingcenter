@@ -374,3 +374,31 @@ def test_empty_summary_has_every_bucket() -> None:
     assert set(summary["overview"]) == {
         "new", "needs_you", "working", "pr", "blocked", "resolved", "closed"
     }
+
+
+def test_rejected_candidate_is_closed_not_blocked() -> None:
+    case = _case(
+        gap_code="SOURCE_PARAMETER_MISSING",
+        candidate_status="rejected",
+        candidate_rejection_reason="insufficient_source_evidence",
+        approval_status=None,
+    )
+    assert case["workflow"]["status"] == "closed_no_action"
+    assert case["workflow"]["bucket"] == "closed"
+    assert case["workflow"]["owner"] == "none"
+    assert case["workflow"]["waiting_on"] == "candidate_terminal"
+    assert case["action"]["code"] == "candidate_closed"
+    assert case["problem"]["severity"] == "none"
+    assert case["problem"]["impact_code"] == "candidate_closed"
+
+
+def test_open_case_leads_an_issue_with_closed_cases() -> None:
+    notices = build_capability_dashboard_notices(
+        [
+            _row(gap_code="SOURCE_PARAMETER_MISSING", candidate_status="rejected", approval_status=None),
+            _row(candidate_id=CANDIDATE_B, gap_code="SOURCE_PARAMETER_MISSING", approval_status=None),
+        ],
+        now=NOW,
+    )
+    assert notices[0]["workflow"]["status"] == "awaiting_automatic_step"
+    assert notices[0]["status_counts"] == {"awaiting_automatic_step": 1, "closed_no_action": 1}
