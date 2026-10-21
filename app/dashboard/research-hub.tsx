@@ -59,16 +59,20 @@ function Select({
   value,
   onChange,
   options,
+  className = "",
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: { value: string; label: string }[];
+  className?: string;
 }) {
   // Custom dropdown (not a native <select>, whose list the OS draws with
-  // square corners): rounded trigger and a rounded, shadowed list.
+  // square corners): rounded trigger and a rounded, shadowed list. The list
+  // may be wider than the trigger (never wider than the screen) and long
+  // labels wrap, so a narrow phone column shows the whole strategy name.
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-xs text-slate-500">
+    <div className={`flex min-w-0 flex-col gap-1 text-xs text-slate-500 ${className}`}>
       <span>{label}</span>
       <SelectRoot
         items={options}
@@ -85,14 +89,14 @@ function Select({
           <SelectValue />
         </SelectTrigger>
         <SelectContent
-          className="rounded-xl border bg-white p-1 shadow-lg ring-0"
+          className="w-auto min-w-(--anchor-width) max-w-[calc(100vw-2rem)] rounded-xl border bg-white p-1 shadow-lg ring-0"
           style={{ borderColor: SAGE.BORDER }}
         >
           {options.map((o) => (
             <SelectItem
               key={o.value}
               value={o.value}
-              className="rounded-lg px-2.5 py-1.5 text-sm text-slate-700 focus:bg-[#e9f1ea] focus:text-slate-900"
+              className="rounded-lg px-2.5 py-1.5 text-sm text-slate-700 **:break-words **:whitespace-normal! focus:bg-[#e9f1ea] focus:text-slate-900"
             >
               {o.label}
             </SelectItem>
@@ -168,6 +172,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
         }}
       >
         <Select
+          className="col-span-2 sm:col-span-1"
           label={tr.form.strategy}
           value={profile?.key ?? ""}
           onChange={setProfileKey}
