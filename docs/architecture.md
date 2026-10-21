@@ -569,7 +569,7 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED=true`. The run works through every
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
-Since the Strategy Lab change (2026-10-21; Test-Robot on the `ae79b4f` release on the VPS since 2026-10-21) a nightly
+Since the Strategy Lab change (2026-10-21; Test-Robot on the `569e7a7` release on the VPS since 2026-10-21) a nightly
 `run` (not `run --requested` or `--entry`) first resumes interrupted
 Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
 due (`strategy_lab_maintenance`; never fatal for the tests);
