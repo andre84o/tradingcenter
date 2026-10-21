@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import json
+import struct
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -7,7 +9,12 @@ from typing import Any
 import httpx
 
 from app.ai.budget import AIBudgetGuard
-from app.ai.catalog import ModelSpec, estimate_cost_usd, get_model_spec
+from app.ai.catalog import (
+    ModelSpec,
+    estimate_cost_usd,
+    get_model_spec,
+    resolve_model_spec,
+)
 from app.config import Settings
 
 
@@ -149,6 +156,232 @@ def deepseek_request_body(
     return body
 
 
+class VisionImageRejectedError(ProviderCallError):
+    """An image cannot be sent to the vision provider (format or limits).
+
+    Raised before any request is made, so nothing is billed. It is a
+    deterministic property of the input, not a transient failure.
+    """
+
+
+# DeepSeek vision limits (api-docs.deepseek.com/guides/vision).
+DEEPSEEK_VISION_MAX_IMAGES = 600
+DEEPSEEK_VISION_MAX_REQUEST_BYTES = 48 * 1024 * 1024
+DEEPSEEK_VISION_MAX_IMAGE_BASE64_BYTES = 32 * 1024 * 1024
+DEEPSEEK_VISION_MAX_SIDE_PX = 8192
+DEEPSEEK_VISION_MAX_SIDE_PX_MANY = 4096
+DEEPSEEK_VISION_MANY_IMAGES = 15
+DEEPSEEK_VISION_TIMEOUT_SECONDS = 180.0
+
+
+def detect_image_mime(data: bytes) -> str | None:
+    """Image type from the leading bytes: JPEG, PNG, GIF or WebP."""
+
+    head = bytes(data[:16])
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+_JPEG_SOF_MARKERS = frozenset(
+    (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+     0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF)
+)
+
+
+def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    index = 2
+    length = len(data)
+    while index + 4 <= length:
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker == 0xFF:
+            index += 1
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            index += 2
+            continue
+        segment_length = struct.unpack(">H", data[index + 2:index + 4])[0]
+        if segment_length < 2:
+            return None
+        if marker in _JPEG_SOF_MARKERS:
+            if index + 9 > length:
+                return None
+            height, width = struct.unpack(">HH", data[index + 5:index + 9])
+            return int(width), int(height)
+        index += 2 + segment_length
+    return None
+
+
+def image_dimensions(data: bytes, mime_type: str) -> tuple[int, int] | None:
+    """Pixel width and height read from the image header, or None."""
+
+    data = bytes(data)
+    try:
+        if mime_type == "image/png":
+            if len(data) < 24 or data[12:16] != b"IHDR":
+                return None
+            width, height = struct.unpack(">II", data[16:24])
+            return int(width), int(height)
+        if mime_type == "image/gif":
+            if len(data) < 10:
+                return None
+            width, height = struct.unpack("<HH", data[6:10])
+            return int(width), int(height)
+        if mime_type == "image/jpeg":
+            return _jpeg_dimensions(data)
+        if mime_type == "image/webp":
+            chunk = data[12:16]
+            if chunk == b"VP8X" and len(data) >= 30:
+                width = 1 + int.from_bytes(data[24:27], "little")
+                height = 1 + int.from_bytes(data[27:30], "little")
+                return width, height
+            if chunk == b"VP8L" and len(data) >= 25:
+                bits = int.from_bytes(data[21:25], "little")
+                return 1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF)
+            if chunk == b"VP8 " and len(data) >= 30:
+                width, height = struct.unpack("<HH", data[26:30])
+                return int(width & 0x3FFF), int(height & 0x3FFF)
+            return None
+    except struct.error:
+        return None
+    return None
+
+
+def prepare_deepseek_vision_images(
+    images: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Validate images against the DeepSeek limits and build data URLs.
+
+    Returns ``[{"ref", "mime_type", "url"}]``. The MIME type is detected from
+    the bytes (the caller's ``mime_type`` is not trusted). Fails closed with
+    :class:`VisionImageRejectedError` before any request is made.
+    """
+
+    if not images:
+        raise ProviderCallError("Vision call requires at least one image")
+    if len(images) > DEEPSEEK_VISION_MAX_IMAGES:
+        raise VisionImageRejectedError(
+            f"DeepSeek vision accepts at most {DEEPSEEK_VISION_MAX_IMAGES} "
+            f"images per request, got {len(images)}"
+        )
+    max_side = (
+        DEEPSEEK_VISION_MAX_SIDE_PX_MANY
+        if len(images) >= DEEPSEEK_VISION_MANY_IMAGES
+        else DEEPSEEK_VISION_MAX_SIDE_PX
+    )
+    prepared: list[dict[str, str]] = []
+    for item in images:
+        data = item.get("data")
+        if not isinstance(data, (bytes, bytearray)):
+            raise ProviderCallError("Vision image data must be bytes")
+        ref = str(item.get("ref") or "image")
+        raw = bytes(data)
+        mime_type = detect_image_mime(raw)
+        if mime_type is None:
+            raise VisionImageRejectedError(
+                f"Unsupported vision image format for {ref}; "
+                "DeepSeek accepts JPEG, PNG, GIF and WebP"
+            )
+        dimensions = image_dimensions(raw, mime_type)
+        if dimensions is None:
+            raise VisionImageRejectedError(
+                f"Cannot read the pixel size of vision image {ref}"
+            )
+        if max(dimensions) > max_side:
+            raise VisionImageRejectedError(
+                f"Vision image {ref} is {dimensions[0]}x{dimensions[1]} px; "
+                f"DeepSeek allows at most {max_side} px per side "
+                f"for {len(images)} image(s)"
+            )
+        encoded = base64.b64encode(raw).decode("ascii")
+        if len(encoded) > DEEPSEEK_VISION_MAX_IMAGE_BASE64_BYTES:
+            raise VisionImageRejectedError(
+                f"Vision image {ref} exceeds the DeepSeek 32 MiB "
+                "base64 limit"
+            )
+        prepared.append(
+            {
+                "ref": ref,
+                "mime_type": mime_type,
+                "url": f"data:{mime_type};base64,{encoded}",
+            }
+        )
+    return prepared
+
+
+def deepseek_vision_system(
+    system: str,
+    response_schema: dict[str, Any],
+) -> str:
+    """System text with the JSON schema embedded.
+
+    DeepSeek supports only ``response_format=json_object`` (no schema), so the
+    schema is stated in the prompt and the caller validates strictly.
+    """
+
+    return (
+        f"{system}\n\n"
+        "Return one JSON object (json) that conforms exactly to this JSON "
+        "Schema. Do not add text outside the JSON object.\n"
+        + json.dumps(response_schema, ensure_ascii=False, sort_keys=True)
+    )
+
+
+def deepseek_vision_request_body(
+    spec: ModelSpec,
+    system: str,
+    prompt: str,
+    images: list[dict[str, str]],
+    response_schema: dict[str, Any],
+) -> dict[str, Any]:
+    """Chat-completions body for one DeepSeek vision call.
+
+    ``images`` are the prepared entries from
+    :func:`prepare_deepseek_vision_images`. Images go only in the user message
+    (DeepSeek rejects them elsewhere): the prompt text first, then for each
+    image a text reference block followed by its ``image_url`` block.
+    """
+
+    content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for image in images:
+        content.append(
+            {"type": "text", "text": f"Image reference: {image['ref']}"}
+        )
+        content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": image["url"], "detail": "auto"},
+            }
+        )
+    body: dict[str, Any] = {
+        "model": spec.model,
+        "messages": [
+            {
+                "role": "system",
+                "content": deepseek_vision_system(system, response_schema),
+            },
+            {"role": "user", "content": content},
+        ],
+        "response_format": {"type": "json_object"},
+        "max_tokens": spec.max_output_tokens,
+        "stream": False,
+    }
+    if spec.deepseek_thinking == "disabled":
+        body["thinking"] = {"type": "disabled"}
+    else:
+        body["reasoning_effort"] = spec.reasoning_effort or "low"
+    return body
+
+
 def _require_key(value: str, provider: str) -> str:
     if not value:
         raise ProviderCallError(f"{provider} API key is missing")
@@ -186,7 +419,7 @@ def ai_role_provider_configured(
     normalized_role = str(role or "").strip().lower()
     if not normalized_role or not settings.ai_role_enabled(normalized_role):
         return False
-    spec = get_model_spec(normalized_role)
+    spec = resolve_model_spec(normalized_role, settings)
     return provider_api_key_configured(settings, spec.provider)
 
 
@@ -335,7 +568,7 @@ class AIProviderClient:
 
         raise ProviderCallError(f"Unsupported AI provider: {spec.provider}")
 
-    async def call_gemini_vision(
+    async def call_vision(
         self,
         *,
         role: str,
@@ -344,15 +577,134 @@ class AIProviderClient:
         images: list[dict[str, Any]],
         response_schema: dict[str, Any],
     ) -> ProviderResult:
-        spec = get_model_spec(role)
-        await self.budget_guard.assert_available(
-            provider=spec.provider,
-            role=role,
-        )
-        if spec.provider != "gemini":
-            raise ProviderCallError(
-                "Vision calls currently require a Gemini model"
+        """One structured vision call on the role's configured provider.
+
+        The provider comes from :func:`resolve_model_spec` (for ``vision``:
+        ``RESEARCH_VISION_PROVIDER``). There is no automatic fallback: an
+        error from the chosen provider propagates and no other provider is
+        called. ``images`` are ``[{"data": bytes, "mime_type", "ref"}]``.
+        """
+
+        if not self.settings.ai_role_enabled(role):
+            raise AIProviderDisabledError(
+                f"AI role disabled by kill switch: {role}"
             )
+        spec = resolve_model_spec(role, self.settings)
+        if spec.provider == "deepseek":
+            # Validate the images first so a rejected input is never sent.
+            prepared = prepare_deepseek_vision_images(images)
+            await self.budget_guard.assert_available(
+                provider=spec.provider,
+                role=role,
+            )
+            return await self._call_deepseek_vision(
+                spec,
+                system,
+                prompt,
+                prepared,
+                response_schema,
+            )
+        if spec.provider == "gemini":
+            await self.budget_guard.assert_available(
+                provider=spec.provider,
+                role=role,
+            )
+            return await self._call_gemini_vision(
+                spec,
+                system,
+                prompt,
+                images,
+                response_schema,
+            )
+        raise ProviderCallError(
+            f"Unsupported vision provider: {spec.provider}"
+        )
+
+    async def _call_deepseek_vision(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+        images: list[dict[str, str]],
+        response_schema: dict[str, Any],
+    ) -> ProviderResult:
+        key = _require_key(self.settings.deepseek_api_key, "DeepSeek")
+        body = deepseek_vision_request_body(
+            spec,
+            system,
+            prompt,
+            images,
+            response_schema,
+        )
+        body_bytes = len(
+            json.dumps(body, ensure_ascii=False).encode("utf-8")
+        )
+        if body_bytes > DEEPSEEK_VISION_MAX_REQUEST_BYTES:
+            raise VisionImageRejectedError(
+                f"DeepSeek vision request is {body_bytes} bytes; "
+                "the limit is 48 MiB"
+            )
+        payload = await _post_json(
+            url="https://api.deepseek.com/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json_body=body,
+            timeout_seconds=DEEPSEEK_VISION_TIMEOUT_SECONDS,
+        )
+
+        choices = payload.get("choices") or []
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        message = choice.get("message") or {}
+        text = str(message.get("content") or "").strip()
+        usage = payload.get("usage") or {}
+        details = usage.get("prompt_tokens_details") or {}
+        input_tokens = int(usage.get("prompt_tokens") or 0)
+        output_tokens = int(usage.get("completion_tokens") or 0)
+        finish_reason = str(choice.get("finish_reason") or "") or None
+
+        if finish_reason == "content_filter":
+            # Documented DeepSeek finish_reason: "content was omitted due to
+            # a flag from our content filters". Terminal for this input, so
+            # the caller isolates the refused frames like a Gemini refusal.
+            # DeepSeek documents no HTTP error body for content refusals;
+            # HTTP errors stay ordinary ProviderCallErrors.
+            raise ProviderContentFilterError(
+                "DeepSeek vision output was omitted by the provider "
+                "content filter (finish_reason=content_filter)",
+                status_code=200,
+                provider=spec.provider,
+                model=spec.model,
+            )
+        if finish_reason == "length":
+            raise ProviderCallError(
+                "DeepSeek vision response was cut at max_tokens "
+                f"({spec.max_output_tokens}); output_tokens={output_tokens}"
+            )
+        if not text:
+            raise ProviderCallError(
+                "DeepSeek vision returned no model text "
+                f"finish_reason={finish_reason or 'unknown'}"
+            )
+
+        return self._result(
+            spec=spec,
+            text=text,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=int(details.get("cached_tokens") or 0),
+            finish_reason=finish_reason,
+        )
+
+    async def _call_gemini_vision(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+        images: list[dict[str, Any]],
+        response_schema: dict[str, Any],
+    ) -> ProviderResult:
         if not images:
             raise ProviderCallError(
                 "Vision call requires at least one image"

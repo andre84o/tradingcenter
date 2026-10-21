@@ -6,7 +6,7 @@ import socket
 from pathlib import Path
 from uuid import UUID
 
-from app.ai.catalog import get_model_spec
+from app.ai.catalog import get_model_spec, resolve_model_spec
 from app.ai.providers import (
     AIProviderClient,
     ai_role_provider_configured,
@@ -1255,7 +1255,7 @@ async def _process_vision(
             )
         )
         providers = AIProviderClient(settings)
-        vision_spec = get_model_spec("vision")
+        vision_spec = resolve_model_spec("vision", settings)
 
         async def save_analyzed(
             batch,
