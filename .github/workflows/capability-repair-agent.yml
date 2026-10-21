@@ -1,0 +1,191 @@
+name: Capability repair agent
+
+# Capability Center AI code repair (docs/capability-center.md). Dispatched
+# only by the research worker for one operator-approved repair job. Runs
+# Claude Code with file tools only on a fresh branch, checks the diff
+# against the repair scope, runs the backend tests in a step without any
+# secret and opens a DRAFT pull request. It never merges, deploys, touches
+# the VPS or reads production secrets; the only secret is ANTHROPIC_API_KEY
+# in the "capability-repair" environment.
+
+run-name: capability-repair ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Repair job id (uuid)"
+        required: true
+        type: string
+      plan_fingerprint:
+        description: "Approved plan fingerprint"
+        required: true
+        type: string
+      base_ref:
+        description: "Base branch"
+        required: false
+        type: string
+        default: main
+      max_budget_usd:
+        description: "Claude Code budget cap (USD)"
+        required: false
+        type: string
+        default: "5"
+      brief:
+        description: "Approved task brief"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: capability-repair-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: capability-repair
+    steps:
+      - name: Validate inputs
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+          PLAN: ${{ inputs.plan_fingerprint }}
+          BASE_REF: ${{ inputs.base_ref }}
+          BUDGET: ${{ inputs.max_budget_usd }}
+        run: |
+          set -euo pipefail
+          [[ "$JOB_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+          [[ "$PLAN" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BASE_REF" == "main" ]]
+          [[ "$BUDGET" =~ ^[0-9]{1,2}(\.[0-9]{1,2})?$ ]]
+
+      - name: Checkout main without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend
+        working-directory: backend
+        run: python -m pip install -e ".[dev]"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Claude Code (pinned)
+        run: npm install -g @anthropic-ai/claude-code@2.1.280
+
+      - name: Create repair branch
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+        run: git checkout -b "capability-repair/$JOB_ID"
+
+      - name: Run the code agent (file tools only)
+        id: agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BRIEF: ${{ inputs.brief }}
+          BUDGET: ${{ inputs.max_budget_usd }}
+        run: |
+          set -uo pipefail
+          printf '%s' "$BRIEF" > "$RUNNER_TEMP/brief.md"
+          claude -p "$(cat "$RUNNER_TEMP/brief.md")" \
+            --output-format json \
+            --max-budget-usd "$BUDGET" \
+            --permission-mode acceptEdits \
+            --allowedTools "Read" "Grep" "Glob" "Edit" "Write" \
+            --disallowedTools "Bash" "WebFetch" "WebSearch" "Task" "NotebookEdit" \
+            > "$RUNNER_TEMP/agent.json"
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          try:
+              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "agent.json")))
+          except Exception:
+              data = {}
+          print(f"cost={data.get('total_cost_usd') or 0}")
+          print(f"is_error={str(bool(data.get('is_error'))).lower()}")
+          PY
+
+      - name: Check the diff against the repair scope
+        id: scope
+        run: |
+          set -uo pipefail
+          git add -A
+          git diff --cached --name-only > "$RUNNER_TEMP/changed.txt"
+          cat "$RUNNER_TEMP/changed.txt"
+          (cd backend && python scripts/check_capability_repair_scope.py "$RUNNER_TEMP/changed.txt")
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ]; then
+            echo "No pull request: empty diff or scope violation (exit $code)." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Run backend tests (no secrets in this step)
+        id: tests
+        working-directory: backend
+        run: |
+          set -uo pipefail
+          python -m pytest -q -p no:cacheprovider > "$RUNNER_TEMP/pytest.txt" 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          echo "summary=$(tail -n 1 "$RUNNER_TEMP/pytest.txt" | tr -d '\r' | cut -c1-200)" >> "$GITHUB_OUTPUT"
+          tail -n 40 "$RUNNER_TEMP/pytest.txt"
+
+      - name: Commit, push and open a draft pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+          PLAN: ${{ inputs.plan_fingerprint }}
+          TESTS_EXIT: ${{ steps.tests.outputs.exit_code }}
+          TESTS_SUMMARY: ${{ steps.tests.outputs.summary }}
+          AGENT_COST: ${{ steps.agent.outputs.cost }}
+        run: |
+          set -euo pipefail
+          branch="capability-repair/$JOB_ID"
+          git config user.name "capability-repair-agent"
+          git config user.email "capability-repair-agent@users.noreply.github.com"
+          git commit -q -m "Capability Center AI repair $JOB_ID" \
+            -m "Operator-approved plan $PLAN. Draft for review; not merged or deployed."
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
+          python - <<'PY' > "$RUNNER_TEMP/body.md"
+          import json, os
+          changed = [l.strip() for l in open(os.path.join(os.environ["RUNNER_TEMP"], "changed.txt")) if l.strip()]
+          code = int(os.environ.get("TESTS_EXIT") or 1)
+          result = {
+              "job_id": os.environ["JOB_ID"],
+              "plan_fingerprint": os.environ["PLAN"],
+              "changed_files": changed,
+              "tests": {"command": "python -m pytest -q", "exit_code": code, "passed": code == 0, "summary": os.environ.get("TESTS_SUMMARY", "")},
+              "agent_cost_usd": os.environ.get("AGENT_COST") or None,
+          }
+          print("Capability Center AI repair (operator-approved plan).")
+          print()
+          print(f"- Job: `{result['job_id']}`")
+          print(f"- Plan: `{result['plan_fingerprint']}`")
+          print(f"- Tests: {'passed' if result['tests']['passed'] else 'FAILED'} — {result['tests']['summary']}")
+          print("- Changed files:")
+          for path in changed:
+              print(f"  - `{path}`")
+          print()
+          print("Draft for human review. Not merged, not deployed. PAPER, LIVE and Risk Guard are out of scope.")
+          print()
+          print(f"<!-- capability-repair-result {json.dumps(result)} -->")
+          PY
+          title="Capability repair $JOB_ID"
+          if [ "${TESTS_EXIT:-1}" != "0" ]; then title="[tests failed] $title"; fi
+          gh pr create --draft --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md"

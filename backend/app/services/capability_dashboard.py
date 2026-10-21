@@ -1,23 +1,52 @@
+"""Capability Center: the dashboard view of capability gaps.
+
+Builds the response of ``GET /v1/research/capability-notices``. Every stored
+gap row becomes one traceable case (``capability_diagnosis``); cases with the
+same feature *and* the same diagnosed cause form one issue, so ten
+strategies that need the same feature show one card while different causes
+for the same feature stay separate issues. Each issue keeps all its cases
+with their own candidate, source, status and history.
+
+Read-only. Texts are rendered by the dashboard from the returned codes.
+"""
+
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Any
 
+from app.services.capability_analysis import assess_repair
+from app.services.capability_diagnosis import (
+    BUCKET_OF_STATUS,
+    OVERVIEW_BUCKETS,
+    diagnose_capability_case,
+    status_rank,
+)
+from app.services.capability_repair import (
+    OPEN_JOB_STATUSES,
+    WORKFLOW_STATUS_OF_JOB,
+    repair_view,
+)
 
-_NOTICE_STATES = {
-    "decision",
-    "definition",
-    "working",
-    "internal",
-    "done",
-}
 
-_STATE_PRIORITY = {
-    "decision": 0,
-    "definition": 1,
-    "internal": 2,
-    "working": 3,
-    "done": 4,
+# Legacy five-state field kept for API compatibility; the dashboard reads
+# ``workflow.status`` and ``workflow.bucket`` instead.
+_LEGACY_STATE = {
+    "resolved_verified": "done",
+    "closed_no_action": "done",
+    "needs_definition": "definition",
+    "blocked": "internal",
+    "failed": "internal",
+    "in_progress": "working",
+    "queued": "working",
+    "approved_waiting": "working",
+    "repair_approved": "working",
+    "repair_running": "working",
+    "pr_created": "working",
+    "awaiting_merge": "working",
+    "awaiting_deploy": "working",
+    "awaiting_verification": "working",
 }
 
 _FEATURE_LABELS_SV = {
@@ -89,31 +118,6 @@ def _feature_name_sv(value: Any) -> str:
     return translated or base
 
 
-def _source_label(row: dict[str, Any]) -> str | None:
-    for key in (
-        "source_title",
-        "original_filename",
-        "candidate_title",
-    ):
-        value = _text(row.get(key))
-        if value:
-            return value
-    source_type = _text(row.get("source_type"))
-    if source_type == "youtube":
-        return "YouTube-källa"
-    if source_type:
-        return "Research-källa"
-    return None
-
-
-def _updated_at(row: dict[str, Any]) -> Any:
-    return (
-        row.get("generation_created_at")
-        or row.get("approval_created_at")
-        or row.get("decision_created_at")
-        or row.get("last_seen_at")
-        or row.get("first_seen_at")
-    )
 
 
 def _timestamp(value: Any) -> float:
@@ -123,368 +127,271 @@ def _timestamp(value: Any) -> float:
     if not text:
         return 0.0
     try:
-        return datetime.fromisoformat(
-            text.replace("Z", "+00:00")
-        ).timestamp()
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
     except ValueError:
         return 0.0
 
 
-def _notice(
+def issue_id(feature_key: str, problem_class: str, cause_code: str) -> str:
+    digest = sha256(
+        f"{feature_key}|{problem_class}|{cause_code}".encode("utf-8")
+    ).hexdigest()
+    return f"issue:{digest[:16]}"
+
+
+def build_capability_cases(
+    rows: list[dict[str, Any]],
     *,
-    row: dict[str, Any],
-    state: str,
-    requires_operator_action: bool,
-    message_sv: str,
-    message_en: str,
-) -> dict[str, Any]:
-    if state not in _NOTICE_STATES:
-        raise ValueError(f"Unsupported capability notice state: {state}")
+    now: datetime | None = None,
+    max_reextraction_attempts: int = 3,
+) -> list[dict[str, Any]]:
+    moment = now or datetime.now(timezone.utc)
+    return [
+        diagnose_capability_case(
+            row,
+            now=moment,
+            max_reextraction_attempts=max_reextraction_attempts,
+        )
+        for row in rows
+        if isinstance(row, dict)
+    ]
 
-    candidate_id = _text(row.get("candidate_id"))
-    feature_key = _text(
-        row.get("normalized_feature_key")
-        or row.get("feature_key")
+
+def _case_order(case: dict[str, Any]) -> tuple[int, float]:
+    return (
+        status_rank(case["workflow"]["status"]),
+        -_timestamp(case.get("updated_at")),
     )
-    source_label = _source_label(row)
-
-    return {
-        "id": f"{candidate_id}:{feature_key}",
-        "candidate_id": candidate_id or None,
-        "feature_key": feature_key,
-        "feature_name": _feature_name(feature_key),
-        "feature_name_sv": _feature_name_sv(feature_key),
-        "source_id": (
-            _text(row.get("research_source_id")) or None
-        ),
-        "source_label": source_label,
-        "source_labels": [source_label] if source_label else [],
-        "occurrence_count": 1,
-        "state": state,
-        "requires_operator_action": requires_operator_action,
-        "message_sv": message_sv,
-        "message_en": message_en,
-        "updated_at": _updated_at(row),
-    }
 
 
-def build_capability_dashboard_notice(
-    row: dict[str, Any],
-) -> dict[str, Any]:
-    feature = _feature_name(
-        row.get("normalized_feature_key")
-        or row.get("feature_key")
+def group_capability_cases(
+    cases: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """One issue per feature and diagnosed cause, every case kept."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for case in cases:
+        key = issue_id(
+            case["feature_key"],
+            case["problem"]["class"],
+            case["problem"]["cause_code"],
+        )
+        groups.setdefault(key, []).append(case)
+
+    issues: list[dict[str, Any]] = []
+    for key, members in groups.items():
+        members.sort(key=_case_order)
+        lead = members[0]
+        status_counts: dict[str, int] = {}
+        for case in members:
+            status = case["workflow"]["status"]
+            status_counts[status] = status_counts.get(status, 0) + 1
+        labels: list[str] = []
+        for case in members:
+            label = case.get("source_label")
+            if label and label not in labels:
+                labels.append(label)
+        fingerprints = sorted({case["evidence_fingerprint"] for case in members})
+        feature_key = lead["feature_key"]
+        status = lead["workflow"]["status"]
+        issues.append(
+            {
+                "id": key,
+                "feature_key": feature_key,
+                "feature_name": _feature_name(feature_key),
+                "feature_name_sv": _feature_name_sv(feature_key),
+                "problem": lead["problem"],
+                "action": lead["action"],
+                "workflow": lead["workflow"],
+                "verification_code": lead["verification_code"],
+                "evidence_fingerprint": lead["evidence_fingerprint"],
+                "evidence_fingerprints": fingerprints,
+                "facts": lead["facts"],
+                "status_counts": status_counts,
+                "case_count": len(members),
+                "occurrence_count": len(members),
+                "source_labels": labels,
+                "source_label": labels[0] if labels else None,
+                "stale": all(case["stale"] for case in members),
+                "requires_operator_action": lead["workflow"]["owner"]
+                in {"operator", "developer"},
+                "state": _LEGACY_STATE.get(status, "decision"),
+                "updated_at": max(
+                    (case.get("updated_at") for case in members),
+                    key=_timestamp,
+                ),
+                "cases": members,
+            }
+        )
+    issues.sort(
+        key=lambda issue: (
+            status_rank(issue["workflow"]["status"]),
+            issue["stale"],
+            -_timestamp(issue.get("updated_at")),
+            _text(issue.get("feature_name_sv")).lower(),
+        )
     )
-    feature_sv = _feature_name_sv(
-        row.get("normalized_feature_key")
-        or row.get("feature_key")
-    )
-    gap_domain = _text(row.get("gap_domain"))
-    gap_code = _text(row.get("gap_code"))
-    gap_status = _text(row.get("gap_status"))
-    disposition = _text(row.get("build_disposition"))
-    next_action = _text(
-        row.get("requested_action")
-        or row.get("next_action")
-    )
-    approval_status = _text(row.get("approval_status"))
-    generation_status = _text(row.get("generation_status"))
-
-    if generation_status == "GENERATED_VERIFIED":
-        return _notice(
-            row=row,
-            state="done",
-            requires_operator_action=False,
-            message_sv=(
-                f"Systemet saknade {feature_sv} och har byggt och "
-                "verifierat funktionen för Research."
-            ),
-            message_en=(
-                f"The system was missing {feature} and has built and "
-                "verified it for Research."
-            ),
-        )
-
-    if approval_status == "OPERATOR_REJECTED":
-        return _notice(
-            row=row,
-            state="done",
-            requires_operator_action=False,
-            message_sv=(
-                f"Arbetet med {feature_sv} stoppades efter ditt beslut. "
-                "Researchen går inte vidare med den delen."
-            ),
-            message_en=(
-                f"Work on {feature} was stopped after your decision. "
-                "Research will not continue with that part."
-            ),
-        )
-
-    if approval_status == "OPERATOR_APPROVED":
-        return _notice(
-            row=row,
-            state="working",
-            requires_operator_action=False,
-            message_sv=(
-                f"Åtgärden för {feature_sv} är godkänd. Systemet "
-                "hanterar nästa Research-steg."
-            ),
-            message_en=(
-                f"The action for {feature} is approved. The system is "
-                "handling the next Research step."
-            ),
-        )
-
-    if gap_code == "PATTERN_DEFINITION_MISSING" or (
-        next_action == "DEFINE_DETERMINISTIC_CONCEPT"
-    ):
-        return _notice(
-            row=row,
-            state="definition",
-            requires_operator_action=False,
-            message_sv=(
-                "Systemet saknar en exakt och testbar definition för hur "
-                "begreppet ska identifieras."
-            ),
-            message_en=(
-                f"Research uses {feature}, but the concept does not yet "
-                "have an exact, testable definition."
-            ),
-        )
-
-    if approval_status == "PENDING_OPERATOR_APPROVAL":
-        if next_action == "CONNECT_EXTERNAL_DATA":
-            sv = (
-                f"Researchen kräver {feature_sv}, men datan finns inte i "
-                "systemet. Du behöver godkänna en extern datakälla."
-            )
-            en = (
-                f"Research requires {feature}, but that data is not "
-                "available in the system. You need to approve an external "
-                "data source."
-            )
-        elif next_action == "DESIGN_NEW_PRIMITIVE":
-            sv = (
-                f"Researchen kräver {feature_sv}, men systemet saknar en "
-                "grundfunktion som behövs för att bygga den. Ditt beslut "
-                "behövs innan arbetet går vidare."
-            )
-            en = (
-                f"Research requires {feature}, but the system is missing "
-                "a core building block. Your decision is required before "
-                "work can continue."
-            )
-        elif next_action == "REVIEW_FEATURE_SPEC":
-            sv = (
-                f"Beskrivningen av {feature_sv} är inte tillräckligt "
-                "säker för automatisk byggning och behöver granskas."
-            )
-            en = (
-                f"The description of {feature} is not safe enough for "
-                "automatic generation and needs review."
-            )
-        else:
-            sv = (
-                f"Systemet behöver ditt beslut om {feature_sv} innan "
-                "Research kan fortsätta."
-            )
-            en = (
-                f"The system needs your decision about {feature} before "
-                "Research can continue."
-            )
-        return _notice(
-            row=row,
-            state="decision",
-            requires_operator_action=True,
-            message_sv=sv,
-            message_en=en,
-        )
-
-    if disposition == "INTERNAL_FIX" or gap_domain == "internal_defect":
-        return _notice(
-            row=row,
-            state="internal",
-            requires_operator_action=False,
-            message_sv=(
-                "Systemet har hittat ett internt kodfel som blockerar "
-                "den här Research-funktionen. Koden behöver rättas innan "
-                "idén kan testas."
-            ),
-            message_en=(
-                f"The system found an internal problem around {feature}. "
-                "The code needs to be fixed before the idea can be tested."
-            ),
-        )
-
-    if gap_code == "SOURCE_PARAMETER_MISSING":
-        return _notice(
-            row=row,
-            state="working",
-            requires_operator_action=False,
-            message_sv=(
-                f"Källan nämner {feature_sv}, men saknar tillräckliga "
-                "parametrar. Systemet behöver läsa om källan."
-            ),
-            message_en=(
-                f"The source mentions {feature}, but does not provide "
-                "enough parameters. The system needs to re-read the source."
-            ),
-        )
-
-    if disposition == "AUTO_BUILDABLE":
-        return _notice(
-            row=row,
-            state="working",
-            requires_operator_action=False,
-            message_sv=(
-                f"Systemet saknar {feature_sv}, men kan bygga funktionen "
-                "automatiskt för Research."
-            ),
-            message_en=(
-                f"The system is missing {feature}, but can build it "
-                "automatically for Research."
-            ),
-        )
-
-    if (
-        disposition == "NO_ACTION"
-        or gap_domain == "resolved"
-        or gap_status.startswith("resolved_")
-    ):
-        return _notice(
-            row=row,
-            state="done",
-            requires_operator_action=False,
-            message_sv=(
-                f"Behovet av {feature_sv} är löst och Research kan "
-                "använda funktionen."
-            ),
-            message_en=(
-                f"The need for {feature} is resolved and Research can use it."
-            ),
-        )
-
-    if disposition == "CANNOT_BUILD":
-        return _notice(
-            row=row,
-            state="decision",
-            requires_operator_action=True,
-            message_sv=(
-                "Systemet kan inte bygga den här Research-funktionen "
-                "säkert med informationen som finns nu. Ett beslut eller "
-                "tydligare underlag behövs innan arbetet kan fortsätta."
-            ),
-            message_en=(
-                f"Research needs {feature}, but the system cannot build "
-                "it safely with the information currently available."
-            ),
-        )
-
-    return _notice(
-        row=row,
-        state="working",
-        requires_operator_action=False,
-        message_sv=(
-            "Systemet har registrerat behovet och avgör nästa säkra "
-            "Research-steg automatiskt."
-        ),
-        message_en=(
-            f"Research needs {feature}. The system has recorded the need "
-            "and is determining the next safe step."
-        ),
-    )
+    return issues
 
 
 def build_capability_dashboard_notices(
     rows: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    max_reextraction_attempts: int = 3,
 ) -> list[dict[str, Any]]:
-    grouped: dict[str, dict[str, Any]] = {}
-
-    for row in rows:
-        notice = build_capability_dashboard_notice(row)
-        key = _text(notice.get("feature_key"))
-        if not key:
-            key = _text(notice.get("id"))
-
-        existing = grouped.get(key)
-        if existing is None:
-            grouped[key] = {
-                **notice,
-                "id": f"feature:{key}",
-            }
-            continue
-
-        existing["occurrence_count"] = int(
-            existing.get("occurrence_count") or 1
-        ) + 1
-
-        labels = list(existing.get("source_labels") or [])
-        for label in notice.get("source_labels") or []:
-            if label not in labels:
-                labels.append(label)
-        existing["source_labels"] = labels
-        existing["source_label"] = labels[0] if labels else None
-
-        current_state = _text(existing.get("state"))
-        incoming_state = _text(notice.get("state"))
-        current_rank = _STATE_PRIORITY.get(current_state, 99)
-        incoming_rank = _STATE_PRIORITY.get(incoming_state, 99)
-        replace = incoming_rank < current_rank
-        if incoming_rank == current_rank:
-            replace = _timestamp(notice.get("updated_at")) > _timestamp(
-                existing.get("updated_at")
-            )
-
-        if replace:
-            preserved_count = existing["occurrence_count"]
-            preserved_labels = existing["source_labels"]
-            grouped[key] = {
-                **notice,
-                "id": f"feature:{key}",
-                "occurrence_count": preserved_count,
-                "source_labels": preserved_labels,
-                "source_label": (
-                    preserved_labels[0]
-                    if preserved_labels
-                    else None
-                ),
-            }
-        elif _timestamp(notice.get("updated_at")) > _timestamp(
-            existing.get("updated_at")
-        ):
-            existing["updated_at"] = notice.get("updated_at")
-
-    return sorted(
-        grouped.values(),
-        key=lambda notice: (
-            _STATE_PRIORITY.get(_text(notice.get("state")), 99),
-            -_timestamp(notice.get("updated_at")),
-            _text(notice.get("feature_name_sv")).lower(),
-        ),
+    return group_capability_cases(
+        build_capability_cases(
+            rows,
+            now=now,
+            max_reextraction_attempts=max_reextraction_attempts,
+        )
     )
 
 
 def build_capability_dashboard_summary(
     notices: list[dict[str, Any]],
-) -> dict[str, int]:
-    summary = {
-        "total": len(notices),
+) -> dict[str, Any]:
+    """Issue counts per overview bucket plus the legacy state counts."""
+    overview = {bucket: 0 for bucket in OVERVIEW_BUCKETS}
+    cases = {bucket: 0 for bucket in OVERVIEW_BUCKETS}
+    legacy = {
         "needs_decision": 0,
         "needs_definition": 0,
         "system_working": 0,
         "internal_error": 0,
         "done": 0,
     }
+    legacy_key = {
+        "decision": "needs_decision",
+        "definition": "needs_definition",
+        "working": "system_working",
+        "internal": "internal_error",
+        "done": "done",
+    }
+    stale = 0
     for notice in notices:
-        state = _text(notice.get("state"))
-        if state == "decision":
-            summary["needs_decision"] += 1
-        elif state == "definition":
-            summary["needs_definition"] += 1
-        elif state == "working":
-            summary["system_working"] += 1
-        elif state == "internal":
-            summary["internal_error"] += 1
-        elif state == "done":
-            summary["done"] += 1
-    return summary
+        overview[notice["workflow"]["bucket"]] += 1
+        for case in notice.get("cases") or []:
+            cases[case["workflow"]["bucket"]] += 1
+        legacy[legacy_key[notice["state"]]] += 1
+        stale += int(bool(notice.get("stale")))
+    return {
+        "total": len(notices),
+        "case_total": sum(cases.values()),
+        "overview": overview,
+        "case_overview": cases,
+        "stale": stale,
+        **legacy,
+    }
+
+
+def _iso(value: Any) -> Any:
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def analysis_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The API shape of a stored AI analysis."""
+    if not row:
+        return None
+    assessment = row.get("assessment") or {}
+    return {
+        "id": str(row.get("id")),
+        "status": row.get("status"),
+        "evidence_fingerprint": row.get("evidence_fingerprint"),
+        "summary": row.get("summary"),
+        "root_cause": row.get("root_cause"),
+        "root_cause_certainty": row.get("root_cause_certainty"),
+        "plan": row.get("plan") or {},
+        "plan_fingerprint": row.get("plan_fingerprint"),
+        "plan_decision": row.get("plan_decision"),
+        "supported_facts": assessment.get("supported_facts") or [],
+        "side_effects": assessment.get("side_effects") or [],
+        "needs_more_info": bool(assessment.get("needs_more_info")),
+        "missing_info": assessment.get("missing_info") or [],
+        "ai_suitable_for_auto_repair": bool(assessment.get("ai_suitable_for_auto_repair")),
+        "risk": assessment.get("risk"),
+        "scope": assessment.get("scope"),
+        "validation": row.get("validation") or {},
+        "provider": row.get("provider"),
+        "model": row.get("model"),
+        "estimated_cost_usd": str(row.get("estimated_cost_usd") or "0"),
+        "trigger": row.get("trigger"),
+        "created_at": _iso(row.get("created_at")),
+    }
+
+
+def attach_repair_state(
+    issues: list[dict[str, Any]],
+    *,
+    analyses: dict[str, dict[str, Any]],
+    jobs: dict[str, dict[str, Any]],
+    agent_enabled: bool,
+    budget_usd: float,
+) -> list[dict[str, Any]]:
+    """Add the stored AI analysis, the repair assessment and the repair job
+    to each issue; a repair job for the current evidence sets the status."""
+    for issue in issues:
+        stored = analyses.get(issue["evidence_fingerprint"])
+        view = analysis_view(stored)
+        issue["analysis"] = view
+        analysis_for_assessment = (
+            {**(stored or {}), **(view or {})} if stored else None
+        )
+        assessment = assess_repair(
+            analysis_for_assessment,
+            issue=issue,
+            agent_enabled=agent_enabled,
+            budget_usd=budget_usd,
+        )
+        issue["assessment"] = assessment
+        job = jobs.get(issue["id"])
+        issue["repair"] = repair_view(job)
+        job_status = str((job or {}).get("status") or "")
+        current_job = bool(job) and (
+            job_status in OPEN_JOB_STATUSES
+            or job.get("evidence_fingerprint") == issue["evidence_fingerprint"]
+        )
+        mapped = WORKFLOW_STATUS_OF_JOB.get(job_status)
+        if current_job and mapped and issue["workflow"]["status"] not in {
+            "resolved_verified",
+        }:
+            issue["workflow"] = {
+                **issue["workflow"],
+                "status": mapped,
+                "bucket": BUCKET_OF_STATUS[mapped],
+                "owner": "code_agent" if mapped in {"repair_approved", "repair_running"} else (
+                    "operator" if mapped in {"awaiting_merge", "awaiting_deploy"} else "research_worker"
+                ),
+                "waiting_on": f"repair_{job_status}",
+                "automatic": mapped in {"repair_approved", "repair_running", "awaiting_verification"},
+                "active_job": {
+                    "kind": "capability_repair",
+                    "id": str(job["id"]),
+                    "status": job_status,
+                    "leased": False,
+                },
+            }
+        elif (
+            assessment["auto_repair_eligible"]
+            and agent_enabled
+            and not (job and job_status in OPEN_JOB_STATUSES)
+            and issue["workflow"]["status"] not in {"resolved_verified", "closed_no_action"}
+        ):
+            issue["workflow"] = {
+                **issue["workflow"],
+                "status": "repair_offered",
+                "bucket": BUCKET_OF_STATUS["repair_offered"],
+                "owner": "operator",
+                "waiting_on": "repair_approval",
+            }
+        issue["state"] = _LEGACY_STATE.get(issue["workflow"]["status"], "decision")
+        issue["requires_operator_action"] = issue["workflow"]["owner"] in {"operator", "developer"}
+    issues.sort(
+        key=lambda issue: (
+            status_rank(issue["workflow"]["status"]),
+            issue["stale"],
+            -_timestamp(issue.get("updated_at")),
+            _text(issue.get("feature_name_sv")).lower(),
+        )
+    )
+    return issues

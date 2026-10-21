@@ -2859,6 +2859,11 @@ class PostgresResearchRepository:
         owner_user_id: UUID,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
+        """One row per capability gap with the evidence the Capability
+        Center diagnoses: the latest B1 decision, B2 request, remediation
+        event, B3 generation, schema re-extraction, the source's research
+        job and the current Research Feature Registry entry. One query,
+        read-only."""
         if not 1 <= limit <= 200:
             raise ValueError("limit must be between 1 and 200")
         try:
@@ -2867,9 +2872,12 @@ class PostgresResearchRepository:
                     await cur.execute(
                         """
                         select
+                          now() as observed_at,
                           g.candidate_id,
                           sc.title as candidate_title,
                           sc.status as candidate_status,
+                          sc.validation_summary ->> 'rejection_reason'
+                            as candidate_rejection_reason,
                           coalesce(
                             g.research_source_id,
                             sc.research_source_id
@@ -2885,21 +2893,72 @@ class PostgresResearchRepository:
                           g.gap_code,
                           g.first_seen_at,
                           g.last_seen_at,
+                          g.resolved_at,
+                          g.resolution ->> 'reason' as resolution_reason,
+                          g.capability_ir -> 'target' as ir_target,
+                          (
+                            select coalesce(jsonb_agg(jsonb_build_object(
+                              'key', m ->> 'requirement_key',
+                              'type', m ->> 'requirement_type',
+                              'role', m ->> 'role',
+                              'reason', m #>> '{resolution,reason}'
+                            )), '[]'::jsonb)
+                            from jsonb_array_elements(
+                              coalesce(
+                                g.capability_ir -> 'missing_requirements',
+                                '[]'::jsonb
+                              )
+                            ) m
+                          ) as missing_requirements,
+                          g.capability_registry_fingerprint,
+                          g.capability_classifier_version,
+                          g.capability_observation_fingerprint,
+                          snap.registry_fingerprint
+                            as current_registry_fingerprint,
+                          fr.status as registry_status,
+                          fr.feature_kind as registry_kind,
+                          fr.updated_at as registry_updated_at,
+                          fr.verified_at as registry_verified_at,
+                          d.decision_fingerprint,
                           d.build_disposition,
                           d.next_action,
                           d.dependency_class,
                           d.approval_class,
                           d.auto_build_eligible,
                           d.operator_required,
+                          d.rationale -> 'reason_codes' as decision_reason_codes,
                           d.created_at as decision_created_at,
                           r.request_fingerprint,
+                          r.decision_fingerprint as approval_decision_fingerprint,
                           r.status as approval_status,
                           r.approval_mode,
                           r.requested_action,
                           r.gate_reason,
+                          r.reviewed_at,
+                          r.review_reason,
                           r.created_at as approval_created_at,
+                          rem.event_type as remediation_event_type,
+                          rem.status as remediation_status,
+                          rem.reason as remediation_reason,
+                          rem.created_at as remediation_at,
                           gen.status as generation_status,
-                          gen.created_at as generation_created_at
+                          gen.created_at as generation_created_at,
+                          rx.id as reextraction_id,
+                          rx.status as reextraction_status,
+                          rx.reason as reextraction_reason,
+                          rx.attempt_number as reextraction_attempt,
+                          left(rx.error, 500) as reextraction_error,
+                          rx.created_at as reextraction_created_at,
+                          rx.completed_at as reextraction_completed_at,
+                          j.id as job_id,
+                          j.status as job_status,
+                          j.stage as job_stage,
+                          j.attempt_count as job_attempt_count,
+                          j.max_attempts as job_max_attempts,
+                          j.lease_until as job_lease_until,
+                          j.worker_id as job_worker_id,
+                          left(j.error, 500) as job_error,
+                          j.updated_at as job_updated_at
                         from public.research_feature_gaps g
                         join public.strategy_candidates sc
                           on sc.id = g.candidate_id
@@ -2909,13 +2968,29 @@ class PostgresResearchRepository:
                             sc.research_source_id
                           )
                         left join lateral (
+                          select s1.registry_fingerprint
+                          from public.research_capability_registry_snapshots s1
+                          order by s1.created_at desc
+                          limit 1
+                        ) snap on true
+                        left join lateral (
+                          select f1.status, f1.feature_kind,
+                                 f1.updated_at, f1.verified_at
+                          from public.research_feature_registry f1
+                          where f1.feature_key = g.normalized_feature_key
+                          order by f1.updated_at desc
+                          limit 1
+                        ) fr on true
+                        left join lateral (
                           select
+                            d1.decision_fingerprint,
                             d1.build_disposition,
                             d1.next_action,
                             d1.dependency_class,
                             d1.approval_class,
                             d1.auto_build_eligible,
                             d1.operator_required,
+                            d1.rationale,
                             d1.created_at
                           from public.research_capability_operationalization_decisions d1
                           where d1.candidate_id = g.candidate_id
@@ -2927,10 +3002,13 @@ class PostgresResearchRepository:
                         left join lateral (
                           select
                             r1.request_fingerprint,
+                            r1.decision_fingerprint,
                             r1.status,
                             r1.approval_mode,
                             r1.requested_action,
                             r1.gate_reason,
+                            r1.reviewed_at,
+                            r1.review_reason,
                             r1.created_at
                           from public.research_capability_approval_requests r1
                           where r1.candidate_id = g.candidate_id
@@ -2939,6 +3017,19 @@ class PostgresResearchRepository:
                           order by r1.created_at desc, r1.id desc
                           limit 1
                         ) r on true
+                        left join lateral (
+                          select e1.event_type, e1.status,
+                                 e1.reason, e1.created_at
+                          from public.research_capability_approval_events e1
+                          where e1.request_fingerprint = r.request_fingerprint
+                            and e1.event_type in (
+                              'remediation_queued',
+                              'remediation_blocked',
+                              'remediation_noop'
+                            )
+                          order by e1.created_at desc, e1.id desc
+                          limit 1
+                        ) rem on true
                         left join lateral (
                           select
                             gen1.status,
@@ -2950,9 +3041,29 @@ class PostgresResearchRepository:
                           order by gen1.created_at desc, gen1.id desc
                           limit 1
                         ) gen on true
+                        left join lateral (
+                          select x1.id, x1.status, x1.reason,
+                                 x1.attempt_number, x1.error,
+                                 x1.created_at, x1.completed_at
+                          from public.research_source_reextractions x1
+                          where x1.trigger_candidate_id = g.candidate_id
+                          order by x1.created_at desc, x1.id desc
+                          limit 1
+                        ) rx on true
+                        left join lateral (
+                          select j1.id, j1.status, j1.stage,
+                                 j1.attempt_count, j1.max_attempts,
+                                 j1.lease_until, j1.worker_id,
+                                 j1.error, j1.updated_at
+                          from public.research_jobs j1
+                          where j1.source_id = rs.id
+                          order by j1.updated_at desc
+                          limit 1
+                        ) j on true
                         where rs.owner_user_id = %s
                           and g.capability_ir is not null
                         order by coalesce(
+                          rem.created_at,
                           gen.created_at,
                           r.created_at,
                           d.created_at,

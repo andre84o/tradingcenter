@@ -85,6 +85,18 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         None,
         deepseek_thinking="disabled",
     ),
+    # Capability Center: structured root-cause analysis and repair plan for
+    # one capability issue, from the deterministic diagnosis only. Operator
+    # demand (or the default-off bounded automatic run); stored and reused
+    # per evidence fingerprint.
+    "capability_diagnosis": ModelSpec(
+        "capability_diagnosis",
+        "deepseek",
+        "deepseek-flash",
+        1800,
+        None,
+        deepseek_thinking="disabled",
+    ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
     # Output tokens include adaptive thinking. The bilingual answer for five
