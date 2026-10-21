@@ -913,6 +913,7 @@ function openInResearchHub(target: HubTarget) {
 function LabStrategyRow({ s }: { s: LabStrategy }) {
   const t = useT();
   const ls = t.lab.strategy;
+  const locale = useDateLocale();
   const run = latestRun(s);
   const ret = run ? num(run.metrics.return_pct) : null;
   const runs =
@@ -921,6 +922,12 @@ function LabStrategyRow({ s }: { s: LabStrategy }) {
       : s.history.single_run
         ? ls.singleRun
         : fill(ls.runs, { n: s.history.run_count });
+  const createdIso = s.created_at ?? s.origin.created_at;
+  const created = createdIso
+    ? fill(ls.createdOn, {
+        date: new Date(createdIso).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }),
+      })
+    : null;
   return (
     <Expandable
       title={
@@ -934,7 +941,7 @@ function LabStrategyRow({ s }: { s: LabStrategy }) {
               ) : null}
             </span>
             <span className="block text-xs text-slate-500">
-              {[s.lineage, s.history.symbols.join(", ") || null, runs].filter(Boolean).join(" · ")}
+              {[s.lineage, s.history.symbols.join(", ") || null, runs, created].filter(Boolean).join(" · ")}
             </span>
           </span>
           <Chip tone={reusabilityTone(s.reusability.status)}>
