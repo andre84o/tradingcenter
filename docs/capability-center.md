@@ -14,6 +14,18 @@ Status (2026-10-21): merged in PR #379 (main `c6286a5`).
   procedure in `docs/worker-release-operations.md` (`ActiveState=active`,
   `NRestarts=0`, `WorkingDirectory` on the new release).
 
+**Verified on the VPS on 2026-10-21 on `afa1720` (PR #381):** the API was
+switched with `deploy-api` (run 39652792843, `API_RELEASE_VERIFIED
+afa1720…`, rollback `c6286a5`). The dashboard then showed 68 issues /
+100 strategies: 58 closed (gaps on rejected candidates), 9 resolved,
+1 blocked (`bull_trap_sequence`, remediation blocked), none in progress.
+The research worker stays on `c6286a5` (the change is API-only).
+
+A blocked remediation now shows its stored reason
+(`research_capability_approval_events.reason`, e.g.
+`rejected_candidate_not_remediable`) on the card instead of pointing to the
+repair history, which only lists AI repair events.
+
 **Not yet done:**
 - The AI code repair is not activated (flag off, no GitHub token, no
   `capability-repair` environment).

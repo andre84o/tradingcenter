@@ -23,6 +23,8 @@ export type Workflow = {
   bucket: Bucket;
   owner: string;
   waiting_on: string;
+  /** Stored reason code behind the wait, e.g. why remediation was blocked. */
+  reason?: string | null;
   script?: string | null;
   automatic: boolean;
   retries_enabled?: boolean;
