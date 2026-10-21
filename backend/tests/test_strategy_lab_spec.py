@@ -78,7 +78,7 @@ def test_a_valid_proposal_is_normalized():
         ({"direction": "short"}, "outside_trading_model"),
         ({"leverage": 3}, "outside_trading_model"),
         ({"symbols": ["DOGE/USD"]}, "untestable_symbol"),
-        ({"timeframes": [1]}, "invalid_timeframe"),
+        ({"timeframes": [2]}, "invalid_timeframe"),
         ({"timeframes": [15], "symbols": ["ETH/USD"]}, "untestable_timeframe"),
         ({"entry_rules": [{"feature": "magic_line", "operator": "gt", "value": 1}]}, "unknown_feature"),
         ({"entry_rules": [{"feature": "rsi_14", "operator": "gt", "value": 140}]}, "out_of_range"),

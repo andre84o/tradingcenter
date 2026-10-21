@@ -24,7 +24,8 @@ import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
-import { AgentModal, Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad } from "./sage-live-tiles";
+import { AgentModal, Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
+import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
 import {
   HUB_PROFILES_PATH,
@@ -126,6 +127,8 @@ function Select({
 export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const tr = t.researchHub;
+  const ev = t.lab.workflow.results.evidence;
+  const evReason = t.lab.workflow.results.evidenceReason;
   const supabase = useMemo(() => createClient(), []);
   const [hubOpen, toggleHub] = usePersistentOpen("research-hub-open");
   const [profileKey, setProfileKey] = useState("");
@@ -331,7 +334,13 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
                     )}
                     {job.ai_proposal && canApprove(job.ai_proposal) && <Chip tone="accent">{tr.card.proposal}</Chip>}
                     {job.source === "strategy_lab" && <Chip tone="neutral">{tr.card.lab}</Chip>}
-                    {job.holdout && <Chip tone="warn">{tr.card.holdout}</Chip>}
+                    {job.evidence_status?.status.startsWith("HOLDOUT") ? (
+                      <Chip tone={evidenceTone(job.evidence_status.status) as ChipTone}>
+                        {(ev as Record<string, string>)[job.evidence_status.status] ?? job.evidence_status.status}
+                      </Chip>
+                    ) : (
+                      job.holdout && <Chip tone="warn">{tr.card.holdout}</Chip>
+                    )}
                     {now === "requested" && <Chip tone="warn">{tr.card.runNowRequested}</Chip>}
                   </span>
                 </button>
@@ -397,6 +406,8 @@ function ResearchHubDetail({
 }) {
   const t = useT();
   const tr = t.researchHub;
+  const ev = t.lab.workflow.results.evidence;
+  const evReason = t.lab.workflow.results.evidenceReason;
   const locale = useDateLocale();
   const supabase = useMemo(() => createClient(), []);
   const [approving, setApproving] = useState(false);
@@ -594,6 +605,12 @@ function ResearchHubDetail({
         {job.holdout && (
           <p data-testid="research-hub-holdout" className="text-xs" style={{ color: SAGE.AMBER }}>
             {tr.modal.holdoutNote}
+          </p>
+        )}
+        {job.evidence_status?.status.startsWith("HOLDOUT") && (
+          <p data-testid="research-hub-evidence-status" className="text-xs text-slate-600">
+            {(ev as Record<string, string>)[job.evidence_status.status] ?? job.evidence_status.status}:{" "}
+            {job.evidence_status.reasons.map((r) => (evReason as Record<string, string>)[r] ?? r).join(" ")}
           </p>
         )}
         {job.parameter_overrides && (

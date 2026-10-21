@@ -182,7 +182,7 @@ def test_same_rules_as_an_existing_research_candidate_are_not_proposed():
     [
         (lambda r: r.rows.update({p["id"]: p for p in [stored_proposal(name=f"Plan {n}", timeframes=[t])
                                                         for n, t in ((1, 5), (2, 15))]}), "wait for the operator"),
-        (lambda r: setattr(r, "cost_today", Decimal("0.50")), "spend today"),
+        (lambda r: setattr(r, "cost_today", Decimal("0.50")), "strategy_lab_budget"),
     ],
 )
 def test_gates_skip_without_calling_the_ai(setup, reason):
@@ -283,3 +283,121 @@ def test_testable_universe_needs_in_sample_and_out_of_sample_data(monkeypatch):
     assert universe["symbols"] == {"BTC/USD": [5, 30, 60], "ETH/USD": [5, 30, 60]}
     assert universe["holdout_covered"]["ETH/USD"] == [30, 60]  # 5m holdout missing
     assert "DOGE/USD 5m" in universe["not_testable"]
+
+
+# --- AI cost cap: reserve the maximum before the call ------------------------
+
+from app.services.strategy_lab_discovery import call_max_cost_usd  # noqa: E402
+
+
+def _max_cost(repo):
+    return Decimal(str(repo.runs[-1].get("reserved_cost_usd", 0)))
+
+
+def test_call_is_refused_when_its_maximum_cost_does_not_fit():
+    repo, providers = FakeLabRepository(), Providers([answer()])
+    # Spent today leaves less than one call's conservative maximum.
+    repo.cost_today = Decimal("0.4999")
+    outcome = discover(repo, providers)
+    assert outcome["status"] == "skipped" and "strategy_lab_budget" in outcome["reason"]
+    assert "may cost up to" in outcome["reason"]
+    assert not providers.calls
+
+
+def test_reservation_is_released_after_a_recorded_call():
+    repo, providers, recorded = FakeLabRepository(), Providers([answer()]), []
+    discover(repo, providers, recorded=recorded)
+    run = repo.runs[0]
+    assert repo.reservations == 1
+    assert run["reserved_cost_usd"] == 0 and run.get("unsettled_cost_usd", 0) == 0
+    assert recorded == [(AI_USAGE_PURPOSE, Decimal("0.0025"))]
+
+
+def test_a_failed_call_keeps_its_reservation_counted_as_spent():
+    repo = FakeLabRepository()
+    outcome = discover(repo, Providers([ProviderCallError("timeout")]))
+    assert outcome["status"] == "failed"
+    run = repo.runs[0]
+    assert run["reserved_cost_usd"] == 0
+    assert run["unsettled_cost_usd"] > 0  # possible charge never forgotten
+    assert asyncio.run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:")) == run["unsettled_cost_usd"]
+
+
+def test_a_global_budget_block_releases_the_reservation():
+    repo = FakeLabRepository()
+    outcome = discover(repo, Providers([AIBudgetExceededError("global daily limit")]))
+    assert outcome["status"] == "skipped" and outcome["reason"] == "ai_budget_blocked"
+    run = repo.runs[0]
+    assert run["reserved_cost_usd"] == 0 and run.get("unsettled_cost_usd", 0) == 0
+
+
+def test_the_retry_needs_its_own_reservation():
+    probe = Providers([answer()])
+    discover(FakeLabRepository(), probe)
+    one_call = call_max_cost_usd(probe.calls[0]["prompt"])
+    repo = FakeLabRepository()
+    providers = Providers([("{not json", "stop"), answer()])
+
+    async def record(result, purpose):  # what ai_usage would hold
+        repo.cost_today += Decimal(str(result.estimated_cost_usd))
+
+    # Room for one maximum plus half of the first call's real cost: after
+    # the first call is recorded, a second maximum no longer fits.
+    cfg = settings(strategy_lab_daily_cost_limit_usd=float(one_call + Decimal("0.00125")))
+    outcome = asyncio.run(run_discovery(
+        settings=cfg, repository=repo, reader=Reader(), providers=providers,
+        queue_payload=None, universe_loader=universe_loader, record_usage=record,
+    ))
+    assert len(providers.calls) == 1
+    assert outcome["status"] == "failed" and outcome["reason"] == "unreadable_ai_answer"
+    assert asyncio.run(repo.ai_budget_used_today(purpose_prefix="strategy_lab:")) <= Decimal(
+        str(cfg.strategy_lab_daily_cost_limit_usd))
+
+
+def test_maximum_cost_uses_the_full_output_budget_and_peak_rates():
+    from app.ai.catalog import estimate_cost_usd, max_cost_usd, max_input_tokens_for
+
+    spec = get_model_spec(DISCOVERY_ROLE)
+    prompt = "ÅÄÖ" * 1000
+    assert max_input_tokens_for(prompt) == len(prompt.encode("utf-8"))
+    bound = max_cost_usd(spec=spec, input_tokens=10_000)
+    for hour in range(24):
+        at = datetime(2026, 1, 5, hour, tzinfo=timezone.utc)
+        real = estimate_cost_usd(spec=spec, input_tokens=10_000, output_tokens=spec.max_output_tokens, at=at)
+        assert real <= bound
+    assert call_max_cost_usd(prompt) > 0
+
+
+# --- holdout leakage --------------------------------------------------------
+
+
+def test_no_result_reaching_the_holdout_enters_the_evidence():
+    queue = {"entries": [
+        {"profile": "strategy-lab-aaaaaaaaaaaa-v1-5m", "step": 1, "result": {"per_symbol": {}},
+         "test_period": {"start": "2022-01-01", "end": "2023-12-31"}, "status": "completed"},
+        # A step-1 label on a period that reaches the holdout must not leak.
+        {"profile": "strategy-lab-bbbbbbbbbbbb-v1-1m", "step": 1, "result": {"per_symbol": {}},
+         "test_period": {"start": "2023-11-01", "end": "2024-02-29"}, "status": "completed"},
+        {"profile": "strategy-lab-cccccccccccc-v1-5m", "step": 2, "result": {"per_symbol": {}},
+         "test_period": {"start": "2024-01-01", "end": "2026-06-30"}, "status": "completed"},
+    ]}
+    periods = [r["period"] for r in lab_results(queue)]
+    assert periods == [["2022-01-01", "2023-12-31"]]
+
+
+def test_undated_knowledge_verdicts_are_not_evidence():
+    import inspect
+
+    source = inspect.getsource(PostgresDiscoveryEvidenceReader.verdicts)
+    assert "evidence_period_end is not null" in source
+    assert "evidence_period_end is null or" not in source
+
+
+def test_a_completed_run_records_the_holdout_filter_version():
+    from app.services.research_evidence_status import HOLDOUT_FILTER_VERSION
+
+    repo = FakeLabRepository()
+    discover(repo, Providers([answer()]))
+    summary = repo.runs[0]["evidence_summary"]
+    assert summary["holdout_filter_version"] == HOLDOUT_FILTER_VERSION
+    assert summary["data_until"] == DISCOVERY_DATA_END

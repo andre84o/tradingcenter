@@ -159,11 +159,16 @@ def queue_jobs(
     *,
     proposals: dict[str, dict[str, Any]] | None = None,
     names: dict[str, dict[str, Any]] | None = None,
+    provenance: dict[str, dict[str, Any]] | None = None,
+    chains: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """One job per queue entry, newest first, for the Research Hub cards.
 
     ``proposals`` maps queue entry id to its research_ai_proposals row and
     ``names`` maps candidate id to its strategy name and number.
+    ``provenance`` and ``chains`` (Strategy Lab proposals, see
+    ``research_evidence_status``) decide each job's ``evidence_status``;
+    without them a holdout result is ``HOLDOUT_INDEPENDENCE_UNVERIFIED``.
     """
     proposals = proposals or {}
     names = names or {}
@@ -212,6 +217,11 @@ def queue_jobs(
                     if error else None
                 ),
                 "missing_data": (check or {}).get("missing") if not (check or {}).get("ok", True) else None,
+                # Data source of the test (Strategy Comparison conditions).
+                "data_check": (
+                    {"exchange": check.get("exchange"), "version": check.get("version")}
+                    if check else None
+                ),
                 "parameter_overrides": entry.get("parameter_overrides"),
                 "parent_id": entry.get("parent_id"),
                 "strategy_full_name": name.get("full_name"),
@@ -236,6 +246,11 @@ def queue_jobs(
                 ),
             }
         )
+    from app.services.research_evidence_status import classify_jobs
+
+    statuses = classify_jobs(jobs, provenance=provenance, chains=chains)
+    for job in jobs:
+        job["evidence_status"] = statuses.get(job["id"])
     return jobs
 
 

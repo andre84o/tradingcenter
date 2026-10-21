@@ -88,3 +88,4 @@
 094_capability_repair.sql
 095_strategy_lab_proposals.sql
 096_capability_repair_run_binding.sql
+097_strategy_lab_ai_reservations.sql

@@ -2297,7 +2297,35 @@ async def research_queue_jobs():
             )
         except Exception:
             names = {}
-    return {"jobs": queue_jobs(payload, proposals=proposals, names=names)}
+    provenance, chains = await _lab_evidence_context(settings)
+    return {
+        "jobs": queue_jobs(
+            payload, proposals=proposals, names=names, provenance=provenance, chains=chains
+        )
+    }
+
+
+async def _lab_evidence_context(settings, rows=None):
+    """Strategy Lab provenance and chains for the evidence status of every
+    test (research_evidence_status). Empty when the database is down: every
+    holdout result is then HOLDOUT_INDEPENDENCE_UNVERIFIED."""
+    from app.services.research_evidence_status import lab_chains, lab_provenance
+
+    if not settings.database_url:
+        return {}, {}
+    try:
+        repository = _strategy_lab_repository(settings)
+        rows = rows if rows is not None else await repository.list(limit=500)
+        runs = await repository.runs_by_ids(
+            run_ids=[r.get("discovery_run_id") for r in rows]
+        )
+    except Exception:
+        return {}, {}
+    provenance = {
+        str(r["id"]): lab_provenance(r, runs.get(str(r.get("discovery_run_id") or "")))
+        for r in rows
+    }
+    return provenance, lab_chains(rows)
 
 
 @protected_api.post("/research/queue")
@@ -2430,6 +2458,7 @@ def _strategy_lab_run_view(row: dict) -> dict:
         "status": row["status"],
         "trigger": row["trigger"],
         "skip_reason": row.get("skip_reason"),
+        "budget_stopped": str(row.get("skip_reason") or "").startswith("strategy_lab_budget"),
         "error": row.get("error"),
         "ai_calls": row.get("ai_calls"),
         "model": row.get("model"),
@@ -2458,13 +2487,21 @@ async def strategy_lab_proposals(
         rows = await repository.list(limit=200)
         runs = await repository.last_runs(limit=5)
         cost_today = await repository.ai_cost_today(purpose_prefix="strategy_lab:")
+        budget_used = await repository.ai_budget_used_today(purpose_prefix="strategy_lab:")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Strategy Lab unavailable") from exc
+    provenance, chains = await _lab_evidence_context(settings, rows)
     try:
-        jobs = queue_jobs(_research_queue(settings).load())
+        jobs = queue_jobs(
+            _research_queue(settings).load(), provenance=provenance, chains=chains
+        )
     except Exception:
         jobs = None
-    tests = lab_test_results(jobs or [])
+    tests = lab_test_results(
+        jobs or [],
+        min_trades=settings.research_challenger_min_trades,
+        solid_trades=settings.research_challenger_symbol_min_trades,
+    )
     can_decide = strategy_lab_approver_allowed(user, settings.strategy_lab_approver_email_list)
     proposals = []
     for row in rows:
@@ -2484,6 +2521,9 @@ async def strategy_lab_proposals(
             "max_open_proposals": settings.strategy_lab_max_open_proposals,
             "daily_cost_limit_usd": str(settings.strategy_lab_daily_cost_limit_usd),
             "cost_today_usd": str(cost_today),
+            # Recorded cost plus open and unsettled call reservations: what
+            # the next call's reservation is checked against.
+            "budget_used_today_usd": str(budget_used),
             "runs": [_strategy_lab_run_view(r) for r in runs],
             "lessons": (completed or {}).get("lessons") or [],
         },

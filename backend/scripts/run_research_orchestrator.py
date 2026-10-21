@@ -227,9 +227,13 @@ def _resolve_lab_runner(
     }
 
 
-def _window_test_days() -> int | None:
+def _window_test_days(entry: dict[str, Any] | None = None) -> int | None:
     """The walk-forward test window length the runners validated with (same
-    settings and environment as their subprocesses)."""
+    settings and environment as their subprocesses; a 1m entry's own
+    windows)."""
+    windows = (entry or {}).get("walk_forward") or {}
+    if windows.get("test_days") is not None:
+        return int(windows["test_days"])
     try:
         from app.config import get_settings
 
@@ -299,14 +303,28 @@ def entry_environment(
     # Only an entry with approved overrides passes them to the runner; never
     # inherit them from the caller's environment.
     env.pop(OVERRIDES_ENV, None)
+    # A 1m entry validates with its profile's short walk-forward windows
+    # (research_test_profiles.ONE_MINUTE_WALK_FORWARD); every other entry
+    # keeps the runtime settings.
+    for name, key in WALK_FORWARD_ENV.items():
+        value = (entry.get("walk_forward") or {}).get(name)
+        if value is not None:
+            env[key] = str(int(value))
     if entry.get("parameter_overrides"):
         env[OVERRIDES_ENV] = json.dumps(entry["parameter_overrides"], sort_keys=True)
     return env
 
 
 OVERRIDES_ENV = "RESEARCH_PARAMETER_OVERRIDES"
+WALK_FORWARD_ENV = {
+    "train_days": "RESEARCH_WALK_FORWARD_TRAIN_DAYS",
+    "test_days": "RESEARCH_WALK_FORWARD_TEST_DAYS",
+    "purge_minutes": "RESEARCH_WALK_FORWARD_PURGE_MINUTES",
+    "embargo_days": "RESEARCH_WALK_FORWARD_EMBARGO_DAYS",
+}
 ENV_KEYS = (
     OVERRIDES_ENV,
+    *WALK_FORWARD_ENV.values(),
     "RESEARCH_VALIDATION_START_DATE",
     "RESEARCH_VALIDATION_END_DATE",
     "MARKET_DATA_SYMBOLS",
@@ -395,6 +413,10 @@ def outcome_from_outputs(
                 "compound_return_pct", "positive_windows",
                 "max_window_drawdown_pct", "exit_reasons", "net_pnl_usd",
                 "gross_pnl_usd", "fees_and_slippage_usd", "wins", "losses",
+                # For Strategy Comparison: risk-adjusted window return and
+                # the buy-and-hold benchmark on the same windows.
+                "window_sharpe_annualized", "mean_return_pct",
+                "buy_hold_mean_return_pct",
             )
         }
         for symbol, metrics in sorted((report.get("per_symbol") or {}).items())
@@ -412,7 +434,7 @@ def outcome_from_outputs(
         "per_symbol": per_symbol,
         # What the money figures are measured against (Research Hub).
         "window_capital_usd": format(RESEARCH_WINDOW_CAPITAL_USD, "f"),
-        "window_test_days": _window_test_days(),
+        "window_test_days": _window_test_days(entry),
         "costs": costs,
         "all_rules_pass_count": {
             item["symbol"]: item.get("all_rules_pass_count")

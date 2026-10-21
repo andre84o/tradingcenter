@@ -16,7 +16,7 @@ export const research = {
       startError: "Kunde inte lägga testet i kön: {error}",
       labPrefix: "Strategy Lab · {label}",
       labRules:
-        "Tidsram {timeframe} (från strategin). Strategy Lab-strategi: steg 0 in-sample {start} – {end}, sedan nästa period för steg 1 och 2. Steg 2 är holdout: data som AI:n aldrig sett.",
+        "Tidsram {timeframe} (från strategin). Strategy Lab-strategi: steg 0 in-sample {start} – {end}, sedan nästa period för steg 1 och 2. Steg 2 är holdout: data som AI:ns upptäckt inte fick läsa. 1m testas på korta perioder (sep 2023 – feb 2024).",
     },
     status: {
       pending: "Väntar",
@@ -88,7 +88,7 @@ export const research = {
       changeError: "Det gick inte: {error}",
       nextStep: "Testa nästa period (oförändrad strategi)",
       nextStepToast: "Nästa period efter {entry} är köad på samma kort. Den körs i natt kl. 02:00.",
-      holdoutNote: "Holdout: det här steget testar data som AI:n aldrig sett när strategin föreslogs.",
+      holdoutNote: "Holdout: det här steget testar en period som AI:ns upptäckt inte fick läsa. Om den är osedd för hela strategikedjan visar evidensstatusen nedan; den kallas aldrig oberoende förrän framtida data bekräftar den.",
     },
   },
   en: {
@@ -105,7 +105,7 @@ export const research = {
       startError: "Could not queue the test: {error}",
       labPrefix: "Strategy Lab · {label}",
       labRules:
-        "Timeframe {timeframe} (from the strategy). Strategy Lab strategy: step 0 in-sample {start} – {end}, then the next period for steps 1 and 2. Step 2 is the holdout: data the AI never saw.",
+        "Timeframe {timeframe} (from the strategy). Strategy Lab strategy: step 0 in-sample {start} – {end}, then the next period for steps 1 and 2. Step 2 is the holdout: data the AI discovery was not allowed to read. 1m is tested on short periods (Sep 2023 – Feb 2024).",
     },
     status: {
       pending: "Waiting",
@@ -177,7 +177,7 @@ export const research = {
       changeError: "That did not work: {error}",
       nextStep: "Test the next period (unchanged strategy)",
       nextStepToast: "The period after {entry} is queued on the same card. It runs tonight at 02:00.",
-      holdoutNote: "Holdout: this step tests data the AI never saw when it proposed the strategy.",
+      holdoutNote: "Holdout: this step tests a period the AI discovery was not allowed to read. Whether it is unseen by the whole strategy chain is shown by the evidence status below; it is never called independent until future data confirms it.",
     },
   },
 } as const;

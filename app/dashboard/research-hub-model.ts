@@ -99,8 +99,11 @@ export type HubJob = {
   run_now_requested_at?: string | null;
   source?: "profile" | "strategy_lab" | "operator";
   strategy_lab_proposal_id?: string | null;
-  /** The last step of a Strategy Lab strategy: data its AI never saw. */
+  /** The last step of a Strategy Lab strategy (the holdout period). */
   holdout?: boolean;
+  /** Development, validation or holdout, and whether a holdout result is
+   *  provably unseen by the strategy chain (backend research_evidence_status). */
+  evidence_status?: { version: string; status: string; reasons: string[]; chain?: string } | null;
   /** "Testa nästa period": a finished Strategy Lab test's next step. */
   can_run_next_step?: boolean;
 };

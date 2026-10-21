@@ -18,10 +18,13 @@ import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
 import { hubHash, jobState, jobTone } from "./research-hub-model";
+import { StrategyComparison } from "./strategy-comparison";
 import {
   STRATEGY_LAB_PROPOSALS_PATH,
   actionPath,
   actionRequest,
+  budgetNotice,
+  evidenceTone,
   groupProposals,
   latestRun,
   multipleTestingWarning,
@@ -94,6 +97,20 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
           <p className="tabular-nums">
             {fill(w.discovery.cost, { cost: discovery.cost_today_usd, limit: discovery.daily_cost_limit_usd })}
           </p>
+          {discovery.budget_used_today_usd && discovery.budget_used_today_usd !== discovery.cost_today_usd && (
+            <p className="tabular-nums">{fill(w.discovery.budgetUsed, { used: discovery.budget_used_today_usd })}</p>
+          )}
+          {budgetNotice(discovery, run) === "stopped" && (
+            <p data-testid="strategy-lab-budget-stopped" style={{ color: SAGE.AMBER }}>{w.discovery.budgetStopped}</p>
+          )}
+          {budgetNotice(discovery, run) === "near" && (
+            <p style={{ color: SAGE.AMBER }}>
+              {fill(w.discovery.budgetNear, {
+                used: discovery.budget_used_today_usd ?? discovery.cost_today_usd,
+                limit: discovery.daily_cost_limit_usd,
+              })}
+            </p>
+          )}
         </div>
       )}
 
@@ -261,6 +278,14 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
               {b.missing_data.length > 0 && (
                 <p className="text-slate-500">{fill(w.ready.noData, { rows: b.missing_data.join(", ") })}</p>
               )}
+              {b.missing_data
+                .filter((row) => b.missing_data_reasons?.[row])
+                .map((row) => (
+                  <p key={row} className="text-slate-500">
+                    {fill(w.ready.noDataReason, { row, reason: b.missing_data_reasons![row]! })}
+                  </p>
+                ))}
+              {b.timeframe_minutes === 1 && <p className="text-slate-500">{w.ready.oneMinute}</p>}
               {b.testable_symbols.length > 0 && (
                 <a
                   href={hubHash({ profile: b.profile_key })}
@@ -292,7 +317,13 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
                     {test.symbols.join(", ")} · {tfLabel}
                     {test.step !== null ? ` · ${fill(w.results.step, { n: test.step })}` : ""}
                   </span>
-                  {test.holdout && <Chip tone="warn">{w.results.holdout}</Chip>}
+                  {test.evidence_status ? (
+                    <Chip tone={evidenceTone(test.evidence_status.status) as ChipTone}>
+                      {w.results.evidence[test.evidence_status.status] ?? test.evidence_status.status}
+                    </Chip>
+                  ) : (
+                    test.holdout && <Chip tone="warn">{w.results.holdout}</Chip>
+                  )}
                   <Chip tone={jobTone(jobState(test)) as ChipTone}>{t.researchHub.status[jobState(test)]}</Chip>
                   {test.test_period && (
                     <span className="text-slate-400">
@@ -318,6 +349,13 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
                   <p style={{ color: SAGE.AMBER }}>{fill(w.results.many, { n: test.tested_on_same_data ?? 0 })}</p>
                 )}
                 {f.finished && !test.comparable && <p className="text-slate-400">{w.results.notComparable}</p>}
+                {test.evidence_status && test.evidence_status.status.startsWith("HOLDOUT") &&
+                  test.evidence_status.reasons.map((r) => (
+                    <p key={r} className="text-slate-500">
+                      {(w.results.evidenceReason as Record<string, string>)[r] ?? r}
+                    </p>
+                  ))}
+                {f.finished && <StrategyComparison block={test.comparison} />}
                 {test.can_run_next_step && <p className="text-slate-500">{w.results.nextStep}</p>}
                 <a href={hubHash({ job: test.job_id })} className="mt-0.5 inline-block font-medium" style={{ color: SAGE.ACCENT }}>
                   {w.results.open}

@@ -57,6 +57,37 @@ TEST_STEPS: tuple[dict[str, str | int], ...] = (
     {"step": 2, "kind": "out_of_sample_2", "start": "2024-01-01", "end": "2026-06-30"},
 )
 
+# 1m research profile (Strategy Lab). A two-year 1m walk-forward is about a
+# million candles per symbol and step, so 1m uses three short, separate,
+# non-overlapping periods inside the same development / validation /
+# holdout boundaries as TEST_STEPS (steps 0 and 1 end before the holdout
+# starts, step 2 lies inside it), each at most MAX_ONE_MINUTE_STEP_DAYS
+# (about 89k candles), with short walk-forward windows so validation can
+# still reach its minimum window count.
+ONE_MINUTE = 1
+MAX_ONE_MINUTE_STEP_DAYS = 62
+TEST_STEPS_1M = (
+    {"step": 0, "kind": "in_sample", "start": "2023-09-01", "end": "2023-10-31"},
+    {"step": 1, "kind": "out_of_sample", "start": "2023-11-01", "end": "2023-12-31"},
+    {"step": 2, "kind": "out_of_sample_2", "start": "2024-01-01", "end": "2024-02-29"},
+)
+ONE_MINUTE_WALK_FORWARD = {
+    "train_days": 7,
+    "test_days": 2,
+    "purge_minutes": 240,
+    "embargo_days": 0,
+}
+
+
+def steps_for(timeframe_minutes: Any = None) -> tuple[dict[str, Any], ...]:
+    """The test steps of a timeframe: the short 1m steps or TEST_STEPS."""
+    return TEST_STEPS_1M if timeframe_minutes == ONE_MINUTE else TEST_STEPS
+
+
+def walk_forward_for(timeframe_minutes: Any = None) -> dict[str, int] | None:
+    """Walk-forward window overrides of a timeframe (None: the defaults)."""
+    return dict(ONE_MINUTE_WALK_FORWARD) if timeframe_minutes == ONE_MINUTE else None
+
 # profile key -> frozen candidate, timeframe and cadence. timeframe_minutes is
 # the genome's signal timeframe (the first entry rule); the robot refuses an
 # entry whose resolved candidate has another one. intelligence_poll_seconds
@@ -163,10 +194,11 @@ def get_profile(key: str, lab_profiles: dict[str, dict[str, Any]] | None = None)
         raise ResearchProfileError(f"unknown research profile {key!r}") from exc
 
 
-def get_step(step: Any) -> dict[str, Any]:
-    if isinstance(step, bool) or not isinstance(step, int) or not 0 <= step < len(TEST_STEPS):
+def get_step(step: Any, timeframe_minutes: Any = None) -> dict[str, Any]:
+    steps = steps_for(timeframe_minutes)
+    if isinstance(step, bool) or not isinstance(step, int) or not 0 <= step < len(steps):
         raise ResearchProfileError(f"unknown test step {step!r}")
-    return dict(TEST_STEPS[step])
+    return dict(steps[step])
 
 
 def has_next_step(step: int) -> bool:
@@ -201,7 +233,7 @@ def describe_profiles(
         for key, profile in PROFILES.items()
     ]
     for key, profile in (lab_profiles or {}).items():
-        steps = [dict(step) for step in TEST_STEPS]
+        steps = [dict(step) for step in steps_for(profile["timeframe_minutes"])]
         steps[-1]["holdout"] = True
         out.append(
             {
@@ -233,13 +265,14 @@ def validate_profile_entry(entry: dict[str, Any]) -> None:
         profile = parse_lab_profile_key(entry["profile"])
     else:
         profile = get_profile(entry.get("profile"))
-    step = get_step(entry.get("step"))
+    step = get_step(entry.get("step"), profile.get("timeframe_minutes"))
     entry_id = entry.get("id")
     expected = {
         "strategy_family": profile["strategy_family"],
         "spec_version": profile["spec_version"],
         "test_period": {"start": step["start"], "end": step["end"]},
         "intelligence_poll_seconds": profile["intelligence_poll_seconds"],
+        "walk_forward": walk_forward_for(profile.get("timeframe_minutes")),
     }
     for key, value in expected.items():
         if entry.get(key) != value:
@@ -285,7 +318,7 @@ def profile_entry(
 ) -> dict[str, Any]:
     """A pending queue entry for one profile, symbol and step."""
     profile = get_profile(key, lab_profiles)
-    period = get_step(step)
+    period = get_step(step, profile.get("timeframe_minutes"))
     if symbol not in profile["symbols"]:
         raise ResearchProfileError(f"symbol {symbol!r} is not in profile {key}")
     suffix = "" if not parameter_overrides else "-ai"
@@ -301,6 +334,9 @@ def profile_entry(
         "intelligence_poll_seconds": profile["intelligence_poll_seconds"],
         "status": "pending",
     }
+    windows = walk_forward_for(profile.get("timeframe_minutes"))
+    if windows:
+        entry["walk_forward"] = windows
     if is_lab_profile(key):
         entry["profile_label"] = profile["label"]
         entry["strategy_lab_proposal_id"] = profile.get("strategy_lab_proposal_id")
