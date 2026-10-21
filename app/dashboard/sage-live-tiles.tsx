@@ -39,6 +39,7 @@ import {
 } from "./strategy-lab-model";
 import { hubHash, type HubTarget } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
+import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -3137,6 +3138,7 @@ export function ColonyTile({
   const tt = t.colony.tile;
   const te = t.colony.enums;
   const dateLocale = useDateLocale();
+  const [open, toggleOpen] = usePersistentOpen("colony-open");
   const [filter, setFilter] = useState<ColonyFilter>("active");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Soft refresh: re-fetch server data (overview) without reloading the page or losing UI state.
@@ -3177,13 +3179,40 @@ export function ColonyTile({
   ];
 
   return (
-    <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={maxH}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <Tile id="sg-colony" className="md:col-span-6 xl:col-span-12" maxH={open ? maxH : undefined}>
+      {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
+      <div
+        className={`flex cursor-pointer flex-wrap items-center justify-between gap-2 ${
+          open ? "sticky -top-5 z-10 -mx-5 -mt-5 mb-3 px-5 pb-3 pt-5" : ""
+        }`}
+        style={{ background: SURFACE }}
+        onClick={toggleOpen}
+      >
         <span className="flex items-center gap-2">
-          <TileTitle>{tt.title}</TileTitle>
+          <span
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            aria-controls="sg-colony-body"
+            aria-label={open ? tt.collapse : tt.expand}
+            title={open ? tt.collapse : tt.expand}
+            className="inline-flex items-center gap-1.5 rounded-md focus-visible:outline focus-visible:outline-2"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggleOpen();
+              }
+            }}
+          >
+            <TileTitle>{tt.title}</TileTitle>
+            <CollapseChevron open={open} />
+          </span>
           <button
             type="button"
-            onClick={refresh}
+            onClick={(event) => {
+              event.stopPropagation();
+              refresh();
+            }}
             disabled={refreshing}
             title={tt.refresh}
             aria-label={tt.refresh}
@@ -3210,22 +3239,24 @@ export function ColonyTile({
             </span>
           )}
         </span>
-        <div className="flex flex-wrap items-center gap-1">
-          {filters.map((f) => (
-            <button
-              key={f.k}
-              type="button"
-              onClick={() => setFilter(f.k)}
-              className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
-              style={{ background: filter === f.k ? ACCENT : SURFACE_ALT, color: filter === f.k ? "#fff" : "#64748b" }}
-            >
-              {f.label} <span className="tabular-nums opacity-80">{counts[f.k]}</span>
-            </button>
-          ))}
-        </div>
+        {open && (
+          <div className="flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>
+            {filters.map((f) => (
+              <button
+                key={f.k}
+                type="button"
+                onClick={() => setFilter(f.k)}
+                className="rounded-md px-2 py-1 text-xs font-medium transition-colors"
+                style={{ background: filter === f.k ? ACCENT : SURFACE_ALT, color: filter === f.k ? "#fff" : "#64748b" }}
+              >
+                {f.label} <span className="tabular-nums opacity-80">{counts[f.k]}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {agents.length === 0 ? (
+      {!open ? null : agents.length === 0 ? (
         <Empty>{tt.noAgents}</Empty>
       ) : (
         <>

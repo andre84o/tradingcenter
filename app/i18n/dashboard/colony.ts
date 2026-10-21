@@ -63,6 +63,8 @@ export const colony = {
     tile: {
       title: "Agentkoloni",
       refresh: "Uppdatera agentdata",
+      expand: "Visa Agentkoloni",
+      collapse: "Dölj Agentkoloni",
       filters: { all: "Alla", active: "Aktiva", probation: "Probation", retired: "Pensionerade" },
       noAgents: "Inga agenter i kolonin.",
       noMatch: "Inga agenter matchar filtret.",
@@ -273,6 +275,8 @@ export const colony = {
     tile: {
       title: "Agent colony",
       refresh: "Refresh agent data",
+      expand: "Show Agent colony",
+      collapse: "Hide Agent colony",
       filters: { all: "All", active: "Active", probation: "Probation", retired: "Retired" },
       noAgents: "No agents in the colony.",
       noMatch: "No agents match this filter.",
