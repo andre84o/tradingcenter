@@ -831,7 +831,7 @@ export function OverviewContent({
 
       {selectedAgent && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm md:p-4"
           role="presentation"
           onMouseDown={() => setSelectedAgent(null)}
         >
@@ -840,7 +840,7 @@ export function OverviewContent({
             aria-modal="true"
             aria-label={`${selectedAgent.lineage} ${t.overview.agentDetails}`}
             onMouseDown={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl overflow-hidden rounded-2xl border shadow-2xl"
+            className="flex h-full w-full flex-col overflow-hidden pt-[env(safe-area-inset-top)] shadow-2xl md:block md:h-auto md:max-w-3xl md:rounded-2xl md:border md:pt-0"
             style={{ background: SAGE.PAGE, borderColor: SAGE.BORDER }}
           >
             {(() => {
@@ -866,7 +866,7 @@ export function OverviewContent({
                   {/* Colored top stripe */}
                   <div className="h-[3px] w-full" style={{ background: stripeColor }} />
 
-                  <div className="max-h-[86vh] overflow-y-auto p-6">
+                  <div className="min-h-0 flex-1 overflow-y-auto p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:max-h-[86vh] md:pb-6">
                     {/* Header */}
                     <div className="flex items-start justify-between gap-4">
                       <div>

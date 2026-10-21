@@ -792,9 +792,10 @@ the semi-automatic test loop:
   "Kör nu" button (POST `.../run-now`); once asked, the card shows
   "Startar strax" until the robot sets it to *Körs* (the list reloads every
   30 seconds). The popup is unchanged.
-- **Mobile popup:** On mobile (below the `sm` breakpoint) the popup fills the screen
-  (`AgentModal fullScreenOnMobile`, safe-area padding); from `sm` up it is
-  the centered modal shared with the colony agent popup.
+- **Mobile popup:** below the `md` breakpoint (768 px) the popup fills the
+  screen with square edges (`AgentModal`, `100dvh`, safe-area padding), like
+  every dashboard popup; from `md` up it is the centered rounded modal shared
+  with the colony agent popup.
 - **No longer in the UI:** the hand-picked experiment cards ("Lägg till
   kort"), the timeframe and period dropdowns and the per-experiment
   "Förklara med AI" button. Their endpoints (`/v1/research/hub/cards`,
@@ -3347,7 +3348,7 @@ TradingCenter's learning, research and self-repair serve one purpose: long-term 
 
 ## Portfolio period P&L (dashboard)
 
-`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v2`, `backend/app/services/portfolio_pnl.py`) reports the colony's PAPER figures over a period for the Portfolio tile's Day / Week / Month presets and calendar range. Everything comes from persisted rows; nothing is estimated, and a missing source is returned as `available=false` with its reason.
+`GET /v1/portfolio/pnl?start=YYYY-MM-DD&end=YYYY-MM-DD` (`portfolio-period-pnl-v2`, `backend/app/services/portfolio_pnl.py`) reports the colony's PAPER figures over a period for the Portfolio tile's Day / Week / Month presets and calendar range (the calendar popover fills the screen with square edges below `md`). Everything comes from persisted rows; nothing is estimated, and a missing source is returned as `available=false` with its reason.
 
 - **P&L.** Start equity is the first persisted `colony_daily_risk` baseline on or after `start`, the same start-of-day rows the colony daily loss guard reads. End equity is the live colony net equity when the period ends today, otherwise the baseline of the day after `end`. Missing rows return `insufficient_history`; the response states which dates were actually used.
 - **Loss.** From the same equity series: the worst single day (next day-start minus day-start, or live minus today's start) with its date, that day's cap (`COLONY_MAX_DAILY_LOSS_PCT` × that day's start equity) and utilization, plus peak-to-trough max drawdown with the dates. Only consecutive baseline days count as a day; gaps are counted, not bridged.

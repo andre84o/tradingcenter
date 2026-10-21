@@ -438,7 +438,7 @@ function ResearchHubDetail({
   ];
 
   return (
-    <AgentModal onClose={onClose} fullScreenOnMobile>
+    <AgentModal onClose={onClose}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-lg font-semibold text-slate-800" title={job.id}>
