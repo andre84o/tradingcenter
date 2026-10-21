@@ -9,8 +9,8 @@ and records the outcome in the queue. ``persist`` stores one
 ``research_experiments`` row per symbol, with the diagnose result in
 ``summary.diagnosis``, so the run shows up in Strategy Lab.
 
-It only tests. It never changes a frozen spec or its parameters, never
-retries a rejected strategy with other settings, never writes a Knowledge
+It only tests. It never changes a frozen spec, never retries a rejected
+strategy with other settings on its own, never writes a Knowledge
 Bank verdict (a rejection only gets a ``proposed_verdict``, approved or
 declined by an operator with ``apply_research_verdict.py``) and has zero
 PAPER/LIVE authority: nothing here activates, promotes or touches Risk
@@ -29,6 +29,16 @@ manual commands, with these environment overrides:
   3600 for a 1h strategy. ``NEWS_CACHE_TTL_SECONDS`` is raised to at least
   that value because settings require it;
 - ``PYTHONPATH``: this checkout's ``backend/``.
+
+AI proposals (Research Hub). When an entry is rejected or makes no trades,
+the robot asks the ``research_proposal`` AI role (DeepSeek) for one
+allow-listed parameter change and stores it in the entry (``ai_proposal``)
+and in ``research_ai_proposals``. It never acts on it: only a proposal the
+operator approved in the Research Hub becomes, at the start of the next
+``run``, a new pending entry with ``parameter_overrides`` on the next unused
+period of the same length (``RESEARCH_PARAMETER_OVERRIDES`` makes the runner
+build a derived candidate; the frozen spec is unchanged). The nightly
+``tradingcenter-research-orchestrator.timer`` runs ``run`` at 02:00.
 
 Everything else comes from the caller's environment
 (``set -a; source /etc/tradingcenter/.env; set +a``). Run it from a research
@@ -127,6 +137,21 @@ def validate_entry(entry: Any) -> dict[str, Any]:
         raise QueueError(
             f"entry {entry_id}: status must be one of {', '.join(STATUSES)}"
         )
+    if entry.get("parameter_overrides") is not None:
+        from app.services.research_parameter_overrides import (
+            ParameterOverrideError,
+            normalize_overrides,
+        )
+
+        try:
+            normalize_overrides(entry["parameter_overrides"])
+        except ParameterOverrideError as exc:
+            raise QueueError(f"entry {entry_id}: {exc}") from exc
+    for key in ("parent_id", "proposal_id"):
+        if entry.get(key) is not None and not isinstance(entry[key], str):
+            raise QueueError(f"entry {entry_id}: {key} must be a string")
+    if entry.get("ai_proposal") is not None and not isinstance(entry["ai_proposal"], dict):
+        raise QueueError(f"entry {entry_id}: ai_proposal must be an object")
     for key, minimum in (("intelligence_poll_seconds", 60), ("diagnose_days", 1)):
         value = entry.get(key)
         if value is not None and (
@@ -237,8 +262,15 @@ def _runner_module(script: str):
     return _MODULES[script]
 
 
-def resolve_runner(strategy_family: str, spec_version: str) -> dict[str, Any]:
+def resolve_runner(
+    strategy_family: str,
+    spec_version: str,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """The runner script and frozen candidate for a family and spec.
+
+    With ``overrides`` (an approved AI proposal) the candidate is the
+    derived one the runner builds under ``RESEARCH_PARAMETER_OVERRIDES``.
 
     The family is the candidate lineage (e.g. ``breakout-trend-v2-1h``); the
     spec is the short version the runner's ``--spec`` takes (e.g. ``v2``).
@@ -263,6 +295,10 @@ def resolve_runner(strategy_family: str, spec_version: str) -> dict[str, Any]:
             + ", ".join(f"{s} {c['label']}" for s, _, c in matches)
         )
     script, full, candidate = matches[0]
+    if overrides:
+        from app.services.research_parameter_overrides import derive_candidate
+
+        candidate = derive_candidate(candidate, overrides)
     rules = candidate["genome"].get("rule_spec", {}).get("entry_rules") or []
     return {
         "script": script,
@@ -271,6 +307,7 @@ def resolve_runner(strategy_family: str, spec_version: str) -> dict[str, Any]:
         "label": candidate["label"],
         "candidate_id": str(candidate["id"]),
         "fingerprint": candidate["fingerprint"],
+        **({"parameter_overrides": dict(overrides)} if overrides else {}),
         "evaluation_interval_minutes": candidate["genome"].get(
             "research_evaluation_interval_minutes"
         ),
@@ -339,10 +376,17 @@ def entry_environment(
             "PYTHONPATH": os.pathsep.join(path),
         }
     )
+    # Only an entry with approved overrides passes them to the runner; never
+    # inherit them from the caller's environment.
+    env.pop(OVERRIDES_ENV, None)
+    if entry.get("parameter_overrides"):
+        env[OVERRIDES_ENV] = json.dumps(entry["parameter_overrides"], sort_keys=True)
     return env
 
 
+OVERRIDES_ENV = "RESEARCH_PARAMETER_OVERRIDES"
 ENV_KEYS = (
+    OVERRIDES_ENV,
     "RESEARCH_VALIDATION_START_DATE",
     "RESEARCH_VALIDATION_END_DATE",
     "MARKET_DATA_SYMBOLS",
@@ -519,8 +563,117 @@ def _check_app_import() -> None:
         )
 
 
+def _candidate_genome(entry: dict[str, Any], runner: dict[str, Any]) -> dict[str, Any]:
+    module = _runner_module(runner["script"])
+    for candidate in module.build_candidates(runner["spec_version"]):
+        if candidate["label"] == runner["label"] and candidate["lineage"] == entry["strategy_family"]:
+            if entry.get("parameter_overrides"):
+                from app.services.research_parameter_overrides import derive_candidate
+
+                candidate = derive_candidate(candidate, entry["parameter_overrides"])
+            return candidate["genome"]
+    raise QueueError(f"entry {entry['id']}: candidate genome not found")
+
+
+def ai_proposal_for(
+    entry: dict[str, Any],
+    runner: dict[str, Any],
+    changes: dict[str, Any],
+    run_dir: Path,
+) -> dict[str, Any] | None:
+    """Ask DeepSeek for one allow-listed change after a rejected or
+    no-trade entry and store it; the robot never acts on it. Failures are
+    recorded, never raised, so the entry keeps its outcome."""
+    import asyncio
+
+    from app.ai.providers import AIProviderClient
+    from app.config import get_settings
+    from app.services.research_ai_proposals import (
+        PostgresResearchProposalRepository,
+        needs_proposal,
+        propose,
+    )
+
+    result = changes.get("result") or {}
+    if not needs_proposal(changes.get("status", ""), result):
+        return None
+    settings = get_settings()
+    if not settings.research_ai_proposal_enabled:
+        return {"status": "unavailable", "reason": "RESEARCH_AI_PROPOSAL_ENABLED is false"}
+    postgres = settings.database_backend.strip().lower() == "postgres" and bool(settings.database_url)
+    try:
+        genome = _candidate_genome(entry, runner)
+        diagnosis = json.loads((run_dir / "diagnose.json").read_text(encoding="utf-8"))
+        proposal = asyncio.run(
+            propose(
+                entry=entry,
+                result=result,
+                genome=genome,
+                diagnosis=diagnosis,
+                providers=AIProviderClient(settings),
+                database_url=settings.database_url if postgres else None,
+            )
+        )
+        if postgres:
+            row = asyncio.run(
+                PostgresResearchProposalRepository(database_url=settings.database_url).save(
+                    entry=entry,
+                    proposal=proposal,
+                    experiment_ids=[e["experiment_id"] for e in result.get("experiments") or []],
+                )
+            )
+            proposal["proposal_id"] = str(row["id"])
+        proposal["created_at"] = _now()
+        return proposal
+    except Exception as exc:  # noqa: BLE001 - the test outcome stands
+        return {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:500]}
+
+
+def import_approved_proposals(queue: Queue, *, today: date | None = None) -> list[str]:
+    """Approved Research Hub proposals become pending entries (once each)."""
+    import asyncio
+
+    from app.config import get_settings
+    from app.services.research_ai_proposals import (
+        PostgresResearchProposalRepository,
+        rerun_entry,
+    )
+
+    settings = get_settings()
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        return []
+    repository = PostgresResearchProposalRepository(database_url=settings.database_url)
+    added: list[str] = []
+    for proposal in asyncio.run(repository.approved()):
+        def mutate(payload, proposal=proposal):
+            if any(e.get("proposal_id") == str(proposal["id"]) for e in payload["entries"]):
+                return next(e["id"] for e in payload["entries"] if e.get("proposal_id") == str(proposal["id"]))
+            entry = rerun_entry(
+                proposal,
+                existing_ids={e["id"] for e in payload["entries"]},
+                today=today or datetime.now(timezone.utc).date(),
+            )
+            entry["added_at"] = _now()
+            validate_entry(entry)
+            resolve_runner(entry["strategy_family"], entry["spec_version"], entry["parameter_overrides"])
+            payload["entries"].append(entry)
+            return entry["id"]
+
+        try:
+            entry_id = queue.update(mutate)
+        except (QueueError, ValueError) as exc:
+            print(f"proposal={proposal['id']} not queued: {exc}", flush=True)
+            continue
+        asyncio.run(repository.mark_queued(proposal_id=proposal["id"], rerun_entry_id=entry_id))
+        added.append(entry_id)
+        print(f"proposal={proposal['id']} queued entry={entry_id}", flush=True)
+    return added
+
+
 def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str, Any]:
-    runner = resolve_runner(entry["strategy_family"], entry["spec_version"])
+    runner = resolve_runner(
+        entry["strategy_family"], entry["spec_version"], entry.get("parameter_overrides")
+    )
     env = entry_environment(entry, runner)
     run_dir = output_dir / entry["id"]
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -534,7 +687,7 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
             "finished_at": None,
             "error": None,
             "current_step": None,
-            "run_environment": {key: env[key] for key in ENV_KEYS},
+            "run_environment": {key: env[key] for key in ENV_KEYS if key in env},
             "runner": runner,
         },
     )
@@ -561,6 +714,9 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
             )
     changes = outcome_from_outputs(entry, runner, run_dir, costs=_costs())
     changes["current_step"] = None
+    proposal = ai_proposal_for(entry, runner, changes, run_dir)
+    if proposal is not None:
+        changes["ai_proposal"] = proposal
     return queue.update_entry(entry["id"], changes)
 
 
@@ -582,6 +738,7 @@ def cmd_run(args) -> int:
                                   "reason": "orphaned_running_entry"},
                     })
         queue.update(orphaned)
+        import_approved_proposals(queue)
         done = 0
         while args.limit is None or done < args.limit:
             payload = queue.load()
@@ -624,12 +781,14 @@ def cmd_plan(args) -> int:
         if entry["status"] != "pending":
             continue
         try:
-            runner = resolve_runner(entry["strategy_family"], entry["spec_version"])
+            runner = resolve_runner(
+                entry["strategy_family"], entry["spec_version"], entry.get("parameter_overrides")
+            )
             env = entry_environment(entry, runner)
             plans.append({
                 "id": entry["id"],
                 "runner": runner,
-                "environment": {key: env[key] for key in ENV_KEYS},
+                "environment": {key: env[key] for key in ENV_KEYS if key in env},
                 "steps": [
                     " ".join(cmd[1:])
                     for _, cmd in step_commands(entry, runner, output_dir / entry["id"])
@@ -653,6 +812,10 @@ def cmd_list(args) -> int:
             + (f" evidence={(result.get('evidence_level') or {}).get('evidence_level')}"
                if result else "")
             + (f" verdict={verdict.get('status')}" if verdict else "")
+            + (f" ai_proposal={(entry.get('ai_proposal') or {}).get('status')}"
+               if entry.get("ai_proposal") else "")
+            + (f" overrides={entry['parameter_overrides']}"
+               if entry.get("parameter_overrides") else "")
         )
     return 0
 

@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # Research Hub "Explain with AI": one DeepSeek Flash call per click
     # (research_explain role), budget guarded, cached per experiment version.
     research_explain_ai_enabled: bool = True
+    # Test-Robot: one DeepSeek Flash proposal per rejected or no-trade test
+    # (research_proposal role), applied only after operator approval.
+    research_ai_proposal_enabled: bool = True
     # Phase 3 autonomous learning integration. Both default off. The
     # autonomous hand-off needs the operator queue flag (same path, same
     # safety checks) and runs in the learning worker at most once per
@@ -303,6 +306,8 @@ class Settings(BaseSettings):
             return self.advisor_ai_enabled
         if normalized == "research_explain":
             return self.research_explain_ai_enabled
+        if normalized == "research_proposal":
+            return self.research_ai_proposal_enabled
         return True
 
     @property

@@ -68,6 +68,8 @@ def test_versioned_systemd_manifest_contains_core_and_optional_runtime() -> None
         "tradingcenter-knowledge-daily.timer",
         "tradingcenter-knowledge-weekly.service",
         "tradingcenter-knowledge-weekly.timer",
+        "tradingcenter-research-orchestrator.service",
+        "tradingcenter-research-orchestrator.timer",
         "tradingcenter-worker-watchdog.service",
         "tradingcenter-worker-watchdog.timer",
     }
@@ -136,3 +138,45 @@ def test_deploy_shell_scripts_parse_with_bash() -> None:
             capture_output=True,
             text=True,
         )
+
+
+def test_research_orchestrator_runs_nightly_from_its_own_checkout() -> None:
+    service = (SYSTEMD / "tradingcenter-research-orchestrator.service").read_text(
+        encoding="utf-8"
+    )
+    timer = (SYSTEMD / "tradingcenter-research-orchestrator.timer").read_text(
+        encoding="utf-8"
+    )
+    bootstrap = (ROOT / "deploy" / "bootstrap-vps.sh").read_text(encoding="utf-8")
+    setup = (ROOT / "deploy" / "setup-research-orchestrator.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "Type=oneshot" in service
+    assert "Environment=PYTHONPATH=/opt/tradingcenter/app/backend" in service
+    assert "scripts/run_research_orchestrator.py run" in service
+    assert "OnCalendar=*-*-* 02:00:00 Europe/Stockholm" in timer
+    assert "Persistent=true" in timer
+    assert "RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED" in bootstrap
+    # The setup pins the timer to a staged release, never to a branch.
+    assert "/opt/tradingcenter/releases/$SHA/backend" in setup
+    assert "Environment=PYTHONPATH=$RELEASE" in setup
+
+
+def test_deploy_workflow_migrate_mode_applies_one_explicit_migration() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "deploy-vps.yml").read_text(
+        encoding="utf-8"
+    )
+    entry = (ROOT / "deploy" / "tradingcenter-deploy").read_text(encoding="utf-8")
+    assert "          - migrate" in workflow
+    assert "MIGRATION: ${{ inputs.migration }}" in workflow
+    assert r'[[ "$MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]]' in workflow
+    assert "environment: vps-paper" in workflow
+    # Only the explicit, acknowledged ledger path; never --apply.
+    assert (
+        'apply-postgres-migrations.sh" --apply-explicit "$MIGRATION" '
+        "--acknowledge-legacy-ledger"
+    ) in entry
+    assert '--apply"' not in entry and "--apply " not in entry
+    assert 'grep -qxF "$MIGRATION" "$MANIFEST"' in entry
+    migrate = entry.split('if [[ "$MODE" == migrate ]]; then', 1)[1].split("fi\n", 1)[0]
+    assert "systemctl" not in migrate and "api_release_switch" not in migrate

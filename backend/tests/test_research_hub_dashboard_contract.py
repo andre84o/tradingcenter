@@ -74,9 +74,9 @@ def test_ai_button_posts_to_the_explain_endpoint():
     assert "explainRequest(e.id, await requireAccessToken(supabase))" in hub
     assert "onClick={explain}" in hub
     assert '@protected_api.post("/research/explain")' in main
-    # All writes go through one helper: explain, add card, remove card.
+    # All writes go through one helper: explain, add, remove, approve.
     assert hub.count("fetch(") == 1
-    assert hub.count("await send(") == 3
+    assert hub.count("await send(") == 4
 
 
 def test_start_button_is_disabled_with_a_tooltip():
@@ -112,3 +112,20 @@ def test_card_modal_and_ai_logic_node_suite():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "# fail 0" in result.stdout
+
+
+def test_rejected_card_shows_the_ai_proposal_and_approve_queues_it():
+    hub = _read("app/dashboard/research-hub.tsx")
+    model = _read("app/dashboard/research-hub-model.ts")
+    main = _read("backend/app/main.py")
+    i18n = _read("app/i18n/dashboard/research.ts")
+    detail = hub.split("function ResearchHubDetail", 1)[1]
+    assert 'data-testid="research-hub-proposal"' in detail
+    assert "{canApprove(proposal) && (" in detail
+    assert "approveRequest(await requireAccessToken(supabase))" in detail
+    assert "/v1/research/proposals/${encodeURIComponent(proposalId)}/approve" in model
+    assert '@protected_api.post("/research/proposals/{proposal_id}/approve")' in main
+    assert 'approve: "Godkänn förslag och kör igen"' in i18n
+    assert 'queuedToast: "Nytt test köat.' in i18n
+    # Approving closes the modal and shows the message.
+    assert "setOpenId(null);\n            setToast(tr.modal.queuedToast);" in hub

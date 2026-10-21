@@ -262,10 +262,22 @@ def _selected(
     candidates: list[dict[str, Any]],
     only: str | None,
 ) -> list[dict[str, Any]]:
-    if not only:
-        return candidates
-    labels = {item.strip().upper() for item in only.split(",")}
-    return [item for item in candidates if item["label"] in labels]
+    """The labelled candidates; with RESEARCH_PARAMETER_OVERRIDES set (an
+    approved Research Hub proposal, passed by the research orchestrator)
+    each becomes a derived candidate with those allow-listed changes and
+    its own id. Without the variable the frozen candidates are unchanged."""
+    from app.services.research_parameter_overrides import (
+        derive_candidate,
+        overrides_from_env,
+    )
+
+    if only:
+        labels = {item.strip().upper() for item in only.split(",")}
+        candidates = [item for item in candidates if item["label"] in labels]
+    overrides = overrides_from_env()
+    if overrides:
+        candidates = [derive_candidate(item, overrides) for item in candidates]
+    return candidates
 
 
 def _d(value: Any) -> Decimal | None:

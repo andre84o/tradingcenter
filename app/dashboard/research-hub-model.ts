@@ -28,12 +28,35 @@ export type HubExperiment = {
   };
 };
 
+/** A Test-Robot AI proposal for a rejected or no-trade test (migration 093). */
+export type AiProposal = {
+  id: string;
+  status: "proposed" | "invalid" | "approved" | "queued";
+  explanation: string;
+  parameter: string | null;
+  current_value: string | null;
+  proposed_value: string | null;
+  created_at: string;
+  rerun_entry_id: string | null;
+};
+
 export type HubCard = HubExperiment & {
   evaluation_start: string;
   evaluation_end: string;
   added_at: string;
   explanation: StoredExplanation | null;
+  ai_proposal?: AiProposal | null;
 };
+
+/** Only a proposed (not invalid, approved or queued) proposal can be approved. */
+export function canApprove(p: AiProposal | null | undefined): boolean {
+  return !!p && p.status === "proposed" && !!p.parameter && p.proposed_value !== null;
+}
+
+/** "Godkänn förslag och kör igen": POST /v1/research/proposals/{id}/approve. */
+export function approvePath(proposalId: string): string {
+  return `/v1/research/proposals/${encodeURIComponent(proposalId)}/approve`;
+}
 
 export type HubWindow = {
   test_start: string;
@@ -163,6 +186,10 @@ function jsonInit(method: string, token: string, body?: unknown): RequestInit {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: "no-store",
   };
+}
+
+export function approveRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
 }
 
 /** "Lägg till": POST /v1/research/hub/cards. */

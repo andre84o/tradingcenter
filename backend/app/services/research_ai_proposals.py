@@ -1,0 +1,338 @@
+"""AI proposals for rejected research tests (Test-Robot, Research Hub).
+
+When a queued research test is rejected or makes no trades, the research
+orchestrator asks the ``research_proposal`` AI role (DeepSeek Flash) to
+explain the problem and to propose exactly one allow-listed parameter change
+(app.services.research_parameter_overrides). The answer is stored in the
+queue entry (``ai_proposal``) and in ``research_ai_proposals`` (migration
+093), where the Research Hub shows it. Only after the operator approves it
+does the next robot run queue a rerun, on the next unused period of the same
+length. Nothing here changes a frozen spec, a candidate, PAPER or LIVE.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.services.research_explain import _record_usage, answer_json
+from app.services.research_parameter_overrides import (
+    ALLOWED_PARAMETERS,
+    ParameterOverrideError,
+    apply_overrides,
+    normalize_overrides,
+)
+
+PROPOSAL_ROLE = "research_proposal"
+AI_USAGE_PURPOSE = "research:proposal"
+PROPOSAL_VERSION = "research-ai-proposal-v1"
+MAX_DATA_CHARS = 8000
+
+SYSTEM_PROMPT = (
+    "Du analyserar historiska strategitester för en utvecklare. Svara på "
+    "svenska, kort och konkret, och hitta inte på siffror som inte finns i "
+    "datan. Svara som ett JSON-objekt: "
+    '{"forklaring": "<vad problemet är>", "parameter": "<ett namn ur '
+    'listan>", "nytt_varde": <tal>}.'
+)
+PROMPT_TEMPLATE = (
+    "Du är en trading-expert. Här är resultatet av ett strategitest: {data}. "
+    "Förklara på enkel svenska vad problemet är och föreslå en konkret "
+    "åtgärd (t.ex. 'sänk stop-loss till 0,5 ATR'). Svara kort och konkret. "
+    "Åtgärden måste vara exakt en ändring av en parameter i "
+    "\"tillatna_parametrar\", med ett nytt värde inom dess gränser."
+)
+
+
+class ResearchProposalError(RuntimeError):
+    pass
+
+
+def needs_proposal(status: str, result: dict[str, Any]) -> bool:
+    """A rejected test, or one that made no trades on any symbol."""
+    if status == "rejected":
+        return True
+    per_symbol = result.get("per_symbol") or {}
+    trades = [int((m or {}).get("trade_count") or 0) for m in per_symbol.values()]
+    return bool(per_symbol) and sum(trades) == 0
+
+
+def proposal_payload(
+    entry: dict[str, Any],
+    result: dict[str, Any],
+    genome: dict[str, Any],
+    diagnosis: dict[str, Any] | None,
+) -> dict[str, Any]:
+    from app.services.research_parameter_overrides import current_values
+
+    values = current_values(genome)
+    return {
+        "strategi": entry["strategy_family"],
+        "spec": entry["spec_version"],
+        "period": entry["test_period"],
+        "symboler": entry["symbols"],
+        "kostnader": "10 bps avgift + 5 bps slippage per sida (0,30 % tur och retur)",
+        "resultat": {
+            "kandidatstatus": result.get("candidate_status"),
+            "avvisningsorsak": result.get("rejection_reason"),
+            "bevisniva": (result.get("evidence_level") or {}).get("evidence_level"),
+            "per_symbol": result.get("per_symbol"),
+            "alla_regler_uppfyllda": result.get("all_rules_pass_count"),
+        },
+        "regelpassage": [
+            {k: row.get(k) for k in ("symbol", "rule_pass_rate", "all_rules_pass_count")}
+            for row in (diagnosis or {}).get("rule_pass_rates") or []
+        ][:4],
+        "tillatna_parametrar": {
+            name: {
+                "beskrivning": ALLOWED_PARAMETERS[name][0],
+                "nuvarande": format(value.normalize(), "f"),
+                "min": format(ALLOWED_PARAMETERS[name][1], "f"),
+                "max": format(ALLOWED_PARAMETERS[name][2], "f"),
+            }
+            for name, value in sorted(values.items())
+        },
+    }
+
+
+def parse_proposal(raw: Any, genome: dict[str, Any]) -> dict[str, Any]:
+    """Explanation plus a validated single change, or status ``invalid``."""
+    from app.services.research_parameter_overrides import current_values
+
+    payload = answer_json(raw) or {}
+    explanation = str(payload.get("forklaring") or "").strip() or str(raw or "").strip()
+    if not explanation:
+        raise ResearchProposalError("AI returned an empty proposal")
+    parameter = payload.get("parameter")
+    value = payload.get("nytt_varde")
+    try:
+        normalized = normalize_overrides({parameter: value})
+        apply_overrides(genome, normalized)
+    except (ParameterOverrideError, TypeError) as exc:
+        return {
+            "status": "invalid",
+            "explanation": explanation,
+            "invalid_reason": str(exc),
+            "parameter": parameter if isinstance(parameter, str) else None,
+            "proposed_value": None,
+            "current_value": None,
+        }
+    current = current_values(genome).get(parameter)
+    return {
+        "status": "proposed",
+        "explanation": explanation,
+        "parameter": parameter,
+        "proposed_value": normalized[parameter],
+        "current_value": None if current is None else format(current.normalize(), "f"),
+    }
+
+
+async def propose(
+    *,
+    entry: dict[str, Any],
+    result: dict[str, Any],
+    genome: dict[str, Any],
+    diagnosis: dict[str, Any] | None,
+    providers: Any,
+    database_url: str | None,
+) -> dict[str, Any]:
+    """One research_proposal call; the cost is recorded in ai_usage."""
+    data = json.dumps(
+        proposal_payload(entry, result, genome, diagnosis),
+        ensure_ascii=False, default=str, sort_keys=True,
+    )[:MAX_DATA_CHARS]
+    answer = await providers.call(
+        role=PROPOSAL_ROLE,
+        system=SYSTEM_PROMPT,
+        prompt=PROMPT_TEMPLATE.format(data=data),
+    )
+    if database_url:
+        await _record_usage(database_url, answer, AI_USAGE_PURPOSE)
+    return {
+        "version": PROPOSAL_VERSION,
+        **parse_proposal(answer.text, genome),
+        "provider": answer.provider,
+        "model": answer.model,
+        "input_tokens": int(answer.input_tokens),
+        "output_tokens": int(answer.output_tokens),
+        "estimated_cost_usd": str(answer.estimated_cost_usd),
+    }
+
+
+def next_period(start: str, end: str, *, today: date) -> tuple[dict[str, str], bool]:
+    """The next unused period of the same length, ending before ``today``.
+
+    Returns the period and whether the old one had to be reused because the
+    next one is not complete yet.
+    """
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    length = last - first
+    new_start = last + timedelta(days=1)
+    new_end = new_start + length
+    if new_end >= today:
+        return {"start": start, "end": end}, True
+    return {"start": new_start.isoformat(), "end": new_end.isoformat()}, False
+
+
+def rerun_entry_id(parent_id: str, existing: set[str]) -> str:
+    base = f"{parent_id[:70]}-ai"
+    for n in range(1, 1000):
+        candidate = f"{base}{n}"
+        if candidate not in existing:
+            return candidate
+    raise ResearchProposalError("no free rerun entry id")
+
+
+class PostgresResearchProposalRepository:
+    def __init__(self, *, database_url: str) -> None:
+        if not database_url:
+            raise ValueError("DATABASE_URL is required for research proposals")
+        self.database_url = database_url
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[AsyncConnection]:
+        conn = await AsyncConnection.connect(self.database_url, row_factory=dict_row)
+        try:
+            yield conn
+        finally:
+            await conn.close()
+
+    async def save(self, *, entry: dict[str, Any], proposal: dict[str, Any], experiment_ids: list[str]) -> dict[str, Any]:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.research_ai_proposals (
+                      queue_entry_id, strategy_family, spec_version, symbols,
+                      test_period_start, test_period_end,
+                      base_parameter_overrides, experiment_ids, status,
+                      explanation, parameter, current_value, proposed_value,
+                      provider, model, input_tokens, output_tokens,
+                      estimated_cost_usd
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s::uuid[], %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s)
+                    on conflict (queue_entry_id) do update set
+                      experiment_ids = excluded.experiment_ids
+                    returning *
+                    """,
+                    (
+                        entry["id"],
+                        entry["strategy_family"],
+                        entry["spec_version"],
+                        list(entry["symbols"]),
+                        entry["test_period"]["start"],
+                        entry["test_period"]["end"],
+                        Jsonb(entry.get("parameter_overrides") or {}),
+                        experiment_ids,
+                        proposal["status"],
+                        proposal["explanation"],
+                        proposal.get("parameter"),
+                        proposal.get("current_value"),
+                        proposal.get("proposed_value"),
+                        proposal["provider"],
+                        proposal["model"],
+                        proposal["input_tokens"],
+                        proposal["output_tokens"],
+                        Decimal(proposal["estimated_cost_usd"]),
+                    ),
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+            return dict(row)
+
+    async def approve(self, *, proposal_id: UUID, approved_by: str | None) -> dict[str, Any] | None:
+        """proposed -> approved; None when the proposal is not approvable."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_ai_proposals
+                       set status = 'approved',
+                           approved_at = now(),
+                           approved_by = %s
+                     where id = %s
+                       and status = 'proposed'
+                    returning *
+                    """,
+                    (approved_by, proposal_id),
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+            return dict(row) if row else None
+
+    async def get(self, *, proposal_id: UUID) -> dict[str, Any] | None:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select * from public.research_ai_proposals where id = %s",
+                    (proposal_id,),
+                )
+                row = await cur.fetchone()
+                return dict(row) if row else None
+
+    async def approved(self) -> list[dict[str, Any]]:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select * from public.research_ai_proposals
+                     where status = 'approved'
+                     order by approved_at, id
+                    """
+                )
+                return [dict(row) for row in await cur.fetchall()]
+
+    async def mark_queued(self, *, proposal_id: UUID, rerun_entry_id: str) -> None:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_ai_proposals
+                       set status = 'queued',
+                           queued_at = now(),
+                           rerun_entry_id = %s
+                     where id = %s
+                       and status = 'approved'
+                    """,
+                    (rerun_entry_id, proposal_id),
+                )
+            await conn.commit()
+
+
+def rerun_entry(
+    proposal: dict[str, Any],
+    *,
+    existing_ids: set[str],
+    today: date,
+) -> dict[str, Any]:
+    """The pending queue entry for an approved proposal."""
+    period, reused = next_period(
+        str(proposal["test_period_start"]), str(proposal["test_period_end"]), today=today,
+    )
+    overrides = normalize_overrides(
+        {
+            **(proposal.get("base_parameter_overrides") or {}),
+            proposal["parameter"]: proposal["proposed_value"],
+        }
+    )
+    return {
+        "id": rerun_entry_id(proposal["queue_entry_id"], existing_ids),
+        "strategy_family": proposal["strategy_family"],
+        "spec_version": proposal["spec_version"],
+        "test_period": period,
+        "symbols": list(proposal["symbols"]),
+        "status": "pending",
+        "parameter_overrides": overrides,
+        "parent_id": proposal["queue_entry_id"],
+        "proposal_id": str(proposal["id"]),
+        "period_reused": reused,
+    }

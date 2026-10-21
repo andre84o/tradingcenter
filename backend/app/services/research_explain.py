@@ -23,14 +23,18 @@ EXPLAIN_ROLE = "research_explain"
 AI_USAGE_PURPOSE = "research:explain"
 # Part of the stored answer's identity: a changed prompt or payload gets a
 # new answer instead of reusing one written for another question.
-PROMPT_VERSION = "research-explain-v1"
+PROMPT_VERSION = "research-explain-v2"
 MAX_DATA_CHARS = 8000
 MAX_SUMMARY_INPUT_CHARS = 20000
 
+# DeepSeek is called in JSON mode (response_format json_object, see
+# app/ai/providers.py), which needs the word JSON in the prompt and always
+# answers with a JSON object; the text is read from its "forklaring" field.
 SYSTEM_PROMPT = (
     "Du förklarar resultat av historiska strategitester för en utvecklare. "
-    "Svara på svenska, kort och konkret, utan rubriker längre än en rad. "
-    "Hitta inte på siffror som inte finns i datan."
+    "Svara på svenska, kort och konkret. Hitta inte på siffror som inte "
+    "finns i datan. Svara som ett JSON-objekt med exakt ett fält: "
+    '{"forklaring": "<din förklaring>"}.'
 )
 PROMPT_TEMPLATE = (
     "Du är en trading-expert. Här är resultatet av ett strategitest: {data}. "
@@ -118,7 +122,35 @@ def summary_payload(summary: dict[str, Any]) -> dict[str, Any]:
     return {"summary": summary}
 
 
-async def _record_usage(database_url: str, result: Any) -> None:
+def answer_json(raw: Any) -> dict[str, Any] | None:
+    """The JSON object of a JSON-mode answer, tolerating a code fence."""
+    text = str(raw or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text[text.find("{"):] if "{" in text else text
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        try:
+            payload = json.loads(text[start:end + 1])
+        except ValueError:
+            return None
+    return payload if isinstance(payload, dict) else None
+
+
+def answer_text(raw: Any, field: str) -> str:
+    """The text field of a JSON answer; plain text is kept as it is."""
+    payload = answer_json(raw)
+    if payload is None:
+        return str(raw or "").strip()
+    value = payload.get(field)
+    return str(value).strip() if isinstance(value, str) else ""
+
+
+async def _record_usage(database_url: str, result: Any, purpose: str = AI_USAGE_PURPOSE) -> None:
     async with await psycopg.AsyncConnection.connect(database_url) as conn:
         await conn.execute(
             """
@@ -135,7 +167,7 @@ async def _record_usage(database_url: str, result: Any) -> None:
                 int(result.output_tokens),
                 int(result.cached_tokens),
                 result.estimated_cost_usd,
-                AI_USAGE_PURPOSE,
+                purpose,
             ),
         )
         await conn.commit()
@@ -155,7 +187,7 @@ async def explain_research_result(
     )
     if database_url:
         await _record_usage(database_url, result)
-    text = str(result.text or "").strip()
+    text = answer_text(result.text, "forklaring")
     if not text:
         raise ResearchExplainError("AI returned an empty explanation")
     return {
@@ -181,6 +213,14 @@ def explanation_response(row: dict[str, Any], *, cached: bool) -> dict[str, Any]
     }
 
 
+def _number_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if hasattr(value, "normalize"):
+        return format(value.normalize(), "f")
+    return str(value)
+
+
 def research_hub_card(row: dict[str, Any]) -> dict[str, Any]:
     """A Research Hub card: the experiment listing row plus its latest answer.
 
@@ -190,8 +230,22 @@ def research_hub_card(row: dict[str, Any]) -> dict[str, Any]:
     card = {
         key: value
         for key, value in row.items()
-        if not key.startswith("explanation_")
+        if not key.startswith(("explanation_", "proposal_"))
     }
+    if row.get("proposal_id"):
+        created = row.get("proposal_created_at")
+        card["ai_proposal"] = {
+            "id": str(row["proposal_id"]),
+            "status": row.get("proposal_status"),
+            "explanation": row.get("proposal_explanation"),
+            "parameter": row.get("proposal_parameter"),
+            "current_value": _number_text(row.get("proposal_current_value")),
+            "proposed_value": _number_text(row.get("proposal_proposed_value")),
+            "created_at": created.isoformat() if hasattr(created, "isoformat") else created,
+            "rerun_entry_id": row.get("proposal_rerun_entry_id"),
+        }
+    else:
+        card["ai_proposal"] = None
     text = row.get("explanation_text")
     if text:
         created = row.get("explanation_created_at")
