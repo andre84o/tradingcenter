@@ -1,0 +1,20 @@
+[Unit]
+Description=TradingCenter Research Test-Robot, jobs started with "Kör nu" in the Research Hub
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+Environment=PYTHONPATH=/opt/tradingcenter/app/backend
+# Consume the request before the run: a click during the run writes the file
+# again and the path unit starts one more run afterwards.
+ExecStartPre=/bin/rm -f /var/lib/tradingcenter/research-orchestrator/run-now.request
+# Only the requested jobs. The nightly run holds the same run lock; if it is
+# active this run exits and the nightly run takes the pending jobs anyway.
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python scripts/run_research_orchestrator.py run --requested
+TimeoutStartSec=infinity
+Nice=10

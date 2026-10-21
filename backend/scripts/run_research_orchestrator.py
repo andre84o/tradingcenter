@@ -606,6 +606,7 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
         {
             "status": "running",
             "started_at": _now(),
+            "run_now_requested_at": None,
             "finished_at": None,
             "error": None,
             "current_step": None,
@@ -669,6 +670,8 @@ def cmd_run(args) -> int:
                 e for e in payload["entries"]
                 if e["status"] == "pending"
                 and (not args.entry or e["id"] in args.entry)
+                and (not getattr(args, "requested", False)
+                     or e.get("run_now_requested_at"))
             ]
             if not pending:
                 break
@@ -863,6 +866,10 @@ def main() -> None:
     run.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     run.add_argument("--limit", type=int, help="At most this many entries.")
     run.add_argument("--entry", action="append", help="Only these entry ids.")
+    run.add_argument(
+        "--requested", action="store_true",
+        help="Only entries the Research Hub asked to run now (\"Kör nu\").",
+    )
     plan = sub.add_parser("plan", help="Show what run would do; runs nothing.")
     plan.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     sub.add_parser("list", help="One line per queue entry.")

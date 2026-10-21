@@ -5,7 +5,8 @@
 // The backend owns the test rules (app/services/research_test_profiles.py):
 // a profile fixes strategy, timeframe, cadence and the test steps. The hub
 // only chooses a profile and a symbol, and every button only appends to the
-// Test-Robot queue; the nightly robot runs the tests.
+// Test-Robot queue; the nightly robot runs the tests. "Kör nu" asks for an
+// immediate run: the API marks the job and systemd starts the robot.
 
 /** One research profile as GET /v1/research/profiles returns it. */
 export type HubProfile = {
@@ -69,6 +70,10 @@ export type HubJob = {
   can_remove?: boolean;
   /** "Kör igen": failed or skipped jobs back to the queue. */
   can_reset?: boolean;
+  /** "Kör nu": a pending job may be started before the nightly run. */
+  can_run_now?: boolean;
+  /** Set once "Kör nu" was clicked, until the robot starts the job. */
+  run_now_requested_at?: string | null;
 };
 
 /** One card: a test and the approved reruns that followed it, oldest first. */
@@ -192,12 +197,29 @@ export function resetPath(entryId: string): string {
   return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/reset`;
 }
 
+/** "Kör nu": POST /v1/research/queue/{id}/run-now. */
+export function runNowPath(entryId: string): string {
+  return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/run-now`;
+}
+
+/** "Kör nu" on a card: offered for a waiting job, "Startar strax" once asked. */
+export function runNowState(
+  job: Pick<HubJob, "can_run_now" | "run_now_requested_at">,
+): "available" | "requested" | null {
+  if (!job.can_run_now) return null;
+  return job.run_now_requested_at ? "requested" : "available";
+}
+
 /** "Ta bort": DELETE /v1/research/queue/{id}. */
 export function removePath(entryId: string): string {
   return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}`;
 }
 
 export function resetRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
+}
+
+export function runNowRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
 

@@ -70,6 +70,8 @@ def test_versioned_systemd_manifest_contains_core_and_optional_runtime() -> None
         "tradingcenter-knowledge-weekly.timer",
         "tradingcenter-research-orchestrator.service",
         "tradingcenter-research-orchestrator.timer",
+        "tradingcenter-research-orchestrator-now.service",
+        "tradingcenter-research-orchestrator-now.path",
         "tradingcenter-worker-watchdog.service",
         "tradingcenter-worker-watchdog.timer",
     }
@@ -160,6 +162,29 @@ def test_research_orchestrator_runs_nightly_from_its_own_checkout() -> None:
     # The setup pins the timer to a staged release, never to a branch.
     assert "/opt/tradingcenter/releases/$SHA/backend" in setup
     assert "Environment=PYTHONPATH=$RELEASE" in setup
+
+
+def test_run_now_path_unit_starts_only_requested_jobs_from_the_release() -> None:
+    service = (SYSTEMD / "tradingcenter-research-orchestrator-now.service").read_text(
+        encoding="utf-8"
+    )
+    path = (SYSTEMD / "tradingcenter-research-orchestrator-now.path").read_text(
+        encoding="utf-8"
+    )
+    bootstrap = (ROOT / "deploy" / "bootstrap-vps.sh").read_text(encoding="utf-8")
+    setup = (ROOT / "deploy" / "setup-research-orchestrator.sh").read_text(
+        encoding="utf-8"
+    )
+    request = "/var/lib/tradingcenter/research-orchestrator/run-now.request"
+    assert f"PathExists={request}" in path
+    assert "Unit=tradingcenter-research-orchestrator-now.service" in path
+    assert "Type=oneshot" in service and "User=andre" in service
+    assert f"ExecStartPre=/bin/rm -f {request}" in service
+    assert "scripts/run_research_orchestrator.py run --requested" in service
+    # Pinned to the same staged release as the nightly run.
+    assert "scripts/run_research_orchestrator.py run --requested\nCONF" in setup
+    assert 'systemctl enable --now "$NOW_UNIT.path"' in setup
+    assert "enabled_services+=(tradingcenter-research-orchestrator-now.path)" in bootstrap
 
 
 def test_deploy_api_rerun_for_verified_sha_skips_the_switch() -> None:

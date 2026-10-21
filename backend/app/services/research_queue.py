@@ -169,6 +169,10 @@ class Queue:
         self.path = Path(path)
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         self.run_lock_path = self.path.with_name(self.path.name + ".run.lock")
+        # "Kör nu": the Research Hub writes this file and the systemd path
+        # unit tradingcenter-research-orchestrator-now.path starts the robot
+        # for the requested entries (`run --requested`).
+        self.run_now_path = self.path.with_name("run-now.request")
 
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():

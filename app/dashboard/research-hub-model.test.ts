@@ -12,6 +12,9 @@ import {
   removeRequest,
   resetPath,
   resetRequest,
+  runNowPath,
+  runNowRequest,
+  runNowState,
   jobChains,
   jobMetrics,
   jobName,
@@ -156,4 +159,13 @@ test("an approved rerun joins its parent's card", () => {
   // A parent cycle never loops and keeps every job.
   const loop = jobChains([{ ...step0, parent_id: "a-s1" }, step1]);
   assert.equal(loop.flatMap((c) => c.jobs).length, 2);
+});
+
+test("run now is offered for a waiting job and shows when it was asked", () => {
+  assert.equal(runNowPath("a/b"), "/v1/research/queue/a%2Fb/run-now");
+  assert.equal(runNowRequest("tok").method, "POST");
+  assert.equal(runNowState({ can_run_now: true, run_now_requested_at: null }), "available");
+  assert.equal(runNowState({ can_run_now: true, run_now_requested_at: "2026-10-21T12:00:00Z" }), "requested");
+  assert.equal(runNowState({ can_run_now: false, run_now_requested_at: null }), null);
+  assert.equal(runNowState({}), null);
 });

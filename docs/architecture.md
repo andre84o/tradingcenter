@@ -559,6 +559,21 @@ and enables the timer; `bootstrap-vps.sh` enables it with
 `pending` entry exactly as a manual `run` (a second run refuses to start
 while one holds the run lock) and never reruns a rejected entry by itself.
 
+**"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
+/v1/research/queue/{id}/run-now` sets `run_now_requested_at` on a `pending`
+entry and writes `run-now.request` next to the queue file; the API starts
+nothing. `deploy/systemd/tradingcenter-research-orchestrator-now.path`
+(`PathExists` on that file) starts
+`tradingcenter-research-orchestrator-now.service`, which removes the file
+(`ExecStartPre`) and runs `run_research_orchestrator.py run --requested`:
+only entries with `run_now_requested_at`, same user, same release pin and
+same run lock as the nightly run. A click during a run writes the file
+again, so one more run follows; if the nightly run holds the lock, the
+requested run exits and the nightly run takes the pending job. Starting an
+entry clears `run_now_requested_at`, and so does "Kör igen".
+`setup-research-orchestrator.sh` installs and pins both services and
+enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag.
+
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
 `research_proposal` AI role (DeepSeek Flash, thinking off, 700 output
@@ -684,8 +699,8 @@ the expected candles. Otherwise the entry becomes
 with the next entry; nothing is raised. A skipped test can be queued again
 once the data exists.
 
-**Queue API** (Research Hub; it only appends to the queue, the nightly robot
-runs every test):
+**Queue API** (Research Hub; it only writes the queue, the nightly robot or
+the "Kör nu" service runs every test):
 
 - `GET /v1/research/profiles`: the profiles with timeframe, symbols and steps.
 - `GET /v1/research/queue`: one job per entry, newest first, with status,
@@ -704,6 +719,10 @@ runs every test):
   or `skipped_insufficient_data` job. Running, completed and rejected jobs
   cannot be removed; they are the record of what was tested. The robot skips
   an entry removed before or while it ran and continues.
+- `POST /v1/research/queue/{id}/run-now` ("Kör nu"): marks a `pending` job
+  (`can_run_now`, `run_now_requested_at` in the job) and writes the run-now
+  request file (409 for any other status, 404 for an unknown id;
+  idempotent while the job waits). See the "Kör nu" (run now) paragraph above.
 
 The API and the robot both run as `andre` and share the queue file through
 the same locks; the path is `RESEARCH_ORCHESTRATOR_QUEUE_PATH` (default
@@ -761,7 +780,12 @@ the semi-automatic test loop:
   approved; approving queues the next step on the same card, closes the
   popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
-  queue. On mobile (below the `sm` breakpoint) the popup fills the screen
+  queue.
+- **"Kör nu" on the card:** a card whose latest step is `pending` has a
+  "Kör nu" button (POST `.../run-now`); once asked, the card shows
+  "Startar strax" until the robot sets it to *Körs* (the list reloads every
+  30 seconds). The popup is unchanged.
+- **Mobile popup:** On mobile (below the `sm` breakpoint) the popup fills the screen
   (`AgentModal fullScreenOnMobile`, safe-area padding); from `sm` up it is
   the centered modal shared with the colony agent popup.
 - **No longer in the UI:** the hand-picked experiment cards ("Lägg till
@@ -829,7 +853,8 @@ cost recording, stored answer, gating, card endpoints),
 `backend/tests/test_research_hub_repository.py` (migration 092 and the
 repository against PostgreSQL) and
 `backend/tests/test_research_hub_dashboard_contract.py` (section wiring,
-form with strategy and symbol only, start only appends to the queue, job
+form with strategy and symbol only, start only appends to the queue, "Kör
+nu" only calls the run-now endpoint, job
 cards with the five states, popup with result, explanation and approve,
 both languages). The job, form and approve logic is covered by
 `app/dashboard/research-hub-model.test.ts` with Node's built-in runner

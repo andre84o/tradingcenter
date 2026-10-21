@@ -102,7 +102,7 @@ def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
     # Approving closes the modal and shows the queued entry.
     assert "setOpenId(null);\n            setToast(" in hub
     assert hub.count("fetch(") == 1
-    assert hub.count("await send(") == 3
+    assert hub.count("await send(") == 4
 
 
 def test_failed_or_skipped_jobs_can_run_again_or_be_removed():
@@ -127,6 +127,21 @@ def test_research_hub_texts_exist_in_both_languages():
     assert keys(sv) == keys(en)
     assert "researchHub: research.sv," in translations
     assert "researchHub: research.en," in translations
+
+
+def test_run_now_only_asks_the_api_and_systemd_starts_the_robot():
+    hub = _read("app/dashboard/research-hub.tsx")
+    main = _read("backend/app/main.py")
+    i18n = _read("app/i18n/dashboard/research.ts")
+    assert 'data-testid="research-hub-run-now"' in hub
+    assert '{now === "available" && (' in hub
+    assert "runNowRequest(await requireAccessToken(supabase))" in hub
+    assert 'runNow: "Kör nu"' in i18n
+    route = main.split('@protected_api.post("/research/queue/{entry_id}/run-now")', 1)[1]
+    route = route.split("@protected_api", 1)[0]
+    assert "_queue_job_change(request_run_now, entry_id)" in route
+    for forbidden in ("subprocess", "run_entry", "cmd_run", "systemctl"):
+        assert forbidden not in route
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

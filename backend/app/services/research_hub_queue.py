@@ -3,11 +3,15 @@
 The Research Hub shows one card per queued test (job) and may only append to
 the queue: a new profile test on step 0, or the rerun of an approved AI
 proposal on the profile's next step. Running, validating and calling DeepSeek
-stay in the robot (nightly), so the API never starts a heavy process.
+stay in the robot (nightly), so the API never starts a heavy process. "Kör
+nu" only marks a pending job and writes the queue's run-now request file;
+systemd (tradingcenter-research-orchestrator-now.path) starts the robot.
 """
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -30,6 +34,8 @@ _ACTIVE_STATUSES = {"pending", "running", "completed", "rejected"}
 REMOVABLE_STATUSES = {"pending", "failed", "skipped_insufficient_data"}
 # "Kör igen": back to pending; a finished test is never rerun as is.
 RESETTABLE_STATUSES = {"failed", "skipped_insufficient_data"}
+# "Kör nu": only a job that waits for the nightly run.
+RUN_NOW_STATUSES = {"pending"}
 
 
 class HubQueueConflict(ValueError):
@@ -158,8 +164,14 @@ def queue_jobs(
                 "strategy_number": name.get("strategy_number"),
                 "result": result,
                 "ai_proposal": _proposal(entry, proposals.get(entry["id"])),
+                "run_now_requested_at": (
+                    entry.get("run_now_requested_at")
+                    if entry["status"] in RUN_NOW_STATUSES
+                    else None
+                ),
                 "can_remove": entry["status"] in REMOVABLE_STATUSES,
                 "can_reset": entry["status"] in RESETTABLE_STATUSES,
+                "can_run_now": entry["status"] in RUN_NOW_STATUSES,
             }
         )
     return jobs
@@ -226,11 +238,42 @@ def reset_job(queue: Queue, entry_id: str) -> dict[str, Any]:
             )
         entry.update(
             {"status": "pending", "reset_at": now_iso(), "error": None,
-             "current_step": None, "finished_at": None}
+             "current_step": None, "finished_at": None,
+             "run_now_requested_at": None}
         )
         return dict(entry)
 
     return queue.update(mutate)
+
+
+def request_run_now(queue: Queue, entry_id: str) -> dict[str, Any]:
+    """"Kör nu": mark a pending job and write the run-now request file.
+
+    Nothing runs here: the systemd path unit sees the file and starts the
+    Test-Robot (`run --requested`), which holds the same run lock as the
+    nightly run, so a test never runs twice at once. Idempotent while the
+    job waits.
+    """
+    from app.services.research_queue import find_entry
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        entry = find_entry(payload, entry_id)
+        if entry["status"] not in RUN_NOW_STATUSES:
+            raise HubQueueConflict(
+                f"{entry_id} is {entry['status']}; only a pending job can run now"
+            )
+        entry.setdefault("run_now_requested_at", now_iso())
+        return dict(entry)
+
+    entry = queue.update(mutate)
+    request = queue.run_now_path
+    tmp = request.with_name(request.name + ".tmp")
+    tmp.write_text(
+        json.dumps({"entry_id": entry_id, "requested_at": entry["run_now_requested_at"]}) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, request)
+    return entry
 
 
 def parent_entry(queue: Queue, entry_id: str) -> dict[str, Any] | None:
@@ -290,5 +333,6 @@ __all__ = [
     "queue_approved_rerun",
     "queue_jobs",
     "remove_job",
+    "request_run_now",
     "reset_job",
 ]
