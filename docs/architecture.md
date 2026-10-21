@@ -302,6 +302,61 @@ RESEARCH != PAPER != LIVE
 
 Research persistence cannot place orders, alter strategy thresholds/genomes, change Risk Guard or Python Chief behavior, activate a PAPER strategy, or promote a challenger.
 
+## Research source uploads (video, image, text, text PDF, EPUB)
+
+`POST /v1/research/sources/upload` (multipart: optional `file`, optional
+`notes`) accepts video (`.mp4/.mov/.webm/.mkv/.m4v`, `video_learning`),
+images (`.jpg/.jpeg/.png/.webp`, `multimodal_learning` with one vision pass),
+pasted strategy text (no file) and, since 2026-10-21, **text PDFs** (`.pdf`,
+`application/pdf`) and **DRM-free EPUBs** (`.epub`, `application/epub+zip`).
+`classify_upload()` in `backend/app/services/research_ingestion.py` returns
+`video`, `image`, `pdf` or `epub`; anything else is
+`400 Unsupported research upload format`.
+
+PDF and EPUB are routed exactly like pasted text: the extracted text (prefixed
+by the optional notes, joined with a blank line) becomes `manual_text`, the
+source is stored as `source_type = 'text'` / `job_type = 'multimodal_learning'`
+with the original filename and `mime_type` `application/pdf` or
+`application/epub+zip`, and `complete_text_source()` moves it straight to
+`extract_rules`. No migration (migration 026 already allows `'text'`), no
+file is kept on disk, no OCR, no vision and no extra AI call; the only AI cost
+is the normal rule extraction/critic. `content_sha256`/`size_bytes` describe
+the uploaded file, as for image/video. Only `PostgresResearchRepository`
+implements these methods (there is no Supabase research repository).
+
+Limits and fail-closed errors (all `400`, source marked failed when it was
+already created):
+
+- upload size `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` (default 20 MiB; also the
+  EPUB total-uncompressed budget): "Document exceeds the configured upload
+  limit" / "EPUB expands beyond the configured size limit";
+- notes plus extracted text must fit `RESEARCH_MAX_SOURCE_TEXT_CHARS`
+  (default 12000), the same reject-not-truncate rule as pasted notes: "PDF/EPUB
+  text exceeds the configured limit of N characters" or "Strategy notes and
+  document text together exceed the configured limit of N characters";
+- PDF (`pypdf`, text layer only): encrypted → "PDF is encrypted or password
+  protected; upload an unprotected PDF"; no text → "PDF contains no extractable
+  text; it may be a scanned PDF (scanned/image-only PDFs are not supported)";
+  damaged → "PDF could not be read; the file may be damaged";
+- EPUB (standard library `zipfile` + `html.parser`): text follows
+  `META-INF/container.xml` → OPF → spine order, falling back to all
+  `.xhtml/.html/.htm` entries in name order when the OPF is unusable;
+  script/style/head are skipped. At most 2000 zip entries ("EPUB has too many
+  entries to be processed safely"); entries are read with a bounded read that
+  ignores the declared size. `META-INF/rights.xml` or any `encryption.xml`
+  `CipherReference` that is not a font (`.otf/.ttf/.woff/.woff2`, i.e. IDPF font
+  obfuscation) → "EPUB is DRM-protected or encrypted; upload a DRM-free EPUB";
+  no text → "EPUB contains no extractable text"; damaged → "EPUB could not be
+  read; the file may be damaged".
+
+Extracted text is whitespace-normalised (`normalize_extracted_text`: NUL and
+control characters dropped, runs of spaces collapsed, at most one blank line).
+Extraction runs in a thread so the API event loop is not blocked. `pypdf` is a
+backend dependency (`backend/pyproject.toml`), so a release with this change
+needs a fresh release venv (`pip install <release>/backend`), which the
+staged release flow already builds; the dependency-manifest change is flagged
+by `deploy/backend_release_preflight.py`.
+
 ## Research Vision content-filter isolation
 
 Research Vision sends selected video/image frames to Gemini in batches (`RESEARCH_VISION_BATCH_SIZE`). Provider content filters are respected, never circumvented: images and prompts are not altered to get past a refusal and refused content is not sent to another provider.
@@ -3923,7 +3978,7 @@ The repository now contains the complete controlled path from source research to
 - BTC/USD and ETH/USD market ingestion, deterministic Quant, support/resistance and Market Regime v2;
 - Python-chief decision authority, deterministic Risk Guard, PAPER broker, lifecycle and cost accounting;
 - Post-Trade Learning, forward outcome labels and AI-shadow evaluation;
-- multimodal Research Learning for video, YouTube, image and text sources;
+- multimodal Research Learning for video, YouTube, image, text, text PDF and DRM-free EPUB sources (see "Research source uploads");
 - deterministic Feature Builder / Feature Engine v2 with source-grounded stateful history specs;
 - purged/embargoed walk-forward evaluation, checkpoints/resume and isolated Research Runner;
 - Historical Validation, Evidence Policy v1, immutable Strategy Versions, Challenger Registry, PAPER Shadow and Promotion Gate v2;

@@ -18,12 +18,16 @@ from app.services.research_vision import (
 def test_multimodal_upload_classification() -> None:
     assert classify_upload("strategy.png", "image/png") == "image"
     assert classify_upload("lesson.mp4", "video/mp4") == "video"
+    assert classify_upload("notes.pdf", "application/pdf") == "pdf"
+    assert classify_upload("NOTES.PDF", "application/octet-stream") == "pdf"
+    assert classify_upload("book.epub", "application/epub+zip") == "epub"
+    assert classify_upload("book.epub", "application/octet-stream") == "epub"
 
     with pytest.raises(
         ResearchIngestionError,
         match="Unsupported research upload format",
     ):
-        classify_upload("notes.pdf", "application/pdf")
+        classify_upload("notes.docx", "application/msword")
 
 
 def test_source_notes_are_trimmed_and_bounded() -> None:

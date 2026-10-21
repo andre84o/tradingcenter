@@ -427,7 +427,7 @@ Known cohorts differ from the seed by legacy `entry_cash_pct` sizing semantics. 
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
 | OKX venue observer | Public OKX EEA `bbo-tbt` + `books5` observer for BTC-USDT and ETH-USDT; stores sampled spread/depth evidence only, with no order authority and no change to Kraken PAPER execution |
 | Execution provenance | Point-in-time Kraken WebSocket market snapshots (bid/ask/last) persisted at PAPER execution events; position episode identity tracking (opened_at/closed_at per agent+symbol) for append-only audit provenance |
-| Research Learning | Video, YouTube, image and text sources with source-aware multimodal routing |
+| Research Learning | Video, YouTube, image, text, text PDF (no OCR) and DRM-free EPUB sources with source-aware multimodal routing; PDF/EPUB text is routed like pasted text (`docs/architecture.md`, "Research source uploads") |
 | Feature Builder | Native aliases, safe expressions and source-grounded historical/stateful feature specs |
 | Capability Registry | Machine-readable, provenance-backed inventory of features, timeframes, data fields/sources and execution capabilities with per-capability fingerprints; descriptive only, never execution authority |
 | Capability Operationalization Policy | Deterministic B1 policy decisions for capability gaps: auto-build eligibility, operator/re-extraction routing and append-only provenance; no proposal/build/PAPER/LIVE authority |
@@ -486,7 +486,7 @@ Post-trade learning
 Research is a separate authority domain:
 
 ```text
-Video / YouTube / Image / Text
+Video / YouTube / Image / Text / PDF / EPUB
         |
         v
 Research ingestion
@@ -566,7 +566,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 
 ### Research Learning
 
-- `backend/app/services/research_ingestion.py` — source validation/storage.
+- `backend/app/services/research_ingestion.py` — source validation/storage, text PDF (`pypdf`) and EPUB (standard library) text extraction.
 - `backend/app/services/research_media.py` / `research_vision.py` — media processing.
 - `backend/app/services/research_rules.py` — source-grounded rule extraction/review.
 - `backend/app/services/research_feature_builder.py` — feature resolution.
