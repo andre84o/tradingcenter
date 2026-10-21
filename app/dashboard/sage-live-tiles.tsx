@@ -1173,16 +1173,19 @@ function LabRunRow({ run }: { run: LabRun }) {
   );
 }
 
-/** Strategy Lab + Champion & shadows + Challengers (demo order). */
+/** Strategy Lab + Champion & shadows, then `beforeChallengers`, then Challengers. */
 export function ResearchTiles({
   apiUrl,
   maxH,
   labWorkflow,
+  beforeChallengers,
 }: {
   apiUrl: string;
   maxH: { strategy?: number; champion?: number; challengers?: number };
   /** Strategy Lab's AI proposal workflow, shown above the strategy library. */
   labWorkflow?: ReactNode;
+  /** Tiles placed between Champion & shadows and Challengers (the Research Hub). */
+  beforeChallengers?: ReactNode;
 }) {
   const t = useT();
   // Strategy Lab: one entry per strategy with every run, one request per
@@ -1513,6 +1516,8 @@ export function ResearchTiles({
         </>
         )}
       </Tile>
+
+      {beforeChallengers}
 
       {/* CHALLENGERS */}
       <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={challengersOpen ? maxH.challengers : undefined}>
