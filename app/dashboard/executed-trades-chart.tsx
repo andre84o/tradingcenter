@@ -242,6 +242,54 @@ function ExecutionChart({
   );
 }
 
+/**
+ * Mounts the chart tile (and so starts its candle/fill polling) only once the
+ * reader has scrolled near it. Until then lightweight placeholders keep the
+ * sg-actions / sg-latest anchors so the section nav can still jump here.
+ * Flex column, not grid: the tiles' col-span classes must not add columns.
+ */
+export function DeferredExecutedTradesChartTile(props: Parameters<typeof ExecutedTradesChartTile>[0]) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const t = useT().portfolio.chart;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (visible || !el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setVisible(true);
+      },
+      { rootMargin: "0px 0px 300px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  return (
+    <div ref={ref} className="flex flex-col gap-4 md:col-span-6 xl:col-span-12 xl:gap-5">
+      {visible ? (
+        <ExecutedTradesChartTile {...props} />
+      ) : (
+        <>
+          <Tile id="sg-actions" maxH={props.maxH}>
+            <TileTitle>{t.title}</TileTitle>
+            <p className="mt-1 text-xs text-slate-500">{t.subtitle}</p>
+            <p className="mt-6 text-sm text-slate-600">{t.loading}</p>
+          </Tile>
+          <Tile id="sg-latest">
+            <TileTitle>{t.latestTitle}</TileTitle>
+          </Tile>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ExecutedTradesChartTile({
   apiUrl, symbols, maxH, latestMaxH,
 }: {

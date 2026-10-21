@@ -487,7 +487,11 @@ stores `window_capital_usd` (the fresh capital every walk-forward window of
 candidate validation starts with, `RESEARCH_WINDOW_CAPITAL_USD = 100` in
 `research_test_profiles.py`, used by `research_validation`) and
 `window_test_days` (the run's `RESEARCH_WALK_FORWARD_TEST_DAYS`). A test's
-net PnL is the sum over its windows; its return compounds the windows.
+net PnL is the sum over its windows; its return compounds the windows. **Deployed on the VPS on 2026-10-21 on `8ab2951` (#377):** API through
+Deploy VPS `deploy-api` (`DEPLOY_API_OK 8ab2951…`, rollback `1f6eb8f`);
+`setup-research-orchestrator.sh 8ab2951…` pinned the nightly and "Kör nu"
+services to that release (path unit `active`). A test stored with the new
+fields is not yet verified.
 
 **Strategy Lab and diagnose.** `persist` stores one `research_experiments`
 row per symbol (Strategy Lab, through `GET /v1/research/strategies`, and

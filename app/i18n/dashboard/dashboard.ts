@@ -134,17 +134,12 @@ export const dashboard = {
     },
     aiAgents: {
       title: "AI-agenter",
-      empty: "Ingen AI-agentdata.",
       roles: {
         quant: "DeepSeek Quant",
         macro: "Macro-agent",
         critic: "Critic-agent",
         synthesis: "OpenAI-syntes",
       },
-    },
-    freshness: {
-      title: "Datafärskhet",
-      empty: "Ingen färskhetsdata.",
     },
     units: { s: "{n} s", m: "{n} min", h: "{n} h" },
     advisor: {
@@ -318,17 +313,12 @@ export const dashboard = {
     },
     aiAgents: {
       title: "AI agents",
-      empty: "No AI agent data.",
       roles: {
         quant: "DeepSeek Quant",
         macro: "Macro Agent",
         critic: "Critic Agent",
         synthesis: "OpenAI Synthesis",
       },
-    },
-    freshness: {
-      title: "Data freshness",
-      empty: "No freshness data.",
     },
     units: { s: "{n}s", m: "{n}m", h: "{n}h" },
     advisor: {

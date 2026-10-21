@@ -37,7 +37,7 @@ import {
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
 import { CapabilityCenterTile } from "./capability-center";
-import { ExecutedTradesChartTile } from "./executed-trades-chart";
+import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { MobileDrawer, MobileMenuButton } from "./mobile-drawer";
 import { StrategyAdvisorTile } from "./strategy-advisor-tile";
@@ -130,9 +130,10 @@ type AgentRow = ColonyAgent;
 
 /* Tile heights (px) measured from the demo at 1920px; overflow scrolls inside. */
 const H = {
-  portfolio: 300,
-  regime: 300,
-  fleet: 300,
+  /* +48 for the AI roster line in the portfolio tile; regime and fleet share its 1920px row. */
+  portfolio: 348,
+  regime: 348,
+  fleet: 348,
   positions: 285,
   colony: 440,
   advisor: 720,
@@ -150,8 +151,6 @@ const H = {
   utilization: 560,
   workers: 560,
   budgets: 560,
-  aiAgents: 560,
-  freshness: 560,
 };
 
 export type SageDashboardProps = {
@@ -244,8 +243,6 @@ const SECTIONS = [
   { id: "sg-colony", key: "colony" },
   { id: "sg-advisor", key: "advisor" },
   { id: "sg-intel", key: "intel" },
-  { id: "sg-actions", key: "actions" },
-  { id: "sg-latest", key: "latest" },
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-challengers", key: "challengers" },
   { id: "sg-research-hub", key: "researchHub" },
@@ -254,6 +251,8 @@ const SECTIONS = [
   { id: "sg-capability", key: "capability" },
   { id: "sg-system", key: "system" },
   { id: "sg-ai-ops", key: "aiOps" },
+  { id: "sg-actions", key: "actions" },
+  { id: "sg-latest", key: "latest" },
 ] as const;
 
 function SectionList({ active, onSelect }: { active: string; onSelect: (id: string) => void }) {
@@ -375,7 +374,6 @@ export function SageDashboard({
     : [];
   const workers = monitoring?.worker_health ?? [];
   const aiAgents = monitoring?.ai_agents ?? [];
-  const freshness = monitoring?.freshness ?? {};
   const capSummary = useCapabilities(apiUrl).data?.summary ?? null;
 
   /* --- Regime (derived from the real multi-timeframe quant bias) --- */
@@ -499,6 +497,30 @@ export function SageDashboard({
                   }),
                 }}
               />
+
+              {/* Live AI roster: one compact line per role; provider/model on hover.
+                  Data freshness lives in the system panel only. */}
+              {aiAgents.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-3" style={{ borderColor: BORDER }}>
+                  <Label>{d.aiAgents.title}</Label>
+                  {aiAgents.map((a, i) => {
+                    const disabled = a.model === "kill-switch-v1" || a.model === "budget-guard-v1";
+                    const status = disabled ? "disabled" : a.reused_cache ? "cached" : "fresh";
+                    const tone = status === "fresh" ? "pos" : status === "cached" ? "neutral" : "neg";
+                    return (
+                      <span
+                        key={`${a.role}-${a.created_at}-${i}`}
+                        className="flex items-center gap-2"
+                        title={`${a.provider}/${a.model}`}
+                      >
+                        <span className="text-sm font-medium text-slate-700">{roleLabel(a.role, d.aiAgents.roles)}</span>
+                        <span className="text-xs tabular-nums text-slate-600">{usd(num(a.estimated_cost_usd) ?? 0, 3)}</span>
+                        <Chip tone={tone}>{t.common.enums.freshness[status]}</Chip>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </Tile>
 
             {/* Market regime quick tile — deterministic regime (quant-bias fallback) */}
@@ -748,9 +770,6 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* Real market candles, RSI and executed PAPER fills only */}
-            <ExecutedTradesChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
-
             {/* AI shadow edge — real shadow_summary */}
             <Tile className="md:col-span-6 xl:col-span-12" maxH={edgeOpen ? H.edge : undefined}>
               {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
@@ -858,7 +877,7 @@ export function SageDashboard({
             <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 
             {/* 8. SYSTEM — utilization */}
-            <Tile id="sg-system" className="md:col-span-3 xl:col-span-4" maxH={H.utilization}>
+            <Tile id="sg-system" className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-6" maxH={H.utilization}>
               <div className="sticky -top-5 z-10 -mx-5 -mt-5 px-5 pb-3 pt-5" style={{ background: SURFACE }}>
                 <TileTitle>{d.utilization.title}</TileTitle>
               </div>
@@ -1014,7 +1033,7 @@ export function SageDashboard({
             </Tile>
 
             {/* workers */}
-            <Tile className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-2" maxH={H.workers}>
+            <Tile className="md:col-span-3 xl:col-span-4 min-[1920px]:col-span-3" maxH={H.workers}>
               <TileTitle>{d.workers.title}</TileTitle>
               <div className="mt-3 space-y-2">
                 {workers.length === 0 ? (
@@ -1053,72 +1072,9 @@ export function SageDashboard({
             {/* AI BUDGET — global guard + provider spend/guard telemetry */}
             <AiBudgetTile budget={budget} maxH={H.budgets} />
 
-            {/* LIVE AI ROSTER */}
-            <Tile className="md:col-span-3 xl:col-span-6 min-[1920px]:col-span-2" maxH={H.aiAgents}>
-              <TileTitle>{d.aiAgents.title}</TileTitle>
-              <div className="mt-3 space-y-2">
-                {aiAgents.length === 0 ? (
-                  <Empty>{d.aiAgents.empty}</Empty>
-                ) : (
-                  aiAgents.map((a, i) => {
-                    const disabled = a.model === "kill-switch-v1" || a.model === "budget-guard-v1";
-                    const status = disabled ? "disabled" : a.reused_cache ? "cached" : "fresh";
-                    const tone = status === "fresh" ? "pos" : status === "cached" ? "neutral" : "neg";
-                    return (
-                      <div key={`${a.role}-${a.created_at}-${i}`} className="flex items-center justify-between gap-2">
-                        <span className="min-w-0">
-                          <span className="text-sm font-medium text-slate-700">{roleLabel(a.role, d.aiAgents.roles)}</span>
-                          <span className="block text-xs text-slate-500">
-                            {a.provider}/{a.model}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-2">
-                          <span className="text-xs tabular-nums text-slate-500">{usd(num(a.estimated_cost_usd) ?? 0, 3)}</span>
-                          <Chip tone={tone}>{t.common.enums.freshness[status]}</Chip>
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </Tile>
-
-            {/* DATA FRESHNESS */}
-            <Tile className="md:col-span-6 xl:col-span-6 min-[1920px]:col-span-2" maxH={H.freshness}>
-              <TileTitle>{d.freshness.title}</TileTitle>
-              <div className="mt-3 space-y-2">
-                {Object.keys(freshness).length === 0 ? (
-                  <Empty>{d.freshness.empty}</Empty>
-                ) : (
-                  Object.entries(freshness).map(([name, f]) => {
-                    const ageSec = f.age_seconds;
-                    const age =
-                      ageSec === null || ageSec === undefined
-                        ? "—"
-                        : ageSec >= 3600
-                        ? fill(d.units.h, { n: (ageSec / 3600).toFixed(1) })
-                        : ageSec >= 60
-                        ? fill(d.units.m, { n: Math.round(ageSec / 60) })
-                        : fill(d.units.s, { n: Math.round(ageSec) });
-                    const tone = f.status === "healthy" ? "pos" : f.status === "stale" ? "neg" : "neutral";
-                    return (
-                      <div key={name} className="flex items-center justify-between gap-2">
-                        <span className="text-sm text-slate-700">{labelFor(t.system.enums.freshnessSource, name)}</span>
-                        <span className="flex shrink-0 items-center gap-2">
-                          <span
-                            className="text-xs tabular-nums"
-                            style={{ color: f.status === "stale" ? NEG : f.status === "delayed" ? AMBER : "#64748b" }}
-                          >
-                            {age}
-                          </span>
-                          <Chip tone={tone}>{labelFor(d.enums.dataFreshness, f.status)}</Chip>
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </Tile>
+            {/* Real market candles, RSI and executed PAPER fills only. Last on the page and
+                mounted only when scrolled near, so its polling does not slow the first load. */}
+            <DeferredExecutedTradesChartTile apiUrl={apiUrl} symbols={symbols} maxH={H.actions} latestMaxH={H.latest} />
           </div>
         </div>
 
