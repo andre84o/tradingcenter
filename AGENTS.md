@@ -127,9 +127,6 @@ documents that describe the affected area say what is now true. Concretely:
   covers the same area.
 - When a new area appears, add a row to the table below so the next agent
   finds the document.
-- Anything that was verified on the VPS is recorded with the date and the
-  release SHA it was verified on, so later readers can tell evidence from
-  intention.
 
 ## Where to look before touching these areas
 
