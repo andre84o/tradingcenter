@@ -68,7 +68,7 @@ def test_cards_are_queue_jobs_with_five_states_and_open_the_modal():
     # An approved rerun joins its parent's card (jobChains); the popup has
     # one tab per test step.
     assert "jobChains(jobs.data ?? [])" in hub
-    assert "onClick={() => setOpenId(chain.id)}" in hub
+    assert "onClick={() => setOpenId(chain.latest.id)}" in hub
     assert 'data-testid="research-hub-steps"' in hub
     assert "{open && (\n        <ResearchHubDetail" in hub
     # The modal fills the screen on mobile (below sm), centered from sm up.
@@ -100,7 +100,7 @@ def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
     assert "queue_approved_rerun(queue, approved)" in main
     assert 'approve: "Godkänn förslag och kör igen"' in i18n
     # Approving closes the modal and shows the queued entry.
-    assert "setOpenId(null);\n            setToast(" in hub
+    assert "closeDetail();\n            setToast(" in hub
     assert hub.count("fetch(") == 1
     assert hub.count("await send(") == 4
 

@@ -235,3 +235,32 @@ export function approveRequest(token: string): RequestInit {
 export function startRequest(profile: string, symbol: string, token: string): RequestInit {
   return jsonInit("POST", token, { profile, symbol });
 }
+
+/* Links from Strategy Lab into the Research Hub. The link only opens a job's
+   detail or preselects a profile in the start form; it never queues or
+   approves anything (that stays a button in the Hub). */
+
+export const HUB_TILE_ID = "sg-research-hub";
+
+export type HubTarget = { job: string } | { profile: string };
+
+/** "#research-hub/job/<id>" or "#research-hub/profile/<key>". */
+export function hubHash(target: HubTarget): string {
+  return "job" in target
+    ? `#research-hub/job/${encodeURIComponent(target.job)}`
+    : `#research-hub/profile/${encodeURIComponent(target.profile)}`;
+}
+
+/** The Research Hub target in a location hash, or null. */
+export function parseHubHash(hash: string): HubTarget | null {
+  const m = /^#?research-hub\/(job|profile)\/(.+)$/.exec(hash || "");
+  if (!m) return null;
+  let value: string;
+  try {
+    value = decodeURIComponent(m[2]);
+  } catch {
+    return null;
+  }
+  if (!value) return null;
+  return m[1] === "job" ? { job: value } : { profile: value };
+}

@@ -1,0 +1,206 @@
+// Strategy Lab: pure data mapping for GET /v1/research/strategies. No React
+// and no imports, so `node --test` runs it without a bundler
+// (app/dashboard/strategy-lab-model.test.ts).
+//
+// The backend owns origin, grouping and status (app/services/strategy_lab.py):
+// one entry per strategy (candidate) with every saved run of it. This file
+// only shapes what the dashboard shows; it never derives a status from
+// returns, so a profitable run cannot make a strategy look PAPER-ready.
+
+export const STRATEGY_LAB_PAGE_SIZE = 20;
+
+export type Reusability =
+  | "paper_eligible"
+  | "eligible_for_challenger"
+  | "requires_validation"
+  | "reusable_for_testing"
+  | "research_only"
+  | "not_eligible";
+
+export type LabMetrics = {
+  trade_count: number | null;
+  net_pnl_usd: string | number | null;
+  execution_cost_usd: string | number | null;
+  return_pct: string | number | null;
+  win_rate_pct: string | number | null;
+  profit_factor: string | number | null;
+  max_drawdown_pct: string | number | null;
+};
+
+export type LabWindow = {
+  window_index: number;
+  test_start: string;
+  test_end: string;
+  strategy_return_pct?: string | number | null;
+  trade_count: number;
+  wins: number;
+  losses: number;
+};
+
+export type LabRun = {
+  id: string;
+  candidate_id: string | null;
+  name: string;
+  experiment_number: number | null;
+  experiment_type: string;
+  status: string;
+  symbol: string;
+  lineage: string;
+  strategy_type: string;
+  spec_version: string | null;
+  parameter_overrides: Record<string, string> | null;
+  timeframe_minutes: number | null;
+  evaluation_start: string | null;
+  evaluation_end: string | null;
+  created_at: string | null;
+  window_count: number;
+  metrics: LabMetrics;
+  evidence_level: string | null;
+  rejection_reason: string | null;
+  error_reason: string | null;
+  summary: Record<string, unknown>;
+  windows: LabWindow[];
+};
+
+export type LabOrigin = {
+  creator: "system" | "ai" | "research_learning" | "operator" | "unknown";
+  creator_detail: string | null;
+  source_kind: string;
+  source: Record<string, unknown> | null;
+  hypothesis: string | null;
+  hypothesis_source: string | null;
+  parent_candidate_id: string | null;
+  approved_by: string | null;
+  runner: { script: string; spec_version: string; spec: string } | null;
+  rule_definition: { strategy_type: string | null; spec_version: string | null } | null;
+  created_at: string | null;
+  basis: string[];
+};
+
+export type LabHubJob = {
+  id: string;
+  status: string;
+  step: number | null;
+  symbols: string[];
+  test_period?: { start: string; end: string } | null;
+};
+
+export type LabStrategy = {
+  id: string;
+  candidate_id: string | null;
+  title: string | null;
+  lineage: string | null;
+  strategy_type: string | null;
+  candidate_status: string | null;
+  strategy_full_name: string | null;
+  strategy_last_name?: string | null;
+  strategy_number: number | null;
+  created_at: string | null;
+  last_tested_at: string | null;
+  origin: LabOrigin;
+  validation: {
+    final_status: string | null;
+    rejection_reason: string | null;
+    failed_challenger_checks: string[];
+  };
+  reusability: {
+    status: Reusability;
+    reasons: string[];
+    paper_runtime_compatible: boolean | null;
+    operator_approval_required: boolean;
+  };
+  challenger: {
+    id: string;
+    source_kind: string | null;
+    strategy_version: string | null;
+    latest_event: string | null;
+    promotion_decision: string | null;
+    paper_activated: boolean;
+  } | null;
+  history: { run_count: number; single_run: boolean; symbols: string[]; runs: LabRun[] };
+  research_hub: {
+    available: boolean;
+    profile: { key: string; label: string; spec_version: string; exact: boolean } | null;
+    jobs: LabHubJob[];
+  };
+};
+
+export type LabPage = {
+  version: string;
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  research_hub_available: boolean;
+  strategies: LabStrategy[];
+};
+
+export function strategiesPath(offset: number, includeUntested: boolean, limit = STRATEGY_LAB_PAGE_SIZE): string {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(Math.max(0, offset)) });
+  if (includeUntested) params.set("include_untested", "true");
+  return `/v1/research/strategies?${params.toString()}`;
+}
+
+/** Headline: the strategy's human name, else its title, else the lineage. */
+export function labStrategyName(s: Pick<LabStrategy, "strategy_full_name" | "title" | "lineage" | "id">): string {
+  return s.strategy_full_name?.trim() || s.title?.trim() || s.lineage?.trim() || s.id;
+}
+
+/** Latest run (runs come newest first from the API), or null. */
+export function latestRun(s: Pick<LabStrategy, "history">): LabRun | null {
+  return s.history.runs[0] ?? null;
+}
+
+export type StatusTone = "pos" | "accent" | "warn" | "neutral" | "neg";
+
+export function reusabilityTone(status: Reusability | string): StatusTone {
+  switch (status) {
+    case "paper_eligible":
+      return "pos";
+    case "eligible_for_challenger":
+      return "accent";
+    case "requires_validation":
+    case "reusable_for_testing":
+      return "warn";
+    case "not_eligible":
+      return "neg";
+    default:
+      return "neutral";
+  }
+}
+
+/** "1d", "4h", "15m", or null when the timeframe is unknown. */
+export function timeframeLabel(minutes: number | null | undefined): string | null {
+  if (!minutes || minutes <= 0) return null;
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
+/** "2020-01-01 – 2021-12-31" from the run's evaluation period. */
+export function periodLabel(run: Pick<LabRun, "evaluation_start" | "evaluation_end">): string | null {
+  const a = run.evaluation_start?.slice(0, 10);
+  const b = run.evaluation_end?.slice(0, 10);
+  return a && b ? `${a} – ${b}` : null;
+}
+
+/** Splits a backend reason code such as "rejection_reason:x" into its kind and value. */
+export function splitReason(code: string): { key: string; value: string | null } {
+  const i = code.indexOf(":");
+  return i < 0 ? { key: code, value: null } : { key: code.slice(0, i), value: code.slice(i + 1) };
+}
+
+/** Where the strategy can be tested in the Research Hub, if anywhere. */
+export type HubLink =
+  | { kind: "jobs"; jobs: LabHubJob[] }
+  | { kind: "profile"; profileKey: string; exact: boolean }
+  | { kind: "none" }
+  | { kind: "unavailable" };
+
+export function hubLink(s: Pick<LabStrategy, "research_hub">): HubLink {
+  const hub = s.research_hub;
+  if (hub.jobs.length > 0) return { kind: "jobs", jobs: hub.jobs };
+  if (!hub.available) return { kind: "unavailable" };
+  if (hub.profile) return { kind: "profile", profileKey: hub.profile.key, exact: hub.profile.exact };
+  return { kind: "none" };
+}

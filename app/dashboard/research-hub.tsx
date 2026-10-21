@@ -10,7 +10,7 @@
 // symbol. "Starta test" and "Godkänn förslag och kör igen" only append to
 // the queue; the nightly robot (02:00) runs the tests.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -46,6 +46,8 @@ import {
   selectedProfile,
   selectedSymbol,
   startRequest,
+  HUB_TILE_ID,
+  parseHubHash,
   type HubChain,
   type HubJob,
   type HubProfile,
@@ -128,6 +130,34 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const [toast, setToast] = useState<string | null>(null);
   const [runningNow, setRunningNow] = useState<string | null>(null);
 
+  // Strategy Lab links here with "#research-hub/job/<id>" or
+  // "#research-hub/profile/<key>": open that job's detail or preselect the
+  // profile. Nothing is queued until the operator presses a button.
+  useEffect(() => {
+    const follow = () => {
+      const target = parseHubHash(window.location.hash);
+      if (!target) return;
+      if ("job" in target) setOpenId(target.job);
+      else {
+        setProfileKey(target.profile);
+        setSymbolChoice("");
+      }
+      document.getElementById(HUB_TILE_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    follow();
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+
+  // Closing the detail drops a Strategy Lab link from the URL, so a reload
+  // does not open it again and the same link works the next time.
+  const closeDetail = () => {
+    setOpenId(null);
+    if (parseHubHash(window.location.hash)) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  };
+
   const profiles = useLoad([apiUrl], async (getToken, force) => {
     const res = await apiGet<{ profiles: HubProfile[] }>(apiUrl, HUB_PROFILES_PATH, await getToken(), force);
     return res.profiles ?? [];
@@ -144,7 +174,9 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   const symbol = selectedSymbol(profile, symbolChoice);
   const firstStep = profile?.steps[0] ?? null;
   const chains = useMemo(() => jobChains(jobs.data ?? []), [jobs.data]);
-  const open = chains.find((c) => c.id === openId) ?? null;
+  // openId is a job: a card opens its latest step, a Strategy Lab link the
+  // linked job; either way the popup shows that job's chain.
+  const open = chains.find((c) => c.jobs.some((j) => j.id === openId)) ?? null;
 
   const start = async () => {
     if (!profile || !symbol) return;
@@ -267,7 +299,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
                 <button
                   type="button"
                   data-testid="research-hub-card"
-                  onClick={() => setOpenId(chain.id)}
+                  onClick={() => setOpenId(chain.latest.id)}
                   aria-label={fill(tr.card.open, { name })}
                   className="flex min-w-0 flex-1 flex-col gap-1.5 p-3 text-left transition-colors hover:bg-black/[0.03]"
                 >
@@ -312,19 +344,21 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
 
       {open && (
         <ResearchHubDetail
+          key={openId}
           apiUrl={apiUrl}
           chain={open}
+          initialStepId={openId}
           onApproved={(entry) => {
-            setOpenId(null);
+            closeDetail();
             setToast(entry ? fill(tr.modal.queuedToast, { entry }) : tr.modal.approvedToast);
             jobs.reload();
           }}
           onChanged={(message) => {
-            setOpenId(null);
+            closeDetail();
             setToast(message);
             jobs.reload();
           }}
-          onClose={() => setOpenId(null)}
+          onClose={closeDetail}
         />
       )}
     </Tile>
@@ -334,12 +368,14 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
 function ResearchHubDetail({
   apiUrl,
   chain,
+  initialStepId,
   onApproved,
   onChanged,
   onClose,
 }: {
   apiUrl: string;
   chain: HubChain;
+  initialStepId: string | null;
   onApproved: (rerunEntryId: string | null) => void;
   onChanged: (message: string) => void;
   onClose: () => void;
@@ -350,8 +386,8 @@ function ResearchHubDetail({
   const supabase = useMemo(() => createClient(), []);
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
-  // Opens on the latest step; the step tabs show the earlier ones.
-  const [stepId, setStepId] = useState<string | null>(null);
+  // Opens on the job that was clicked or linked; the step tabs switch.
+  const [stepId, setStepId] = useState<string | null>(initialStepId);
   const job: HubJob = chain.jobs.find((j) => j.id === stepId) ?? chain.latest;
   const proposal = job.ai_proposal ?? null;
   const state = jobState(job);

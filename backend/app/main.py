@@ -220,6 +220,7 @@ from app.services.research_repository import (
 from app.services.research_results_repository import (
     ResearchResultsRepositoryError,
 )
+from app.services.strategy_lab import strategy_lab_page
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -1907,6 +1908,51 @@ async def research_experiment_windows(
         "experiment_id": experiment_id,
         "windows": rows,
     }
+
+
+@protected_api.get("/research/strategies")
+async def research_strategies(
+    include_untested: bool = False,
+    limit: int = 20,
+    offset: int = 0,
+):
+    """Strategy Lab: one entry per strategy (candidate) with its origin,
+    every saved test run, its reusability status and its Research Hub tests.
+
+    Read-only. Server-paginated by strategy; one request returns every run
+    and window of the page (no per-run requests). The Test-Robot queue is
+    read best-effort: when it is unreadable the entries say so instead of
+    claiming there is no Research Hub test.
+    """
+    if not 1 <= limit <= 100:
+        raise HTTPException(
+            status_code=400,
+            detail="limit must be between 1 and 100",
+        )
+    if offset < 0:
+        raise HTTPException(
+            status_code=400,
+            detail="offset must be zero or greater",
+        )
+    repository = _require_research_results_repository()
+    try:
+        raw = await repository.get_strategy_lab_page(
+            include_untested=include_untested,
+            limit=limit,
+            offset=offset,
+        )
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Strategy Lab unavailable",
+        ) from exc
+    try:
+        jobs = queue_jobs(_research_queue(get_settings()).load())
+    except Exception:
+        jobs = None
+    return strategy_lab_page(
+        raw, queue_jobs=jobs, limit=limit, offset=offset
+    )
 
 
 @protected_api.post("/research/explain")
