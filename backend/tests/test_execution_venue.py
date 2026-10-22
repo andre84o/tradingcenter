@@ -12,6 +12,15 @@ from app.services.execution import (
     PaperExecutionVenue,
     create_execution_venue,
 )
+from app.services.execution_context import build_spot_execution_context
+
+
+def _kraken_context(symbol="BTC/USD", price=Decimal("100")):
+    return build_spot_execution_context(
+        venue="kraken",
+        symbol=symbol,
+        reference={"last_price": price, "source": "kraken_ws_v2"},
+    )
 
 
 class FakeRepository:
@@ -54,6 +63,7 @@ def _settings(
     return SimpleNamespace(
         execution_mode=mode,
         exchange_provider=provider,
+        market_data_provider="kraken",
         paper_fee_bps=Decimal("0"),
         paper_slippage_bps=Decimal("0"),
     )
@@ -125,6 +135,7 @@ def test_paper_venue_reuses_existing_fill_and_repository_path() -> None:
             decision_id=decision_id,
             approval=approval,
             settings=_settings(),
+            execution_context=_kraken_context(),
         )
     )
 
@@ -161,6 +172,7 @@ def test_paper_venue_does_not_execute_rejected_approval() -> None:
             decision_id=uuid4(),
             approval=approval,
             settings=_settings(),
+            execution_context=_kraken_context(),
         )
     )
 
@@ -195,6 +207,7 @@ def test_paper_venue_capability_gate_rejects_unsupported_action() -> None:
                 decision_id=uuid4(),
                 approval=approval,
                 settings=_settings(),
+                execution_context=_kraken_context(),
             )
         )
 

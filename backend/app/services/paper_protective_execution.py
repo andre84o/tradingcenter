@@ -7,6 +7,12 @@ from typing import Any
 from app.services.clock import utc_now
 from app.domain.models import TradeAction
 from app.services.execution import create_execution_venue
+from app.domain.trading import MarketType
+from app.services.execution_context import (
+    ExecutionContext,
+    VenueIntegrityError,
+    assert_execution_matches_context,
+)
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.risk import RiskContext, evaluate_risk
 
@@ -107,6 +113,7 @@ async def execute_paper_protective_exit(
     now: datetime | None = None,
     source: str,
     market_reference: dict[str, Any] | None = None,
+    execution_context: ExecutionContext | None,
 ) -> bool:
     if str(position.get("market_type") or "SPOT").upper() != "SPOT":
         # Futures positions have their own reduce/close and liquidation path
@@ -151,6 +158,28 @@ async def execute_paper_protective_exit(
     ):
         return False
 
+    venue = create_execution_venue(settings)
+    # Check the venue identity before persisting a forced-exit decision, so
+    # a price from the wrong venue does not write one decision per ticker.
+    # The venue repeats the same mandatory check before the fill.
+    try:
+        assert_execution_matches_context(
+            execution_context,
+            venue=venue.configured_market_venue(settings),
+            symbol=symbol,
+            market_type=MarketType.SPOT,
+            action=TradeAction.CLOSE,
+            execution_price=execution_price,
+        )
+    except VenueIntegrityError as exc:
+        print(
+            "[protective-exit] NO_EXECUTION venue_integrity "
+            f"code={exc.code} agent={agent.get('id')} symbol={symbol} "
+            f"path={source} detail={exc.message}",
+            flush=True,
+        )
+        return False
+
     decision_id = await repository.save_decision(
         agent_id=agent["id"],
         symbol=symbol,
@@ -183,6 +212,11 @@ async def execute_paper_protective_exit(
             ),
             "exchange": exchange,
             "execution_path": source,
+            **(
+                {"execution_context": execution_context.to_snapshot()}
+                if isinstance(execution_context, ExecutionContext)
+                else {}
+            ),
         },
     )
     await repository.save_risk_evaluation(
@@ -198,7 +232,6 @@ async def execute_paper_protective_exit(
         },
     )
 
-    venue = create_execution_venue(settings)
     executed = await venue.execute_approved(
         repository=repository,
         agent=agent,
@@ -207,6 +240,7 @@ async def execute_paper_protective_exit(
         decision_id=decision_id,
         approval=approval,
         settings=settings,
+        execution_context=execution_context,
     )
     if not executed:
         return False

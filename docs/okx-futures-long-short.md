@@ -424,7 +424,7 @@ long only):
 
 | Reader | Where |
 | --- | --- |
-| `get_colony_total_exposure_usd` (SPOT part; futures added separately), `get_colony_exposure_by_symbol_usd` (correlation context), `get_position`, `get_open_positions`, `raise_research_atr_trailing_stop` (select and update), `get_realtime_open_positions`, `apply_fill` position lock | `PostgresColonyRepository` |
+| `get_colony_total_exposure_usd` (SPOT part; futures added separately), `get_colony_exposure_by_symbol_usd` (correlation context), `get_position`, `get_open_positions`, `raise_research_atr_trailing_stop` (select and update), `get_realtime_open_positions`, `apply_fill` position lock, `assert_okx_paper_cutover_ready` (positions and unsettled orders, since P1), `assert_spot_positions_venue_compatible` (P1 two-way provider preflight) | `PostgresColonyRepository` |
 | `get_overview` open positions | `PostgresDashboardRepository` |
 | `_open_positions` | `PostgresAgentAdvisorRepository` |
 | `get_timeline_decisions`, `get_open_positions` | `PostgresAgentReplayRepository` |
@@ -436,7 +436,6 @@ These intentionally still count futures rows:
 | --- | --- |
 | `autonomous_trader_repository._require_flat_and_running` | An open futures position means the agent is not flat. |
 | `paper_activation` open-position counts (activation and revocation) | Same: any open position blocks. |
-| `assert_okx_paper_cutover_ready` | A futures symbol is not `BTC/USDC`/`ETH/USDC` and blocks the cutover. |
 | `apply_fill` SPOT close (`delete ... where agent_id and symbol`) | Unfiltered but cannot match: futures symbols contain `:`. |
 
 ### Currency

@@ -13,6 +13,10 @@ from app.services.market_data.adapter import (
     RealtimeTicker,
     create_market_data_adapter,
 )
+from app.services.execution_context import (
+    assert_spot_venue_preflight,
+    build_spot_execution_context,
+)
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
     protective_exit_reason,
@@ -163,6 +167,22 @@ class RealtimePaperExecutionWorker:
                 execution_reference["market_observation_id"] = (
                     market_observation_id
                 )
+            # The venue identity of this ticker, built from the same
+            # reference that triggers and prices the exit; the execution
+            # venue refuses the order if it does not match.
+            execution_context = build_spot_execution_context(
+                venue=ticker.exchange,
+                symbol=ticker.symbol,
+                reference={
+                    **market_reference,
+                    "source": ticker.source,
+                    "observed_at": ticker.observed_at,
+                    "market_observation_id": market_observation_id,
+                },
+            )
+            execution_reference["execution_context"] = (
+                execution_context.to_snapshot()
+            )
 
             if await execute_paper_protective_exit(
                 repository=self.colony_repository,
@@ -175,6 +195,7 @@ class RealtimePaperExecutionWorker:
                 now=ticker.observed_at,
                 source=ticker.source,
                 market_reference=execution_reference,
+                execution_context=execution_context,
             ):
                 closed_agent_ids.add(str(row["agent_id"]))
 
@@ -230,8 +251,11 @@ async def run_forever() -> None:
 
     market_data_adapter = create_market_data_adapter(settings)
     colony_repository = create_colony_repository(settings)
-    if settings.market_data_provider == "okx":
-        await colony_repository.assert_okx_paper_cutover_ready()
+    # Both directions: no open SPOT position the active venue cannot price
+    # (the OKX direction keeps its cutover guard).
+    await assert_spot_venue_preflight(
+        colony_repository, settings.market_data_provider
+    )
     worker = RealtimePaperExecutionWorker(
         settings=settings,
         market_repository=create_market_data_repository(settings),

@@ -16,6 +16,7 @@ from app.domain.models import PaperFill, TradeAction
 from app.services.backtest_repository import BacktestRepositoryError
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
+from app.services.execution_context import spot_symbol_venue_compatible
 from app.services.historical_data import HistoricalDataRepositoryError, _utc
 from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.execution_order_state import (
@@ -1574,7 +1575,12 @@ class PostgresColonyRepository(_PostgresBase):
         )
 
     async def assert_okx_paper_cutover_ready(self) -> None:
-        """Block legacy/open non-USDC positions and unfinished PAPER orders."""
+        """Block legacy/open non-USDC SPOT positions and unfinished SPOT orders.
+
+        Only SPOT rows count: FUTURES positions and orders (phase C, own
+        engine, own OKX futures prices) are not priced by the spot provider
+        and must not block the spot cutover (docs/multi-venue-inventory.md).
+        """
         if self.paper_fx_converter is None:
             raise ColonyRepositoryError("OKX PAPER conversion not configured")
         try:
@@ -1583,10 +1589,12 @@ class PostgresColonyRepository(_PostgresBase):
                 select
                   (select count(*) from public.paper_positions
                    where quantity > 0
+                     and market_type = 'SPOT'
                      and symbol not in ('BTC/USDC', 'ETH/USDC'))
                     as incompatible_positions,
                   (select count(*) from public.execution_orders
                    where execution_mode = 'paper'
+                     and market_type = 'SPOT'
                      and status not in ('filled', 'cancelled',
                                         'canceled', 'rejected', 'expired'))
                     as unsettled_orders
@@ -1609,6 +1617,43 @@ class PostgresColonyRepository(_PostgresBase):
             raise ColonyRepositoryError(
                 f"OKX PAPER cutover preflight failed: {exc}"
             ) from exc
+
+    async def assert_spot_positions_venue_compatible(
+        self, *, venue: str,
+    ) -> None:
+        """Refuse a provider whose venue cannot price an open SPOT position.
+
+        Two-way provider-switch preflight (P1): USDC symbols while Kraken is
+        active, non-OKX symbols while OKX is active. FUTURES rows are
+        ignored; they have their own engine and prices.
+        """
+        try:
+            rows = await self._fetchall(
+                """
+                select symbol, count(*) as open_positions
+                  from public.paper_positions
+                 where quantity > 0
+                   and market_type = 'SPOT'
+                 group by symbol
+                 order by symbol
+                """
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"SPOT venue preflight failed: {exc}"
+            ) from exc
+        incompatible = [
+            str(row["symbol"])
+            for row in rows
+            if not spot_symbol_venue_compatible(venue, row["symbol"])
+        ]
+        if incompatible:
+            raise ColonyRepositoryError(
+                f"SPOT PAPER venue preflight blocked for {venue}: open "
+                "positions in symbols this venue cannot price: "
+                + ",".join(incompatible)
+                + "; drain them on their own venue first"
+            )
 
     async def ensure_seed_agents(
         self,

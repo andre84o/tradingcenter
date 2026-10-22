@@ -35,6 +35,21 @@ PRICE = Decimal("100")
 # Trend-following v3: 3 x ATR(14) on 1440, no fixed target.
 SNAPSHOTS = {"1440": {"atr_14": "2.5"}, "15": {"atr_14": "0.2"}}
 
+def _kraken_market_reference(symbol, price):
+    """A Kraken REST-fallback reference with its venue execution context."""
+    from app.services.execution_context import build_spot_execution_context
+
+    return {
+        "price_usd": str(price),
+        "source": "kraken",
+        "execution_context": build_spot_execution_context(
+            venue="kraken",
+            symbol=symbol,
+            reference={"last_price": price, "source": "kraken"},
+        ).to_snapshot(),
+    }
+
+
 
 def _context(genome: dict, plan: dict | None = None) -> RiskContext:
     return RiskContext(
@@ -270,6 +285,7 @@ async def _exercise_persistence() -> None:
         price=PRICE,
         decision_id=decision_id,
         approval=approval,
+        market_reference=_kraken_market_reference("BTC/USD", PRICE),
     ) is True
 
     try:
