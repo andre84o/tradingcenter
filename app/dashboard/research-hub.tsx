@@ -29,6 +29,7 @@ import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
 import { ResearchRobustness } from "./research-robustness";
 import { DeleteControl } from "./delete-control";
+import { RunNowControl } from "./research-hub-run-now";
 import { deleteRequest, queueDeletePath } from "./delete-model";
 import { BatchCard, BatchDetail } from "./research-hub-batch";
 import {
@@ -54,7 +55,11 @@ import {
   resetRequest,
   runNowPath,
   runNowRequest,
-  runNowState,
+  batchRunNow,
+  jobRunNow,
+  requestedRunNowIds,
+  HUB_POLL_ACTIVE_MS,
+  HUB_POLL_MS,
   selectedProfile,
   selectedSymbol,
   startRequest,
@@ -165,6 +170,10 @@ export function ResearchHub({
   const [openId, setOpenId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [runningNow, setRunningNow] = useState<string | null>(null);
+  // Ids this page asked to run: the card shows "requested" at once, before
+  // the queue read confirms it.
+  const [askedRunNow, setAskedRunNow] = useState<ReadonlySet<string>>(new Set());
+  const [pollMs, setPollMs] = useState(HUB_POLL_MS);
 
   // Strategy Lab links here with "#research-hub/job/<id>" or
   // "#research-hub/profile/<key>": open that job's detail or preselect the
@@ -238,8 +247,20 @@ export function ResearchHub({
       );
       return { jobs: res.jobs ?? [], batches: res.batches ?? [] };
     },
-    30_000,
+    pollMs,
   );
+  const requestedIds = useMemo(() => {
+    const ids = requestedRunNowIds(queue.data?.jobs ?? []);
+    askedRunNow.forEach((id) => ids.add(id));
+    return ids;
+  }, [queue.data, askedRunNow]);
+  // Faster reads while a test waits for the robot or runs, so the card
+  // follows it; back to the normal interval when nothing is active.
+  useEffect(() => {
+    const active =
+      requestedIds.size > 0 || (queue.data?.jobs ?? []).some((j) => (j.status || "").toLowerCase() === "running");
+    setPollMs(active ? HUB_POLL_ACTIVE_MS : HUB_POLL_MS);
+  }, [requestedIds, queue.data]);
   // Research Validation v2 batches get one card per lineage; legacy step
   // jobs keep their chain cards.
   const jobs = { ...queue, data: queue.data?.jobs };
@@ -312,6 +333,7 @@ export function ResearchHub({
     setRunningNow(entryId);
     try {
       await send(`${apiUrl}${runNowPath(entryId)}`, runNowRequest(await requireAccessToken(supabase)));
+      setAskedRunNow((ids) => new Set(ids).add(entryId));
       setToast(fill(tr.card.runNowToast, { entry: entryId }));
       jobs.reload();
     } catch (err) {
@@ -434,6 +456,7 @@ export function ResearchHub({
               onOpen={setOpenBatch}
               onRunNow={(entryId) => void runNow(entryId)}
               runningNow={runningNow}
+              runNow={batchRunNow(card.latest, requestedIds)}
               deletion={blockJob?.deletion}
               onDelete={async () => {
                 if (!firstBlock) return;
@@ -461,7 +484,7 @@ export function ResearchHub({
             const tone = jobTone(state);
             const m = jobMetrics(job);
             const name = jobName(first);
-            const now = runNowState(job);
+            const now = jobRunNow(job, requestedIds);
             return (
               <div
                 key={chain.id}
@@ -518,23 +541,14 @@ export function ResearchHub({
                     {(job.holdout || job.evidence_status?.status.startsWith("HOLDOUT")) && (
                       <Chip tone="warn">{tr.card.holdout}</Chip>
                     )}
-                    {now === "requested" && <Chip tone="warn">{tr.card.runNowRequested}</Chip>}
                   </span>
                 </button>
-                {now === "available" && (
-                  <div className="px-3 pb-3">
-                    <button
-                      type="button"
-                      data-testid="research-hub-run-now"
-                      disabled={runningNow !== null}
-                      onClick={() => void runNow(job.id)}
-                      className="w-full rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-                      style={{ background: SAGE.ACCENT }}
-                    >
-                      {runningNow === job.id ? tr.card.runNowStarting : tr.card.runNow}
-                    </button>
-                  </div>
-                )}
+                <RunNowControl
+                  view={now}
+                  sending={runningNow === job.id}
+                  disabled={runningNow !== null}
+                  onRunNow={() => void runNow(job.id)}
+                />
               </div>
             );
           })

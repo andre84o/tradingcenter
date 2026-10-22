@@ -280,6 +280,63 @@ export function runNowState(
   return job.run_now_requested_at ? "requested" : "available";
 }
 
+/** What the "Kör nu" area of a card shows (research-hub-run-now.tsx). */
+export type RunNowView = {
+  phase: "available" | "requested" | "running" | null;
+  /** The pending job "Kör nu" starts. */
+  entryId: string | null;
+  /** Running block, 1-based, and the number of blocks (batches only). */
+  block: number | null;
+  total: number | null;
+  /** The robot's current step while running. */
+  step: string | null;
+};
+
+const NO_RUN_NOW: RunNowView = { phase: null, entryId: null, block: null, total: null, step: null };
+
+/** A legacy step card. `requested` holds the ids this page has just asked
+ * to run, so the card changes before the next queue read. */
+export function jobRunNow(
+  job: Pick<HubJob, "id" | "status" | "can_run_now" | "run_now_requested_at" | "current_step">,
+  requested: ReadonlySet<string> = new Set(),
+): RunNowView {
+  if (jobState(job) === "running") {
+    return { ...NO_RUN_NOW, phase: "running", step: job.current_step ?? null };
+  }
+  const state = runNowState(job);
+  if (state === null) return NO_RUN_NOW;
+  return {
+    ...NO_RUN_NOW,
+    phase: state === "requested" || requested.has(job.id) ? "requested" : "available",
+    entryId: job.id,
+  };
+}
+
+/** A batch card: a running block first, then its pending block, which is
+ * "requested" once the queue (or this page) has asked for it. */
+export function batchRunNow(
+  batch: Pick<HubBatch, "blocks">,
+  requestedIds: ReadonlySet<string>,
+): RunNowView {
+  const total = batch.blocks.length;
+  const index = batch.blocks.findIndex((b) => b.status === "running");
+  if (index >= 0) {
+    return { phase: "running", entryId: null, block: index + 1, total, step: batch.blocks[index].current_step ?? null };
+  }
+  const pending = runnableEntry(batch as HubBatch);
+  if (!pending) return NO_RUN_NOW;
+  return { ...NO_RUN_NOW, phase: requestedIds.has(pending) ? "requested" : "available", entryId: pending };
+}
+
+/** Ids of jobs the queue reports as asked to run now. */
+export function requestedRunNowIds(jobs: readonly Pick<HubJob, "id" | "run_now_requested_at">[]): Set<string> {
+  return new Set(jobs.filter((j) => j.run_now_requested_at).map((j) => j.id));
+}
+
+/** Read the queue more often while something waits for or is in a run. */
+export const HUB_POLL_MS = 30_000;
+export const HUB_POLL_ACTIVE_MS = 8_000;
+
 /** "Testa nästa period": POST /v1/research/queue/{id}/next-step. */
 export function nextStepPath(entryId: string): string {
   return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}/next-step`;

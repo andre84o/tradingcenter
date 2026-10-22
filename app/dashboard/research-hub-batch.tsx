@@ -19,6 +19,7 @@ import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, Label } from "./sage-live-tiles";
 import { DeleteControl } from "./delete-control";
+import { RunNowControl } from "./research-hub-run-now";
 import { deleteRequest, queueDeletePath } from "./delete-model";
 import {
   AiAnalysisBasisView,
@@ -49,6 +50,7 @@ import {
   type HubBatch,
   type JobTone,
   type LineageCard,
+  type RunNowView,
 } from "./research-hub-model";
 
 const DOT: Record<JobTone, string> = { warn: SAGE.AMBER, pos: SAGE.POS, neg: SAGE.NEG, neutral: "#94a3b8" };
@@ -74,6 +76,7 @@ export function BatchCard({
   onOpen,
   onRunNow,
   runningNow,
+  runNow,
   deletion,
   onDelete,
 }: {
@@ -81,6 +84,8 @@ export function BatchCard({
   onOpen: (batchId: string) => void;
   onRunNow: (entryId: string) => void;
   runningNow: string | null;
+  /** What the "Kör nu" area shows (batchRunNow). */
+  runNow: RunNowView;
   /** The operator deletion of the latest batch (its first block's job). */
   deletion?: { allowed: boolean; reason: string | null };
   onDelete?: () => Promise<void>;
@@ -90,7 +95,6 @@ export function BatchCard({
   const b = card.latest;
   const tone = batchTone(b.state);
   const dev = blockFigures(b.development.aggregate);
-  const pending = runnableEntry(b);
   const proposals = b.proposals.filter((p) => p.can_approve).length;
   return (
     <div
@@ -151,19 +155,12 @@ export function BatchCard({
           {card.batches.length > 1 && <Chip tone="neutral">{fill(tr.batch.generation, { n: b.generation })}</Chip>}
         </span>
       </button>
-      {pending && (
-        <div className="px-3 pb-3">
-          <button
-            type="button"
-            disabled={runningNow !== null}
-            onClick={() => onRunNow(pending)}
-            className="w-full rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-            style={{ background: SAGE.ACCENT }}
-          >
-            {runningNow === pending ? tr.card.runNowStarting : tr.card.runNow}
-          </button>
-        </div>
-      )}
+      <RunNowControl
+        view={runNow}
+        sending={runNow.entryId !== null && runningNow === runNow.entryId}
+        disabled={runningNow !== null}
+        onRunNow={() => runNow.entryId && onRunNow(runNow.entryId)}
+      />
     </div>
   );
 }

@@ -1780,10 +1780,16 @@ the semi-automatic test loop:
   chip and note (the evidence status chip and reasons when known), and a completed or rejected step offers "Testa nästa
   period (oförändrad strategi)" (`POST .../next-step`), which appends the
   next step on the same card. See `docs/strategy-lab-ai-discovery.md`.
-- **"Kör nu" on the card:** a card whose latest step is `pending` has a
-  "Kör nu" button (POST `.../run-now`); once asked, the card shows
-  "Startar strax" until the robot sets it to *Körs* (the list reloads every
-  30 seconds). The popup is unchanged.
+- **"Kör nu" on the card:** a card whose latest step (or, for a batch, a
+  block) is `pending` has a "Kör nu" button (POST `.../run-now`). The area
+  has one look per phase (`RunNowControl` in
+  `app/dashboard/research-hub-run-now.tsx`, `jobRunNow`/`batchRunNow` in
+  `research-hub-model.ts`): the green button ("Startar…" with a spinner
+  while the request is sent), then an amber status bar "Startad – väntar på
+  Test-Robot" without a button (shown at once after the click and from
+  `run_now_requested_at`), then a green bar "Körs nu · block X av Y" with the
+  robot's `current_step`. The list reloads every 8 seconds while a job is
+  requested or running, otherwise every 30 seconds. The popup is unchanged.
 - **Mobile popup:** below the `md` breakpoint (768 px) the popup fills the
   screen with square edges (`AgentModal`, `100dvh`, safe-area padding), like
   every dashboard popup; from `md` up it is the centered rounded modal shared

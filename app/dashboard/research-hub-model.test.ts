@@ -16,6 +16,9 @@ import {
   runNowPath,
   runNowRequest,
   runNowState,
+  jobRunNow,
+  batchRunNow,
+  requestedRunNowIds,
   jobChains,
   jobMetrics,
   jobName,
@@ -185,6 +188,39 @@ test("run now is offered for a waiting job and shows when it was asked", () => {
   assert.equal(runNowState({ can_run_now: true, run_now_requested_at: "2026-10-21T12:00:00Z" }), "requested");
   assert.equal(runNowState({ can_run_now: false, run_now_requested_at: null }), null);
   assert.equal(runNowState({}), null);
+});
+
+test("the run-now area shows waiting, asked and running so the operator does not click again", () => {
+  const job = { id: "j1", status: "pending", can_run_now: true, run_now_requested_at: null, current_step: null };
+  assert.equal(jobRunNow(job).phase, "available");
+  assert.equal(jobRunNow(job).entryId, "j1");
+  // Asked on this page: requested before the queue read confirms it.
+  assert.equal(jobRunNow(job, new Set(["j1"])).phase, "requested");
+  assert.equal(jobRunNow({ ...job, run_now_requested_at: "2026-10-22T08:00:00Z" }).phase, "requested");
+  const running = jobRunNow({ ...job, status: "running", can_run_now: false, current_step: "walk_forward" });
+  assert.equal(running.phase, "running");
+  assert.equal(running.step, "walk_forward");
+  assert.equal(jobRunNow({ ...job, status: "completed", can_run_now: false }).phase, null);
+
+  const block = (n: number, status: string, entry: string | null, step: string | null = null) => ({
+    block: n, kind: "development", period: { start: "", end: "" }, entry_id: entry, status,
+    current_step: step, holdout: false, metrics: null,
+  });
+  const waiting = { blocks: [block(1, "completed", "b1"), block(2, "pending", "b2"), block(3, "pending", "b3")] };
+  assert.deepEqual(
+    [batchRunNow(waiting as never, new Set()).phase, batchRunNow(waiting as never, new Set()).entryId],
+    ["available", "b2"],
+  );
+  assert.equal(batchRunNow(waiting as never, new Set(["b2"])).phase, "requested");
+  const busy = { blocks: [block(1, "completed", "b1"), block(2, "running", "b2", "preflight"), block(3, "pending", "b3")] };
+  const view = batchRunNow(busy as never, new Set());
+  assert.deepEqual([view.phase, view.block, view.total, view.step], ["running", 2, 3, "preflight"]);
+  assert.equal(batchRunNow({ blocks: [block(1, "completed", "b1")] } as never, new Set()).phase, null);
+
+  assert.deepEqual(
+    [...requestedRunNowIds([{ id: "a", run_now_requested_at: "x" }, { id: "b", run_now_requested_at: null }])],
+    ["a"],
+  );
 });
 
 test("job metrics explain money: return, capital per window, win rate, drawdown, fees", () => {
