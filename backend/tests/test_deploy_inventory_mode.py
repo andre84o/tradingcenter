@@ -2,7 +2,8 @@
 
 The inventory mode must stay strictly read-only: it shares verify's
 preconditions and then only reads systemd, the release directory names, the
-state files, PostgreSQL (read-only transaction) and public OKX endpoints.
+state files, PostgreSQL (read-only transaction), public OKX and Kraken
+endpoints and paper_usdc_fx.py in the checkout.
 """
 
 import os
@@ -280,3 +281,155 @@ def test_manual_deploy_doc_describes_inventory_and_owner_steps() -> None:
     assert "/usr/local/sbin/tradingcenter-deploy inventory [0-9a-f]*" in doc
     assert "visudo -cf" in doc
     assert "okx-vps-readonly-inventory" in doc
+
+
+# ------------------------------------------------- api-verified vs running API
+
+
+def test_inventory_flags_api_verified_against_the_running_api_release() -> None:
+    code = _bash_code()
+    # Captured from the api unit's own line (drop-in release, pin, cwd).
+    assert 'if [[ "$unit" == tradingcenter-api.service ]]; then' in code
+    assert 'INV_API_RELEASE="$release" INV_API_PINNED="$pinned" INV_API_CWD_MATCH="$cwd_match"' in code
+    assert 'INV_API_RELEASE="" INV_API_PINNED="" INV_API_CWD_MATCH=""' in code
+    assert 'verified="$(cat "$STATE/api-verified" 2>/dev/null || true)"' in code
+    assert 'echo "state.api_running_release=$(inv_val "$INV_API_RELEASE")"' in code
+    # yes only for a full SHA equal to the pinned release the process runs from.
+    assert ('[[ "$verified" =~ ^[0-9a-f]{40}$ && "$verified" == "$INV_API_RELEASE" '
+            '&& "$INV_API_PINNED" == yes && "$INV_API_CWD_MATCH" == yes ]]') in code
+    assert 'echo "state.api_verified_matches_running=yes"' in code
+    assert 'echo "state.api_verified_matches_running=NO"' in code
+
+
+def _run_bash_api_check(tmp_path: Path, verified: str | None, release: str,
+                        pinned: str = "yes", cwd_match: str = "yes") -> str:
+    """Run the comparison lines of the inventory block in isolation."""
+    code = _bash_code()
+    start = code.index("  local verified\n")
+    end = code.index('echo "state.api_verified_matches_running=NO"')
+    snippet = code[start:end] + 'echo "state.api_verified_matches_running=NO"\n  fi\n'
+    if verified is not None:
+        (tmp_path / "api-verified").write_text(verified + "\n", encoding="utf-8")
+    script = (
+        "set -euo pipefail\n"
+        'inv_val() { local v="${1:-}"; printf "%s" "${v:-none}"; }\n'
+        f'STATE="{tmp_path}"\n'
+        f'INV_API_RELEASE="{release}" INV_API_PINNED="{pinned}" INV_API_CWD_MATCH="{cwd_match}"\n'
+        "f() {\n" + snippet + "}\nf\n"
+    )
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def test_api_verified_check_reports_mismatch_and_match(tmp_path: Path) -> None:
+    running, verified = "b" * 40, "d" * 40
+    out = _run_bash_api_check(tmp_path, verified, running)
+    assert f"state.api_running_release={running}" in out
+    assert "state.api_verified_matches_running=NO" in out
+    out = _run_bash_api_check(tmp_path, running, running)
+    assert "state.api_verified_matches_running=yes" in out
+    assert "=NO" not in out
+    for kwargs in ({"pinned": "no"}, {"cwd_match": "NO"}):
+        out = _run_bash_api_check(tmp_path, running, running, **kwargs)
+        assert "state.api_verified_matches_running=NO" in out
+    (tmp_path / "api-verified").unlink()
+    out = _run_bash_api_check(tmp_path, None, "UNPINNED(app-checkout)")
+    assert "state.api_verified_matches_running=NO" in out
+
+
+# ------------------------------------------------- Kraken public USDC/USD
+
+
+def test_kraken_fx_is_public_get_only_and_reads_guards_from_app_head() -> None:
+    python = _heredoc("inventory_python")
+    assert 'section("kraken_fx")' in python
+    assert 'KRAKEN_BASE = "https://api.kraken.com/0"' in python
+    assert 'kraken_get("/public/AssetPairs?pair=USDCUSD")' in python
+    assert 'kraken_get("/public/Ticker?pair=USDCUSD")' in python
+    assert python.count("timeout=10") >= 2
+    for word in ("API-Key", "API-Sign", "/private/", "nonce"):
+        assert word not in python, word
+    # The guard constants are not duplicated: they come from the checkout file.
+    assert '"app", "services", "market_data", "paper_usdc_fx.py"' in python
+    for literal in ('"0.985"', '"1.015"', 'Decimal("30")', 'Decimal("1000")'):
+        assert literal not in python, literal
+
+
+def _inventory_offline(tmp_path: Path, migrations_dir: Path) -> str:
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "HOME")}
+    env.update(HTTPS_PROXY="http://127.0.0.1:9", https_proxy="http://127.0.0.1:9")
+    result = subprocess.run(
+        ["python3", "-I", "-c", _heredoc("inventory_python"),
+         str(tmp_path / "manifest.txt"), str(tmp_path / "missing.env"), str(migrations_dir)],
+        capture_output=True, text=True, timeout=60, env=env, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_kraken_guards_match_paper_usdc_fx(tmp_path: Path) -> None:
+    from app.services.market_data import paper_usdc_fx as fx
+
+    out = _inventory_offline(tmp_path, ROOT / "backend" / "postgres" / "migrations")
+    assert "== SECTION kraken_fx" in out
+    assert (
+        "kraken.guards.source=app_head "
+        f"min_usdc_usd={fx.MIN_USDC_USD} max_usdc_usd={fx.MAX_USDC_USD} "
+        f"max_spread_bps={fx.MAX_SPREAD_BPS} min_24h_volume={fx.MIN_24H_BASE_VOLUME}"
+    ) in out
+    assert "BLOCKED: Kraken AssetPairs unavailable" in out
+    assert "kraken.usdcusd.listed" not in out
+
+
+def test_kraken_guards_unreadable_is_blocked_not_guessed(tmp_path: Path) -> None:
+    out = _inventory_offline(tmp_path, tmp_path)
+    assert "BLOCKED: paper_usdc_fx guard constants unreadable at the app checkout" in out
+    assert "kraken.guards.source" not in out
+
+
+def _kraken_assess():
+    from decimal import Decimal, InvalidOperation
+
+    python = _heredoc("inventory_python")
+    source = python.split("def kraken_assess", 1)[1].split("\n\n\ndef ", 1)[0]
+    namespace = {"Decimal": Decimal, "InvalidOperation": InvalidOperation}
+    exec("def kraken_assess" + source, namespace)  # noqa: S102 - repo-owned source
+    return namespace["kraken_assess"]
+
+
+def _guards():
+    from app.services.market_data import paper_usdc_fx as fx
+
+    return {"MIN_USDC_USD": fx.MIN_USDC_USD, "MAX_USDC_USD": fx.MAX_USDC_USD,
+            "MAX_SPREAD_BPS": fx.MAX_SPREAD_BPS, "MIN_24H_BASE_VOLUME": fx.MIN_24H_BASE_VOLUME}
+
+
+def _ticker(bid: str, ask: str, volume: str) -> dict:
+    return {"a": [ask, "1", "1.0"], "b": [bid, "1", "1.0"], "c": [bid, "5"],
+            "v": ["10", volume]}
+
+
+def test_kraken_assess_agrees_with_paper_usdc_fx_parser() -> None:
+    from app.services.market_data import paper_usdc_fx as fx
+
+    assess = _kraken_assess()
+    cases = [
+        ("0.9998", "0.9999", "2500000", "yes"),   # tight, liquid, on peg
+        ("0.9990", "1.0040", "2500000", "NO"),    # spread ~50 bps
+        ("0.9800", "0.9801", "2500000", "NO"),    # depeg below the band
+        ("0.9998", "0.9999", "999", "NO"),        # too little volume
+    ]
+    for bid, ask, volume, verdict in cases:
+        facts = assess(_ticker(bid, ask, volume), _guards())
+        assert facts["passes_guards"] == verdict, (bid, ask, volume, facts)
+        payload = {"error": [], "result": {"USDCUSD": _ticker(bid, ask, volume)}}
+        try:
+            fx.parse_kraken_usdcusd_ticker(payload)
+            accepted = "yes"
+        except fx.QuoteConversionError:
+            accepted = "NO"
+        assert accepted == verdict, (bid, ask, volume)
+    facts = assess(_ticker("0.9998", "1.0002", "5000"), _guards())
+    assert str(facts["spread_bps"]) == "4.00"
+    assert assess(_ticker("0.9998", "0.9999", "5000"), None)["passes_guards"] == "UNKNOWN"
+    assert assess({"a": []}, _guards()) == {"error": "incomplete ticker"}

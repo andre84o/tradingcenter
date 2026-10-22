@@ -11,7 +11,9 @@
 #               what actually runs (release per tradingcenter-* unit, release
 #               directories, migration ledger, schema facts, open PAPER
 #               positions/orders, allow-listed non-secret flags, public OKX
-#               USDC instruments). It pulls, stages, switches, restarts,
+#               USDC instruments, public Kraken USDC/USD pair and ticker
+#               against the paper_usdc_fx guards, and whether api-verified
+#               matches the release the API runs). It pulls, stages, switches, restarts,
 #               migrates and writes nothing; psql runs with
 #               default_transaction_read_only=on. Every secret-looking .env
 #               value is scrubbed from the output (docs/manual-vps-deploy.md).
@@ -146,15 +148,19 @@ inventory_unit_line() {
       cwd_match=NO
     fi
   fi
+  if [[ "$unit" == tradingcenter-api.service ]]; then
+    INV_API_RELEASE="$release" INV_API_PINNED="$pinned" INV_API_CWD_MATCH="$cwd_match"
+  fi
   echo "UNIT $unit load=$(inv_val "$load") active=$(inv_val "$active") sub=$(inv_val "$sub") unit_file=$(inv_val "$ufs") main_pid=$(inv_val "$pid") release=$release pinned_dropin=$pinned release_dir=$release_dir working_directory=$(inv_val "$wd") main_pid_cwd=$(inv_val "$cwd") cwd_match=$cwd_match nrestarts=$(inv_val "$nrestarts") dropins=$(inv_val "${dropins// /,}")"
 }
 
 # Runs as the deploy user (who already reads the .env for migrate). Reads the
 # .env itself, prints only allow-listed non-secret flags, queries PostgreSQL
-# with default_transaction_read_only=on and calls public OKX GET endpoints.
+# with default_transaction_read_only=on and calls public OKX and Kraken GET endpoints.
 inventory_python() {
   cat <<'PY'
 import hashlib, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
+from decimal import Decimal, InvalidOperation
 
 manifest_path, env_path, migrations_dir = sys.argv[1:4]
 SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSPHRASE", "URL",
@@ -514,6 +520,106 @@ else:
         else:
             t = ticker[0]
             print(f"okx.ticker.USDC-USD bid={clean(t.get('bidPx'))} ask={clean(t.get('askPx'))} last={clean(t.get('last'))} ts={clean(t.get('ts'))}")
+
+# ------------------------------------------------------------- Kraken public USDC/USD facts
+# Owner decision: Kraken is the primary USDC/USD source if a reliable pair
+# exists. Public GET only, no credentials. The guard constants are read from
+# paper_usdc_fx.py at the app checkout, never duplicated here.
+section("kraken_fx")
+KRAKEN_BASE = "https://api.kraken.com/0"
+FX_GUARD_FILE = os.path.normpath(os.path.join(
+    migrations_dir, "..", "..", "app", "services", "market_data", "paper_usdc_fx.py"))
+FX_GUARD_NAMES = ("MIN_USDC_USD", "MAX_USDC_USD", "MAX_SPREAD_BPS", "MIN_24H_BASE_VOLUME")
+
+
+def read_fx_guards(path):
+    """Guard constants from the app head; (guards, error). Never raises."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+    except (OSError, UnicodeError) as exc:
+        return None, type(exc).__name__
+    found = {}
+    for name in FX_GUARD_NAMES:
+        match = re.search(r'^' + name + r' = Decimal\("([0-9]+(?:\.[0-9]+)?)"\)$', source, re.M)
+        if not match:
+            return None, f"{name} not found"
+        found[name] = Decimal(match.group(1))
+    return found, None
+
+
+def kraken_assess(item, guards):
+    """Ticker facts and the paper_usdc_fx guard verdict for one Kraken item."""
+    try:
+        bid, ask = Decimal(str(item["b"][0])), Decimal(str(item["a"][0]))
+        last, volume = Decimal(str(item["c"][0])), Decimal(str(item["v"][1]))
+    except (KeyError, IndexError, TypeError, ValueError, InvalidOperation):
+        return {"error": "incomplete ticker"}
+    if not all(x.is_finite() and x > 0 for x in (bid, ask, last, volume)):
+        return {"error": "non-positive ticker value"}
+    mid = (bid + ask) / 2
+    spread = ((ask - bid) / mid * Decimal("10000")).quantize(Decimal("0.01"))
+    facts = {"bid": bid, "ask": ask, "last": last, "volume_24h": volume, "spread_bps": spread}
+    if guards is None:
+        facts.update(band="UNKNOWN", spread="UNKNOWN", volume="UNKNOWN", passes_guards="UNKNOWN")
+        return facts
+    band = guards["MIN_USDC_USD"] <= bid <= ask <= guards["MAX_USDC_USD"]
+    spread_ok = spread <= guards["MAX_SPREAD_BPS"]
+    volume_ok = volume >= guards["MIN_24H_BASE_VOLUME"]
+    facts.update(band="pass" if band else "FAIL", spread="pass" if spread_ok else "FAIL",
+                 volume="pass" if volume_ok else "FAIL",
+                 passes_guards="yes" if band and spread_ok and volume_ok else "NO")
+    return facts
+
+
+def kraken_get(path):
+    request = urllib.request.Request(KRAKEN_BASE + path, method="GET",
+                                     headers={"User-Agent": OKX_UA_DEFAULT, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.loads(response.read(2_000_000).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return None, None, f"HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, None, type(exc).__name__
+    if not isinstance(payload, dict):
+        return None, None, "unexpected payload"
+    errors = [str(e) for e in (payload.get("error") or [])]
+    return payload.get("result") or {}, errors, None
+
+
+guards, guard_error = read_fx_guards(FX_GUARD_FILE)
+if guard_error:
+    print(f"BLOCKED: paper_usdc_fx guard constants unreadable at the app checkout ({clean(guard_error)})")
+else:
+    print("kraken.guards.source=app_head "
+          f"min_usdc_usd={guards['MIN_USDC_USD']} max_usdc_usd={guards['MAX_USDC_USD']} "
+          f"max_spread_bps={guards['MAX_SPREAD_BPS']} min_24h_volume={guards['MIN_24H_BASE_VOLUME']}")
+pairs, errors, error = kraken_get("/public/AssetPairs?pair=USDCUSD")
+if error:
+    print(f"BLOCKED: Kraken AssetPairs unavailable ({error})")
+elif any("Unknown asset pair" in e for e in errors):
+    print("kraken.usdcusd.listed=no")
+elif errors or len(pairs) != 1:
+    print(f"BLOCKED: Kraken AssetPairs unexpected ({clean(';'.join(errors) or len(pairs), 160)})")
+else:
+    key, pair = next(iter(pairs.items()))
+    pair = pair if isinstance(pair, dict) else {}
+    print("kraken.usdcusd.listed=yes")
+    print(f"kraken.usdcusd.pair key={clean(key)} altname={clean(pair.get('altname'))} "
+          f"wsname={clean(pair.get('wsname'))} status={clean(pair.get('status', 'none'))}")
+    ticker, errors, error = kraken_get("/public/Ticker?pair=USDCUSD")
+    if error or errors or len(ticker or {}) != 1:
+        print(f"BLOCKED: Kraken USDCUSD ticker unavailable ({clean(error or ';'.join(errors) or 'shape', 160)})")
+    else:
+        facts = kraken_assess(next(iter(ticker.values())), guards)
+        if "error" in facts:
+            print(f"BLOCKED: Kraken USDCUSD ticker {facts['error']}")
+        else:
+            print(f"kraken.ticker.USDCUSD bid={facts['bid']} ask={facts['ask']} last={facts['last']} "
+                  f"volume_24h={facts['volume_24h']} spread_bps={facts['spread_bps']}")
+            print(f"kraken.usdcusd.guards band={facts['band']} spread={facts['spread']} "
+                  f"volume={facts['volume']} passes_guards={facts['passes_guards']}")
 PY
 }
 
@@ -561,6 +667,7 @@ inventory_report() {
   set +e
   cd / || return 0
   local head branch tree unit release_names
+  INV_API_RELEASE="" INV_API_PINNED="" INV_API_CWD_MATCH=""
   echo "INVENTORY_BEGIN $SHA"
   echo "inventory_format=1"
   echo "generated_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -588,6 +695,17 @@ inventory_report() {
   local extras
   extras="$(LC_ALL=C comm -13 <(inventory_units) <(systemctl list-unit-files --no-legend --plain 'tradingcenter-*' 2>/dev/null | awk '{print $1}' | LC_ALL=C sort -u) | paste -sd, -)"
   echo "units.installed_not_in_checkout=${extras:-none}"
+  # api-verified must name the release the API unit is pinned to and runs
+  # from; NO means a switch happened outside the release manager
+  # (docs/api-release-operations.md, "Adopting a release ...").
+  local verified
+  verified="$(cat "$STATE/api-verified" 2>/dev/null || true)"
+  echo "state.api_running_release=$(inv_val "$INV_API_RELEASE")"
+  if [[ "$verified" =~ ^[0-9a-f]{40}$ && "$verified" == "$INV_API_RELEASE" && "$INV_API_PINNED" == yes && "$INV_API_CWD_MATCH" == yes ]]; then
+    echo "state.api_verified_matches_running=yes"
+  else
+    echo "state.api_verified_matches_running=NO"
+  fi
 
   echo "== SECTION releases"
   if [[ -d "$RELEASES" ]]; then

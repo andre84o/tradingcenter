@@ -3,10 +3,11 @@
 Status: **phase B is merged to `main` (PR #421). Phase C (futures PAPER
 execution engine) is merged to `main` (PR #424, merge commit `0f0ec8b7`,
 2026-10-22; CI green). Migration
-`107_futures_market_type_and_trading_permissions.sql` is reported applied on
-the VPS, but no logged Deploy VPS run proves it; migration
+`107_futures_market_type_and_trading_permissions.sql` is applied on the VPS
+(verified by the read-only inventory run 39838169618, 2026-10-22); migration
 `108_futures_paper_execution.sql` has not been applied and needs the owner's
-separate approval. Verified VPS state: `docs/multi-venue-inventory.md`.** Nothing in
+separate approval. No VPS service runs phase C code yet (the trading services
+run `b1bca989`). Verified VPS state: `docs/multi-venue-inventory.md`.** Nothing in
 this document enables futures trading: every futures flag is off by default,
 no agent has a futures permission, agent decisions cannot produce a futures
 order, no systemd unit runs the futures worker, and LIVE stays locked.
@@ -21,7 +22,7 @@ not a separate trading system.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
-| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421); migration 107 reported applied, not yet verified by a logged run |
+| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421); migration 107 applied (verified by inventory run 39838169618, 2026-10-22) |
 | C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Merged (PR #424, `0f0ec8b7`); not deployed: migration 108 not applied, the worker has no systemd unit, the order entry has no caller |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
 | E | UI, regression tests, deployment plan | Not started |
