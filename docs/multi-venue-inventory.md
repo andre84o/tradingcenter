@@ -12,9 +12,11 @@ VPS-drift av en loggad körning), **IMPLEMENTED** (finns i kod på `main`),
 **IMPLEMENTED-NOT-WIRED** (koden finns men inget anropar den i drift),
 **PLANNED**, **BLOCKED**, **UNKNOWN**. En gissning blir aldrig ett verifierat
 faktum. Den här sessionen har ingen åtkomst till VPS:en; allt om driften kommer
-från Actions-loggar. Det som fortfarande är UNKNOWN verifieras med det nya
-skrivskyddade läget `inventory` i "Deploy VPS" (`docs/manual-vps-deploy.md`)
-när ägaren har installerat det.
+från Actions-loggar. **Driftuppgifterna är verifierade med det skrivskyddade
+läget `inventory` i "Deploy VPS", run 39838169618 (#80), 2026-10-22
+19:13Z, på `main` `e3743ebc` (`INVENTORY_OK`; inget hämtades, byttes,
+startades om, migrerades eller skrevs).** Avsnittet "Verifierad driftbild
+2026-10-22" nedan återger resultatet.
 
 ## Ägarens beslut 2026-10-22
 
@@ -45,22 +47,93 @@ när ägaren har installerat det.
 | Funktion | Märkning | Belägg |
 | --- | --- | --- |
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
-| API på release `dd6b6f13` | **VERIFIED RUNNING** (2026-10-22 10:14Z) | Deploy VPS run 39761493599 (`API_RELEASE_VERIFIED`, `DEPLOY_API_OK`); `systemd_manifest_ok count=25`, ingen drift i installerade enheter |
-| Migrationer 102, 103, 104, 105 | **VERIFIED RUNNING** | Migrate-körningar 39716850654, 39733834886, 39736006016, 39761418248 (`applied_rows=27`, 69 historiska poster oregistrerade enligt `docs/migration-ledger-legacy.md`) |
-| Migration 106 och 107 | **UNKNOWN** | Ingen Deploy VPS-körning på en SHA som innehåller dem; dokumentationen säger att 107 är körd (manuellt) |
-| Migration 108 | IMPLEMENTED, inte körd | Ingen körning; kräver ägarens separata godkännande |
-| Worker-tjänsternas releaser | **UNKNOWN** | Workers byts med manuella drop-ins som ingen workflow rapporterar; senaste dokumenterade flottan `d09157f` (2026-10-20) är inaktuell |
-| market-data, realtime-execution, okx-venue-observer, colony, quant, learning aktiva | **VERIFIED RUNNING per 2026-10-19**, därefter UNKNOWN | OKX-inventering run 39302927627 (kunde inte läsa git-version eller `.env`) |
-| Flaggor i `/etc/tradingcenter/.env` (`MARKET_DATA_PROVIDER`, `OKX_PAPER_CUTOVER_ENABLED`, futures-flaggor m.fl.) | **UNKNOWN** | Ingen körning har kunnat läsa dem |
+| API | **VERIFIED RUNNING** på `b1bca989` (2026-10-22 19:13Z) | Inventory run 39838169618: drop-in och MainPID-cwd pekar på `b1bca989`. `api-verified` säger fortfarande `dd6b6f13` (Deploy VPS run 39761493599); API:et har alltså bytts utanför `deploy-api` efter 10:14Z. Se "Avvikelser". |
+| Migrationer 079–105 | **VERIFIED** | Ledgern: 29 rader, alla `applied`, checksumma = filen på `main`, inga olösta rader |
+| Migration 106 och 107 | **VERIFIED** applicerade | Ledger `applied` 2026-10-22 12:33Z resp. 13:52Z, och schemabevis (`agent_cycles.intelligence_run_id` nullable; `paper_positions.market_type` + `agent_trading_permissions` finns) |
+| Migration 108 | **Inte körd** (verifierat) | Ingen ledgerrad; `futures_paper_ledger_entries`, `…_funding_events`, `…_liquidations` saknas. Kräver ägarens separata godkännande |
+| Worker-tjänsternas releaser | **VERIFIED RUNNING** (blandade releaser) | Se "Verifierad driftbild"; ingen tjänst kör Fas C (`0f0ec8b7`) eller senare |
+| Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** | `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` är osatta (standard: Kraken, ingen OKX-omställning); alla futures-flaggor osatta (av); se "Verifierad driftbild" |
 | Kraken Spot PAPER: REST/WebSocket → beslut → Risk Guard → fill | IMPLEMENTED | `workers/colony.py:1384`, `postgres_repositories.py:2684` (prisuppslag), `services/execution.py:110` |
-| OKX Spot via global omställning (bara BTC/USDC, ETH/USDC; USDC→USD via Kraken) | IMPLEMENTED; om aktiv: UNKNOWN | `config.py:904-946`, `market_data/paper_usdc_fx.py` |
-| OKX venue observer (BTC-USDT/ETH-USDT, bara beskrivande) | IMPLEMENTED; ingen körtidskod läser tabellen | `venue_market_observations` (067), läses bara av rapportskript |
+| OKX Spot via global omställning (bara BTC/USDC, ETH/USDC; USDC→USD via Kraken) | IMPLEMENTED; **inte aktiv** (verifierat: flaggorna osatta) | `config.py:904-946`, `market_data/paper_usdc_fx.py` |
+| OKX venue observer (BTC-USDT/ETH-USDT, bara beskrivande) | **VERIFIED RUNNING** på `7def6fcd`; ingen körtidskod läser tabellen | `venue_market_observations` (067), läses bara av rapportskript |
 | Futures domänmodell, behörigheter, read-only adapter (Fas B) | IMPLEMENTED | `domain/trading.py`, `services/trading_permissions.py`, `market_data/okx_futures.py` |
 | Futures PAPER-motor: margin, PnL, funding, likvidation, futures Risk Guard, idempotens, avstämning (Fas C) | IMPLEMENTED; order-ingången IMPLEMENTED-NOT-WIRED | `futures_paper_engine.py:153` saknar anropare; skyddas av `tests/test_futures_paper_activation_guards.py` |
 | Futures-worker (snapshots, funding, likvidation) | IMPLEMENTED-NOT-WIRED | `workers/futures_paper.py`; ingen systemd-enhet i `deploy/` |
 | Forskning, backtest, walk-forward, promotion | IMPLEMENTED, bara Kraken Spot LONG | Börsen är global (`research_validation.py:1425`, `walk_forward_runner.py:116`); ingen OKX-historik |
 | SHORT-kandidater | Parkerade; körtiden svarar HOLD | migration 099; `strategy_registry.py:1410-1440` |
 | Agent #1: G0 aktiv, G1 ovaliderad, ingen automatisk aktivering | IMPLEMENTED | `autonomous_trader_repository.py:553-645` (aktivering bara via `scripts/autonomous_trader_generation.py`) |
+
+## Verifierad driftbild 2026-10-22 (inventory run 39838169618)
+
+**Kodutcheckningen** `/opt/tradingcenter/app`: `main`, ren, `e3743ebc`
+(= `origin/main` vid körningen). `api-verified=dd6b6f13`,
+`api-rollback-sha=e7c6c6e7`.
+
+**Tjänster** (alla med fäst drop-in `90-tradingcenter-release.conf`,
+MainPID-cwd = WorkingDirectory, `nrestarts=0`, om inget annat sägs):
+
+| Release | Tjänster |
+| --- | --- |
+| `b1bca989` (före Fas C) | api, colony, intelligence, learning, market-data, market-intel, paper-shadow, quant, realtime-execution, research, research-review (alla `active/running`) |
+| `533777a5` | research-runner (`active/running`) |
+| `7def6fcd` | okx-venue-observer (`active/running`), worker-watchdog (timer aktiv) |
+| `e7c6c6e7` | research-orchestrator, research-orchestrator-now, strategy-lab-discovery (timer/path aktiva) |
+| ofäst, kör från `/opt/tradingcenter/app` | knowledge-daily, knowledge-weekly (timers aktiva) |
+
+25 enheter enligt manifestet; inga installerade `tradingcenter-*`-enheter
+utanför checkouten; 73 releasekataloger. **Ingen enhet för futures-workern.**
+
+**Flaggor** (tillåtelselistan, inga hemligheter): `DATABASE_BACKEND=postgres`,
+`EXECUTION_MODE=paper`, `LIVE_TRADING_ENABLED=false`,
+`EXCHANGE_PROVIDER=paper`, `MARKET_DATA_PROVIDER` osatt (Kraken),
+`MARKET_DATA_SYMBOLS` osatt (BTC/USD, ETH/USD), `OKX_PAPER_CUTOVER_ENABLED`
+osatt, `OKX_VENUE_OBSERVER_ENABLED=true` (BTC-USDT, ETH-USDT),
+`REALTIME_EXECUTION_ENABLED=true`, `PAPER_FEE_BPS=10`,
+`PAPER_SLIPPAGE_BPS=5`; **alla `OKX_FUTURES_*` och `PAPER_FUTURES_*`
+osatta**; `AGENT1_AUTONOMOUS_TRADER/LEARNING/VALIDATION_ENABLED=true`,
+`AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER=1`;
+`RESEARCH_ISOLATED_RUNNER_ENABLED=true`; `PAPER_SHADOW_ENABLED`,
+`PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED`,
+`PAPER_VENUE_SHADOW_ENABLED=true`; `PAPER_CHAMPION_EXECUTION_ENABLED=false`.
+
+**Databas** (läsläge bekräftat, PostgreSQL 17.11): ledger 29 rader, alla
+`applied`, inga olösta eller okända; 70 manifestposter oregistrerade (de 69
+historiska enligt `docs/migration-ledger-legacy.md` plus 108). 105, 106, 107
+`applied`; 108 inte körd.
+
+**PAPER-läge**: 0 öppna positioner, 0 ofärdiga ordrar, 0 rader i
+`agent_trading_permissions` (ingen futures-behörighet), reserverad marginal 0.
+
+**Agent #1**: agent_number 1, `active`, aktiv generation **0** (senaste
+`ACTIVATED`), 2 genomversioner (G0, G1), valideringskörningar `failed:1`
+(G1 ovaliderad, inte omstartad).
+
+**OKX EEA spot** (publikt): 1184 instrument, 306 med USDC. **Ingen USDC-USD
+och ingen USDT-USDC**; däremot USDC-EUR, USDC-USDT, EURC-USDC (och
+USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
+
+### Avvikelser och slutsatser
+
+1. **API:et kör `b1bca989` men `api-verified` säger `dd6b6f13`.** Bytet till
+   `b1bca989` gjordes utanför `deploy-api`/`api_release_switch.py`, så
+   rollback-pekaren (`e7c6c6e7`) och `api-verified` stämmer inte med
+   verkligheten. Nästa `deploy-api` stoppar därför i `_switch`
+   ("Existing drop-in does not match pinned verified API"), och `rollback`
+   skulle gå till `e7c6c6e7`, inte till den senast verifierade `dd6b6f13`.
+   Rättas utan omstart med `api_release_switch.py adopt` (separat PR,
+   `docs/api-release-operations.md`): plan först, sedan `--apply`;
+   bekräftas med inventory-raden `state.api_verified_matches_running=yes`.
+2. **Fas C körs inte någonstans**; SPOT-tjänsterna kör `b1bca989` (före
+   PR #424). Det är förenligt med att det inte finns några futures-rader.
+   Fas C:s SPOT-ändringar (fritt kapital, SPOT-filter, `apply_fill` mot låst
+   kassa) når drift först när tjänsterna flyttas till en senare release.
+3. **Bara Kraken Spot är aktiv** (`MARKET_DATA_PROVIDER` osatt, ingen
+   OKX-omställning). Risken att byta börs med öppna positioner (avsnitt 3,
+   punkt 1) är just nu teoretisk: det finns 0 öppna positioner.
+4. **knowledge-daily/weekly kör ofäst** från `/opt/tradingcenter/app`, alltså
+   koden på senaste `main` vid varje körning.
+5. **Växlingsfrågan**: OKX EEA har ingen USDC-USD-marknad, så alternativ B
+   (OKX:s egen USDC/USD) är inte möjligt direkt. Se uppdaterat avsnitt 4.
 
 ## 2. Vad som saknas
 
@@ -196,8 +269,8 @@ Alternativ:
 | | Beskrivning | Bedömning |
 | --- | --- | --- |
 | A | **Exekvera i instrumentets egen valuta.** OKX Spot- och futures-order, fills, margin och PnL bokförs i USDC (OKX:s egna bid/ask/mark orörda). Växling sker bara vid aggregering till den gemensamma kapitalbasen (eget kapital, gemensamma tak, kolonins risk), med en sparad, tidsstämplad kurs. | **Rekommenderas.** Uppfyller beslut 2 fullt ut: orderpriset påverkas aldrig av växling. Kräver kassa per valuta eller per börs (schemabeslut, se P2/P11) och att alla tak räknar i den gemensamma basen via växlingen. |
-| B | **OKX:s egen USDC/USD-kurs** som källa, om OKX EEA har en likvid USDC-USD- (eller USD-USDC-) marknad. | Tar bort Kraken-beroendet för OKX. **UNKNOWN** tills `inventory`-läget har listat OKX:s USDC-instrument (proxyn blockerade OKX från den här sessionen). Bra som källa i A. |
-| C | Behåll Kraken-oraklet men flytta det till aggregeringen. | Godtagbart som reservkälla för kapitalbasen (inte för order) om B saknas; ägarens beslut, eftersom det är ett beroende mellan börserna. |
+| B | **OKX:s egen USDC/USD-kurs** som källa. | **Inte möjligt** (verifierat 2026-10-22): OKX EEA listar ingen USDC-USD- eller USD-USDC-marknad. En härledning via USDC-EUR kräver en EUR/USD-kurs från annan källa och ersätter alltså inte ett externt beroende. |
+| C | Behåll Kraken-oraklet (eller en annan verifierad USDC/USD-källa) men **bara vid aggregeringen**. | **Rekommenderas tillsammans med A**, eftersom B saknas: OKX-order prissätts enbart med OKX:s egna priser i USDC; kursen används bara för att räkna om USDC-saldon och resultat till den gemensamma USD-basen. Saknad eller gammal kurs blockerar riskökningar som kräver aggregering men ändrar aldrig ett orderpris. Kräver ägarens beslut om källan. |
 | D | Behåll dagens normalisering i orderpriset. | Avvisas: strider mot beslut 2. |
 
 Krav oavsett källa: kursen sparas som en egen observation med källa,
@@ -244,7 +317,7 @@ tester; inget mergas utan ägarens godkännande.
 | Steg | PR | Ägare | Innehåll | Beror på |
 | --- | --- | --- | --- | --- |
 | 0 | **P0** | A + F | Den här rapporten; rättade statusrader; skrivskyddat `inventory`-läge i "Deploy VPS". | — |
-| 0b | (ägaren) | — | Installera `inventory`-läget, köra det och lägga in resultatet här (106/107/108, worker-releaser, flaggor, OKX USDC-instrument). | P0 |
+| 0b | (ägaren) | — | **Klart 2026-10-22**: `inventory` installerat och kört (run 39838169618); resultatet finns i "Verifierad driftbild". | P0 |
 | 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. | 0b |
 | 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. | P1 |
@@ -322,14 +395,11 @@ gränssnitt.
   kapitalfunktionerna.
 - **Etapp 4**: all handelslogik.
 
-## Öppet efter P0 (fylls i av `inventory`)
+## Öppet efter P0
 
-- Migration 106 och 107 på VPS:en; ledgerns status för 108.
-- Release per worker och om någon tjänst kör ofäst från `/opt/tradingcenter/app`
-  (troligt för `okx-venue-observer`, `research-review`, `watchdog`,
-  `knowledge-*`).
-- Flaggor: `MARKET_DATA_PROVIDER`, `OKX_PAPER_CUTOVER_ENABLED`, futures-flaggor,
-  Agent #1-flaggor.
-- Öppna positioner per marknadstyp, ofärdiga ordrar, futures-behörigheter,
-  reserverad marginal, Agent #1:s aktiva generation.
-- OKX EEA:s USDC-instrument (underlag för alternativ B i växlingsfrågan).
+Allt som stod här är besvarat av inventory run 39838169618 (se "Verifierad
+driftbild 2026-10-22"). Kvar för ägaren:
+
+- Beslut om USDC/USD-källa för aggregeringen (avsnitt 4, alternativ A + C).
+- Om `api-verified` ska rättas till faktisk release vid nästa `deploy-api`.
+- Godkännande av P1 (integrationsordningen, steg 1).
