@@ -925,7 +925,7 @@ after each Strategy Lab test in the run the robot records its learning and
 may queue the next period of a promising strategy. See
 `docs/strategy-lab-ai-discovery.md`.
 With `RESEARCH_ROBUSTNESS_REPORTS_ENABLED=true` (off by default; migration
-104, merged 2026-10-22 in #403, not deployed) the robot also stores a
+104, merged 2026-10-22 in #403; migration and API on the VPS on `128d1da`, robot not moved, flag off) the robot also stores a
 Volatility Intelligence profile and a Monte Carlo stress report per
 experiment of every finished test (plus BTC/ETH together), after each test
 and at the start of `strategy_lab_maintenance`, before Strategy Lab learns
@@ -1450,7 +1450,7 @@ the semi-automatic test loop:
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue. The operator deletion (docs/deletion.md) also offers a finished
   test whose result nothing depends on.
-- **Volatility & stress (merged 2026-10-22 in #403, not deployed):** the popup of a
+- **Volatility & stress (merged 2026-10-22 in #403; API on the VPS on `128d1da`, no reports yet):** the popup of a
   finished test has a collapsed section "Volatility & stress (research
   only)" that reads the stored robustness reports of each experiment
   (`GET /v1/research/experiments/{id}/robustness`, read-only): realized

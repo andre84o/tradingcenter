@@ -1,7 +1,12 @@
 # Research robustness reports: Volatility Intelligence v1 and Monte Carlo Stress Testing v1
 
-**Status:** merged to `main` 2026-10-22 (#403, `f170246`); not deployed,
-migration 104 not applied on the VPS. Verified with
+**Status:** merged to `main` 2026-10-22 (#403, `f170246`). **On the VPS
+2026-10-22:** migration 104 applied through Deploy VPS `migrate`
+(`MIGRATE_OK 128d1da…`, only that file); the API runs release `128d1da`
+(`DEPLOY_API_OK`, rollback `447c5db`) and serves
+`GET /v1/research/experiments/{id}/robustness`. The Test-Robot is not moved to
+this release and `RESEARCH_ROBUSTNESS_REPORTS_ENABLED` is not set, so no
+report has been computed yet. Verified with
 unit tests and with walk-forward windows produced by the real backtest engine
 (fees 40 bps, slippage 5 bps, 100 USD per window) on synthetic candles; no
 report has been computed from production data yet.
