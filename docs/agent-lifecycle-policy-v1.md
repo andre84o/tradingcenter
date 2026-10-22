@@ -37,6 +37,10 @@ sync re-creates only `dead` lineages; `ensure_seed_agents` does not change
 guarded to skip any agent with an open position, because protective exits
 handle only active agents. Undo:
 `update public.agents set status='active', updated_at=now() where lineage in ('conservative-day','news-reactive-day') and status='paused';`.
+Update 2026-10-22: the pause was lifted for `conservative-day`
+(`5ce75ba8-…`) only, by id, for the Agent #1 autonomous trader
+(`docs/agent1-autonomous-trader.md`), which no longer needs News or Macro to
+buy. `news-reactive-day` stays paused. Colony then ran `agents=3`.
 The paused agents' equity still counts in the colony daily-loss sum, and each
 Intelligence run's AI cost is now split over two agents instead of four. The
 dashboard agent card shows `paused` when `status = 'paused'` and
