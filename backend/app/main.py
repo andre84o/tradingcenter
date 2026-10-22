@@ -2538,6 +2538,52 @@ async def research_experiment_windows(
     }
 
 
+@protected_api.get("/research/experiments/{experiment_id}/robustness")
+async def research_experiment_robustness(
+    experiment_id: UUID,
+):
+    """Stored Volatility Intelligence and Monte Carlo stress reports of one
+    experiment (and the BTC/ETH joint report that covers it), newest per
+    kind (docs/research-robustness.md).
+
+    Read-only: the reports are computed offline by the Test-Robot or
+    scripts/run_research_robustness.py, never in this request. Research
+    only; a simulated path is never evidence.
+    """
+    from app.services.research_robustness import (
+        PostgresResearchRobustnessRepository,
+        report_view,
+    )
+
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Research robustness reports require PostgreSQL",
+        )
+    try:
+        rows = await PostgresResearchRobustnessRepository(
+            database_url=settings.database_url
+        ).latest_reports(experiment_ids=[str(experiment_id)])
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research robustness reports unavailable",
+        ) from exc
+    return {
+        "experiment_id": str(experiment_id),
+        "reports": [report_view(row) for row in rows],
+        "authority": {
+            "research_only": True,
+            "simulated_observations_are_evidence": False,
+            "decision_effect": "none",
+        },
+    }
+
+
 @protected_api.get("/research/strategies")
 async def research_strategies(
     include_untested: bool = False,

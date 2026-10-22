@@ -21,7 +21,7 @@ on the dashboard; the choice is stored per browser in `localStorage`
   | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, cost-drag/return attribution, confidence calibration (the Learning findings tile was removed; findings stay in the API) |
   | `t.colony` | `colony.ts` | Champion health, correlated exposure, decision detail, Agent colony, agent popup and trade history |
   | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Open positions, Market intelligence, Edge & calibration, Utilization and roster, AI agents (a line in the Portfolio tile; data freshness is shown only in the system panel), Strategy Advisor leftovers |
-  | `t.researchHub` | `research.ts` | Research Hub: start form (disabled), add-card list, research test cards, detail popup, stored AI explanation, Test-Robot AI proposal and its approval |
+  | `t.researchHub` | `research.ts` | Research Hub: start form (disabled), add-card list, research test cards, detail popup, stored AI explanation, Test-Robot AI proposal and its approval, the "Volatility & stress" robustness section (`t.researchHub.robustness`, English in both languages) |
   | `t.portfolio` | `portfolio.ts` | period pills and calendar, P&L stat and period boxes, AI budgets (the AI box in Portfolio opens them in a popup), Market & executed trades chart |
   | `t.advisorIssues` | `advisor-issues.ts` | Strategy Advisor issue cards ("Ärenden"): statuses, evidence labels, routes, what an approval does and its steps (rendered per route here, not from the backend's English summary), "Analysera med AI", "Generera prompt", "Kopiera prompt", "Godkänn åtgärd", history, earlier AI explanation. Swedish and English since 2026-10-22 (English-only for a few hours before) |
   | `t.system` | `system.ts` | system panel indicators, module names, language switch label, sign-in page (`t.system.login`) |
@@ -58,6 +58,14 @@ on the dashboard; the choice is stored per browser in `localStorage`
   component.
 
 ## Not translated
+
+- The Research Hub "Volatility & stress (research only)" section
+  (`t.researchHub.robustness`, `docs/research-robustness.md`) and the two
+  Strategy Lab learning lines "Volatility: worked in" / "Volatility: failed
+  in" (`t.lab.workflow.research.volatilityWorked`, `volatilityFailed`) are
+  English in both languages by the operator's decision (2026-10-22). They
+  still go through `app/i18n` with the same keys in `sv` and `en`, so a
+  Swedish text can replace them later without touching a component.
 
 - On the Strategy Advisor issue cards, `status_reason` and verification
   basis codes are shown readable but in English, and the generated Claude

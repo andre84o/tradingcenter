@@ -1,6 +1,79 @@
 // Dashboard texts for the Research Hub. Keep the sv and en objects in the
 // same shape. Trading/technical terms (PnL, walk-forward, in-sample,
 // out-of-sample, strategy and lineage names) stay English in both languages.
+
+// Research robustness panel (Volatility Intelligence, Monte Carlo stress):
+// English in both languages by the operator's decision (2026-10-22); same
+// keys in sv and en as every other text (docs/dashboard-i18n.md).
+const robustness = {
+  title: "Volatility & stress (research only)",
+  intro:
+    "Point-in-time realized volatility of the real trades and a Monte Carlo stress test of the stored result. Simulated paths are not new trades, independent evidence or extra out-of-sample windows, and nothing here changes a trading decision.",
+  loading: "Loading reports…",
+  unavailable: "Reports unavailable: {error}",
+  none: "{symbol}: no report stored yet. The Test-Robot creates it after a test when research robustness reports are enabled.",
+  holdout: "Holdout period: shown here, never handed to Strategy Lab discovery.",
+  reasons: "Why: {reasons}",
+  version: "{version} · input {fingerprint}",
+  status: {
+    READY: "Ready",
+    INSUFFICIENT_DATA: "Insufficient data",
+    LIMIT_EXCEEDED: "Over the resource limit",
+  },
+  volatility: {
+    title: "Volatility Intelligence ({timeframe})",
+    realizedOnly: "Realized volatility only; implied volatility needs point-in-time options data and is not estimated.",
+    periodEnd: "At period end: {bar}% per bar · {daily}% daily · {annual}% annualized · percentile {percentile} ({state})",
+    state: "State",
+    trades: "Trades",
+    netPnl: "Net PnL",
+    winRate: "Win rate",
+    profitFactor: "PF",
+    meanTrade: "Mean trade",
+    drawdown: "Realized DD",
+    positiveWindows: "Positive windows",
+    marketShare: "Market time",
+    thin: "Groups below the trade floor show counts only.",
+    worked: "Worked in",
+    failed: "Failed in",
+    states: {
+      compressed: "Compressed",
+      normal: "Normal",
+      expanded: "Expanded",
+      unknown: "Unknown",
+    },
+  },
+  stress: {
+    title: "Monte Carlo stress test",
+    method: "Block bootstrap of {n} stored trades (block {block}), {sims} simulations, seed {seed}; each walk-forward window keeps its own capital, period and trade count.",
+    scenario: "Scenario",
+    pNegative: "P(net PnL < 0)",
+    pnlP5: "Net PnL p5",
+    pnlMedian: "Net PnL p50",
+    observed: "Observed",
+    drawdownP95: "Window DD p95",
+    intraDrawdownP95: "Intra-trade DD p95",
+    streakP95: "Loss streak p95",
+    observedMtm: "Observed mark-to-market worst window DD (validation): {value}",
+    intraNote: "Intra-trade DD is an estimate from the stored MAE, not a resampled equity curve.",
+    scenarios: {
+      baseline: "Baseline",
+      cost_x2: "Costs ×2",
+      cost_plus_10bps: "Costs +10 bps/side",
+      degraded_market: "Degraded market",
+      combined: "Costs ×2 + degraded",
+    },
+  },
+  joint: {
+    title: "BTC/ETH together",
+    pNegative: "P(combined net PnL < 0): {value}",
+    pBoth: "P(both symbols negative): {value}",
+    concurrency: "Concurrent exposure: {pairs} overlapping trades, {hours} h",
+    correlation: "Correlation during concurrent exposure: {value}",
+    noConcurrent: "No concurrent exposure in the stored trades.",
+  },
+} as const;
+
 export const research = {
   sv: {
     title: "Research Hub",
@@ -96,6 +169,7 @@ export const research = {
       nextStepToast: "Nästa period efter {entry} är köad på samma kort. Den körs vid nästa testkörning (kl. 03, 09, 15 eller 21).",
       holdoutNote: "Holdout: det här steget testar en period som AI:ns upptäckt inte fick läsa. Om den är osedd för hela strategikedjan visar evidensstatusen nedan; den kallas aldrig oberoende förrän framtida data bekräftar den.",
     },
+    robustness,
   },
   en: {
     title: "Research Hub",
@@ -191,5 +265,6 @@ export const research = {
       nextStepToast: "The period after {entry} is queued on the same card. It runs at the next test run (03:00, 09:00, 15:00 or 21:00).",
       holdoutNote: "Holdout: this step tests a period the AI discovery was not allowed to read. Whether it is unseen by the whole strategy chain is shown by the evidence status below; it is never called independent until future data confirms it.",
     },
+    robustness,
   },
 } as const;
