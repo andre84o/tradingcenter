@@ -27,6 +27,7 @@ import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
 import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
+import { ResearchRobustness } from "./research-robustness";
 import { DeleteControl } from "./delete-control";
 import { deleteRequest, queueDeletePath } from "./delete-model";
 import { BatchCard, BatchDetail } from "./research-hub-batch";
@@ -806,6 +807,12 @@ function ResearchHubDetail({
             </Chip>
             <span>{job.evidence_status.reasons.map((r) => (evReason as Record<string, string>)[r] ?? r).join(" ")}</span>
           </div>
+        )}
+        {(job.status === "completed" || job.status === "rejected") && (
+          <ResearchRobustness
+            apiUrl={apiUrl}
+            experimentIds={(job.result?.experiment_ids ?? []).filter((id): id is string => Boolean(id))}
+          />
         )}
         {job.parameter_overrides && (
           <p className="text-xs text-slate-600">

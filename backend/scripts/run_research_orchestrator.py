@@ -64,6 +64,12 @@ them; an operator approval queues the next generation. A block left
 ``running`` or interrupted by a stop is resumed from its checkpoints (at
 most ``MAX_AUTO_RESUMES`` times) instead of failing the batch.
 
+Robustness reports. With ``RESEARCH_ROBUSTNESS_REPORTS_ENABLED`` the robot
+stores a Volatility Intelligence profile and a Monte Carlo stress report of
+every finished test's experiments (and BTC/ETH together) after each test and
+before Strategy Lab learns from it, from stored results and candles only
+(app.services.research_robustness, docs/research-robustness.md).
+
 Everything else comes from the caller's environment
 (``set -a; source /etc/tradingcenter/.env; set +a``). Run it from a research
 clone, never from the deploy checkout ``/opt/tradingcenter/app``.
@@ -1013,7 +1019,9 @@ def strategy_lab_maintenance(queue: Queue, *, discover: bool = True, force: bool
         outcome["resumed_builds"] = asyncio.run(resume())
     except Exception as exc:  # noqa: BLE001
         outcome["resume_error"] = f"{type(exc).__name__}: {exc}"[:300]
-    # Research Learning first, so discovery reads every finished test.
+    # Robustness reports, then Research Learning (which reads their
+    # volatility states), so discovery reads every finished test.
+    outcome["robustness"] = research_robustness(settings, queue)
     outcome["learnings"] = strategy_lab_learn(settings, queue)
     if discover:
         try:
@@ -1046,6 +1054,7 @@ def strategy_lab_learn(settings, queue: Queue) -> dict[str, Any]:
     Never raises; a failure is reported, never as success."""
     import asyncio
 
+    from app.services.research_robustness import PostgresResearchRobustnessRepository
     from app.services.strategy_lab_learning import record_learnings
     from app.services.strategy_lab_proposals import PostgresStrategyLabRepository
 
@@ -1058,11 +1067,69 @@ def strategy_lab_learn(settings, queue: Queue) -> dict[str, Any]:
             repository=repository, payload=payload, jobs=_lab_jobs(repository, payload),
             min_trades=settings.research_challenger_min_trades,
             solid_trades=settings.research_challenger_symbol_min_trades,
+            # Stored volatility profiles only; without migration 103 or the
+            # reports the learning simply has no volatility states.
+            robustness_repository=(
+                PostgresResearchRobustnessRepository(database_url=settings.database_url)
+                if settings.research_robustness_reports_enabled
+                else None
+            ),
         ))
         return {"status": "completed",
                 "stored": [f"{r['queue_entry_id']}={r['verdict']}" for r in stored]}
     except Exception as exc:  # noqa: BLE001
         return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def research_robustness(settings, queue: Queue, *, first: str | None = None) -> dict[str, Any]:
+    """Volatility Intelligence and Monte Carlo stress reports of finished
+    tests that have none yet (research_robustness), when enabled; at most
+    RESEARCH_ROBUSTNESS_MAX_ENTRIES_PER_RUN entries, ``first`` before the
+    backlog. Reads stored results and candles only (no backtest, no AI).
+    Never raises; a failure is reported, never as success."""
+    import asyncio
+
+    from app.services.repository_factory import (
+        create_backtest_repository,
+        create_research_results_repository,
+    )
+    from app.services.research_robustness import (
+        PostgresResearchRobustnessRepository,
+        record_pending_reports,
+    )
+
+    if not settings.research_robustness_reports_enabled:
+        return {"status": "disabled"}
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        return {"status": "unavailable", "reason": "PostgreSQL is required"}
+    try:
+        stored = asyncio.run(record_pending_reports(
+            payload=queue.load(),
+            results_repository=create_research_results_repository(settings),
+            candle_repository=create_backtest_repository(settings),
+            robustness_repository=PostgresResearchRobustnessRepository(database_url=settings.database_url),
+            exchange=settings.market_data_provider.lower(),
+            max_entries=settings.research_robustness_max_entries_per_run,
+            simulations=settings.research_monte_carlo_simulations,
+            first=first,
+        ))
+        return {"status": "completed", "stored": stored}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def research_robustness_after_test(queue: Queue, entry: dict[str, Any]) -> None:
+    """After any finished test (fixed profile or Strategy Lab): its
+    robustness reports, before Strategy Lab learns from it."""
+    from app.config import get_settings
+
+    if entry.get("status") not in ("completed", "rejected"):
+        return
+    settings = get_settings()
+    if not settings.research_robustness_reports_enabled:
+        return
+    outcome = research_robustness(settings, queue, first=entry.get("id"))
+    print("research_robustness " + json.dumps(outcome, default=str, sort_keys=True), flush=True)
 
 
 def strategy_lab_autopilot(settings, queue: Queue, *, build: bool) -> dict[str, Any]:
@@ -1356,6 +1423,10 @@ def cmd_run(args) -> int:
                     batch_analysis_for(queue, final["batch_id"])
                 except Exception as exc:  # noqa: BLE001 - the test outcome stands
                     print(f"batch_analysis failed: {type(exc).__name__}: {exc}", flush=True)
+            try:
+                research_robustness_after_test(queue, final)
+            except Exception as exc:  # noqa: BLE001 - the test outcome stands
+                print(f"research_robustness_after_test failed: {type(exc).__name__}: {exc}", flush=True)
             try:
                 strategy_lab_after_test(queue, final)
             except Exception as exc:  # noqa: BLE001 - the test outcome stands

@@ -26,6 +26,7 @@ SUPPORTED_KNOWLEDGE_TYPES = frozenset(
         "ENTRY_FAILURE_CLASSIFICATION_OBSERVATION",
         "STRATEGY_HISTORICAL_VALIDATION",
         "STRATEGY_REGIME_HISTORICAL_VALIDATION",
+        "STRATEGY_FAMILY_VERDICT",
         "COUNTERFACTUAL_RULE_DECISION",
         "COUNTERFACTUAL_RULE_SYMBOL_RESULT",
         "PAPER_TRADE_FORWARD_SUMMARY",
@@ -274,6 +275,7 @@ def _dimension(
         "CANDIDATE_FAILURE_DIAGNOSIS",
         "STRATEGY_HISTORICAL_VALIDATION",
         "STRATEGY_REGIME_HISTORICAL_VALIDATION",
+        "STRATEGY_FAMILY_VERDICT",
         "PAPER_TRADE_FORWARD_SUMMARY",
         "PAPER_TRADE_REGIME_FORWARD_SUMMARY",
         "PAPER_SHADOW_FORWARD_RESULT",
@@ -311,6 +313,22 @@ def _concept_key(
     scope: dict[str, Any],
 ) -> str:
     kind = _token(subject.get("kind")) or ""
+
+    if knowledge_type == "STRATEGY_FAMILY_VERDICT":
+        if kind != "strategy_family":
+            raise KnowledgeNormalizationError(
+                "strategy family verdict requires subject.kind=strategy_family"
+            )
+        family = _token(subject.get("strategy_family"))
+        if family is None:
+            raise KnowledgeNormalizationError(
+                "strategy family verdict requires subject.strategy_family"
+            )
+        if _token(item.get("subject_key")) != f"strategy_family:{family}":
+            raise KnowledgeNormalizationError(
+                "strategy family verdict subject_key disagrees with subject.strategy_family"
+            )
+        return f"strategy_family:{family}"
 
     if kind == "feature":
         feature = normalize_feature_name(

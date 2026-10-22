@@ -19,6 +19,11 @@ deterministically, without an AI call:
   next, unseen period, several strategies tested on the same data, a large
   return on a thin sample, and the holdout evidence status (never
   "independent");
+- the realized-volatility states where it worked and failed, when a
+  Volatility Intelligence profile of its experiments was stored before the
+  learning (``research_robustness``): point-in-time labels of real trades,
+  with a reference to the report; never a Monte Carlo figure (a simulation
+  is not evidence);
 - the verdict against the proposal's falsification criterion
   (``strategy_lab_thesis.evaluate_falsification``): ``promising``,
   ``falsified`` or ``insufficient_evidence`` (too few trades is never
@@ -238,6 +243,38 @@ def _analysis_problems(analyses: dict[str, Any] | None) -> list[str]:
     return out
 
 
+def _volatility(
+    entry: dict[str, Any],
+    profiles: list[dict[str, Any]],
+) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    """States worked/failed from the entry's stored volatility profiles of
+    the same evidence partition (a holdout profile only on a holdout
+    learning); ``SYMBOL:state`` when the entry tested several symbols. A
+    batch's development result unites its blocks' profiles."""
+    from app.services.volatility_intelligence import summary_for_learning
+
+    holdout = bool(entry_is_holdout(entry))
+    ids = {str(e.get("experiment_id")) for e in (entry.get("result") or {}).get("experiments") or []}
+    several = len(entry.get("symbols") or []) > 1
+    worked: list[str] = []
+    failed: list[str] = []
+    refs: list[dict[str, Any]] = []
+    for row in profiles:
+        report = row.get("report") or {}
+        if row.get("report_kind") != "volatility_profile" or str(row.get("experiment_id")) not in ids:
+            continue
+        if bool((report.get("evidence_partition") or {}).get("holdout")) != holdout:
+            continue
+        summary = summary_for_learning({**report, "id": str(row.get("id")), "status": row.get("status")})
+        refs.append(summary)
+        if row.get("status") != "READY":
+            continue
+        prefix = f"{row.get('symbol')}:" if several else ""
+        worked += [prefix + state for state in summary["states_worked"]]
+        failed += [prefix + state for state in summary["states_failed"]]
+    return sorted(set(worked)), sorted(set(failed)), refs
+
+
 def _earlier_step(entry: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The unchanged parent test on the previous step (same profile and
     symbols), for the out-of-sample degradation check."""
@@ -257,6 +294,7 @@ def analyze_entry(
     bank_regimes: list[dict[str, Any]] | None = None,
     min_trades: int = 10,
     solid_trades: int = 50,
+    volatility_profiles: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The learning record of one finished Strategy Lab test."""
     from app.services.strategy_comparison import comparisons_for
@@ -274,6 +312,7 @@ def analyze_entry(
         verdict["verdict"] = "falsified" if level == "REJECTED" else "insufficient_evidence"
         reasons.append(f"validation_rejected: {result.get('rejection_reason') or level or 'rejected'}")
     worked, failed = _regimes(entry, bank_regimes or [])
+    vol_worked, vol_failed, vol_refs = _volatility(entry, volatility_profiles or [])
     overfitting: list[str] = []
     earlier = _earlier_step(entry, entries)
     if earlier is not None:
@@ -328,6 +367,15 @@ def analyze_entry(
             "problems": _problems(metrics, thesis, min_trades=min_trades) + _analysis_problems(analyses),
             "regimes_worked": worked,
             "regimes_failed": failed,
+            **(
+                {
+                    "volatility_states_worked": vol_worked,
+                    "volatility_states_failed": vol_failed,
+                    "volatility_profiles": vol_refs,
+                }
+                if vol_refs
+                else {}
+            ),
             "overfitting": overfitting,
             # CVaR, liquidity stress and decision-time regime evidence
             # (research_risk_analysis); never independent validation.
@@ -394,10 +442,12 @@ async def record_learnings(
     jobs: list[dict[str, Any]],
     min_trades: int,
     solid_trades: int,
+    robustness_repository: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Analyse every finished Strategy Lab entry without a learning for its
     current result and store it once (idempotent: a concurrent run inserts
-    nothing twice)."""
+    nothing twice). With ``robustness_repository`` the stored volatility
+    profiles of the entry's experiments are part of the learning."""
     proposals = {str(p["id"]): p for p in await repository.list(limit=500)}
     known = await repository.learning_keys()
     entries = learnable_entries(payload)
@@ -407,9 +457,15 @@ async def record_learnings(
         proposal = proposals.get(str(entry.get("strategy_lab_proposal_id") or ""))
         experiment_ids = [str(e.get("experiment_id")) for e in (entry.get("result") or {}).get("experiments") or []]
         bank = await repository.regime_results(experiment_ids=experiment_ids) if experiment_ids else []
+        profiles = (
+            await robustness_repository.latest_reports(experiment_ids=experiment_ids)
+            if robustness_repository is not None and experiment_ids
+            else []
+        )
         learning = analyze_entry(
             entry, job=by_id.get(entry["id"]), entries=entries, jobs=jobs, proposal=proposal,
             bank_regimes=bank, min_trades=min_trades, solid_trades=solid_trades,
+            volatility_profiles=profiles,
         )
         row = await repository.insert_learning(learning=learning)
         if row is not None:

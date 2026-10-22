@@ -140,6 +140,13 @@ class Settings(BaseSettings):
     strategy_lab_autopilot_max_builds_per_run: int = 2
     strategy_lab_autopilot_max_pending_tests: int = 4
     strategy_lab_autopilot_max_retries: int = 1
+    # Research robustness reports (docs/research-robustness.md): Volatility
+    # Intelligence and Monte Carlo stress reports of finished Test-Robot
+    # tests, computed by the robot from stored results. Off = only the
+    # operator CLI (scripts/run_research_robustness.py) creates them.
+    research_robustness_reports_enabled: bool = False
+    research_robustness_max_entries_per_run: int = 2
+    research_monte_carlo_simulations: int = 2000
     # Phase 3 autonomous learning integration. Both default off. The
     # autonomous hand-off needs the operator queue flag (same path, same
     # safety checks) and runs in the learning worker at most once per
@@ -553,6 +560,8 @@ class Settings(BaseSettings):
             ("STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN", self.strategy_lab_autopilot_max_builds_per_run, 1, 10),
             ("STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS", self.strategy_lab_autopilot_max_pending_tests, 1, 20),
             ("STRATEGY_LAB_AUTOPILOT_MAX_RETRIES", self.strategy_lab_autopilot_max_retries, 0, 3),
+            ("RESEARCH_ROBUSTNESS_MAX_ENTRIES_PER_RUN", self.research_robustness_max_entries_per_run, 1, 10),
+            ("RESEARCH_MONTE_CARLO_SIMULATIONS", self.research_monte_carlo_simulations, 100, 10_000),
         ):
             if not low <= value <= high:
                 raise ValueError(f"{name} must be between {low} and {high}")

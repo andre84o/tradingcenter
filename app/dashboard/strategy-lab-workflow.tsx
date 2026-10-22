@@ -920,6 +920,16 @@ function ResearchBasis({ p }: { p: LabProposal }) {
           {t.learning!.research_analyses && t.learning!.research_analyses.status !== "unavailable" && (
             <LearningAnalysisLine a={t.learning!.research_analyses} />
           )}
+          {(t.learning!.volatility_states_worked ?? []).length > 0 && (
+            <p>
+              {w.volatilityWorked}: {(t.learning!.volatility_states_worked ?? []).join(", ")}
+            </p>
+          )}
+          {(t.learning!.volatility_states_failed ?? []).length > 0 && (
+            <p>
+              {w.volatilityFailed}: {(t.learning!.volatility_states_failed ?? []).join(", ")}
+            </p>
+          )}
           {t.learning!.overfitting.length > 0 && (
             <p style={{ color: SAGE.AMBER }}>
               {w.overfitting}: {t.learning!.overfitting.join(" · ")}

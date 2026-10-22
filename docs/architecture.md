@@ -924,6 +924,14 @@ runs the research-only autopilot when `STRATEGY_LAB_AUTOPILOT_ENABLED=true`;
 after each Strategy Lab test in the run the robot records its learning and
 may queue the next period of a promising strategy. See
 `docs/strategy-lab-ai-discovery.md`.
+With `RESEARCH_ROBUSTNESS_REPORTS_ENABLED=true` (off by default; migration
+104, merged 2026-10-22 in #403; migration, API and Test-Robot on the VPS on `128d1da`, flag on since 2026-10-22) the robot also stores a
+Volatility Intelligence profile and a Monte Carlo stress report per
+experiment of every finished test (plus BTC/ETH together), after each test
+and at the start of `strategy_lab_maintenance`, before Strategy Lab learns
+from it; at most `RESEARCH_ROBUSTNESS_MAX_ENTRIES_PER_RUN` entries each
+time, from stored results and candles only (no backtest, no AI). See
+`docs/research-robustness.md`.
 
 **"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
 /v1/research/queue/{id}/run-now` sets `run_now_requested_at` on a `pending`
@@ -1161,11 +1169,17 @@ approve).
 
 ### Research Validation v2: validation batches and generations
 
-**Status:** implemented 2026-10-22 in the repository (branch
-`claude/lucid-keller-wumjxj`); verified by unit and API tests only. Not
-deployed: migration 103 is not applied on the VPS, and no batch has run
-against production data yet. Research only; no PAPER, Risk Guard,
-Champion, promotion or LIVE authority.
+**Status:** implemented 2026-10-22 (#401, CI fix #402). **Deployed on the
+VPS on 2026-10-22:** migration 103 through Deploy VPS `migrate`
+(`MIGRATE_OK 447c5db…`), API on `447c5db` through `deploy-api`
+(`API_RELEASE_VERIFIED 447c5db…`, rollback `ce10b2c`); the Test-Robot,
+"Kör nu" and the Strategy Lab discovery services pinned to the same release
+with `deploy/setup-research-orchestrator.sh 447c5db…` (all three
+`WorkingDirectory` and `PYTHONPATH` on
+`/opt/tradingcenter/releases/447c5db…/backend`; timers active, next test run
+09:00, next discovery 12:00). No batch has run against production data
+yet. Research only; no PAPER, Risk Guard, Champion, promotion or LIVE
+authority.
 
 A new research test is no longer one step but a **validation batch**: one
 frozen strategy version run on chronological **evaluation blocks**, all
@@ -1336,6 +1350,17 @@ a backtest: the full walk-forward window results in
 `research_validation_checkpoints` (every trade with fills, fees, slippage
 and its decision-time regime) and the historical candles the `diagnose`
 step already loads.
+
+**Relation to the robustness reports** (`docs/research-robustness.md`,
+Volatility Intelligence and Monte Carlo Stress Testing v1). They are
+separate and complementary: Monte Carlo re-orders and re-sizes the stored
+trade outcomes (path risk, cost and degraded-market multipliers) per
+experiment; this analysis gives the time-based daily CVaR, the execution
+side of costs (spread, slippage, fees, partial and skipped fills on candle
+volume) and the per-batch, development-only regime evidence the batch AI
+and the Strategy Advisor read. Volatility Intelligence groups trades by
+realized-volatility state; Regime Performance by the decision-time
+six-state `primary_regime`. Both learnings are recorded side by side.
 
 **Where it runs.** `_trade_diagnosis_for` (step 5b runner, shared by all
 five runners and the v2 runner's own `diagnose`) calls `analyze_block`
@@ -1548,8 +1573,8 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
 Since 2026-10-21 (research test profiles, above) the hub is the front of
 the semi-automatic test loop:
 
-- **Validation batches (Research Validation v2, 2026-10-22, not yet
-  deployed):** a batch card per original strategy and symbol
+- **Validation batches (Research Validation v2, 2026-10-22; API on
+  `447c5db` on the VPS):** a batch card per original strategy and symbol
   (`research-hub-batch.tsx`, `lineageCards`) shows the latest generation's
   block progress (one segment per block, the holdout outlined), status,
   development trades and net PnL, open proposals and "Kör nu". Its popup
@@ -1614,6 +1639,13 @@ the semi-automatic test loop:
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue. The operator deletion (docs/deletion.md) also offers a finished
   test whose result nothing depends on.
+- **Volatility & stress (merged 2026-10-22 in #403; on the VPS on `128d1da` since 2026-10-22):** the popup of a
+  finished test has a collapsed section "Volatility & stress (research
+  only)" that reads the stored robustness reports of each experiment
+  (`GET /v1/research/experiments/{id}/robustness`, read-only): realized
+  volatility states of the real trades, the Monte Carlo stress scenarios and
+  the BTC/ETH joint stress. It computes nothing; see
+  `docs/research-robustness.md`.
 - **Strategy Lab strategies** (2026-10-21; deployed with the API on `ae79b4f`): the strategy
   list also offers every built Strategy Lab strategy ("Strategy Lab · …",
   one entry per timeframe, symbols from its build); a Strategy Lab link
@@ -5053,9 +5085,12 @@ Benchmark rules are fixed before results are inspected:
 - its decision for a bar is based only on closes from earlier bars;
 - any transition executes at the current bar open;
 - regime labels are retrospective reporting metadata and never become strategy inputs;
+- the point-in-time realized-volatility states of Volatility Intelligence v1 (`docs/research-robustness.md`) are a separate, non-retrospective analysis of stored trades; they are not strategy inputs either;
 - high-volatility labels require at least four test windows and use the top quartile of observed test-window volatility.
 
 The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
+
+Monte Carlo Stress Testing v1 (`docs/research-robustness.md`) resamples the stored trades of these windows offline, keeping each window's capital, period and trade count. Its simulated paths are not new trades, independent evidence or additional out-of-sample windows.
 
 ### Missing symbol handling
 
