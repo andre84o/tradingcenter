@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.market_type_isolation import spot_rows_only
 
 
 ZERO = Decimal("0")
@@ -351,8 +352,13 @@ def compute_forward_outcome(
 def reconstruct_closed_trade_episodes(
     trades: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Reconstruct long-only position episodes from immutable fill rows."""
+    """Reconstruct long-only position episodes from immutable fill rows.
 
+    SPOT only: a FUTURES fill (a SELL can open a SHORT) never enters this
+    long-only reconstruction or ``trade_learning_outcomes``.
+    """
+
+    trades = spot_rows_only(trades)
     grouped: dict[
         tuple[str, str],
         list[dict[str, Any]],

@@ -102,6 +102,7 @@ def _load_rows(
                   on d.id = t.decision_id
                 where t.execution_mode = 'paper'
                   and t.simulated is true
+                  and t.market_type = 'SPOT'
                 order by
                     t.agent_id,
                     t.symbol,

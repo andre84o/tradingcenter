@@ -251,6 +251,7 @@ class PostgresLearningRepository:
                           from public.trades
                          where execution_mode = 'paper'
                            and simulated = true
+                           and market_type = 'SPOT'
                          order by agent_id, symbol,
                                   created_at, id
                         """

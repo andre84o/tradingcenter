@@ -98,6 +98,7 @@ async def _load_samples(
                   limit 1
                 ) okx on true
                 where eo.execution_mode = 'paper'
+                  and eo.market_type = 'SPOT'
                   and eo.simulated is true
                 order by ef.filled_at desc, ef.id desc
                 limit %s

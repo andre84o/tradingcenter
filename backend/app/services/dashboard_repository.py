@@ -257,6 +257,8 @@ class SupabaseDashboardRepository:
             },
             "agents": enriched_agents,
             "positions": positions,
+            # FUTURES PAPER positions exist only on PostgreSQL.
+            "futures_positions": [],
             "recent_decisions": enriched_decisions,
             "recent_trades": enriched_trades,
             "latest_intelligence": (

@@ -815,6 +815,7 @@ class PostgresAgentAdvisorRepository:
             from public.paper_positions
             where agent_id = any(%s::uuid[])
               and quantity > 0
+              and market_type = 'SPOT'
             """,
             (agent_ids,),
         )
@@ -1734,7 +1735,7 @@ class PostgresAgentAdvisorRepository:
               where decision_id = ap.decision_id
                 and agent_id = ap.agent_id
                 and side = 'buy' and execution_mode = 'paper'
-                and simulated = true
+                and simulated = true and market_type = 'SPOT'
             ) o
             cross join lateral (
               select count(*)::int as fill_count
@@ -1744,6 +1745,7 @@ class PostgresAgentAdvisorRepository:
                 and eo.agent_id = ap.agent_id
                 and eo.side = 'buy' and eo.execution_mode = 'paper'
                 and eo.simulated = true and ef.side = 'buy'
+                and eo.market_type = 'SPOT'
             ) f
             group by ap.agent_id, ap.genome_fingerprint, ap.strategy_version_id
             """,
@@ -1803,6 +1805,7 @@ class PostgresAgentAdvisorRepository:
             left join public.trade_learning_outcomes tlo
               on tlo.position_episode_id = pe.id
             where pe.closed_at is not null
+              and pe.market_type = 'SPOT'
               and pe.closed_at >= %s
               and pe.closed_at < %s
               and tlo.id is null
