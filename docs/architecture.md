@@ -1164,10 +1164,12 @@ approve).
 **Status:** implemented 2026-10-22 (#401, CI fix #402). **Deployed on the
 VPS on 2026-10-22:** migration 103 through Deploy VPS `migrate`
 (`MIGRATE_OK 447c5db…`), API on `447c5db` through `deploy-api`
-(`API_RELEASE_VERIFIED 447c5db…`, rollback `ce10b2c`). The Test-Robot and
-"Kör nu" are not yet moved to that release
-(`deploy/setup-research-orchestrator.sh 447c5db…` as root; until then the
-robot runs the earlier code). No batch has run against production data
+(`API_RELEASE_VERIFIED 447c5db…`, rollback `ce10b2c`); the Test-Robot,
+"Kör nu" and the Strategy Lab discovery services pinned to the same release
+with `deploy/setup-research-orchestrator.sh 447c5db…` (all three
+`WorkingDirectory` and `PYTHONPATH` on
+`/opt/tradingcenter/releases/447c5db…/backend`; timers active, next test run
+09:00, next discovery 12:00). No batch has run against production data
 yet. Research only; no PAPER, Risk Guard, Champion, promotion or LIVE
 authority.
 
