@@ -57,10 +57,26 @@ def test_no_runtime_path_calls_the_futures_engine():
         assert "FuturesOrderRequest(" not in text, path
 
 
+WORKER_REFERENCE = re.compile(
+    r"app[./]workers[./]futures_paper|workers/futures_paper\.py"
+    r"|tradingcenter-futures"
+)
+
+
 def test_no_systemd_unit_or_deploy_step_starts_the_worker():
+    # The worker module or a futures unit must not appear in deploy/. Reading
+    # the futures_paper_* tables (the read-only inventory mode) is allowed.
     for path in (REPO / "deploy").rglob("*"):
         if path.is_file():
-            assert "futures_paper" not in path.read_text(errors="ignore"), path
+            text = path.read_text(errors="ignore")
+            assert not WORKER_REFERENCE.search(text), path
+    assert not list((REPO / "deploy").rglob("*futures*"))
+
+
+def test_worker_reference_pattern_catches_a_start():
+    assert WORKER_REFERENCE.search("ExecStart=python -m app.workers.futures_paper")
+    assert WORKER_REFERENCE.search("tradingcenter-futures-paper.service")
+    assert not WORKER_REFERENCE.search("to_regclass('public.futures_paper_ledger_entries')")
 
 
 def test_no_live_venue_and_paper_venue_is_spot_only():

@@ -3,10 +3,18 @@
 #
 # Installed on the VPS as /usr/local/sbin/tradingcenter-deploy (root-owned)
 # and run through `sudo -n` by the deploy user. The workflow passes MODE
-# (verify | deploy-api | migrate), the full 40-hex main SHA it was dispatched
-# for and, for migrate only, one migration filename.
+# (verify | inventory | deploy-api | migrate), the full 40-hex main SHA it was
+# dispatched for and, for migrate only, one migration filename.
 #
 #   verify      read-only: repo clean, on main, origin/main == SHA
+#   inventory   read-only: the verify checks, then a KEY=value report of
+#               what actually runs (release per tradingcenter-* unit, release
+#               directories, migration ledger, schema facts, open PAPER
+#               positions/orders, allow-listed non-secret flags, public OKX
+#               USDC instruments). It pulls, stages, switches, restarts,
+#               migrates and writes nothing; psql runs with
+#               default_transaction_read_only=on. Every secret-looking .env
+#               value is scrubbed from the output (docs/manual-vps-deploy.md).
 #   deploy-api  stage the release directory for SHA (idempotent) and switch
 #               tradingcenter-api.service to it through
 #               deploy/api_release_switch.py, which verifies /health 200 and
@@ -28,9 +36,10 @@ APP=/opt/tradingcenter/app
 RELEASES=/opt/tradingcenter/releases
 STATE=/var/lib/tradingcenter-release
 DEPLOY_USER=andre
+ENV_FILE=/etc/tradingcenter/.env
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
-  echo "Usage: tradingcenter-deploy verify|deploy-api SHA | migrate SHA FILE" >&2
+  echo "Usage: tradingcenter-deploy verify|inventory|deploy-api SHA | migrate SHA FILE" >&2
   exit 2
 fi
 
@@ -39,7 +48,7 @@ SHA="$2"
 MIGRATION="${3:-}"
 
 case "$MODE" in
-  verify|deploy-api) [[ -z "$MIGRATION" ]] || { echo "$MODE takes no migration" >&2; exit 2; } ;;
+  verify|inventory|deploy-api) [[ -z "$MIGRATION" ]] || { echo "$MODE takes no migration" >&2; exit 2; } ;;
   migrate) [[ "$MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]] || { echo "migrate needs one migration filename" >&2; exit 2; } ;;
   *) echo "Invalid mode: $MODE" >&2; exit 2 ;;
 esac
@@ -70,6 +79,547 @@ if [[ "$MODE" == verify ]]; then
   echo "VERIFY_OK $SHA"
   echo "api-verified=$(cat "$STATE/api-verified" 2>/dev/null || echo none)"
   exit 0
+fi
+
+# ---------------------------------------------------------------- inventory (read-only)
+# Everything between this marker and the deploy-api / migrate marker is
+# read-only by contract (backend/tests/test_deploy_inventory_mode.py): no
+# pull, stage, switch, restart, migration, install or file write. The
+# preconditions above (on main, clean, origin/main == SHA, git fetch) are
+# exactly verify's.
+if [[ "$MODE" == inventory ]]; then
+
+# Values never leave as-is: one line per fact, spaces replaced so every line
+# stays KEY=value / key=value pairs.
+inv_val() {
+  local v="${1:-}"
+  v="${v//[$'\t\r\n ']/_}"
+  printf '%s' "${v:-none}"
+}
+
+inventory_units() {
+  local f unit
+  for f in "$APP"/deploy/systemd/tradingcenter-*; do
+    [[ -f "$f" ]] || continue
+    unit="${f##*/}"
+    [[ "$unit" =~ ^tradingcenter-[a-z0-9-]+\.(service|timer|path)$ ]] && printf '%s\n' "$unit"
+  done | LC_ALL=C sort -u
+}
+
+inventory_unit_line() {
+  local unit="$1" load active sub ufs pid wd execs dropins nrestarts triggers
+  local pinned=no release cwd="" cwd_match="n/a" release_dir="n/a"
+  load="$(systemctl show "$unit" -p LoadState --value 2>/dev/null)"
+  active="$(systemctl show "$unit" -p ActiveState --value 2>/dev/null)"
+  sub="$(systemctl show "$unit" -p SubState --value 2>/dev/null)"
+  ufs="$(systemctl show "$unit" -p UnitFileState --value 2>/dev/null)"
+  dropins="$(systemctl show "$unit" -p DropInPaths --value 2>/dev/null)"
+  if [[ "$unit" != *.service ]]; then
+    triggers="$(systemctl show "$unit" -p Triggers --value 2>/dev/null)"
+    echo "UNIT $unit load=$(inv_val "$load") active=$(inv_val "$active") sub=$(inv_val "$sub") unit_file=$(inv_val "$ufs") triggers=$(inv_val "${triggers// /,}") dropins=$(inv_val "${dropins// /,}") release=n/a(trigger-unit)"
+    return 0
+  fi
+  pid="$(systemctl show "$unit" -p MainPID --value 2>/dev/null)"
+  wd="$(systemctl show "$unit" -p WorkingDirectory --value 2>/dev/null)"
+  execs="$(systemctl show "$unit" -p ExecStart --value 2>/dev/null)"
+  nrestarts="$(systemctl show "$unit" -p NRestarts --value 2>/dev/null)"
+  [[ " $dropins " == *"/$unit.d/90-tradingcenter-release.conf "* ]] && pinned=yes
+  if [[ "$wd" =~ /opt/tradingcenter/releases/([0-9a-f]{40})(/|$) ]]; then
+    release="${BASH_REMATCH[1]}"
+  elif [[ "$execs" =~ /opt/tradingcenter/releases/([0-9a-f]{40})/ ]]; then
+    release="${BASH_REMATCH[1]}"
+  elif [[ "$pinned" == yes ]]; then
+    release="PINNED_UNPARSED"
+  else
+    release="UNPINNED(app-checkout)"
+  fi
+  if [[ "$release" =~ ^[0-9a-f]{40}$ ]]; then
+    [[ -d "$RELEASES/$release/backend" ]] && release_dir=present || release_dir=MISSING
+  fi
+  if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+    cwd="$(readlink "/proc/$pid/cwd" 2>/dev/null)"
+    if [[ -z "$cwd" ]]; then
+      cwd_match=unreadable
+    elif [[ "$cwd" == "${wd%/}" ]]; then
+      cwd_match=yes
+    else
+      cwd_match=NO
+    fi
+  fi
+  echo "UNIT $unit load=$(inv_val "$load") active=$(inv_val "$active") sub=$(inv_val "$sub") unit_file=$(inv_val "$ufs") main_pid=$(inv_val "$pid") release=$release pinned_dropin=$pinned release_dir=$release_dir working_directory=$(inv_val "$wd") main_pid_cwd=$(inv_val "$cwd") cwd_match=$cwd_match nrestarts=$(inv_val "$nrestarts") dropins=$(inv_val "${dropins// /,}")"
+}
+
+# Runs as the deploy user (who already reads the .env for migrate). Reads the
+# .env itself, prints only allow-listed non-secret flags, queries PostgreSQL
+# with default_transaction_read_only=on and calls public OKX GET endpoints.
+inventory_python() {
+  cat <<'PY'
+import hashlib, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
+
+manifest_path, env_path, migrations_dir = sys.argv[1:4]
+SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSPHRASE", "URL",
+                  "DSN", "CREDENTIAL", "PRIVATE", "COOKIE", "AUTH")
+FLAG_ALLOW_LIST = (
+    "DATABASE_BACKEND", "EXECUTION_MODE", "LIVE_TRADING_ENABLED",
+    "EXCHANGE_PROVIDER", "MARKET_DATA_PROVIDER", "MARKET_DATA_SYMBOLS",
+    "OKX_PAPER_CUTOVER_ENABLED", "OKX_VENUE_OBSERVER_ENABLED",
+    "OKX_VENUE_OBSERVER_INSTRUMENTS", "REALTIME_EXECUTION_ENABLED",
+    "PAPER_FEE_BPS", "PAPER_SLIPPAGE_BPS",
+    "OKX_FUTURES_MARKET_DATA_ENABLED", "OKX_FUTURES_ACCOUNT_READ_ENABLED",
+    "OKX_FUTURES_SYMBOLS", "OKX_FUTURES_INSTRUMENT_PINS",
+    "OKX_FUTURES_FUNDING_MODEL", "OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES",
+    "PAPER_FUTURES_EXECUTION_ENABLED", "PAPER_FUTURES_MAKER_FEE_RATE",
+    "PAPER_FUTURES_TAKER_FEE_RATE", "PAPER_FUTURES_SLIPPAGE_BPS",
+    "PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT",
+    "AGENT1_AUTONOMOUS_TRADER_ENABLED", "AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER",
+    "AGENT1_AUTONOMOUS_LEARNING_ENABLED", "AGENT1_AUTONOMOUS_VALIDATION_ENABLED",
+    "RESEARCH_ISOLATED_RUNNER_ENABLED", "PAPER_SHADOW_ENABLED",
+    "PAPER_PROMOTION_GATE_ENABLED", "PAPER_CHAMPION_ACTIVATION_ENABLED",
+    "PAPER_CHAMPION_EXECUTION_ENABLED", "PAPER_VENUE_SHADOW_ENABLED",
+)
+OKX_DEFAULT = "https://eea.okx.com"
+OKX_UA_DEFAULT = "TradingCenter-ConnectivityCheck/1.0"
+
+
+def is_secret(key):
+    return any(marker in key.upper() for marker in SECRET_MARKERS)
+
+
+def clean(value, limit=200):
+    value = re.sub(r"[\s]+", "_", str(value)).strip("_")
+    value = re.sub(r"[^\x21-\x7e]", "?", value)
+    return (value[:limit] + "...TRUNCATED") if len(value) > limit else (value or "none")
+
+
+def section(name):
+    print(f"== SECTION {name}", flush=True)
+
+
+entries = {}
+env_ok = False
+try:
+    with open(env_path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            entries[key.strip()] = value
+    env_ok = True
+except (OSError, UnicodeError) as exc:
+    env_error = type(exc).__name__
+
+# ------------------------------------------------------------- flags
+section("flags")
+if not env_ok:
+    print(f"BLOCKED: environment file unreadable by the deploy user ({env_error})")
+else:
+    for key in FLAG_ALLOW_LIST:
+        if is_secret(key):
+            print(f"flag.{key}=REDACTED_BY_POLICY")
+        elif key in entries:
+            print(f"flag.{key}={clean(entries[key])}")
+        else:
+            print(f"flag.{key}=UNSET")
+    print(f"flag_count_allow_listed={len(FLAG_ALLOW_LIST)}")
+
+# ------------------------------------------------------------- database
+manifest = []
+manifest_error = None
+try:
+    with open(manifest_path, encoding="utf-8") as handle:
+        manifest = [l.strip() for l in handle if l.strip() and not l.lstrip().startswith("#")]
+except OSError as exc:
+    manifest_error = type(exc).__name__
+
+pg_env = None
+db_block = None
+url = entries.get("DATABASE_URL", "") if env_ok else ""
+if not env_ok:
+    db_block = "environment file unreadable"
+elif not url:
+    db_block = "DATABASE_URL absent"
+else:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("postgres", "postgresql"):
+            raise ValueError("scheme")
+        query = urllib.parse.parse_qs(parts.query)
+        pg_env = {k: v for k, v in os.environ.items()
+                  if k in ("PATH", "LANG", "LC_ALL", "HOME", "USER", "LOGNAME")}
+        pg_env.update(
+            PGHOST=parts.hostname or query.get("host", ["localhost"])[0],
+            PGPORT=str(parts.port or query.get("port", ["5432"])[0]),
+            PGDATABASE=urllib.parse.unquote(parts.path.lstrip("/")),
+            PGUSER=urllib.parse.unquote(parts.username or ""),
+            PGPASSWORD=urllib.parse.unquote(parts.password or ""),
+            PGAPPNAME="tradingcenter-inventory",
+            PGCONNECT_TIMEOUT="10",
+            PGOPTIONS=("-c default_transaction_read_only=on "
+                       "-c statement_timeout=5000 -c lock_timeout=2000 "
+                       "-c idle_in_transaction_session_timeout=10000"),
+        )
+        if "sslmode" in query:
+            pg_env["PGSSLMODE"] = query["sslmode"][0]
+        for key in [k for k, v in pg_env.items() if v == ""]:
+            del pg_env[key]
+    except ValueError:
+        db_block = "DATABASE_URL is not a postgres URL"
+        pg_env = None
+
+SCRUB = [v for v in (url, pg_env.get("PGPASSWORD", "") if pg_env else "") if v]
+
+
+def psql(sql):
+    """Read-only query; returns (rows, error). Never raises."""
+    if pg_env is None:
+        return None, db_block
+    try:
+        result = subprocess.run(
+            ["psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-F", "|",
+             "-c", "set transaction read only; " + sql],
+            env=pg_env, capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"psql unavailable ({type(exc).__name__})"
+    if result.returncode != 0:
+        detail = (result.stderr.strip().splitlines() or ["no detail"])[-1]
+        for secret in SCRUB:
+            detail = detail.replace(secret, "[REDACTED]")
+        return None, f"psql exit {result.returncode}: {clean(detail, 160)}"
+    rows = [line.split("|") for line in result.stdout.splitlines() if line.strip()]
+    return rows, None
+
+
+def one(sql):
+    rows, error = psql(sql)
+    if error:
+        return None, error
+    return (rows[0] if rows else []), None
+
+
+section("database")
+probe, error = one("select current_setting('transaction_read_only'), "
+                   "current_setting('server_version_num')")
+db_ok = error is None and bool(probe)
+if not db_ok:
+    print(f"BLOCKED: database not readable ({error or 'empty probe'})")
+else:
+    print(f"db.connected=yes db.transaction_read_only={probe[0]} db.server_version_num={probe[1]}")
+
+# ------------------------------------------------------------- schema facts
+facts = {}
+if db_ok:
+    section("schema_facts")
+    checks = {
+        "ledger_table": "to_regclass('public.tradingcenter_schema_migrations') is not null",
+        "paper_positions.market_type": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='paper_positions' and column_name='market_type')",
+        "execution_orders.market_type": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='execution_orders' and column_name='market_type')",
+        "paper_accounts.reserved_margin_usd": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='paper_accounts' and column_name='reserved_margin_usd')",
+        "agent_trading_permissions": "to_regclass('public.agent_trading_permissions') is not null",
+        "futures_paper_ledger_entries": "to_regclass('public.futures_paper_ledger_entries') is not null",
+        "futures_paper_funding_events": "to_regclass('public.futures_paper_funding_events') is not null",
+        "futures_paper_liquidations": "to_regclass('public.futures_paper_liquidations') is not null",
+        "autonomous_trader_genome_versions": "to_regclass('public.autonomous_trader_genome_versions') is not null",
+        "autonomous_trader_genome_events": "to_regclass('public.autonomous_trader_genome_events') is not null",
+        "autonomous_trader_validation_runs": "to_regclass('public.autonomous_trader_validation_runs') is not null",
+        "agent_cycles.intelligence_run_id_nullable": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='agent_cycles' and column_name='intelligence_run_id' and is_nullable='YES')",
+        "agents.agent_number": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='agents' and column_name='agent_number')",
+    }
+    names = list(checks)
+    row, error = one("select " + ", ".join(f"({checks[n]})::text" for n in names))
+    if error or len(row) != len(names):
+        print(f"BLOCKED: schema facts unreadable ({error or 'shape'})")
+    else:
+        for name, value in zip(names, row):
+            facts[name] = value == "true"
+            print(f"schema.{name}={'present' if facts[name] else 'ABSENT'}")
+        print("schema.proof_106=" + ("present" if facts["agent_cycles.intelligence_run_id_nullable"] else "ABSENT") + " (agent_cycles.intelligence_run_id nullable)")
+        print("schema.proof_107=" + ("present" if facts["paper_positions.market_type"] and facts["agent_trading_permissions"] else "ABSENT") + " (paper_positions.market_type + agent_trading_permissions)")
+        print("schema.proof_108=" + ("present" if facts["futures_paper_ledger_entries"] else "ABSENT") + " (futures_paper_ledger_entries)")
+
+# ------------------------------------------------------------- migration ledger
+section("migration_ledger")
+print(f"manifest.count={len(manifest)}")
+if manifest_error:
+    print(f"BLOCKED: migration manifest unreadable at the app checkout ({manifest_error})")
+if not db_ok:
+    print("BLOCKED: database not readable; ledger unknown")
+elif not facts.get("ledger_table"):
+    print("BLOCKED: public.tradingcenter_schema_migrations does not exist")
+else:
+    rows, error = psql(
+        "select filename, status, coalesce(to_char(applied_at at time zone 'UTC', "
+        "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), 'none'), left(checksum_sha256, 12), checksum_sha256 "
+        "from public.tradingcenter_schema_migrations order by filename")
+    if error:
+        print(f"BLOCKED: ledger unreadable ({error})")
+    else:
+        ledger = {}
+        for filename, status, applied_at, short, full in rows:
+            ledger[filename] = status
+            local = os.path.join(migrations_dir, filename)
+            try:
+                with open(local, "rb") as handle:
+                    digest = hashlib.sha256(handle.read()).hexdigest()
+                match = "match" if digest == full else "DRIFT"
+            except OSError:
+                match = "no_file_at_app_head"
+            print(f"LEDGER file={clean(filename)} status={clean(status)} applied_at={applied_at} checksum12={short} checksum_vs_app_head={match}")
+        print(f"ledger.count={len(rows)}")
+        print(f"ledger.applied={sum(1 for s in ledger.values() if s == 'applied')}")
+        unresolved = sorted(f for f, s in ledger.items() if s != "applied")
+        print(f"ledger.unresolved={','.join(unresolved) or 'none'}")
+        not_in_manifest = sorted(set(ledger) - set(manifest))
+        print(f"ledger.not_in_manifest={','.join(not_in_manifest) or 'none'}")
+        unrecorded = [m for m in manifest if m not in ledger]
+        print(f"manifest.unrecorded_count={len(unrecorded)}")
+        for name in unrecorded:
+            print(f"UNRECORDED file={name}")
+        for prefix in ("105", "106", "107", "108"):
+            files = [m for m in manifest if m.startswith(prefix + "_")]
+            if not files:
+                print(f"migration.{prefix}=NOT_IN_MANIFEST")
+            for name in files:
+                print(f"migration.{prefix}={ledger.get(name, 'UNRECORDED')} file={name}")
+
+# ------------------------------------------------------------- PAPER state
+if db_ok and facts:
+    section("paper_state")
+    if facts.get("paper_positions.market_type"):
+        rows, error = psql("select market_type, count(*) from public.paper_positions where quantity > 0 group by 1 order by 1")
+    else:
+        rows, error = psql("select 'ALL(no market_type column)', count(*) from public.paper_positions where quantity > 0")
+    if error:
+        print(f"BLOCKED: open positions unreadable ({error})")
+    else:
+        for market_type, count in rows:
+            print(f"open_positions.{clean(market_type)}={count}")
+        print(f"open_positions.total={sum(int(r[1]) for r in rows)}")
+    group = "market_type || ':' || status" if facts.get("execution_orders.market_type") else "status"
+    rows, error = psql(f"select {group}, count(*) from public.execution_orders where status in ('submitted', 'partially_filled') group by 1 order by 1")
+    if error:
+        print(f"BLOCKED: execution orders unreadable ({error})")
+    else:
+        for key, count in rows:
+            print(f"unsettled_orders.{clean(key)}={count}")
+        print(f"unsettled_orders.total={sum(int(r[1]) for r in rows)}")
+    if facts.get("agent_trading_permissions"):
+        row, error = one("select count(*), count(*) filter (where futures_enabled) from public.agent_trading_permissions")
+        if error:
+            print(f"BLOCKED: agent_trading_permissions unreadable ({error})")
+        else:
+            print(f"agent_trading_permissions.rows={row[0]} agent_trading_permissions.futures_enabled={row[1]}")
+    else:
+        print("agent_trading_permissions=TABLE_ABSENT")
+    if facts.get("paper_accounts.reserved_margin_usd"):
+        row, error = one("select coalesce(sum(reserved_margin_usd), 0), count(*) filter (where reserved_margin_usd > 0) from public.paper_accounts")
+        if error:
+            print(f"BLOCKED: reserved margin unreadable ({error})")
+        else:
+            print(f"reserved_margin_usd.sum={row[0]} reserved_margin_usd.accounts_nonzero={row[1]}")
+    else:
+        print("reserved_margin_usd=COLUMN_ABSENT")
+
+    section("agent1")
+    raw_number = entries.get("AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER", "1") or "1"
+    number = int(raw_number) if raw_number.isdigit() else 1
+    print(f"agent1.agent_number={number}")
+    if not (facts.get("agents.agent_number") and facts.get("autonomous_trader_genome_versions") and facts.get("autonomous_trader_genome_events")):
+        print("agent1=TABLES_ABSENT")
+    else:
+        row, error = one(f"""
+            with a as (select id, status::text as status from public.agents where agent_number = {number}),
+            ev as (
+              select e.version_id, e.event_type, e.created_at
+              from public.autonomous_trader_genome_events e join a on e.agent_id = a.id
+              where e.event_type in ('ACTIVATED', 'ROLLED_BACK')
+              order by e.id desc limit 1)
+            select (select count(*) from a),
+                   coalesce((select id::text from a limit 1), 'none'),
+                   coalesce((select status from a limit 1), 'none'),
+                   coalesce(v.generation::text, 'NONE'),
+                   coalesce(ev.event_type, 'none'),
+                   coalesce(to_char(ev.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'none'),
+                   (select count(*) from public.autonomous_trader_genome_versions g join a on g.agent_id = a.id)
+            from (select 1) one
+            left join ev on true
+            left join public.autonomous_trader_genome_versions v on v.id = ev.version_id""")
+        if error:
+            print(f"BLOCKED: agent1 unreadable ({error})")
+        else:
+            print(f"agent1.rows={row[0]} agent1.agent_id={row[1]} agent1.status={row[2]}")
+            print(f"agent1.active_generation={row[3]} agent1.last_activation_event={row[4]} agent1.last_activation_at={row[5]} agent1.genome_versions={row[6]}")
+        if facts.get("autonomous_trader_validation_runs"):
+            rows, error = psql(f"select r.status, count(*) from public.autonomous_trader_validation_runs r join public.agents a on a.id = r.agent_id where a.agent_number = {number} group by 1 order by 1")
+            if error:
+                print(f"BLOCKED: agent1 validation runs unreadable ({error})")
+            else:
+                print("agent1.validation_runs=" + (",".join(f"{s}:{c}" for s, c in rows) or "none"))
+
+# ------------------------------------------------------------- OKX public FX facts
+section("okx_fx")
+base = OKX_DEFAULT
+raw = entries.get("OKX_API_URL", "").rstrip("/")
+if raw and re.fullmatch(r"https://[a-z0-9.-]+\.okx\.com", raw):
+    base, source = raw, "env"
+else:
+    source = "default" if not raw else "default(env_value_rejected)"
+user_agent = entries.get("OKX_HTTP_USER_AGENT", "") or OKX_UA_DEFAULT
+if not re.fullmatch(r"[A-Za-z0-9._/() -]{1,80}", user_agent):
+    user_agent = OKX_UA_DEFAULT
+print(f"okx.api_host={urllib.parse.urlsplit(base).hostname} okx.api_source={source} okx.user_agent={clean(user_agent)}")
+
+
+def okx_get(path):
+    request = urllib.request.Request(base + path, method="GET",
+                                     headers={"User-Agent": user_agent, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.loads(response.read(8_000_000).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return None, f"HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, type(exc).__name__
+    if str(payload.get("code")) != "0":
+        return None, f"okx code {clean(payload.get('code'))}: {clean(payload.get('msg', ''), 120)}"
+    return payload.get("data") or [], None
+
+
+data, error = okx_get("/api/v5/public/instruments?instType=SPOT")
+if error:
+    print(f"BLOCKED: OKX instruments unavailable ({error})")
+else:
+    usdc = sorted((d for d in data if "USDC" in (d.get("baseCcy"), d.get("quoteCcy"))),
+                  key=lambda d: d.get("instId", ""))
+    listed = {d.get("instId") for d in data}
+    print(f"okx.spot_instruments_total={len(data)} okx.usdc_instruments={len(usdc)}")
+    for item in usdc[:400]:
+        print(f"OKX_INSTRUMENT instId={clean(item.get('instId'))} base={clean(item.get('baseCcy'))} quote={clean(item.get('quoteCcy'))} state={clean(item.get('state'))}")
+    if len(usdc) > 400:
+        print(f"okx.usdc_instruments_truncated={len(usdc) - 400}")
+    for inst in ("USDC-USD", "USDC-EUR", "USDT-USDC", "BTC-USDC", "ETH-USDC"):
+        print(f"okx.listed.{inst}={'yes' if inst in listed else 'no'}")
+    if "USDC-USD" not in listed:
+        print("okx.ticker.USDC-USD=NOT_LISTED")
+    else:
+        ticker, error = okx_get("/api/v5/market/ticker?instId=USDC-USD")
+        if error or not ticker:
+            print(f"BLOCKED: USDC-USD ticker unavailable ({error or 'empty'})")
+        else:
+            t = ticker[0]
+            print(f"okx.ticker.USDC-USD bid={clean(t.get('bidPx'))} ask={clean(t.get('askPx'))} last={clean(t.get('last'))} ts={clean(t.get('ts'))}")
+PY
+}
+
+# Root-side scrub of the whole report: every value of DATABASE_URL and of any
+# secret-looking .env key (and the URL's password) becomes [REDACTED], and
+# any postgres:// connection string is replaced, whatever printed it.
+inventory_scrub_python() {
+  cat <<'PY'
+import re, sys, urllib.parse
+markers = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSPHRASE", "URL", "DSN",
+           "CREDENTIAL", "PRIVATE", "COOKIE", "AUTH")
+secrets = set()
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            value = value.strip().strip('"').strip("'")
+            if any(m in key.upper() for m in markers) and len(value) >= 6:
+                secrets.add(value)
+                try:
+                    password = urllib.parse.urlsplit(value).password
+                except ValueError:
+                    password = None
+                for candidate in (password, urllib.parse.unquote(password or "")):
+                    if candidate and len(candidate) >= 4:
+                        secrets.add(candidate)
+except (OSError, UnicodeError):
+    pass
+ordered = sorted(secrets, key=len, reverse=True)
+dsn = re.compile(r"postgres(ql)?://\S+")
+for line in sys.stdin:
+    for secret in ordered:
+        line = line.replace(secret, "[REDACTED]")
+    sys.stdout.write(dsn.sub("[REDACTED_DSN]", line))
+    sys.stdout.flush()
+PY
+}
+
+inventory_report() {
+  set +e
+  cd / || return 0
+  local head branch tree unit release_names
+  echo "INVENTORY_BEGIN $SHA"
+  echo "inventory_format=1"
+  echo "generated_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  echo "== SECTION app_checkout"
+  head="$(git_as_user rev-parse HEAD 2>/dev/null)"
+  branch="$(git_as_user branch --show-current 2>/dev/null)"
+  if [[ -z "$(as_user env GIT_OPTIONAL_LOCKS=0 git -C "$APP" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then tree=clean; else tree=DIRTY; fi
+  echo "app.head=$(inv_val "$head")"
+  echo "app.branch=$(inv_val "$branch")"
+  echo "app.tree=$tree"
+  echo "app.origin_main=$(inv_val "$(git_as_user rev-parse origin/main 2>/dev/null)")"
+  [[ "$head" == "$SHA" ]] && echo "app.head_equals_sha=yes" || echo "app.head_equals_sha=NO"
+  echo "state.api_verified=$(inv_val "$(cat "$STATE/api-verified" 2>/dev/null || echo none)")"
+  echo "state.api_rollback_sha=$(inv_val "$(cat "$STATE/api-rollback-sha" 2>/dev/null || echo none)")"
+
+  echo "== SECTION units"
+  local count=0
+  while IFS= read -r unit; do
+    inventory_unit_line "$unit"
+    count=$((count + 1))
+  done < <(inventory_units)
+  echo "units.manifest_count=$count"
+  # Installed tradingcenter-* units the checkout does not version.
+  local extras
+  extras="$(LC_ALL=C comm -13 <(inventory_units) <(systemctl list-unit-files --no-legend --plain 'tradingcenter-*' 2>/dev/null | awk '{print $1}' | LC_ALL=C sort -u) | paste -sd, -)"
+  echo "units.installed_not_in_checkout=${extras:-none}"
+
+  echo "== SECTION releases"
+  if [[ -d "$RELEASES" ]]; then
+    release_names="$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | LC_ALL=C sort)"
+    while IFS= read -r name; do
+      [[ -n "$name" ]] && echo "RELEASE_DIR $(inv_val "$name")"
+    done <<<"$release_names"
+    echo "releases.count=$(grep -c . <<<"$release_names")"
+  else
+    echo "BLOCKED: $RELEASES does not exist"
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    as_user python3 -I -c "$(inventory_python)" \
+      "$APP/backend/postgres/migrations/manifest.txt" "$ENV_FILE" \
+      "$APP/backend/postgres/migrations" 2>&1 \
+      || echo "BLOCKED: inventory python section ended with an error"
+  else
+    echo "BLOCKED: python3 missing; flags, database and OKX sections skipped"
+  fi
+
+  echo "INVENTORY_END"
+  echo "INVENTORY_OK $SHA"
+  echo "read-only: nothing pulled, staged, switched, restarted, migrated or written"
+  return 0
+}
+
+if ! inventory_report 2>&1 | python3 -I -c "$(inventory_scrub_python)" "$ENV_FILE"; then
+  echo "INVENTORY_FAILED: report or scrub failed" >&2
+  exit 1
+fi
+exit 0
 fi
 
 # ---------------------------------------------------------------- deploy-api / migrate
