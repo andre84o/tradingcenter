@@ -1341,15 +1341,38 @@ export function StrategyLabTile({
             <p className="mt-0.5 text-xs text-slate-500">{t.lab.workflow.libraryHint}</p>
           </div>
         )}
-        <label className="mb-2 flex items-center gap-2 text-xs text-slate-500">
-          <input
-            type="checkbox"
-            checked={includeUntested}
-            onChange={(e) => {
-              setIncludeUntested(e.target.checked);
-              setLabOffset(0);
-            }}
-          />
+        <label className="mb-2 flex w-fit cursor-pointer items-center gap-2 text-xs text-slate-600">
+          {/* Own light checkbox: the native one renders black when unchecked here. */}
+          <span className="relative inline-flex h-4 w-4 shrink-0">
+            <input
+              type="checkbox"
+              checked={includeUntested}
+              onChange={(e) => {
+                setIncludeUntested(e.target.checked);
+                setLabOffset(0);
+              }}
+              className="peer h-4 w-4 cursor-pointer appearance-none rounded border bg-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+              style={{
+                borderColor: includeUntested ? ACCENT : "#cbd5e1",
+                background: includeUntested ? ACCENT : "#ffffff",
+                outlineColor: ACCENT,
+              }}
+            />
+            {includeUntested && (
+              <svg
+                viewBox="0 0 16 16"
+                className="pointer-events-none absolute inset-0 h-4 w-4 text-white"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M4 8.5l2.5 2.5L12 5.5" />
+              </svg>
+            )}
+          </span>
           {t.lab.strategy.includeUntested}
         </label>
         <div className="space-y-2">
