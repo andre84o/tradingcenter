@@ -53,6 +53,13 @@ from app.services.walk_forward_runner import (
 
 VALIDATION_PROTOCOL_VERSION = "agent1-autonomous-validation-v1"
 EVIDENCE_SUPPORTED = "EVIDENCE_SUPPORTED"
+RETRYABLE_PREFLIGHT_PREFIX = "[retryable-preflight]"
+
+
+def _is_retryable_preflight_error(exc: Exception) -> bool:
+    """Retry only transient failures before historical experiments start."""
+    return isinstance(exc, (ConnectionError, TimeoutError))
+
 
 
 class AutonomousTraderValidationBlocked(RuntimeError):
@@ -310,6 +317,7 @@ async def process_autonomous_trader_validation_once(
     )
     if run is None:
         return 0
+    phase = "preflight"
     try:
         versions = await repository.get_versions_by_id(
             version_ids=[run["parent_version_id"], *run["candidate_version_ids"]]
@@ -345,6 +353,7 @@ async def process_autonomous_trader_validation_once(
             evidence_repository = PostgresEvidencePolicyRepository(
                 database_url=settings.database_url
             )
+        phase = "historical_execution"
         result = await validate_children(
             plan=plan,
             settings=settings,
@@ -399,15 +408,24 @@ async def process_autonomous_trader_validation_once(
             flush=True,
         )
     except Exception as exc:
+        retryable = (
+            phase == "preflight" and _is_retryable_preflight_error(exc)
+        )
+        error_message = f"{type(exc).__name__}: {exc}"
+        stored_error = (
+            f"{RETRYABLE_PREFLIGHT_PREFIX} {error_message}"
+            if retryable else error_message
+        )
         await repository.fail_validation(
             run_id=run["id"],
             worker_id=worker_id,
-            error=f"{type(exc).__name__}: {exc}",
+            error=stored_error,
         )
         print(
             "[research-runner] autonomous_trader_validation "
             f"run_id={run['id']} status=failed "
-            f"error={type(exc).__name__}: {exc}",
+            f"retry={'after_24h_once' if retryable else 'operator_required'} "
+            f"error={error_message}",
             flush=True,
         )
     return 1
