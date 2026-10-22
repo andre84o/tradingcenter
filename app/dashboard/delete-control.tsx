@@ -49,6 +49,7 @@ export function DeleteControl({
   onDelete,
   className = "",
   nested = false,
+  label: textLabel,
 }: {
   deletion: Deletion | undefined;
   /** Short noun for the question, e.g. t.common.delete.what.source. */
@@ -58,6 +59,9 @@ export function DeleteControl({
   className?: string;
   /** Render the trigger as a span role="button": use inside another <button>. */
   nested?: boolean;
+  /** Render a text button with this label instead of the trash icon;
+   * `className` then gives the button its full look. */
+  label?: string;
 }) {
   const td = useT().common.delete;
   const [open, setOpen] = useState(false);
@@ -159,9 +163,12 @@ export function DeleteControl({
     }
   };
 
-  const triggerClass = `inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors ${
-    allowed ? "cursor-pointer hover:bg-[#f6e8e8] hover:text-[#a8474a]" : "cursor-not-allowed opacity-40"
-  } ${className}`;
+  const triggerClass = textLabel
+    ? `${allowed ? "cursor-pointer" : "cursor-not-allowed opacity-40"} ${className}`
+    : `inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors ${
+        allowed ? "cursor-pointer hover:bg-[#f6e8e8] hover:text-[#a8474a]" : "cursor-not-allowed opacity-40"
+      } ${className}`;
+  const triggerContent = textLabel ?? <TrashIcon />;
   const triggerProps = {
     "aria-label": label,
     "aria-disabled": !allowed || undefined,
@@ -242,7 +249,7 @@ export function DeleteControl({
             else e.stopPropagation();
           }}
         >
-          <TrashIcon />
+          {triggerContent}
         </span>
       ) : (
         <button
@@ -252,7 +259,7 @@ export function DeleteControl({
           }}
           type="button"
         >
-          <TrashIcon />
+          {triggerContent}
         </button>
       )}
       {popover}

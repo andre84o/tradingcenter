@@ -296,7 +296,9 @@ T item (`strategy_lab_knowledge.learning_item`), never from the holdout
 learning, a verdict, discovery, the autopilot, the Promotion Gate or a
 Challenger.
 
-## Strategy Lab Discovery (2026-10-22, not merged)
+## Strategy Lab Discovery
+
+**Status:** merged in #410; on the VPS on `e89d018` since 2026-10-22 (API, Test-Robot and discovery). The first discovery run with the profiles is not verified yet.
 
 Discovery also reads the stored profiles directly
 (`PostgresStrategyLabKnowledgeReader.volatility_profiles`), so ordinary

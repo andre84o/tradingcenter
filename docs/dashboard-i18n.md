@@ -83,3 +83,12 @@ on the dashboard; the choice is stored per browser in `localStorage`
 - Open-ended backend codes without a fixed list (promotion-gate reason
   codes and check names, lifecycle reason codes, setup rejection codes) are
   shown readable but in English.
+
+## Dialogs
+
+Confirmations and short text input use the centered dialog in
+`app/dashboard/dialog.tsx` (`useDialog()`), never `window.confirm` or
+`window.prompt`: the browser's box cannot be translated or styled. The
+message is `text-sm`, the field and the buttons `text-xs`; the buttons are
+`common.dialog.cancel` and either `common.dialog.ok` or the action's own
+label. Deletions use `DeleteControl` instead (`docs/deletion.md`).

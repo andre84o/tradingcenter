@@ -1140,7 +1140,9 @@ the "Kör nu" service runs every test):
 - `DELETE /v1/research/queue/{id}` ("Ta bort"): removes a `pending`, `failed`
   or `skipped_insufficient_data` job. Running, completed and rejected jobs
   cannot be removed; they are the record of what was tested. The robot skips
-  an entry removed before or while it ran and continues.
+  an entry removed before or while it ran and continues. The dashboard no
+  longer calls it (the API's CORS allows only GET and POST); its "Ta bort"
+  uses the audited `POST …/delete` below.
 - `POST /v1/research/queue/{id}/delete` (operator deletion, docs/deletion.md):
   every job carries `deletion` (`{allowed, reason}`); besides pending,
   failed and skipped jobs it also deletes a `completed` or `rejected` test
@@ -1242,8 +1244,8 @@ or skipped for missing data); a failed block holds the rest, so the
 holdout always runs last. A block left `running` (orphaned) or interrupted
 by a stop goes back to `pending` at most `MAX_AUTO_RESUMES` (2) times and
 reuses its checkpoints; any other failure stays failed for "Kör igen".
-"Kör nu" marks every pending block of the batch; "Ta bort" removes a batch
-only while no block has a result; operator deletion (docs/deletion.md)
+"Kör nu" marks every pending block of the batch; "Ta bort" is shown only
+while no block has a result and uses the operator deletion below; operator deletion (docs/deletion.md)
 removes a finished batch as a whole when no later generation depends on it
 and none of its candidates is protected.
 
@@ -2648,7 +2650,7 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   validated proposals, queues their historical tests, continues only
   promising ones (the holdout once per idea) and retries a failed test a
   bounded number of times; code work, PAPER and LIVE stay manual.
-- **Volatility profiles in discovery** (2026-10-22, not merged): the stored
+- **Volatility profiles in discovery** (merged in #410; on the VPS on `e89d018` since 2026-10-22 (API, Test-Robot and discovery)): the stored
   Volatility Intelligence profile of every completed, pre-cut-off experiment
   (ordinary Research Hub tests included) is attached to the evidence item of
   that experiment as `derived_analysis` (Knowledge Bank historical test, else

@@ -50,8 +50,6 @@ import {
   nextStepPath,
   nextStepRequest,
   profileOptionLabel,
-  removePath,
-  removeRequest,
   resetPath,
   resetRequest,
   runNowPath,
@@ -899,19 +897,22 @@ function ResearchHubDetail({
               </button>
             )}
             {job.can_remove && (
-              <button
-                type="button"
-                disabled={changing}
-                onClick={() => {
-                  if (window.confirm(fill(tr.modal.removeConfirm, { entry: job.id }))) {
-                    void change(removePath(job.id), removeRequest, fill(tr.modal.removedToast, { entry: job.id }));
-                  }
+              // Same popover and audited POST …/delete as the card's trash
+              // icon (docs/deletion.md); a refusal shows in the popover.
+              <DeleteControl
+                deletion={{ allowed: !changing, reason: null }}
+                what={t.common.delete.what.test}
+                label={tr.modal.remove}
+                className="rounded-lg border border-[#c2585a] bg-white px-3 py-1.5 text-sm font-medium text-[#c2585a]"
+                onDelete={async () => {
+                  await deleteRequest(
+                    `${apiUrl}${queueDeletePath(job.id)}`,
+                    await requireAccessToken(supabase),
+                    t.common.delete,
+                  );
+                  onChanged(fill(tr.modal.removedToast, { entry: job.id }));
                 }}
-                className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
-                style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
-              >
-                {tr.modal.remove}
-              </button>
+              />
             )}
             {changeError && (
               <p className="w-full text-xs" style={{ color: SAGE.NEG }}>

@@ -19,6 +19,7 @@ import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, Label } from "./sage-live-tiles";
 import { DeleteControl } from "./delete-control";
+import { deleteRequest, queueDeletePath } from "./delete-model";
 import {
   AiAnalysisBasisView,
   AnalysisComparisonView,
@@ -38,8 +39,6 @@ import {
   classificationTone,
   declinePath,
   declineRequest,
-  removePath,
-  removeRequest,
   resetPath,
   resetRequest,
   runNowPath,
@@ -563,21 +562,23 @@ export function BatchDetail({
             </button>
           )}
           {canRemoveBatch(b) && b.blocks[0]?.entry_id && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                if (window.confirm(fill(tr.batch.removeConfirm, { entry: b.batch_id }))) {
-                  void act(removePath(b.blocks[0].entry_id as string), removeRequest, () =>
-                    fill(tr.modal.removedToast, { entry: b.batch_id }),
-                  );
-                }
+            // The delete popover and the audited POST …/delete, which removes
+            // the batch as a whole (docs/deletion.md); DELETE is not allowed
+            // by the API's CORS.
+            <DeleteControl
+              deletion={{ allowed: !busy, reason: null }}
+              what={t.common.delete.what.test}
+              label={tr.batch.removeBatch}
+              className="rounded-lg border border-[#c2585a] bg-white px-3 py-1.5 text-sm font-medium text-[#c2585a]"
+              onDelete={async () => {
+                await deleteRequest(
+                  `${apiUrl}${queueDeletePath(b.blocks[0].entry_id as string)}`,
+                  await requireAccessToken(supabase),
+                  t.common.delete,
+                );
+                onChanged(fill(tr.modal.removedToast, { entry: b.batch_id }));
               }}
-              className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
-              style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
-            >
-              {tr.batch.removeBatch}
-            </button>
+            />
           )}
           {error && (
             <p className="w-full text-xs" style={{ color: SAGE.NEG }}>
