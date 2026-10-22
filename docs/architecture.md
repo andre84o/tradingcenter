@@ -1345,10 +1345,23 @@ rollback `1a1c17d`, workers unchanged), and the Test-Robot the same day
 with `setup-research-orchestrator.sh def9e8e…`: the test, run-now and
 discovery services run from
 `/opt/tradingcenter/releases/def9e8e…/backend` (`WorkingDirectory`,
-`PYTHONPATH`, `ExecStart`), both timers active. No batch on production data
-has an analysis yet: a block gets one only when the robot's `diagnose` step
-runs this code (first test run after the move: 15:00 Europe/Stockholm), and
-tests that finished earlier show "unavailable". No migration. Research only; no PAPER, Risk
+`PYTHONPATH`, `ExecStart`), both timers active. **Backfill and v2 (#412,
+`e7c6c6e`):** API on `e7c6c6e` (Deploy VPS run 73 `DEPLOY_API_OK e7c6c6e…`,
+rollback `e89d018`). **Backfill applied on the VPS on 2026-10-22** from
+`/opt/tradingcenter/releases/e7c6c6e…/backend` for batch
+`strategy-lab-9266fe1fd179-v1-1h-btc-usd-g0` (BTC/USD, 1h, generation 0):
+dry-run first (5 of 5 blocks `ready`, 0 refused; 93 + 57 + 66 + 80 + 90 =
+386 trades, all with a point-in-time regime; base interval and entry
+timeframe 60m; 1 + 5 + 1 + 6 + 9 = 22 missing 60m candles, none at a
+day-end mark or a fill; development blocks 1–4 combined, holdout not;
+combined CVaR `ok`: VaR 95 % 0.83 %, CVaR 95 % 1.10 % daily loss; stress
+`ok`, worst scenario `combined_severe`; regime `transition` negative
+evidence over 131 trades, `range` and `low_volatility` insufficient), then
+`--apply` (`written=5 conflicts=0`, backup
+`queue.json.risk-backfill-20261022T092832Z.bak`); a second run wrote
+nothing (`computed=0 written=0 backup=None`). The batch AI analysis
+stayed `completed` and was not re-run. Blocks that finish later get the
+analysis from the robot's `diagnose`. No migration. Research only; no PAPER, Risk
 Guard, Champion, promotion or LIVE authority, and no extra AI call.
 
 Three deterministic analyses of a finished test
