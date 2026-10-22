@@ -2653,7 +2653,7 @@ class PostgresColonyRepository(_PostgresBase):
                         select 1
                           from public.agent_cycles prior
                          where prior.agent_id = %s
-                           and prior.intelligence_run_id = %s
+                           and prior.intelligence_run_id is not distinct from %s
                            and prior.allocated_ai_cost_usd > 0
                       )
                       then 0

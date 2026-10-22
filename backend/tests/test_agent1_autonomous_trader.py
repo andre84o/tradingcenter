@@ -127,9 +127,7 @@ def test_g0_is_valid_and_has_no_shared_ai_inputs():
     seed_genome = seed("conservative-day")
     assert genome["entry_threshold"] == seed_genome["entry_threshold"]
     assert genome["timeframe_weights"] == seed_genome["timeframe_weights"]
-    assert genome["higher_timeframe_entry_filter"] == seed_genome[
-        "higher_timeframe_entry_filter"
-    ]
+    assert "higher_timeframe_entry_filter" not in genome
 
 
 @pytest.mark.parametrize(
@@ -233,8 +231,20 @@ def test_she_sells_and_holds_on_her_own_score():
 
 def test_her_own_confirmation_filters_veto_entries():
     data = snapshots(0.8)
-    data["240"] = snap(-0.8, 240)  # her own 4h score is bearish
+    data["240"] = snap(-0.8, 240)
     signal = evaluate_autonomous_trader_signal(genome=g0(), snapshots=data)
+    assert signal.action == TradeAction.BUY
+    legacy = {
+        **g0(),
+        "higher_timeframe_entry_filter":
+            seed("conservative-day")["higher_timeframe_entry_filter"],
+    }
+    signal = evaluate_autonomous_trader_signal(genome=legacy, snapshots=data)
+    assert signal.action == TradeAction.BUY
+    assert signal.snapshot["higher_timeframe_entry_filter"]["enabled"] is False
+    opted_in = deepcopy(legacy)
+    opted_in["higher_timeframe_entry_filter"]["enabled"] = True
+    signal = evaluate_autonomous_trader_signal(genome=opted_in, snapshots=data)
     assert signal.action == TradeAction.HOLD
     assert "higher_timeframe_filter" in signal.snapshot["entry_vetoes"]
     volume = {**g0(), "min_volume_ratio": 2.0}
@@ -284,6 +294,24 @@ def test_strategy_is_replayable_and_loads_its_filter_timeframes():
 
 
 # ---------------------------------------------------------------- risk guard
+
+
+def test_agent1_has_no_separate_confidence_veto():
+    own = {**g0(), "entry_threshold": 0.1, "min_confidence": 0.9}
+    approved = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.2"),
+        context=risk_context(own),
+        fee_bps=Decimal("10"),
+    )
+    assert approved.approved is True
+    legacy = evaluate_risk(
+        action=TradeAction.BUY,
+        confidence=Decimal("0.2"),
+        context=risk_context(seed("conservative-day"), autonomous_trader=False),
+        fee_bps=Decimal("10"),
+    )
+    assert legacy.reason == "confidence_below_threshold"
 
 
 def test_missing_ai_confidence_critic_and_news_do_not_block_her():
@@ -773,6 +801,56 @@ def test_colony_cycle_only_agent1_trades_on_her_own_signal(monkeypatch):
     assert other["genome"] == other_genome
     # Her seed genome row is never rewritten.
     assert her["genome"] == seed("conservative-day")
+
+
+def test_agent1_decides_without_shared_intelligence(monkeypatch):
+    her = _colony_agent(AGENT_ID, 1, "conservative-day")
+    other = _colony_agent(uuid4(), 2, "momentum-day")
+    repository = _ColonyRepository([her, other])
+    autonomous = _AutonomousRepository()
+    executed = []
+
+    class MissingSharedIntelligence(_Intelligence):
+        async def get_latest_completed_run(self):
+            return None
+
+    async def no_exits(**kwargs):
+        return 0
+
+    async def lifecycle(**kwargs):
+        return "active"
+
+    async def execute(**kwargs):
+        executed.append(kwargs)
+        return True
+
+    async def no_knowledge(settings):
+        return None, "test"
+
+    monkeypatch.setattr(colony_worker, "get_settings", _colony_settings)
+    monkeypatch.setattr(colony_worker, "create_colony_repository", lambda s: repository)
+    monkeypatch.setattr(
+        colony_worker, "create_intelligence_repository",
+        lambda s: MissingSharedIntelligence(),
+    )
+    monkeypatch.setattr(colony_worker, "_process_protective_exits", no_exits)
+    monkeypatch.setattr(colony_worker, "_process_lifecycle", lifecycle)
+    monkeypatch.setattr(colony_worker, "_execute_approved", execute)
+    monkeypatch.setattr(colony_worker, "_knowledge_evidence", no_knowledge)
+    monkeypatch.setattr(
+        colony_worker, "_autonomous_trader_state", _wrap_state(autonomous),
+    )
+
+    asyncio.run(colony_worker.run_once())
+    assert [str(row["agent_id"]) for row in repository.decisions] == [str(AGENT_ID)]
+    assert repository.decisions[0]["action"] == TradeAction.BUY
+    assert repository.decisions[0]["intelligence_run_id"] is None
+    assert len(executed) == 1
+    assert repository.decisions[0]["strategy_snapshot"][
+        "runtime_decision_context"
+    ]["source_intelligence_run_id"] is None
+    asyncio.run(colony_worker.run_once())
+    assert len(repository.decisions) == 1
 
 
 def _wrap_state(autonomous):

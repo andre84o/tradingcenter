@@ -391,6 +391,10 @@ def validate_autonomous_genome(genome: Any) -> list[str]:
             or htf.get("version") != HIGHER_TIMEFRAME_ENTRY_FILTER_V1
             or not isinstance(rules, list)
             or not rules
+            or (
+                "enabled" in htf
+                and not isinstance(htf["enabled"], bool)
+            )
         ):
             errors.append("higher_timeframe_entry_filter:invalid")
         else:
@@ -509,9 +513,8 @@ def bootstrap_genome_from_seed(seed_genome: dict[str, Any]) -> dict[str, Any]:
         ),
         "risk_adaptation": dict(DEFAULT_RISK_ADAPTATION),
     }
-    htf = seed_genome.get("higher_timeframe_entry_filter")
-    if isinstance(htf, dict):
-        genome["higher_timeframe_entry_filter"] = deepcopy(htf)
+    # Never inherit Conservative Day's mandatory 4h bullish entry filter.
+    # Persisted old G0 still contains it; evaluation requires explicit opt-in.
     return genome
 
 
@@ -711,8 +714,16 @@ def evaluate_autonomous_trader_signal(
         }
         for interval, value in scores.items()
     }
+    # Old G0 has an inherited 4h filter without explicit "enabled".
+    # Treat it as disabled, while allowing validated genomes to opt in.
+    configured_htf = genome.get("higher_timeframe_entry_filter")
     htf_filter = evaluate_higher_timeframe_entry_filter(
-        genome=genome,
+        genome=(
+            genome
+            if isinstance(configured_htf, dict)
+            and configured_htf.get("enabled") is True
+            else {**genome, "higher_timeframe_entry_filter": None}
+        ),
         symbol_snapshots=own_snapshots,
     )
     primary_filter = evaluate_primary_timeframe_entry_filter(
