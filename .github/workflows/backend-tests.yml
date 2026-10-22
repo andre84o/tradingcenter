@@ -54,6 +54,11 @@ jobs:
 
       - name: Install PostgreSQL client
         run: |
+          # The runner's packages.microsoft.com source started answering 403
+          # ("no longer signed", Oct 2026) and fails apt-get update; it is
+          # not needed for postgresql-client.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+            /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
           sudo apt-get install -y postgresql-client
 
