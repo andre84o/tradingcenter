@@ -271,6 +271,9 @@ export const lab = {
         problems: "Problem",
         regimesWorked: "Fungerade i",
         regimesFailed: "Misslyckades i",
+        // English in both languages (operator decision 2026-10-22).
+        volatilityWorked: "Volatility: worked in",
+        volatilityFailed: "Volatility: failed in",
         overfitting: "Varning för överanpassning",
         technical: "Tekniska referenser",
       },
@@ -810,6 +813,9 @@ export const lab = {
         problems: "Problems",
         regimesWorked: "Worked in",
         regimesFailed: "Failed in",
+        // English in both languages (operator decision 2026-10-22).
+        volatilityWorked: "Volatility: worked in",
+        volatilityFailed: "Volatility: failed in",
         overfitting: "Overfitting warning",
         technical: "Technical references",
       },

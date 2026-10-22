@@ -88,6 +88,32 @@ def _bollinger_bands(
     return middle, middle + std * 2.0, middle - std * 2.0
 
 
+def _atr_14_series(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+) -> pd.Series:
+    """Wilder-style ATR(14) on closed candles (EWM alpha 1/14)."""
+    previous_close = close.shift(1)
+    true_range = pd.concat(
+        [
+            high - low,
+            (high - previous_close).abs(),
+            (low - previous_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    return true_range.ewm(
+        alpha=1 / 14,
+        adjust=False,
+        min_periods=14,
+    ).mean()
+
+
+def _log_returns(close: pd.Series) -> pd.Series:
+    return np.log(close / close.shift(1))
+
+
 def _adx_14_series(
     high: pd.Series,
     low: pd.Series,
@@ -229,6 +255,76 @@ def prepare_quant_frame(
     )
 
 
+# Closed candles before each volatility value is used. volatility_20_pct
+# needs 20 log returns (21 closes) and the Bollinger bandwidth 20 closes.
+# ATR(14) is an EWM whose value depends on where its history starts, so it is
+# only used after 4 x 14 candles, when the start weighs less than 2 %.
+QUANT_VOLATILITY_WARMUPS = {
+    "volatility_20_pct": 21,
+    "atr_14": 56,
+    "bollinger_bandwidth_pct": 20,
+}
+
+
+def quant_volatility_series(
+    candles: list[dict[str, Any]],
+) -> dict[str, list[Any]]:
+    """Point-in-time realized-volatility values for every closed candle.
+
+    Research only (Volatility Intelligence): the same normalization
+    (``prepare_quant_frame``) and the same indicator code as the Quant
+    snapshot (``_log_returns``, ``_atr_14_series``, ``_bollinger_bands``),
+    evaluated at each candle on that candle and its predecessors only. A
+    value inside its warm-up (``QUANT_VOLATILITY_WARMUPS``) is ``None``.
+    Units: ``volatility_20_pct`` is the population standard deviation of
+    the last 20 per-bar log returns in percent of one bar of the candles'
+    own timeframe; ``atr_pct`` is ATR(14) in percent of the close; the
+    bandwidth is (upper - lower) / middle in percent. Nothing here enters
+    the Quant score.
+    """
+    frame = prepare_quant_frame(candles)
+    close = frame["close"].astype(float)
+    high = frame["high"].astype(float)
+    low = frame["low"].astype(float)
+
+    returns = _log_returns(close).to_numpy(dtype=float)
+    volatility = np.full(len(close), np.nan)
+    window = QUANT_VOLATILITY_WARMUPS["volatility_20_pct"] - 1
+    if len(returns) > window:
+        # Same statistic as the snapshot: population std (ddof=0) of the
+        # last 20 log returns, evaluated at every candle.
+        trailing = np.lib.stride_tricks.sliding_window_view(
+            returns[1:], window
+        )
+        volatility[window:] = trailing.std(axis=1, ddof=0) * 100.0
+
+    atr = _atr_14_series(high, low, close).to_numpy(dtype=float)
+    atr[: QUANT_VOLATILITY_WARMUPS["atr_14"] - 1] = np.nan
+    middle, upper, lower = _bollinger_bands(close)
+    bandwidth = (
+        (upper - lower) / middle.where(middle > 0) * 100.0
+    ).to_numpy(dtype=float)
+    close_values = close.to_numpy(dtype=float)
+    atr_pct = np.where(close_values > 0, atr / close_values * 100.0, np.nan)
+
+    def clean(values: np.ndarray) -> list[float | None]:
+        return [
+            float(value) if np.isfinite(value) else None
+            for value in values
+        ]
+
+    return {
+        "open_time": [
+            value.to_pydatetime() for value in frame["open_time"]
+        ],
+        "close": clean(close_values),
+        "volatility_20_pct": clean(volatility),
+        "atr_14": clean(atr),
+        "atr_pct": clean(atr_pct),
+        "bollinger_bandwidth_pct": clean(bandwidth),
+    }
+
+
 def _validate_quant_request(
     *,
     interval_minutes: int,
@@ -285,20 +381,7 @@ def _compute_quant_snapshot_from_frame(
         macd_series - macd_signal_series
     )
 
-    previous_close = close.shift(1)
-    true_range = pd.concat(
-        [
-            high - low,
-            (high - previous_close).abs(),
-            (low - previous_close).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-    atr_series = true_range.ewm(
-        alpha=1 / 14,
-        adjust=False,
-        min_periods=14,
-    ).mean()
+    atr_series = _atr_14_series(high, low, close)
 
     tail_20 = frame.tail(20)
     volume_20 = tail_20["volume_base"].astype(float)
@@ -316,9 +399,7 @@ def _compute_quant_snapshot_from_frame(
         * 100.0
     )
 
-    log_returns = np.log(
-        close / close.shift(1)
-    ).dropna()
+    log_returns = _log_returns(close).dropna()
     volatility_20_pct = float(
         log_returns.tail(20).std(ddof=0) * 100.0
     )

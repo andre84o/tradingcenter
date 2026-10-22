@@ -402,6 +402,10 @@ def learning_item(row: dict[str, Any]) -> dict[str, Any]:
         "problems": list(analysis.get("problems") or [])[:5],
         "regimes_worked": list(analysis.get("regimes_worked") or [])[:3],
         "regimes_failed": list(analysis.get("regimes_failed") or [])[:3],
+        # Point-in-time realized-volatility states of the real trades
+        # (Volatility Intelligence), when a profile existed at learning time.
+        "volatility_states_worked": list(analysis.get("volatility_states_worked") or [])[:3],
+        "volatility_states_failed": list(analysis.get("volatility_states_failed") or [])[:3],
         "overfitting": analysis.get("overfitting"),
         "trades": metrics.get("trades"),
         "return_pct": _r(metrics.get("return_pct")),

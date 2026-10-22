@@ -129,6 +129,10 @@ export type TestLearning = {
   problems: string[];
   regimes_worked: string[];
   regimes_failed: string[];
+  /** Point-in-time realized-volatility states (Volatility Intelligence);
+   *  absent on older APIs and learnings without a stored profile. */
+  volatility_states_worked?: string[];
+  volatility_states_failed?: string[];
   overfitting: string[];
   evidence_status: string | null;
   created_at: string | null;

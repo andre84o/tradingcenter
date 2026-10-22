@@ -91,6 +91,8 @@ export type HubJob = {
     rejection_reason?: string | null;
     evidence_level?: string | null;
     per_symbol?: Record<string, SymbolResult> | null;
+    /** The stored experiments (one per symbol): robustness reports. */
+    experiment_ids?: (string | null)[] | null;
   } | null;
   ai_proposal?: JobProposal | null;
   /** "Ta bort": pending, failed or skipped jobs (never running or finished). */

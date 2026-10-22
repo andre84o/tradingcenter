@@ -924,6 +924,14 @@ runs the research-only autopilot when `STRATEGY_LAB_AUTOPILOT_ENABLED=true`;
 after each Strategy Lab test in the run the robot records its learning and
 may queue the next period of a promising strategy. See
 `docs/strategy-lab-ai-discovery.md`.
+With `RESEARCH_ROBUSTNESS_REPORTS_ENABLED=true` (off by default; migration
+104, implemented 2026-10-22, not deployed) the robot also stores a
+Volatility Intelligence profile and a Monte Carlo stress report per
+experiment of every finished test (plus BTC/ETH together), after each test
+and at the start of `strategy_lab_maintenance`, before Strategy Lab learns
+from it; at most `RESEARCH_ROBUSTNESS_MAX_ENTRIES_PER_RUN` entries each
+time, from stored results and candles only (no backtest, no AI). See
+`docs/research-robustness.md`.
 
 **"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
 /v1/research/queue/{id}/run-now` sets `run_now_requested_at` on a `pending`
@@ -1442,6 +1450,13 @@ the semi-automatic test loop:
   confirmation, "Ta bort" (also for a pending job); both only change the
   queue. The operator deletion (docs/deletion.md) also offers a finished
   test whose result nothing depends on.
+- **Volatility & stress (2026-10-22, not deployed):** the popup of a
+  finished test has a collapsed section "Volatility & stress (research
+  only)" that reads the stored robustness reports of each experiment
+  (`GET /v1/research/experiments/{id}/robustness`, read-only): realized
+  volatility states of the real trades, the Monte Carlo stress scenarios and
+  the BTC/ETH joint stress. It computes nothing; see
+  `docs/research-robustness.md`.
 - **Strategy Lab strategies** (2026-10-21; deployed with the API on `ae79b4f`): the strategy
   list also offers every built Strategy Lab strategy ("Strategy Lab · …",
   one entry per timeframe, symbols from its build); a Strategy Lab link
@@ -4879,9 +4894,12 @@ Benchmark rules are fixed before results are inspected:
 - its decision for a bar is based only on closes from earlier bars;
 - any transition executes at the current bar open;
 - regime labels are retrospective reporting metadata and never become strategy inputs;
+- the point-in-time realized-volatility states of Volatility Intelligence v1 (`docs/research-robustness.md`) are a separate, non-retrospective analysis of stored trades; they are not strategy inputs either;
 - high-volatility labels require at least four test windows and use the top quartile of observed test-window volatility.
 
 The framework reports per-window results, compound/mean returns, positive-window counts, worst drawdown, trade totals, strategy-minus-benchmark paired deltas and regime-grouped summaries. Correlated windows and symbols must still not be treated as statistically independent evidence.
+
+Monte Carlo Stress Testing v1 (`docs/research-robustness.md`) resamples the stored trades of these windows offline, keeping each window's capital, period and trade count. Its simulated paths are not new trades, independent evidence or additional out-of-sample windows.
 
 ### Missing symbol handling
 
