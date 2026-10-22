@@ -487,6 +487,7 @@ export const lab = {
       empty: "Ingen champion-historik.",
       champ: "champ {v}",
       chal: "chal",
+      inProgress: "Pågår: {n} av {target} observationer. Resultatet mot championen visas när provet är klart.",
     },
     challengers: {
       empty: "Inga challengers.",
@@ -1024,6 +1025,7 @@ export const lab = {
       empty: "No champion history.",
       champ: "champ {v}",
       chal: "chal",
+      inProgress: "In progress: {n} of {target} observations. The result against the champion shows when the run is complete.",
     },
     challengers: {
       empty: "No challengers.",

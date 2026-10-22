@@ -650,6 +650,9 @@ function shadowOf(c: ChallengerDetail) {
   const r = run.latest_result;
   return {
     progress,
+    observations: run.observation_count,
+    target,
+    hasResult: Boolean(r),
     champ: metricNum(r?.champion_metrics, "mean_action_quality_pct"),
     chal: metricNum(r?.challenger_metrics, "mean_action_quality_pct"),
     positive: metricNum(r?.challenger_metrics, "positive_action_rate_pct"),
@@ -1561,13 +1564,24 @@ export function ChampionChallengersTiles({
                     {labelFor(statusLabels, decision, "")}
                   </Chip>
                 </div>
-                <p className="text-xs tabular-nums text-slate-500">
-                  {fill(t.lab.champion.champ, { v: sh.champ !== null ? `${sh.champ.toFixed(0)}%` : "—" })} · {t.lab.champion.chal}{" "}
-                  <span style={{ color: sh.chal !== null && sh.champ !== null ? toneColor(sh.chal - sh.champ) : undefined }}>
-                    {sh.chal !== null ? `${sh.chal.toFixed(0)}%` : "—"}
-                  </span>{" "}
-                  · {fill(t.lab.signals, { n: sh.signals ?? "—" })}
-                </p>
+                {sh.hasResult ? (
+                  <p className="text-xs tabular-nums text-slate-500">
+                    {fill(t.lab.champion.champ, { v: sh.champ !== null ? `${sh.champ.toFixed(0)}%` : "—" })} · {t.lab.champion.chal}{" "}
+                    <span style={{ color: sh.chal !== null && sh.champ !== null ? toneColor(sh.chal - sh.champ) : undefined }}>
+                      {sh.chal !== null ? `${sh.chal.toFixed(0)}%` : "—"}
+                    </span>{" "}
+                    · {fill(t.lab.signals, { n: sh.signals ?? "—" })}
+                  </p>
+                ) : (
+                  // While the shadow run is collecting observations there is no
+                  // result yet: show how far it has come instead of dashes.
+                  <div className="mt-1 space-y-1">
+                    <Bar value={sh.progress} tone={ACCENT} />
+                    <p className="text-xs tabular-nums text-slate-500">
+                      {fill(t.lab.champion.inProgress, { n: sh.observations, target: sh.target })}
+                    </p>
+                  </div>
+                )}
               </div>
             );
           })}
