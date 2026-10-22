@@ -16,7 +16,7 @@ New research source (book, video, image, text) or a finished test
   -> DeepSeek writes a trading thesis per proposal, or abstains with a reason
   -> strict validation: thesis, real references and quotes, contradictions named,
      no invented figures; duplicate check (Python)
-  -> proposal in Strategy Lab ("AI-förslag")
+  -> proposal in Strategy Lab ("Nya förslag")
   -> operator: Approve & Build / Reject      (backend-checked operator allow-list)
      or, with STRATEGY_LAB_AUTOPILOT_ENABLED, the research-only autopilot approves it
   -> automatic build: frozen research_rule_spec_v1 candidates (existing rule engine)
@@ -393,8 +393,9 @@ mapping in `strategy-lab-proposals-model.ts`, texts in
 - The discovery line: on or off, latest run, cost today out of the cap, the budget used including reservations, and a budget-stop notice.
 - Per test: the evidence status with its reasons, and the Strategy Comparison (deltas, benchmark, evidence grades, verdict, reasons a pair is not comparable, and a link to the Research Hub for a matching test).
 - Per built timeframe: why a symbol is not testable, and the 1m profile note.
-- Tabs **AI-förslag**, **Pågår**, **Redo för test**, **Testresultat** and **Avslagna och dubbletter**. A first tab **Alla** (default) lists every proposal; after it only tabs with at least one item are shown. A chosen tab that empties falls back to **Alla**, and with no proposals at all there are no tabs.
-- The filter tabs (**Alla** first, then only non-empty steps; `StrategyLabWorkflowTabs`) sit at the top of the tile. A chosen step lists its proposals right under the tabs; with **Alla** the strategy list (**Strategibibliotek**) follows directly, and all proposals are listed in the workflow body below the list (`StrategyLabWorkflow`). Both parts share one state through `StrategyLabWorkflowProvider`.
+- Tabs **Alla** (default), **Nya förslag**, **Under arbete**, **Redo för test**, **Testresultat** and **Avslagna och dubbletter** (`WORKFLOW_TABS`). Every tab is always shown and clickable, also when empty; an empty tab shows its own message ("Inga nya strategiförslag." …) and a chosen tab stays chosen when it empties. Only **Nya förslag** carries a count: the proposals with status `proposed` that wait for a decision (`newProposalCount`), shown as "Nya förslag (3)" and as "Nya förslag" without "(0)" when there are none. A proposal leaves the count as soon as it is approved, by the operator or the autopilot (`approved`/`building`, then `ready_for_test`); rejected, duplicate, failed builds (shown under **Under arbete**), built and tested strategies are never counted. Before 2026-10-22 every tab, including **Alla**, showed its total, empty tabs were hidden and the tab row disappeared without proposals.
+- When a proposal becomes `ready_for_test` between two loads of the proposals (a manual "Godkänn & Bygg" reloads at once; an autopilot build is seen by the 60-second poll), Strategy Lab fires the window event `strategy-lab:built` (`notifyStrategyLabBuilt` in `research-hub-model.ts`); the Research Hub then re-reads `GET /v1/research/profiles`, so the new strategy is in its dropdown without a page reload. "Kör test" fires the same event before it opens the Research Hub, and the Hub reports a linked strategy as missing only against a strategy list fetched after the link.
+- The filter tabs (`StrategyLabWorkflowTabs`) sit at the top of the tile. A chosen step lists its proposals right under the tabs; with **Alla** the strategy list (**Strategibibliotek**) follows directly, and all proposals are listed in the workflow body below the list (`StrategyLabWorkflow`). Both parts share one state through `StrategyLabWorkflowProvider`.
 
 Each card shows:
 

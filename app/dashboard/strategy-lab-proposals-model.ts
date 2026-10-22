@@ -359,6 +359,32 @@ export function groupProposals(list: LabProposal[]): Record<WorkflowSection, Lab
   return out;
 }
 
+/** The workflow tabs, always all of them: an empty tab stays visible and
+ *  clickable and shows its empty message. */
+export const WORKFLOW_TABS = ["all", "proposals", "inProgress", "ready", "results", "closed"] as const;
+export type WorkflowTab = (typeof WORKFLOW_TABS)[number];
+
+/** The notification count: only new proposals waiting for a decision
+ *  (status "proposed"). Built, building, failed, rejected and tested
+ *  strategies are history or work in progress, never "new". */
+export function newProposalCount(list: Pick<LabProposal, "status">[]): number {
+  return list.filter((p) => p.status === "proposed").length;
+}
+
+/** A tab's label: only "proposals" carries a count, and only when it is
+ *  above zero ("Nya förslag (3)", "Nya förslag"); no tab is ever hidden. */
+export function tabLabel(tab: WorkflowTab, label: string, newCount: number): string {
+  return tab === "proposals" && newCount > 0 ? `${label} (${newCount})` : label;
+}
+
+/** Ids of built strategies (ready_for_test) that were not ready in the
+ *  previous load: a manual or an autopilot build just finished, so the
+ *  Research Hub must re-read its strategy list. Null on the first load. */
+export function newlyReadyIds(previous: Set<string> | null, list: Pick<LabProposal, "id" | "status">[]): string[] {
+  if (previous === null) return [];
+  return list.filter((p) => p.status === "ready_for_test" && !previous.has(p.id)).map((p) => p.id);
+}
+
 export type Tone = "pos" | "neg" | "warn" | "accent" | "neutral";
 
 export function statusTone(status: ProposalStatus | string): Tone {

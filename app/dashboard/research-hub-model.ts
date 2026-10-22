@@ -318,6 +318,15 @@ export function hubHash(target: HubTarget): string {
 
 /** Opens a Research Hub job or profile; the Hub listens to the hash. Works
  *  again when the same link is already in the address bar. */
+/** Fired by Strategy Lab when a strategy became ready for test (manual
+ *  "Approve & Build" or an autopilot build). The Research Hub re-reads its
+ *  strategy list, so the new strategy is in the dropdown without a reload. */
+export const STRATEGY_LAB_BUILT_EVENT = "strategy-lab:built";
+
+export function notifyStrategyLabBuilt(): void {
+  window.dispatchEvent(new Event(STRATEGY_LAB_BUILT_EVENT));
+}
+
 export function openInResearchHub(target: HubTarget): void {
   const hash = hubHash(target);
   if (window.location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));

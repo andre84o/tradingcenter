@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import {
   HUB_PROFILES_PATH,
   HUB_QUEUE_PATH,
+  STRATEGY_LAB_BUILT_EVENT,
+  notifyStrategyLabBuilt,
   approvePath,
   approveRequest,
   canApprove,
@@ -241,4 +243,21 @@ test("Strategy Lab profiles and the next-step call", () => {
   assert.equal(nextStepRequest("tok").method, "POST");
   assert.equal(profileOptionLabel({ label: "EMA (5m)", source: "strategy_lab" }, "Strategy Lab · {label}"), "Strategy Lab · EMA (5m)");
   assert.equal(profileOptionLabel({ label: "Mean reversion v6 (1h)", source: "profile" }, "Strategy Lab · {label}"), "Mean reversion v6 (1h)");
+});
+
+test("a Strategy Lab build tells the Research Hub to re-read its strategy list", () => {
+  const target = new EventTarget();
+  const previous = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = target;
+  let reloads = 0;
+  target.addEventListener(STRATEGY_LAB_BUILT_EVENT, () => {
+    reloads += 1;
+  });
+  try {
+    notifyStrategyLabBuilt();
+    notifyStrategyLabBuilt();
+    assert.equal(reloads, 2);
+  } finally {
+    (globalThis as { window?: unknown }).window = previous;
+  }
 });
