@@ -521,3 +521,27 @@ export function budgetNotice(
   if (limit === null || used === null || limit <= 0) return null;
   return used >= limit * 0.9 ? "near" : null;
 }
+
+/* Which symbols a built strategy can still start step 0 for. Mirrors the
+   Test-Robot queue rule (backend/app/services/research_hub_queue.py,
+   add_profile_test): a step 0 of the same profile and symbol that is
+   pending, running, completed or rejected blocks a new one, because a
+   finished test is never rerun as is. */
+const STEP0_BLOCKING_STATUSES = new Set(["pending", "running", "completed", "rejected"]);
+
+export function step0Blocker(tests: LabTest[], profileKey: string, symbol: string): LabTest | null {
+  return (
+    tests.find(
+      (t) =>
+        t.profile === profileKey &&
+        t.step === 0 &&
+        t.symbols.length === 1 &&
+        t.symbols[0] === symbol &&
+        STEP0_BLOCKING_STATUSES.has(t.status),
+    ) ?? null
+  );
+}
+
+export function startableSymbols(tests: LabTest[], profileKey: string, symbols: string[]): string[] {
+  return symbols.filter((symbol) => step0Blocker(tests, profileKey, symbol) === null);
+}

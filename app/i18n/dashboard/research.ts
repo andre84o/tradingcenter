@@ -30,6 +30,10 @@ export const research = {
       out_of_sample: "out-of-sample",
       out_of_sample_2: "out-of-sample 2",
     },
+    link: {
+      selected: "{name} förvald – välj symbol och tryck Start.",
+      missing: "Strategin finns inte bland Research Hubs profiler ({key}) och kan därför inte startas härifrån.",
+    },
     card: {
       trades: "{n} trades",
       noTrades: "trades —",
@@ -118,6 +122,10 @@ export const research = {
       in_sample: "in-sample",
       out_of_sample: "out-of-sample",
       out_of_sample_2: "out-of-sample 2",
+    },
+    link: {
+      selected: "{name} preselected – choose a symbol and press Start.",
+      missing: "This strategy is not among the Research Hub profiles ({key}), so it cannot be started from here.",
     },
     card: {
       trades: "{n} trades",

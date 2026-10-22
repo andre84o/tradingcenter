@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 
 import {
   actionPath,
+  startableSymbols,
+  step0Blocker,
+  type LabTest,
   actionRequest,
   blockerKey,
   budgetNotice,
@@ -152,4 +155,14 @@ test("learning verdicts get their tone and the falsification criterion its value
   const v = falsificationValues({ falsification: { min_trades: 30, min_net_return_pct: 0, max_drawdown_pct: 20,
     min_positive_window_share: 0.55, must_beat_buy_and_hold: true, notes: "" } });
   assert.deepEqual(v, { trades: 30, ret: 0, dd: 20, share: 55, buyHold: true });
+});
+
+test("step 0 can only be started for symbols without a pending, running, completed or rejected step 0", () => {
+  const job = (symbol: string, step: number, status: string) =>
+    ({ job_id: `${symbol}-${step}-${status}`, profile: "lab-p", timeframe: 240, symbols: [symbol], step, test_period: null,
+       status, result: null, comparable: false, tested_on_same_data: null }) as LabTest;
+  const tests = [job("BTC/USD", 0, "rejected"), job("ETH/USD", 0, "failed"), job("SOL/USD", 1, "completed")];
+  assert.deepEqual(startableSymbols(tests, "lab-p", ["BTC/USD", "ETH/USD", "SOL/USD"]), ["ETH/USD", "SOL/USD"]);
+  assert.equal(step0Blocker(tests, "lab-p", "BTC/USD")?.status, "rejected");
+  assert.deepEqual(startableSymbols(tests, "other-profile", ["BTC/USD"]), ["BTC/USD"]);
 });

@@ -17,14 +17,16 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
-import { fill, useDateLocale } from "@/app/i18n/labels";
+import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
-import { hubHash, jobState, jobTone } from "./research-hub-model";
+import { hubHash, jobState, jobTone, openInResearchHub } from "./research-hub-model";
 import { StrategyComparison } from "./strategy-comparison";
 import {
   STRATEGY_LAB_PROPOSALS_PATH,
   actionPath,
+  startableSymbols,
+  step0Blocker,
   actionRequest,
   budgetNotice,
   evidenceTone,
@@ -405,10 +407,29 @@ function ProposalCard({
                   </p>
                 ))}
               {b.timeframe_minutes === 1 && <p className="text-slate-500">{w.ready.oneMinute}</p>}
-              {b.testable_symbols.length > 0 && (
+              {b.testable_symbols.length > 0 &&
+                startableSymbols(tests, b.profile_key, b.testable_symbols).length === 0 && (
+                  <p className="text-slate-500">
+                    {fill(w.ready.alreadyTested, {
+                      symbols: b.testable_symbols.join(", "),
+                      status: b.testable_symbols
+                        .map((symbol) => step0Blocker(tests, b.profile_key, symbol)?.status)
+                        .filter(Boolean)
+                        // The Research Hub shows a rejected test as failed ("Misslyckad").
+                        .map((status) => labelFor(t.researchHub.status, status === "rejected" ? "failed" : (status as string)))
+                        .join(", "),
+                    })}
+                  </p>
+                )}
+              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && (
                 <a
                   href={hubHash({ profile: b.profile_key })}
-                  className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white"
+                  onClick={(event) => {
+                    // Re-fires when the same link is already in the address bar.
+                    event.preventDefault();
+                    openInResearchHub({ profile: b.profile_key });
+                  }}
+                  className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
                   style={{ background: SAGE.ACCENT }}
                 >
                   {w.ready.runTest}

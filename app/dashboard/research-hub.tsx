@@ -10,7 +10,7 @@
 // symbol. "Starta test" and "Godkänn förslag och kör igen" only append to
 // the queue; the nightly robot (02:00) runs the tests.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -124,6 +124,8 @@ function Select({
   );
 }
 
+const HUB_START_FORM_ID = "research-hub-start-form";
+
 export function ResearchHub({
   apiUrl,
   maxH,
@@ -138,6 +140,17 @@ export function ResearchHub({
   const tr = t.researchHub;
   const supabase = useMemo(() => createClient(), []);
   const [hubOpen, toggleHub] = usePersistentOpen("research-hub-open");
+  // Read by the hash listener (registered once), so it sees the current values.
+  const hubOpenRef = useRef(hubOpen);
+  hubOpenRef.current = hubOpen;
+  const toggleHubRef = useRef(toggleHub);
+  toggleHubRef.current = toggleHub;
+  // Brief highlight of the start form after a Strategy Lab "run test" link.
+  const [formFlash, setFormFlash] = useState(false);
+  // The profile a Strategy Lab link asked for; checked against the loaded
+  // profiles so the operator always sees whether it was preselected.
+  const [linkedProfile, setLinkedProfile] = useState<{ key: string; at: number } | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [profileKey, setProfileKey] = useState("");
   const [symbolChoice, setSymbolChoice] = useState("");
   const [starting, setStarting] = useState(false);
@@ -153,12 +166,25 @@ export function ResearchHub({
     const follow = () => {
       const target = parseHubHash(window.location.hash);
       if (!target) return;
-      if ("job" in target) setOpenId(target.job);
-      else {
-        setProfileKey(target.profile);
-        setSymbolChoice("");
+      // A link must show something: open the tile if it is collapsed.
+      if (!hubOpenRef.current) toggleHubRef.current();
+      if ("job" in target) {
+        setOpenId(target.job);
+        document.getElementById(HUB_TILE_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
       }
-      document.getElementById(HUB_TILE_ID)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setProfileKey(target.profile);
+      setSymbolChoice("");
+      setLinkedProfile({ key: target.profile, at: Date.now() });
+      setFormFlash(true);
+      window.setTimeout(() => setFormFlash(false), 1800);
+      // After the tile has rendered open: bring the preselected form into view.
+      window.setTimeout(() => {
+        (document.getElementById(HUB_START_FORM_ID) ?? document.getElementById(HUB_TILE_ID))?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 60);
     };
     follow();
     window.addEventListener("hashchange", follow);
@@ -187,6 +213,22 @@ export function ResearchHub({
     30_000,
   );
   const profile = selectedProfile(profiles.data ?? [], profileKey);
+
+  // Feedback for a Strategy Lab "run test" link once the profiles are loaded:
+  // either the strategy is preselected, or it is not a Research Hub profile
+  // (selectedProfile would otherwise silently fall back to the first one).
+  useEffect(() => {
+    if (!linkedProfile || !profiles.data) return;
+    const found = profiles.data.find((p) => p.key === linkedProfile.key);
+    if (found) {
+      setLinkError(null);
+      setToast(fill(tr.link.selected, { name: found.label }));
+    } else {
+      setToast(null);
+      setLinkError(fill(tr.link.missing, { key: linkedProfile.key }));
+    }
+    setLinkedProfile(null);
+  }, [linkedProfile, profiles.data, tr.link.selected, tr.link.missing]);
   const symbol = selectedSymbol(profile, symbolChoice);
   const firstStep = profile?.steps[0] ?? null;
   const chains = useMemo(() => jobChains(jobs.data ?? []), [jobs.data]);
@@ -242,8 +284,12 @@ export function ResearchHub({
       {/* Start form: profile and symbol only. Timeframe, period and cadence
           come from the backend profile and are shown, not chosen. */}
       <form
-        className="grid grid-cols-2 items-end gap-3 rounded-xl p-3 @2xl:grid-cols-4"
-        style={{ background: SAGE.SURFACE_ALT }}
+        id={HUB_START_FORM_ID}
+        className="grid grid-cols-2 items-end gap-3 rounded-xl p-3 transition-shadow duration-500 @2xl:grid-cols-4"
+        style={{
+          background: SAGE.SURFACE_ALT,
+          boxShadow: formFlash ? `inset 0 0 0 2px ${SAGE.ACCENT}` : "inset 0 0 0 2px transparent",
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           void start();
@@ -284,6 +330,11 @@ export function ResearchHub({
       {startError && (
         <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
           {fill(tr.form.startError, { error: startError })}
+        </p>
+      )}
+      {linkError && (
+        <p role="alert" className="mt-2 rounded-lg px-3 py-2 text-sm" style={{ background: "#f6e8e8", color: SAGE.NEG }}>
+          {linkError}
         </p>
       )}
       {toast && (

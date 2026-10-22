@@ -122,6 +122,7 @@ export const lab = {
         oneMinute:
           "1m testas bara på korta perioder (sep–okt 2023, nov–dec 2023, jan–feb 2024) med korta walk-forward-fönster (7 dagar träning, 2 dagar test).",
         runTest: "Kör test i Research Hub",
+        alreadyTested: "Steg 0 är redan testat på {symbols} ({status}). Ett avslutat test körs inte om; fortsätt från testkortet.",
         note: "Testet startar inte av sig självt. Research Hub öppnas med strategin vald; välj symbol och klicka \"Starta test\".",
       },
       results: {
@@ -658,6 +659,7 @@ export const lab = {
         oneMinute:
           "1m is tested only on short periods (Sep–Oct 2023, Nov–Dec 2023, Jan–Feb 2024) with short walk-forward windows (7 days training, 2 days test).",
         runTest: "Run test in the Research Hub",
+        alreadyTested: "Step 0 already tested on {symbols} ({status}). A finished test is not rerun as is; continue from the test card.",
         note: "The test does not start by itself. The Research Hub opens with the strategy selected; pick a symbol and click \"Start test\".",
       },
       results: {

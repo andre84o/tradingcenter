@@ -37,7 +37,7 @@ import {
   type LabRun,
   type LabStrategy,
 } from "./strategy-lab-model";
-import { hubHash, type HubTarget } from "./research-hub-model";
+import { openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 
@@ -925,12 +925,6 @@ function RunMetrics({ run }: { run: LabRun }) {
   );
 }
 
-/** Opens a Research Hub job or profile; the Hub listens to the hash. */
-function openInResearchHub(target: HubTarget) {
-  const hash = hubHash(target);
-  if (window.location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));
-  else window.location.hash = hash;
-}
 
 /** One strategy: identity, status and latest run; runs and origin inside. */
 function LabStrategyRow({ s }: { s: LabStrategy }) {
