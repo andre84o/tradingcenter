@@ -131,6 +131,21 @@ def test_reports_from_persisted_experiments_end_to_end():
         assert profile["report"]["candle_source"]["exchange"] == EXCHANGE
         assert profile["report"]["series"]["gaps"] == 0
 
+        # Strategy Lab discovery reads the stored profiles (never Monte
+        # Carlo) with the experiment they describe; both pass the
+        # provenance and holdout checks.
+        from app.services.strategy_lab_knowledge import (
+            PostgresStrategyLabKnowledgeReader,
+            select_volatility_profiles,
+        )
+        from app.services.volatility_intelligence import VOLATILITY_INTELLIGENCE_VERSION
+
+        read = run(PostgresStrategyLabKnowledgeReader(database_url=DATABASE_URL).volatility_profiles(owner_ids=[]))
+        read = [r for r in read if r["experiment_id"] in ids.values()]
+        assert {r["report_kind"] for r in read} == {"volatility_profile"} and len(read) == 2
+        chosen, excluded = select_volatility_profiles(read, version=VOLATILITY_INTELLIGENCE_VERSION)
+        assert set(chosen) == {str(i) for i in ids.values()} and excluded == {}
+
         with pytest.raises(psycopg.errors.RaiseException):
             conn.execute("update public.research_robustness_reports set status = 'READY' where experiment_id = %s",
                          (ids["BTC/USD"],))

@@ -157,6 +157,21 @@ export type KnowledgeRef = {
   return_pct?: number | null;
   trades?: number | null;
   regime?: string | null;
+  /** Evidence quality of the cited item as stored (e.g. "weak"). */
+  quality?: string | null;
+  /** A Volatility Intelligence profile behind the reference: derived
+   *  analysis of the same trades (never independent evidence). */
+  volatility?: {
+    evidence_role: string | null;
+    status: string | null;
+    worked: string[];
+    failed: string[];
+    insufficient_states: string[];
+    trades: number | null;
+    experiment_id: string | null;
+    report_version: string | null;
+    input_fingerprint: string | null;
+  } | null;
   provenance: Record<string, unknown>;
 };
 
@@ -298,6 +313,27 @@ export type ProposalsResponse = {
  *  sources (books, videos ...), earlier tests, Research Learning results,
  *  and everything that speaks against the idea. Market statistics only
  *  appear among the technical references. */
+/** The facts of a reference's volatility analysis, in display order; empty
+ *  without one. Only states the backend marked worked or failed are named
+ *  as results; thin states are listed as too few trades. */
+export function volatilityFacts(
+  v: KnowledgeRef["volatility"],
+  t: { worked: string; failed: string; insufficient: string; notReady: string; experiment: string; quality: string },
+  quality?: string | null,
+): string[] {
+  if (!v) return [];
+  const fill = (template: string, values: Record<string, string>) =>
+    template.replace(/\{(\w+)\}/g, (m, k: string) => (k in values ? values[k] : m));
+  const out: string[] = [];
+  if (v.status !== "READY") out.push(t.notReady);
+  if (v.failed.length) out.push(fill(t.failed, { states: v.failed.join(", ") }));
+  if (v.worked.length) out.push(fill(t.worked, { states: v.worked.join(", ") }));
+  if (v.insufficient_states.length) out.push(fill(t.insufficient, { states: v.insufficient_states.join(", ") }));
+  if (v.experiment_id) out.push(fill(t.experiment, { id: v.experiment_id.slice(0, 8) }));
+  if (quality) out.push(fill(t.quality, { quality }));
+  return out;
+}
+
 export function knowledgeGroups(refs: KnowledgeRef[] | undefined) {
   const out = { sources: [] as KnowledgeRef[], tests: [] as KnowledgeRef[], learnings: [] as KnowledgeRef[], against: [] as KnowledgeRef[] };
   const seen = new Set<string>();

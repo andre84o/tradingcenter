@@ -36,6 +36,7 @@ import {
   falsificationValues,
   groupProposals,
   knowledgeGroups,
+  volatilityFacts,
   learningTone,
   latestRun,
   multipleTestingWarning,
@@ -739,6 +740,13 @@ function RefLine({ r }: { r: KnowledgeRef }) {
       <span className="font-medium">{r.title ?? r.ref}</span>
       {facts.length > 0 && <span className="text-slate-500"> · {facts.join(" · ")}</span>}
       {r.claim && <p className="text-slate-500">{r.claim}</p>}
+      {r.volatility && (
+        <p data-testid="strategy-lab-ref-volatility" className="text-slate-500">
+          <span className="font-medium">{w.volatilityRef.label}</span>
+          {": "}
+          {volatilityFacts(r.volatility, w.volatilityRef, r.quality).join(" · ")}
+        </p>
+      )}
       {r.citations.map((c, i) => (
         <p key={i} className="text-slate-500">
           {c.where}: <q>{c.quote}</q> ({label(w.evidenceSource, c.evidence_type)})

@@ -296,6 +296,20 @@ T item (`strategy_lab_knowledge.learning_item`), never from the holdout
 learning, a verdict, discovery, the autopilot, the Promotion Gate or a
 Challenger.
 
+## Strategy Lab Discovery (2026-10-22, not merged)
+
+Discovery also reads the stored profiles directly
+(`PostgresStrategyLabKnowledgeReader.volatility_profiles`), so ordinary
+Research Hub tests and reports computed after a test reach it, not only
+Strategy Lab learnings. A profile is attached as `derived_analysis` to the
+evidence item that already stands for its experiment (the Knowledge Bank
+historical test, else the research result; its own `V` reference only
+without one), the original evidence quality is kept, a learning citing the
+same report keeps only the report id, and reports of the holdout or with
+missing or contradicting provenance are excluded. Monte Carlo reports are
+never read. Contract: `docs/strategy-lab-ai-discovery.md`, "Knowledge
+retrieval", "Volatility profiles".
+
 ## Not in v1
 
 - Implied volatility (no point-in-time options data).

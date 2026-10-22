@@ -2362,6 +2362,13 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   validated proposals, queues their historical tests, continues only
   promising ones (the holdout once per idea) and retries a failed test a
   bounded number of times; code work, PAPER and LIVE stay manual.
+- **Volatility profiles in discovery** (2026-10-22, not merged): the stored
+  Volatility Intelligence profile of every completed, pre-cut-off experiment
+  (ordinary Research Hub tests included) is attached to the evidence item of
+  that experiment as `derived_analysis` (Knowledge Bank historical test, else
+  research result, else its own `V` reference), never as independent
+  evidence; holdout and unverifiable reports are excluded and Monte Carlo is
+  never read. See `docs/strategy-lab-ai-discovery.md`, "Knowledge retrieval".
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 
