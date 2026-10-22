@@ -1,9 +1,13 @@
 # Agent #1 Autonomous Trader v1
 
-Status: implemented on the branch, **not activated**. Every flag below is
-`false` by default; with the flags off the colony, learning worker, research
-runner, Risk Guard and the Champion flow behave exactly as before. Migration
-`105_agent1_autonomous_trader.sql` is not applied in production yet.
+Status: on `main`, **not activated**. Every flag below is `false` by
+default; with the flags off the colony, learning worker, research runner,
+Risk Guard and the Champion flow behave exactly as before. **Production
+2026-10-22 (main `dd6b6f1`):** migration `105_agent1_autonomous_trader.sql`
+applied through the GitHub "Deploy VPS" `migrate` mode (`MIGRATE_OK`) and the
+API switched to `dd6b6f1` (`DEPLOY_API_OK`, rollback `e7c6c6e`). The workers
+(colony, learning, research-runner) were not moved and no ENV flag was set,
+so nothing runs autonomously yet.
 
 Agent #1 (`conservative-day`, G0) is the first PAPER agent that decides,
 learns and develops her own strategy. It is a bounded experiment with one
@@ -215,10 +219,10 @@ written.
 - Her share of the shared intelligence AI cost is still allocated to her like
   every agent (unchanged accounting), although she uses none of its outputs.
 
-## Deployment (not done)
+## Deployment
 
-1. Apply `105_agent1_autonomous_trader.sql` with the explicit ledger procedure
-   (`docs/migration-ledger-legacy.md`; GitHub "Deploy VPS" `migrate` mode).
+1. Done 2026-10-22: `105_agent1_autonomous_trader.sql` applied with the
+   explicit ledger procedure (GitHub "Deploy VPS" `migrate` mode).
 2. Release colony, learning, research-runner and API from a pinned release
    (`docs/staged-backend-release.md`).
 3. Look up her id: `select id, agent_number, lineage, generation from
