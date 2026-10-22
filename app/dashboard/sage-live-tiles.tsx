@@ -213,6 +213,7 @@ export function Expandable({
   onOpenChange,
   card = false,
   accent,
+  surface = "#ffffff",
   children,
 }: {
   title: ReactNode;
@@ -221,10 +222,12 @@ export function Expandable({
   /** Controlled open state (optional). */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Separate card: white surface, border and shadow (default: flat). */
+  /** Separate card: surface, border and shadow (default: flat). */
   card?: boolean;
   /** Left edge colour of a card, e.g. by severity. */
   accent?: string;
+  /** Card background (default white). */
+  surface?: string;
   children: ReactNode;
 }) {
   const [openState, setOpenState] = useState(defaultOpen);
@@ -239,7 +242,7 @@ export function Expandable({
       style={
         card
           ? {
-              background: "#ffffff",
+              background: surface,
               borderColor: BORDER,
               borderLeftWidth: accent ? 4 : 1,
               borderLeftColor: accent ?? BORDER,
@@ -248,7 +251,7 @@ export function Expandable({
       }
     >
       <button onClick={toggle} className="flex w-full items-center justify-between gap-2 text-left">
-        <span className="flex min-w-0 flex-wrap items-center gap-2">{title}</span>
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{title}</span>
         <span className="flex shrink-0 items-center gap-2">
           {right}
           <span className="text-sm text-slate-500">{open ? "–" : "+"}</span>
@@ -878,26 +881,46 @@ function RunMetrics({ run }: { run: LabRun }) {
   const bmk = num(summary.paired_deltas?.strategy_minus_buy_and_hold_mean_pct ?? null);
   const sbe = summary.selection_bias_evidence;
   const dsr = sbe?.status === "READY" ? num(sbe.deflated_sharpe_ratio ?? null) : null;
+  const ls = t.lab.strategy;
+  if (m.trade_count === 0) {
+    return <span className="block text-xs italic text-slate-500">{ls.noTradesRun}</span>;
+  }
+  // Value over label in the cost-drag box style (tile surface, grey border, thin
+  // top accent: coloured for metrics whose sign matters, grey otherwise);
+  // 4 per row in a narrow tile, 8 when the Strategy Lab tile is wide.
+  const stats: { k: string; label: string; value: string; color?: string; hint?: string }[] = [];
+  if (ret !== null) stats.push({ k: "ret", label: ls.metric.ret, value: pct(ret), color: toneColor(ret) });
+  if (net !== null)
+    stats.push({ k: "net", label: ls.metric.net, value: signUsd(net, 0), color: toneColor(net), hint: ls.history.netHint });
+  if (win !== null) stats.push({ k: "win", label: ls.metric.win, value: `${win.toFixed(0)}%` });
+  if (pf !== null) stats.push({ k: "pf", label: ls.metric.pf, value: pf.toFixed(2), color: pf >= 1 ? POS : NEG });
+  if (dd !== null) stats.push({ k: "dd", label: ls.metric.dd, value: `${dd.toFixed(1)}%`, color: NEG });
+  if (m.trade_count !== null && m.trade_count !== undefined)
+    stats.push({ k: "trades", label: ls.metric.trades, value: String(m.trade_count) });
+  if (bmk !== null) stats.push({ k: "bmk", label: ls.metric.bmk, value: pct(bmk), color: toneColor(bmk) });
+  if (dsr !== null)
+    stats.push({
+      k: "dsr",
+      label: ls.metric.dsr,
+      value: dsr.toFixed(2),
+      color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG,
+      hint: ls.dsrHint,
+    });
   return (
-    <span className="hidden flex-wrap gap-x-3 text-xs tabular-nums text-slate-500 sm:flex">
-      {ret !== null && <span style={{ color: toneColor(ret) }}>{pct(ret)}</span>}
-      {net !== null && (
-        <span style={{ color: toneColor(net) }} title={t.lab.strategy.history.netHint}>
-          {fill(t.lab.strategy.history.net, { v: signUsd(net, 0) })}
+    <span className="grid grid-cols-4 gap-1.5 @2xl:grid-cols-8">
+      {stats.map((s) => (
+        <span
+          key={s.k}
+          className="flex min-w-0 flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center"
+          style={{ background: SURFACE, borderColor: BORDER, borderTopColor: s.color ?? "#cbd5e1" }}
+          title={s.hint ?? s.label}
+        >
+          <span className="text-xs font-semibold leading-none tabular-nums" style={{ color: s.color ?? "#334155" }}>
+            {s.value}
+          </span>
+          <span className="mt-1 w-full truncate text-[10px] leading-none text-slate-500">{s.label}</span>
         </span>
-      )}
-      {win !== null && <span>{fill(t.lab.strategy.win, { n: win.toFixed(0) })}</span>}
-      {pf !== null && <span>PF {pf.toFixed(2)}</span>}
-      {dd !== null && <span style={{ color: NEG }}>{dd.toFixed(1)}%</span>}
-      {m.trade_count !== null && m.trade_count !== undefined && (
-        <span>{fill(t.lab.strategy.trades, { n: m.trade_count })}</span>
-      )}
-      {bmk !== null && <span style={{ color: toneColor(bmk) }}>bmk {pct(bmk)}</span>}
-      {dsr !== null && (
-        <span style={{ color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG }} title={t.lab.strategy.dsrHint}>
-          DSR {dsr.toFixed(2)}
-        </span>
-      )}
+      ))}
     </span>
   );
 }
@@ -928,28 +951,36 @@ function LabStrategyRow({ s }: { s: LabStrategy }) {
         date: new Date(createdIso).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }),
       })
     : null;
+  const meta = [s.lineage, s.history.symbols.join(", ") || null, runs, created].filter(Boolean).join(" · ");
   return (
     <Expandable
+      card
+      surface={SURFACE_ALT}
+      accent={ret === null || run?.metrics.trade_count === 0 ? BORDER : toneColor(ret)}
       title={
-        <>
-          <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
-          <span className="min-w-0">
-            <span className="text-sm font-semibold text-slate-800" title={s.title ?? s.id}>
+        // Three fixed rows so the card stays compact at any tile width:
+        // identity + status, one truncated meta line, then the run metrics.
+        <span className="flex w-full min-w-0 flex-col gap-1.5">
+          <span className="flex min-w-0 items-center gap-2">
+            <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={s.title ?? s.id}>
               {labStrategyName(s)}
               {s.strategy_number ? (
                 <span className="ml-1.5 font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
               ) : null}
             </span>
-            <span className="block text-xs text-slate-500">
-              {[s.lineage, s.history.symbols.join(", ") || null, runs, created].filter(Boolean).join(" · ")}
+            <span className="shrink-0">
+              <Chip tone={reusabilityTone(s.reusability.status)}>
+                {labelFor(ls.enums.reusability, s.reusability.status)}
+              </Chip>
             </span>
           </span>
-          <Chip tone={reusabilityTone(s.reusability.status)}>
-            {labelFor(ls.enums.reusability, s.reusability.status)}
-          </Chip>
-        </>
+          <span className="block truncate text-xs text-slate-500" title={meta}>
+            {meta}
+          </span>
+          {run && <RunMetrics run={run} />}
+        </span>
       }
-      right={run ? <RunMetrics run={run} /> : undefined}
     >
       <LabStrategyDetail s={s} />
     </Expandable>
@@ -1181,18 +1212,20 @@ function LabRunRow({ run }: { run: LabRun }) {
 }
 
 /** Strategy Lab + Champion & shadows, then `beforeChallengers`, then Challengers. */
-export function ResearchTiles({
+/** Strategy Lab tile (strategy library, A/B experiments, indicator
+ *  stability). Champion & shadows and Challengers are ChampionChallengersTiles,
+ *  placed separately on the page. */
+export function StrategyLabTile({
   apiUrl,
   maxH,
   labWorkflow,
-  beforeChallengers,
+  className = "md:col-span-6 xl:col-span-6",
 }: {
   apiUrl: string;
-  maxH: { strategy?: number; champion?: number; challengers?: number };
+  maxH?: number;
   /** Strategy Lab's AI proposal workflow, shown above the strategy library. */
   labWorkflow?: ReactNode;
-  /** Tiles placed between Champion & shadows and Challengers (the Research Hub). */
-  beforeChallengers?: ReactNode;
+  className?: string;
 }) {
   const t = useT();
   // Strategy Lab: one entry per strategy with every run, one request per
@@ -1233,21 +1266,15 @@ export function ResearchTiles({
 
   const ch = useChallengers(apiUrl);
   const [strategyOpen, toggleStrategy] = usePersistentOpen("strategy-lab-open");
-  const [championOpen, toggleChampion] = usePersistentOpen("champion-open");
-  const [challengersOpen, toggleChallengers] = usePersistentOpen("challengers-open");
   const latestChampion = ch.data?.history?.[0] ?? null;
-  const challengers = ch.data?.challengers ?? [];
-  const shadowed = challengers.filter((c) => c.paper_shadow_runs?.length > 0);
-  // Display labels for gate decisions and challenger statuses (lower-case keys).
-  const statusLabels: Record<string, string> = { ...t.lab.enums.challengerEvent, ...t.lab.enums.gateDecision };
 
   return (
     <>
       {/* STRATEGY LAB — with sparklines */}
       <Tile
         id="sg-strategy"
-        className={`md:col-span-4 xl:col-span-8${strategyOpen ? "" : " self-start"}`}
-        maxH={strategyOpen ? maxH.strategy : undefined}
+        className={`@container ${className}${strategyOpen ? "" : " self-start"}`}
+        maxH={strategyOpen ? maxH : undefined}
       >
         <div className={stickyHeader(strategyOpen, "mb-3 pb-3")} style={{ background: SURFACE }}>
           <CollapsibleHeader
@@ -1470,10 +1497,33 @@ export function ResearchTiles({
         </>
         )}
       </Tile>
+    </>
+  );
+}
 
+/** Champion & shadows (one third) beside Challengers (two thirds). */
+export function ChampionChallengersTiles({
+  apiUrl,
+  maxH,
+}: {
+  apiUrl: string;
+  maxH: { champion?: number; challengers?: number };
+}) {
+  const t = useT();
+  const ch = useChallengers(apiUrl);
+  const [championOpen, toggleChampion] = usePersistentOpen("champion-open");
+  const [challengersOpen, toggleChallengers] = usePersistentOpen("challengers-open");
+  const latestChampion = ch.data?.history?.[0] ?? null;
+  const challengers = ch.data?.challengers ?? [];
+  const shadowed = challengers.filter((c) => c.paper_shadow_runs?.length > 0);
+  // Display labels for gate decisions and challenger statuses (lower-case keys).
+  const statusLabels: Record<string, string> = { ...t.lab.enums.challengerEvent, ...t.lab.enums.gateDecision };
+
+  return (
+    <>
       {/* CHAMPION & SHADOWS */}
       <Tile
-        className={`md:col-span-2 xl:col-span-4${championOpen ? "" : " self-start"}`}
+        className={`md:col-span-6 xl:col-span-4${championOpen ? "" : " self-start"}`}
         maxH={championOpen ? maxH.champion : undefined}
       >
         <CollapsibleHeader open={championOpen} onToggle={toggleChampion} title="Champion & shadows" />
@@ -1524,10 +1574,12 @@ export function ResearchTiles({
         )}
       </Tile>
 
-      {beforeChallengers}
-
       {/* CHALLENGERS */}
-      <Tile id="sg-challengers" className="md:col-span-6 xl:col-span-12" maxH={challengersOpen ? maxH.challengers : undefined}>
+      <Tile
+        id="sg-challengers"
+        className={`md:col-span-6 xl:col-span-8${challengersOpen ? "" : " self-start"}`}
+        maxH={challengersOpen ? maxH.challengers : undefined}
+      >
         <CollapsibleHeader
           open={challengersOpen}
           onToggle={toggleChallengers}

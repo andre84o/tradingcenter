@@ -2044,7 +2044,7 @@ are the AI proposal decisions below (approve and build, reject, rebuild,
 code-work decision), which never start a test. A built Strategy Lab
 strategy is its own Research Hub profile, so its link is always `exact`.
 
-**Dashboard.** `app/dashboard/sage-live-tiles.tsx` (`ResearchTiles`,
+**Dashboard.** `app/dashboard/sage-live-tiles.tsx` (`StrategyLabTile`, placed beside the Research Hub as section 3; `ChampionChallengersTiles` further down;
 `LabStrategyRow`), pure mapping in `app/dashboard/strategy-lab-model.ts`
 (`npm test`), hash helpers in `app/dashboard/research-hub-model.ts`, texts
 in `t.lab.strategy` (`app/i18n/dashboard/lab.ts`, Swedish and English).

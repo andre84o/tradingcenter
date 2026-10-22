@@ -124,7 +124,16 @@ function Select({
   );
 }
 
-export function ResearchHub({ apiUrl }: { apiUrl: string }) {
+export function ResearchHub({
+  apiUrl,
+  maxH,
+  className = "md:col-span-6 xl:col-span-12",
+}: {
+  apiUrl: string;
+  /** Fixed tile height (scrolls inside), e.g. to match Strategy Lab beside it. */
+  maxH?: number;
+  className?: string;
+}) {
   const t = useT();
   const tr = t.researchHub;
   const supabase = useMemo(() => createClient(), []);
@@ -218,7 +227,11 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
   };
 
   return (
-    <Tile id="sg-research-hub" className="md:col-span-6 xl:col-span-12">
+    <Tile
+      id="sg-research-hub"
+      className={`@container ${className}${hubOpen ? "" : " self-start"}`}
+      maxH={hubOpen ? maxH : undefined}
+    >
       <div className={hubOpen ? "mb-3" : ""}>
         <CollapsibleHeader open={hubOpen} onToggle={toggleHub} title={tr.title} />
         {hubOpen && <p className="mt-0.5 text-xs text-slate-500">{tr.subtitle}</p>}
@@ -229,7 +242,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
       {/* Start form: profile and symbol only. Timeframe, period and cadence
           come from the backend profile and are shown, not chosen. */}
       <form
-        className="grid grid-cols-2 items-end gap-3 rounded-xl p-3 sm:grid-cols-4"
+        className="grid grid-cols-2 items-end gap-3 rounded-xl p-3 @2xl:grid-cols-4"
         style={{ background: SAGE.SURFACE_ALT }}
         onSubmit={(e) => {
           e.preventDefault();
@@ -237,7 +250,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
         }}
       >
         <Select
-          className="col-span-2 sm:col-span-1"
+          className="col-span-2 @2xl:col-span-1"
           label={tr.form.strategy}
           value={profile?.key ?? ""}
           onChange={setProfileKey}
@@ -252,12 +265,12 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
         <button
           type="submit"
           disabled={!profile || !symbol || starting}
-          className="col-span-2 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60 sm:col-span-1"
+          className="col-span-2 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60 @2xl:col-span-1"
           style={{ background: SAGE.ACCENT }}
         >
           {starting ? tr.form.starting : tr.form.start}
         </button>
-        <p data-testid="research-hub-rules" className="col-span-2 text-xs text-slate-500 sm:col-span-4">
+        <p data-testid="research-hub-rules" className="col-span-2 text-xs text-slate-500 @2xl:col-span-4">
           {profile && firstStep
             ? fill(profile.source === "strategy_lab" ? tr.form.labRules : tr.form.rules, {
                 timeframe: profile.timeframe,
@@ -284,7 +297,7 @@ export function ResearchHub({ apiUrl }: { apiUrl: string }) {
         </p>
       )}
 
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-4 grid grid-cols-1 gap-3 @md:grid-cols-2 @5xl:grid-cols-4">
         {chains.length === 0 ? (
           <div className="col-span-full">
             <Status s={jobs} empty={tr.empty} />

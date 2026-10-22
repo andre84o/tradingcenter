@@ -26,7 +26,8 @@ import {
   Expandable,
   Stat,
   Empty,
-  ResearchTiles,
+  StrategyLabTile,
+  ChampionChallengersTiles,
   LearningTiles,
   CalibrationTable,
   CorrelatedExposurePanel,
@@ -235,17 +236,17 @@ function TimeAgo({ value }: { value: string }) {
 /* --------------------------- left-nav sections ----------------------------- */
 const SECTIONS = [
   { id: "sg-portfolio", key: "portfolio" },
-  { id: "sg-positions", key: "positions" },
   { id: "sg-colony", key: "colony" },
-  { id: "sg-advisor", key: "advisor" },
-  { id: "sg-intel", key: "intel" },
-  { id: "sg-edge", key: "edge" },
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-research-hub", key: "researchHub" },
-  { id: "sg-challengers", key: "challengers" },
   { id: "sg-cost-drag", key: "costDrag" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
+  { id: "sg-positions", key: "positions" },
+  { id: "sg-advisor", key: "advisor" },
+  { id: "sg-intel", key: "intel" },
+  { id: "sg-edge", key: "edge" },
+  { id: "sg-challengers", key: "challengers" },
   { id: "sg-system", key: "system" },
   { id: "sg-actions", key: "actions" },
   { id: "sg-latest", key: "latest" },
@@ -520,7 +521,31 @@ export function SageDashboard({
               </AgentModal>
             )}
 
-            {/* 2. OPEN POSITIONS — wide live-risk table */}
+            {/* 2. AGENT COLONY — one card per agent, grows with the colony (scrolls inside) */}
+            <ColonyTile
+              apiUrl={apiUrl}
+              agents={agents}
+              capabilities={monitoring?.genome_capability_statuses ?? []}
+              maxH={H.colony}
+            />
+
+            {/* 3. STRATEGY LAB beside RESEARCH HUB (research test cards, detail popup
+                and AI explanation), same height; both lay out by their own width. */}
+            <StrategyLabTile
+              apiUrl={apiUrl}
+              maxH={H.strategy}
+              labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
+            />
+            <ResearchHub apiUrl={apiUrl} maxH={H.strategy} className="md:col-span-6 xl:col-span-6" />
+
+            {/* 4. COST-DRAG + INGESTION + CAPABILITY */}
+            <LearningTiles
+              apiUrl={apiUrl}
+              maxH={{ ingestion: H.ingestion }}
+            />
+            <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
+
+            {/* 5. OPEN POSITIONS — wide live-risk table */}
             <Tile id="sg-positions" className="md:col-span-6 xl:col-span-12">
               {/* Clicking the header opens or closes the tile, like the Strategy Advisor. */}
               <div
@@ -629,14 +654,6 @@ export function SageDashboard({
               </div>
               )}
             </Tile>
-
-            {/* AGENT COLONY — one card per agent, grows with the colony (scrolls inside) */}
-            <ColonyTile
-              apiUrl={apiUrl}
-              agents={agents}
-              capabilities={monitoring?.genome_capability_statuses ?? []}
-              maxH={H.colony}
-            />
 
             {/* STRATEGY ADVISOR — why agents do not trade / do not profit, and what to fix */}
             <StrategyAdvisorTile apiUrl={apiUrl} maxH={H.advisor} />
@@ -828,21 +845,11 @@ export function SageDashboard({
               )}
             </Tile>
 
-            {/* 6. STRATEGY LAB + CHAMPION & SHADOWS, RESEARCH HUB (research test cards,
-                detail popup and AI explanation), then CHALLENGERS */}
-            <ResearchTiles
+            {/* CHAMPION & SHADOWS (one third) beside CHALLENGERS (two thirds) */}
+            <ChampionChallengersTiles
               apiUrl={apiUrl}
-              maxH={{ strategy: H.strategy, champion: H.champion, challengers: H.challengers }}
-              labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
-              beforeChallengers={<ResearchHub apiUrl={apiUrl} />}
+              maxH={{ champion: H.champion, challengers: H.champion }}
             />
-
-            {/* 7. LEARNING + COST-DRAG + INGESTION + CAPABILITY */}
-            <LearningTiles
-              apiUrl={apiUrl}
-              maxH={{ ingestion: H.ingestion }}
-            />
-            <CapabilityCenterTile apiUrl={apiUrl} maxH={H.capability} />
 
             {/* 8. SYSTEM — utilization */}
             <Tile
