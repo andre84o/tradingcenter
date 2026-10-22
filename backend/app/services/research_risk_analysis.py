@@ -60,7 +60,7 @@ from functools import lru_cache
 from hashlib import sha256
 from typing import Any, Iterable, Sequence
 
-RISK_ANALYSIS_VERSION = "research-risk-analysis-v1"
+RISK_ANALYSIS_VERSION = "research-risk-analysis-v2"
 
 CONFIDENCE = 0.95
 PPM = 1_000_000
@@ -85,6 +85,12 @@ REGIME_MIN_POSITIVE_WINDOW_SHARE = 0.5
 UNKNOWN_REGIME = "unknown"
 UNVERIFIED_REGIME = "unverified"
 NON_EVIDENCE_REGIMES = frozenset({UNKNOWN_REGIME, UNVERIFIED_REGIME})
+
+# Data gaps: open-position day marks without the candle that closes at the
+# day end (stale: the last close is older, or no close at all) may make up
+# at most this share of the days with a position. Beyond it the CVaR is
+# insufficient evidence; a gap is never filled with an invented price.
+MAX_MARK_GAP_SHARE = 0.01
 
 # Liquidity stress: minimum trades for a stress result to describe the
 # strategy (same floor as the challenger gate's default).
@@ -330,15 +336,34 @@ class _Candles:
         index = bisect_right(self.times, moment) - 1
         return self.rows[index][1] if index >= 0 else None
 
+    def mark_at(self, moment: datetime) -> tuple[float | None, bool]:
+        """The last close at ``moment`` and whether it is stale: no candle
+        closed in the last interval before ``moment`` (a data gap)."""
+        index = bisect_right(self.times, moment) - 1
+        if index < 0:
+            return None, True
+        return self.rows[index][1], moment - self.times[index] >= self.step
+
+    def missing_closes(self, start: datetime, end: datetime) -> list[datetime]:
+        """Expected candle closes in ``(start, end]`` on the UTC interval grid
+        that have no candle."""
+        step_s = int(self.step.total_seconds())
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        first = int((start - epoch).total_seconds()) // step_s + 1
+        last = int((end - epoch).total_seconds()) // step_s
+        present = set(self.times)
+        return [
+            moment for moment in (epoch + timedelta(seconds=k * step_s) for k in range(first, last + 1))
+            if moment not in present
+        ]
+
     def volume_at(self, moment: datetime) -> float | None:
-        """Volume of the candle that closes at ``moment`` (the backtest fills
-        on that candle), else of the candle containing it."""
+        """Volume of the candle that closes at ``moment``: the backtest fills
+        on that candle. Without it (a data gap, or a time off the candle
+        grid) there is no volume; another candle's is never borrowed."""
         index = bisect_right(self.times, moment) - 1
         if index >= 0 and self.times[index] == moment:
             return self.rows[index][2]
-        nxt = index + 1
-        if nxt < len(self.rows) and self.times[nxt] - self.step <= moment < self.times[nxt]:
-            return self.rows[nxt][2]
         return None
 
 
@@ -374,11 +399,12 @@ def _daily_equity(
     capital: float,
     variants: Sequence[_Variant],
     candles: _Candles,
-) -> tuple[list[float], int, int]:
+) -> tuple[list[float], int, int, int]:
     """Equity at each UTC day end of a window (index 0: the start), the
-    days with exposure and the open-position days without a candle mark."""
+    days with exposure, the open-position day marks without any close
+    (marked at the entry fill) and those with a stale close (a data gap)."""
     equity = [capital]
-    active = unmarked = 0
+    active = unmarked = stale = 0
     previous = start
     taken = [v for v in variants if v.fraction > 0]
     for day_end in _day_ends(start, end):
@@ -392,16 +418,18 @@ def _daily_equity(
                     exposed = True
             elif t.entry_time <= day_end:
                 exposed = True
-                close = candles.close_at(day_end)
+                close, gap = candles.mark_at(day_end)
                 if close is None:
                     unmarked += 1
                     close = v.entry_fill
+                elif gap:
+                    stale += 1
                 value += v.fraction * t.quantity * (close - v.entry_fill) - v.entry_fee_usd
         if exposed:
             active += 1
         equity.append(value)
         previous = day_end
-    return equity, active, unmarked
+    return equity, active, unmarked, stale
 
 
 def _returns_ppm(equity: list[float]) -> list[int]:
@@ -491,6 +519,8 @@ def historical_var_cvar(
     holding_days: float | None = None,
     complete: bool = True,
     distribution: bool = True,
+    mark_gaps: int = 0,
+    exposed_days: int | None = None,
 ) -> dict[str, Any]:
     """Historical VaR and CVaR (Expected Shortfall) of daily returns, as
     positive loss percentages. ``insufficient_evidence`` (risk figures set
@@ -515,6 +545,10 @@ def historical_var_cvar(
     if tail and sum(1 for v in tail if v < 0) < min(k, MIN_TAIL_OBSERVATIONS):
         # A tail of flat days says nothing about losses.
         reasons.append("tail_mostly_flat_days")
+    exposed = active if exposed_days is None else exposed_days
+    if mark_gaps > MAX_MARK_GAP_SHARE * max(exposed, 0):
+        # Too many position days were marked without their own candle.
+        reasons.append("mark_to_market_data_gaps")
     status = INSUFFICIENT_EVIDENCE if reasons else OK
     block_length = max(math.ceil(n ** (1 / 3)) if n else 1, math.ceil(holding_days or 1))
     block_length = max(1, min(block_length, max(1, n // 4)))
@@ -543,6 +577,7 @@ def historical_var_cvar(
              "resamples": BOOTSTRAP_RESAMPLES, "seed": BOOTSTRAP_SEED}
             if interval else None
         ),
+        "mark_gaps": int(mark_gaps),
         "worst_day_pct": _r(min(values) * 100, 4) if values else None,
         "mean_daily_return_pct": _r(sum(values) / n * 100, 5) if n else None,
         "distribution": _histogram(values) if distribution else None,
@@ -697,7 +732,9 @@ def analyze_block(
     )
     daily: list[int] = []
     window_days: list[int] = []
-    active_days = unmarked_days = partial_exit_trades = trade_total = 0
+    active_days = unmarked_days = stale_marks = partial_exit_trades = trade_total = 0
+    missing_candles: list[dict[str, Any]] = []
+    fill_candles_missing = 0
     holding_days: list[float] = []
     participation_seen: set[str] = set()
     stress_rows: dict[str, dict[str, Any]] = {
@@ -723,6 +760,18 @@ def analyze_block(
         trade_total += len(trades)
         partial_exit_trades += sum(1 for t in trades if t.partial_exits)
         holding_days += [(t.exit_time - t.entry_time).total_seconds() / 86400 for t in trades]
+        if candle_index is not None:
+            gaps = candle_index.missing_closes(start, end)
+            if gaps:
+                missing_candles.append({
+                    "window_start": start.isoformat(), "missing": len(gaps),
+                    "first": [g.isoformat() for g in gaps[:5]],
+                })
+            fill_candles_missing += sum(
+                1 for t in trades
+                for moment in ((t.entry_time,) if t.protective_exit else (t.entry_time, t.exit_time))
+                if candle_index.volume_at(moment) is None
+            )
         for name, scenario in [("baseline", None), *((s.name, s) for s in scenarios)]:
             row = stress_rows[name]
             variants = []
@@ -735,7 +784,7 @@ def analyze_block(
                 row["fees_usd"] += detail["fees"]
                 row["slippage_spread_usd"] += detail["slippage_spread"]
                 row["net_pnl_usd"] += variant.net_pnl_usd
-            equity, active, unmarked = _daily_equity(
+            equity, active, unmarked, stale = _daily_equity(
                 start=start, end=end, capital=capital, variants=variants, candles=marks,
             )
             row["window_returns_pct"].append(_r(sum(v.net_pnl_usd for v in variants) / capital * 100, 6))
@@ -746,6 +795,7 @@ def analyze_block(
                 window_days.append(len(returns))
                 active_days += active
                 unmarked_days += unmarked
+                stale_marks += stale
         by_regime: dict[str, list[_Trade]] = {}
         for t in trades:
             by_regime.setdefault(t.regime, []).append(t)
@@ -753,7 +803,10 @@ def analyze_block(
             _add_regime(regimes.setdefault(name, _empty_regime()), _regime_window(group, capital))
     mean_hold = sum(holding_days) / len(holding_days) if holding_days else None
     # The block's own figures (a batch recomputes them over all its blocks).
-    risk = historical_var_cvar(daily, holding_days=mean_hold, distribution=False)
+    risk = historical_var_cvar(
+        daily, holding_days=mean_hold, distribution=False,
+        mark_gaps=unmarked_days + stale_marks, exposed_days=active_days,
+    )
     return {
         "version": RISK_ANALYSIS_VERSION,
         "inputs": {
@@ -770,7 +823,17 @@ def analyze_block(
             "window_days": window_days,
             "active_days": active_days,
             "unmarked_open_days": unmarked_days,
+            "stale_mark_days": stale_marks,
             "partial_exit_trades": partial_exit_trades,
+        },
+        # Gaps in the candles the analysis needs, reported, never filled.
+        "data_quality": {
+            "candles_available": candle_index is not None,
+            "missing_candles": sum(w["missing"] for w in missing_candles),
+            "missing_candles_by_window": missing_candles,
+            "unmarked_open_days": unmarked_days,
+            "stale_mark_days": stale_marks,
+            "fill_candles_missing": fill_candles_missing,
         },
         "risk": risk,
         "liquidity_stress": {
@@ -900,9 +963,16 @@ def _stress_summary(rows: dict[str, dict[str, Any]], trades: int) -> dict[str, A
             ),
             "edge_survives": (net > 0) if base_net > 0 else None,
         }
+        # A fill on a candle without volume cannot be stressed: the scenario
+        # is insufficient instead of assuming the order filled.
+        unknown = int(counts.get("capacity_unknown") or 0)
+        out[name]["status"] = INSUFFICIENT_EVIDENCE if unknown else OK
+        out[name]["reasons"] = [f"fill_volume_missing_for_{unknown}_trades"] if unknown else []
+        if unknown:
+            out[name]["edge_survives"] = None
     status = OK if trades >= STRESS_MIN_TRADES else INSUFFICIENT_EVIDENCE
     worst = min(
-        (n for n in out if n != "baseline"),
+        (n for n in out if n != "baseline" and out[n]["status"] == OK),
         key=lambda n: out[n]["net_pnl_usd"] if out[n]["net_pnl_usd"] is not None else 0.0,
         default=None,
     )
@@ -953,8 +1023,21 @@ def combine_blocks(blocks: Sequence[tuple[int, str, dict[str, Any] | None]]) -> 
     stress: dict[str, dict[str, Any]] = {}
     regimes: dict[str, dict[str, Any]] = {}
     halves: dict[str, dict[str, dict[str, Any]]] = {}
-    for _, kind, analysis in present:
-        daily += [int(v) for v in (analysis.get("daily") or {}).get("returns") or []]
+    quality = {"missing_candles": 0, "unmarked_open_days": 0, "stale_mark_days": 0,
+               "fill_candles_missing": 0, "unknown_blocks": []}
+    exposed_days = mark_gaps = 0
+    for number, kind, analysis in present:
+        daily_row = analysis.get("daily") or {}
+        daily += [int(v) for v in daily_row.get("returns") or []]
+        exposed_days += int(daily_row.get("active_days") or 0)
+        mark_gaps += int(daily_row.get("unmarked_open_days") or 0) + int(daily_row.get("stale_mark_days") or 0)
+        block_quality = analysis.get("data_quality")
+        if isinstance(block_quality, dict):
+            for key in ("missing_candles", "unmarked_open_days", "stale_mark_days", "fill_candles_missing"):
+                quality[key] += int(block_quality.get(key) or 0)
+        else:
+            # Computed before v2: the gaps were not recorded.
+            quality["unknown_blocks"].append(number)
         inputs = analysis.get("inputs") or {}
         trades += int(inputs.get("trades") or 0)
         if inputs.get("mean_holding_days") is not None:
@@ -979,7 +1062,10 @@ def combine_blocks(blocks: Sequence[tuple[int, str, dict[str, Any] | None]]) -> 
             _add_regime(half.setdefault(kind, _empty_regime()), row)
     weight = sum(n for _, n in holds)
     mean_hold = sum(h * n for h, n in holds) / weight if weight else None
-    risk = historical_var_cvar(daily, holding_days=mean_hold, complete=not missing)
+    risk = historical_var_cvar(
+        daily, holding_days=mean_hold, complete=not missing,
+        mark_gaps=mark_gaps, exposed_days=exposed_days,
+    )
     regime_rows = {}
     for name, row in sorted(regimes.items()):
         split = {k: halves[name].get(k, _empty_regime()) for k in (DEVELOPMENT_KIND, VALIDATION_KIND)}
@@ -1003,6 +1089,7 @@ def combine_blocks(blocks: Sequence[tuple[int, str, dict[str, Any] | None]]) -> 
         "blocks": [n for n, _, _ in ordered],
         "missing_blocks": missing,
         "trades": trades,
+        "data_quality": quality,
         "risk": risk,
         "liquidity_stress": stress_summary,
         "regimes": {
@@ -1066,15 +1153,16 @@ def ai_summary(combined: dict[str, Any] | None) -> dict[str, Any]:
         "status": combined.get("status"),
         "risk": {k: risk.get(k) for k in (
             "status", "reasons", "observations", "active_days", "effective_observations",
-            "var_95_pct", "cvar_95_pct", "cvar_95_ci_90_pct", "worst_day_pct",
+            "var_95_pct", "cvar_95_pct", "cvar_95_ci_90_pct", "worst_day_pct", "mark_gaps",
         )},
+        "data_quality": combined.get("data_quality"),
         "liquidity_stress": {
             "status": stress.get("status"),
             "worst_scenario": stress.get("worst_scenario"),
             "edge_survives_all": stress.get("edge_survives_all"),
             "scenarios": {
                 name: {k: row.get(k) for k in (
-                    "net_pnl_usd", "net_pnl_change_pct_of_baseline", "executable_share",
+                    "status", "net_pnl_usd", "net_pnl_change_pct_of_baseline", "executable_share",
                     "max_drawdown_pct", "edge_survives",
                 )}
                 for name, row in (stress.get("scenarios") or {}).items()

@@ -35,6 +35,9 @@ export type RiskAnalysis = {
 export type StressCounts = { requested: number; full: number; partial: number; skipped: number; capacity_unknown: number };
 
 export type StressScenarioRow = {
+  /** "insufficient_evidence" when a fill candle had no volume (v2). */
+  status?: EvidenceStatus | string;
+  reasons?: string[];
   assumptions?: Record<string, number>;
   trades: StressCounts;
   executable_share: number | null;
@@ -87,6 +90,14 @@ export type ResearchAnalysis = {
   blocks: number[];
   missing_blocks: number[];
   trades?: number;
+  /** Candle gaps the analysis met (v2); reported, never filled. */
+  data_quality?: {
+    missing_candles: number;
+    unmarked_open_days: number;
+    stale_mark_days: number;
+    fill_candles_missing: number;
+    unknown_blocks: number[];
+  } | null;
   risk?: RiskAnalysis;
   liquidity_stress?: StressAnalysis;
   regimes?: {
@@ -244,6 +255,20 @@ export function proposalBasis(
 ): { used: string[]; unsupported: string[] } {
   const row = (stored?.proposals ?? []).find((p) => p.index === index);
   return { used: row?.analyses_used ?? [], unsupported: row?.unsupported_analyses ?? [] };
+}
+
+/** The data gaps worth a line, or null when there were none. */
+export function dataGaps(analysis: ResearchAnalysis | null | undefined) {
+  const q = analysis?.data_quality;
+  if (!q) return null;
+  const marks = (q.stale_mark_days ?? 0) + (q.unmarked_open_days ?? 0);
+  if (!q.missing_candles && !marks && !q.fill_candles_missing && !(q.unknown_blocks ?? []).length) return null;
+  return {
+    missingCandles: q.missing_candles ?? 0,
+    gapMarks: marks,
+    fillCandlesMissing: q.fill_candles_missing ?? 0,
+    unknownBlocks: q.unknown_blocks ?? [],
+  };
 }
 
 /** "trades_below_20" -> "trades below 20". */

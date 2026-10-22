@@ -18,6 +18,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import sys
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -221,6 +222,28 @@ class Queue:
             result = mutate(payload)
             self._write(payload)
             return result
+
+    def apply(
+        self,
+        mutate: Callable[[dict[str, Any]], Any],
+        *,
+        backup_to: Path | None = None,
+    ) -> tuple[Any, bool]:
+        """Like ``update``, but writes only when ``mutate`` changed the
+        payload, and first copies the current file to ``backup_to`` (under
+        the same lock, so the backup is exactly what was replaced). Returns
+        ``(mutate's result, written)``."""
+        with locked(self.lock_path):
+            payload = self._read()
+            before = json.dumps(payload, sort_keys=True, default=str)
+            result = mutate(payload)
+            if json.dumps(payload, sort_keys=True, default=str) == before:
+                return result, False
+            if backup_to is not None and self.path.exists():
+                backup_to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.path, backup_to)
+            self._write(payload)
+            return result, True
 
     def update_entry(self, entry_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         def mutate(payload: dict[str, Any]) -> dict[str, Any]:

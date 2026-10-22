@@ -1353,7 +1353,8 @@ Guard, Champion, promotion or LIVE authority, and no extra AI call.
 
 Three deterministic analyses of a finished test
 (`backend/app/services/research_risk_analysis.py`,
-`research-risk-analysis-v1`). They reuse what already exists and never run
+`research-risk-analysis-v2` since the backfill, see "Data gaps" and
+"Backfill" below). They reuse what already exists and never run
 a backtest: the full walk-forward window results in
 `research_validation_checkpoints` (every trade with fills, fees, slippage
 and its decision-time regime) and the historical candles the `diagnose`
@@ -1409,6 +1410,21 @@ days. With sufficient evidence a 90 % moving-block bootstrap interval
 (500 resamples, fixed seed, block length max(n^(1/3), mean holding days))
 is added. `is_safety_rating` is always false: a favourable CVaR never
 classifies a strategy as safe, and no UI text calls one safe.
+
+**Data gaps (v2).** A gap in the candles is reported and never filled.
+Per block `data_quality` counts the missing candles on the base interval's
+UTC grid inside the windows, the position days whose day-end mark has no
+candle of its own (`stale_mark_days`: the last close is older than one
+interval; `unmarked_open_days`: no close at all, marked at the entry fill)
+and the fills whose candle is missing (`fill_candles_missing`). When gap
+marks exceed 1 % of the days with a position (`MAX_MARK_GAP_SHARE`) the
+CVaR is `insufficient_evidence` with `mark_to_market_data_gaps`. A fill
+candle without volume is looked up exactly (the candle closing at the fill
+time, as the backtest fills; another candle's volume is never borrowed);
+a volume scenario with such a trade is `insufficient_evidence`
+(`fill_volume_missing_for_<n>_trades`), has no `edge_survives` and is never
+the worst scenario. Blocks analysed with v1 carry no gap counts and are
+listed as `data_quality.unknown_blocks`.
 
 **Liquidity stress.** Each trade is re-priced with its own recorded costs
 (slippage per side from its fills, the fee rate from its fees) plus the
@@ -1529,6 +1545,81 @@ generations, rankings, learning, advisor, unchanged inputs, no authority);
 the analyses) and the API together; the learning worker reads the queue for
 the advisor only if it can read `RESEARCH_ORCHESTRATOR_QUEUE_PATH`
 (otherwise the advisor shows the analyses as unavailable).
+
+**Backfill** (`backend/app/services/research_risk_backfill.py`,
+`backend/scripts/backfill_research_risk_analysis.py`,
+`research-risk-backfill-v1`). Blocks that finished before the robot
+computed the analysis get it from their **own persisted experiment**:
+`research_experiment_windows.result` of the experiment in the block's
+`result.experiments` (never the candidate's latest validation checkpoints,
+which a later block of the same candidate replaces). Before using it the
+backfill verifies the link and refuses (`refused` with reasons, nothing
+written) when it does not hold: exactly one experiment for the symbol,
+status `completed`, same symbol and candidate, every window inside the
+block's period, the same windows (index, period, return, trades) as the
+block's stored gate rows (or totals), and a trade sample that reconciles
+(`research_trade_sample`, no fatal issue). Candles are those of the
+backtest's base interval (`strategy.interval_minutes` of the stored
+windows, which can differ from the entry timeframe; both are reported),
+loaded through `load_research_timeframe_candles`; an entry off that
+interval's grid refuses the block. The analysis is the unchanged
+`analyze_block` plus `provenance` (source, experiment, candidate, base and
+entry timeframe, candle source). Every block is analysed alone, the holdout
+too, as the robot stores it; `development_analysis` combines blocks 1–4 only,
+so the holdout never reaches the AI evidence, a ranking or a learning.
+
+Writes: dry-run by default. `--apply` holds the robot's run lock (exits 75
+while a test run is active, like an overlapping timer), then one locked
+queue update (`Queue.apply`) that copies the queue file to
+`queue.json.risk-backfill-<UTC timestamp>.bak` first and writes only
+`result.research_analysis[<symbol>]` of entries whose state is unchanged
+since they were read (`entry_fingerprint`, everything but the analysis;
+a changed entry is `conflict_entry_changed`, never overwritten). A check
+inside the update refuses the whole write if anything but the analysis
+would change. Idempotent: a block with an analysis is `already_present`,
+a recorded failure (`{"status": "unavailable"}`) is kept unless
+`--retry-unavailable`; a run with nothing to write does not touch the file.
+It never runs a backtest or an AI call, and a batch whose AI analysis is
+`completed` is not analysed again. A Strategy Lab batch whose result gets an
+analysis is learned from once more (Research Learning is append-only and
+keyed by the result fingerprint, so the earlier learning stays). The
+report (`--output`) lists per block the action, the checks (experiment,
+windows, trades, base and entry timeframe, point-in-time regime coverage,
+missing candles, gap marks, fills without volume) and per batch what the
+Research Hub would show (`batches_after`: development blocks, holdout not
+combined, AI analysis status). Exit code 1 when a block was refused or a
+write conflicted.
+
+VPS procedure (as `andre`, outside the robot's slots 03/09/15/21 and the
+discovery slots 00/06/12/18):
+
+```bash
+cd /opt/tradingcenter/releases/<sha with the backfill>/backend
+set -a; source /etc/tradingcenter/.env; set +a
+.venv/bin/python scripts/backfill_research_risk_analysis.py --batch-id <id> \
+  --output /tmp/risk-backfill-dry.json                 # dry-run: read, compute, print
+# check: every block "ready", refused=0, checks per block, batches_after
+.venv/bin/python scripts/backfill_research_risk_analysis.py --batch-id <id> --apply \
+  --output /tmp/risk-backfill-apply.json
+.venv/bin/python scripts/backfill_research_risk_analysis.py --batch-id <id>   # again: already_present
+# rollback (only the analyses were added): restore the backup, but only
+# while no robot run, API action or discovery has written the queue since
+# (compare its mtime with the backup's); otherwise those changes are lost
+# cp /var/lib/tradingcenter/research-orchestrator/queue.json.risk-backfill-<ts>.bak \
+#    /var/lib/tradingcenter/research-orchestrator/queue.json
+```
+
+The API needs no restart: it reads the queue on every request.
+
+**Tests** (backfill). `backend/tests/test_research_risk_backfill.py`
+(dry-run, identical to `analyze_block` on the experiment's own windows,
+base interval vs entry timeframe, apply writes only the analysis, backup,
+idempotence, recorded failures, concurrent change, run lock, no new AI
+analysis, refused links: other candidate, changed windows, window outside
+the block, missing experiment, unknown or inconsistent base interval, off
+grid entries; data gaps: missing fill candle, stale day-end marks beyond
+and within tolerance; holdout never combined, ranked or in the AI payload;
+no authority).
 
 ### Capability Center (dashboard)
 

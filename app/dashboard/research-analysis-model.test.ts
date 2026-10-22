@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   analysisState,
   bestWorst,
+  dataGaps,
   distributionBars,
   evidenceTone,
   fmtPct,
@@ -193,4 +194,25 @@ test("the analysis texts are English in both languages and share every key", () 
   assert.equal(researchAnalysis.en.insufficientEvidence, "Insufficient Evidence");
   // No text calls a strategy safe.
   assert.ok(!/\bis safe\b|\bsafe strategy\b/i.test(JSON.stringify(researchAnalysis.en)));
+});
+
+test("data gaps are shown only when there were any, and scenario statuses carry through", () => {
+  assert.equal(dataGaps(analysis()), null);
+  assert.equal(
+    dataGaps(analysis({ data_quality: { missing_candles: 0, unmarked_open_days: 0, stale_mark_days: 0, fill_candles_missing: 0, unknown_blocks: [] } })),
+    null,
+  );
+  assert.deepEqual(
+    dataGaps(analysis({ data_quality: { missing_candles: 22, unmarked_open_days: 0, stale_mark_days: 2, fill_candles_missing: 1, unknown_blocks: [3] } })),
+    { missingCandles: 22, gapMarks: 2, fillCandlesMissing: 1, unknownBlocks: [3] },
+  );
+  const rows = stressRows({
+    status: "ok",
+    reasons: [],
+    worst_scenario: null,
+    edge_survives_all: null,
+    scenarios: { thin_order_book: scenario(1, { status: "insufficient_evidence", reasons: ["fill_volume_missing_for_1_trades"], edge_survives: null }) },
+  });
+  assert.equal(rows[0].status, "insufficient_evidence");
+  assert.equal(reasonText("mark_to_market_data_gaps", researchAnalysis.en.reasons), "too many position days without their own candle (data gaps)");
 });

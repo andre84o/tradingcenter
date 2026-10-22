@@ -117,9 +117,14 @@ def test_failed_or_skipped_jobs_can_run_again_or_be_removed():
     detail = hub.split("function ResearchHubDetail", 1)[1]
     assert "{job.can_reset && (" in detail and "{job.can_remove && (" in detail
     assert "change(resetPath(job.id), resetRequest" in detail
-    assert "window.confirm(fill(tr.modal.removeConfirm" in detail
+    # "Ta bort" in the popup is the shared delete popover and the audited
+    # POST …/delete (docs/deletion.md), not a browser confirm box.
+    remove = detail.split("{job.can_remove && (", 1)[1].split("{changeError && (", 1)[0]
+    assert "<DeleteControl" in remove and "window.confirm" not in detail
+    assert "deleteRequest(" in remove and "queueDeletePath(job.id)" in remove
     assert '@protected_api.post("/research/queue/{entry_id}/reset")' in main
     assert '@protected_api.delete("/research/queue/{entry_id}")' in main
+    assert '@protected_api.post("/research/queue/{entry_id}/delete")' in main
 
 
 def test_research_hub_texts_exist_in_both_languages():

@@ -15,6 +15,7 @@ import { SAGE } from "./sage-ui";
 import { Chip, Label } from "./sage-live-tiles";
 import {
   bestWorst,
+  dataGaps,
   distributionBars,
   evidenceTone,
   fmtPct,
@@ -190,6 +191,12 @@ function StressSection({ analysis }: { analysis: ResearchAnalysis }) {
               <tr key={r.name} className="border-t" style={{ borderColor: SAGE.BORDER }}>
                 <td className="py-0.5 pr-2">
                   <span className={r.baseline ? "font-semibold" : ""}>{a.stress.names[r.name] ?? r.name.replace(/_/g, " ")}</span>
+                  {r.status === "insufficient_evidence" && (
+                    <span className="ml-1">
+                      <Chip tone="warn">{a.insufficientEvidence}</Chip>
+                      <span className="block text-[11px] text-slate-400">{(r.reasons ?? []).map((x) => reasonText(x, a.reasons)).join(" · ")}</span>
+                    </span>
+                  )}
                   {!r.baseline && (
                     <span className="block text-[11px] text-slate-400">{assumptionsText(r.assumptions, a.stress.assumptions)}</span>
                   )}
@@ -285,6 +292,21 @@ function RegimeSection({ analysis }: { analysis: ResearchAnalysis }) {
   );
 }
 
+function DataGapsLine({ analysis }: { analysis: ResearchAnalysis }) {
+  const a = useLabels();
+  const gaps = dataGaps(analysis);
+  if (!gaps) return null;
+  return (
+    <p data-testid="research-analysis-data-gaps" className="text-xs" style={{ color: SAGE.AMBER }}>
+      {(gaps.missingCandles > 0 || gaps.gapMarks > 0 || gaps.fillCandlesMissing > 0) &&
+        fill(a.dataGaps, { candles: gaps.missingCandles, marks: gaps.gapMarks, fills: gaps.fillCandlesMissing })}
+      {gaps.unknownBlocks.length > 0 && (
+        <span className="block">{fill(a.dataGapsUnknown, { blocks: gaps.unknownBlocks.join(", ") })}</span>
+      )}
+    </p>
+  );
+}
+
 /** The three analyses of one batch (development blocks only). */
 export function ResearchAnalysisPanel({ analysis }: { analysis: ResearchAnalysis }) {
   const a = useLabels();
@@ -296,6 +318,7 @@ export function ResearchAnalysisPanel({ analysis }: { analysis: ResearchAnalysis
           {fill(a.missingBlocks, { blocks: analysis.missing_blocks.join(", ") })}
         </p>
       )}
+      <DataGapsLine analysis={analysis} />
       <RiskSection analysis={analysis} />
       <StressSection analysis={analysis} />
       <RegimeSection analysis={analysis} />
