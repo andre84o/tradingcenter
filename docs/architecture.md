@@ -3914,7 +3914,26 @@ approvals, sufficient decisions with the finding absent (reachability), a
 different inactivity classification, or for profitability findings at least
 10 closed outcomes **and** 5 new current-strategy outcomes since the issue
 was last seen (a finding that only left the 30-day window proves nothing).
-Problem types without a probe never resolve on their own. Two clean
+Since the 2026-10-22 follow-up every probe re-checks **the detection
+condition itself** on current values, because a finding can also be absent
+when the advisor skipped the agent or a source: `agent_capital_eroding` is
+clean only when the report row's net equity and birth capital are readable,
+the change is above −10 % and the lifecycle state is readable and not
+`PROBATION` (shared `capital_erosion_state` in `agent_advisor.py`; unreadable
+capital or lifecycle → `source_unavailable`, `RETIRED`/`DEAD` →
+`not_observed`); Risk Guard probes apply the detection's own
+`entry_block_code` to buy requests, approvals and rejections (a still
+≥ 50 % rejected agent is not clean); execution probes read the findings'
+own counts (`approved_buy_decisions`, `missing_buy_orders`,
+`unfilled_buy_orders` in the agent row) instead of "some buys filled";
+`risk_evaluations_missing_for_decisions` needs evaluations; the halt-reason
+schema probe needs the constraint to allow `CHAMPION_HEALTH_DEGRADED`
+(`halt_reason_constraint_ok`), not merely a readable schema; the settings
+probes read the flags (`learning_enabled`, `IMPROVEMENT_LOOP_FLAGS`, the
+parameter-evolution runner or no queued advisor run) instead of returning
+clean; a legacy-genome probe needs a readable genome identity; and every
+agent flow, risk or profit probe is `not_observed` for a halted or retired
+agent. Problem types without a probe never resolve on their own. Two clean
 observations at least one hour apart are required for `RESOLVED_VERIFIED`;
 a missing source, a PR, a merge, a queued job or an AI answer never closes
 an issue. A problem observed again during `VERIFYING` fails the
@@ -3923,7 +3942,20 @@ verification; after `RESOLVED_VERIFIED` it reopens the same issue
 superseded issue by hand.
 
 **Routing (`route_for`, `plan_action`).** Only three routes have an approval,
-and the card shows exactly what it will do before the click:
+and the card shows exactly what it will do before the click. Since
+2026-10-22 the proposed action also carries `approval_effect`
+(`queues_research_validation`, `records_manual_code_fix`,
+`records_manual_decision` or `nothing_to_approve`) and `starts_ai_repair`
+(always `false`); the card and the confirmation dialog show the effect in
+plain text. "Approve Fix" never starts the Capability Center AI repair:
+every advisor code plan names `agent_advisor.py`, and the two code-defect
+types need a migration (`backend/postgres/*`) or shared gate code, all
+outside the unchanged hard repair policy (pinned by
+`test_no_advisor_code_plan_is_inside_the_ai_repair_policy`). Dispatching
+advisor issues to the repair workflow would need those files in
+`REPAIR_ALLOWED_PATHS`, a separate decision that was not taken; until then
+the code route is "Generate Prompt" with Claude Code and a reviewed pull
+request.
 
 | Problem kind | Route | What happens |
 | --- | --- | --- |
@@ -3989,6 +4021,14 @@ most once per `ADVISOR_REPORT_CACHE_SECONDS` while the dashboard is open
 `ADVISOR_ISSUE_SYNC_INTERVAL_MINUTES` (60) and follows at most five linked
 PRs per cycle, each at most every 10 minutes (log line
 `[learning] advisor_issue_sync …`). No GitHub Actions run is started.
+The step runs at the end of `run_learning_cycle`, builds its own
+default-window report from `collect_evidence` (not from the dashboard), so
+observation, PR follow-up and verification continue with the dashboard
+closed; with the default 60-minute interval two clean observations are at
+least an hour apart, as verification requires. PRs are followed only when
+`CAPABILITY_REPAIR_GITHUB_TOKEN` is set. An exception earlier in the
+learning cycle (outcome production) ends that cycle before the sync runs;
+the next cycle tries again. Not enabled on the VPS (2026-10-22).
 
 **Endpoints.**
 
@@ -4023,7 +4063,13 @@ settings), `test_agent_advisor_issue_repository.py` (PostgreSQL: no
 duplicates under concurrent syncs, one action under concurrent approvals,
 rejection, analysis marker, reopen), `test_agent_advisor_issue_api.py`
 (authorization, stale decisions, research/code/service routes, PR
-follow-up, AI cache, failures and the daily cap) and
+follow-up, AI cache, failures and the daily cap),
+`test_agent_advisor_issue_probes.py` (every probe against its detection
+condition, unreadable values, approval effects, the repair-policy boundary),
+`test_agent_advisor_issue_chain.py` (PostgreSQL: problem → AI analysis →
+prompt → approval → action → verification → `RESOLVED_VERIFIED`, a deployed
+fix that did not help stays open, a returning problem reopens; the learning
+worker sync interval and PR follow-up) and
 `app/dashboard/advisor-issues-model.test.ts` (`npm test`).
 
 ## Portfolio period P&L (dashboard)

@@ -161,8 +161,9 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
       setError(fill(t.failed, { error: "clipboard" }));
     }
   };
+  const effect = label(t.approval.effects, action.approval_effect ?? "nothing_to_approve");
   const approve = () => {
-    if (!window.confirm(fill(t.approval.confirm, { executes: executes ?? "" }))) return;
+    if (!window.confirm(fill(t.approval.confirm, { effect, executes: executes ?? "" }))) return;
     void run("approve", () => api.post(issuePath(issue.id, "approve"), decisionBody(issue)));
   };
   const reject = () => {
@@ -260,6 +261,11 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
             </ol>
           )}
           {action.blockers.length > 0 && <p style={{ color: SAGE.NEG }}>{t.fields.blockers}: {action.blockers.map(humanize).join("; ")}</p>}
+          {action.requires_approval && action.approval_effect && (
+            <p data-testid="advisor-approval-effect">
+              <span className="font-medium">{t.approval.effectTitle}:</span> {effect}
+            </p>
+          )}
           {action.code_repair && !action.code_repair.auto_repair_allowed && (
             <p className="text-slate-500">{fill(t.approval.autoRepairNo, { reason: humanize(action.code_repair.reason) })}</p>
           )}

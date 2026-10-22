@@ -132,6 +132,11 @@ export type AdvisorIssue = {
     files: string[];
     classified_in: string;
     code_repair: { auto_repair_allowed: boolean; reason: string | null } | null;
+    /** What "Approve Fix" does (backend): queue research validation, record a
+     *  manual code fix (prompt + reviewed PR) or a manual decision. */
+    approval_effect?: string;
+    /** Always false today: no advisor issue is inside the AI repair policy. */
+    starts_ai_repair?: boolean;
     action_fingerprint: string;
     rejected_by_operator: boolean;
   };
