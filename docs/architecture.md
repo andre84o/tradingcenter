@@ -898,7 +898,12 @@ by all runs. A run that finds another one holding its lock (`run`: the run
 lock; `discover`: `queue.json.discover.lock`) exits with 75 (EX_TEMPFAIL),
 listed as `SuccessExitStatus` in all three services, so an overlap is a
 skip, not a failed unit; "Kör nu" pressed during a test run then waits for
-the next scheduled test run. Before each entry it runs the pre-run
+the next scheduled test run. Installed on the VPS 2026-10-22 with
+`setup-research-orchestrator.sh ce10b2c…` (all three services pinned to
+`ce10b2c`, both timers active, `STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS=5` in
+`/etc/tradingcenter/.env`); the changed test timer caught up the missed
+03:00 slot at once (`Persistent=true`, 06:32), the first scheduled
+discovery is 12:00. Before each entry it runs the pre-run
 data check (see "Research test profiles"): an entry without the candles
 for its period is marked `skipped_insufficient_data` and the run continues. `sudo bash
 deploy/setup-research-orchestrator.sh <release-sha>` installs both units,
