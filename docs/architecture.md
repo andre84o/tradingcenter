@@ -3874,6 +3874,14 @@ DeepSeek Flash (04:31, `deepseek-flash`, valid, Swedish text, 0.00255 USD).
 pull_requests_checked=0 errors=0`. Not yet observed: an approved action, a
 linked pull request and a `RESOLVED_VERIFIED` transition.
 
+The follow-up of PR #396 (probes that re-check the detection condition,
+`approval_effect`) is deployed on the API: Deploy VPS `verify` (run 57)
+and `deploy-api` (run 58) on 2026-10-22 on main `824d55a`
+(`API_RELEASE_VERIFIED`, `DEPLOY_API_OK 824d55ac…`, rollback `b5f1193`,
+workers unchanged). The learning worker still runs an older release and
+`ADVISOR_ISSUE_SYNC_ENABLED` is not set. Not yet verified on the VPS: a
+probe result or an approval effect on a live issue.
+
 The advisor report is recomputed from current evidence, so a finding used to
 disappear as soon as its window moved or a source was down. The issue ledger
 (`agent_advisor_issues.py`, `agent_advisor_issue_repository.py`) keeps one
