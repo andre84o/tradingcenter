@@ -471,6 +471,10 @@ def _validate_block_entry(entry: dict[str, Any], profile: dict[str, Any]) -> Non
     entry_id = entry.get("id")
     timeframe = profile.get("timeframe_minutes")
     block = get_block(entry.get("block"), timeframe)
+    if profile.get("development_only") and block["kind"] == HOLDOUT_KIND:
+        raise ResearchProfileError(
+            f"entry {entry_id}: profile {entry['profile']} forbids reused holdout"
+        )
     generation = entry.get("generation")
     if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
         raise ResearchProfileError(f"entry {entry_id}: generation must be an integer >= 0")
@@ -701,7 +705,7 @@ def validation_batch_entries(
             entry["strategy_lab_proposal_id"] = profile.get("strategy_lab_proposal_id")
             if profile.get("candidate_id"):
                 entry["candidate_id"] = profile["candidate_id"]
-        if generation == 0 and not include_holdout:
+        if generation == 0 and not full:
             # The strategy chain already looked at the holdout once: a
             # second look would reuse it for selection.
             entry["holdout_skipped"] = "chain_already_saw_holdout"
