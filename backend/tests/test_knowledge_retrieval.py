@@ -161,6 +161,46 @@ def test_direct_evidence_ranks_before_strategy_context() -> None:
     )
 
 
+def test_family_verdict_does_not_block_retrieval() -> None:
+    anchor = _strategy_item(item_id="anchor")
+    verdict = _item(
+        item_id="verdict",
+        knowledge_type="STRATEGY_FAMILY_VERDICT",
+        subject_key="strategy_family:mean_reversion",
+        subject={
+            "kind": "strategy_family",
+            "strategy_family": "mean_reversion",
+            "verdict_code": "MEAN_REVERSION_NO_EDGE",
+        },
+        claim={
+            "predicate": "strategy_family_has_edge_after_costs",
+            "supported": False,
+        },
+        lineage=None,
+        strategy_version=None,
+        evidence_type="historical_validation",
+        evidence_state="TESTED_NOT_SUPPORTED",
+        effect_direction="negative",
+    )
+
+    class FakeRepository:
+        async def find_retrieval_candidates(self, **kwargs):
+            return [verdict]
+
+    result = asyncio.run(
+        retrieve_relevant_knowledge(
+            repository=FakeRepository(),
+            anchor_item=anchor,
+            limit=500,
+            candidate_limit=500,
+        )
+    )
+    assert result["candidate_count"] == 1
+    assert result["blocked_count"] == 0
+    assert result["retrieval_complete"] is True
+    assert result["matched_count"] == 0  # family verdict is not lineage evidence
+
+
 def test_cross_symbol_direct_evidence_is_not_hidden() -> None:
     anchor = _item(item_id="anchor")
     eth = _item(
