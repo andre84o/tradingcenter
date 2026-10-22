@@ -3855,9 +3855,19 @@ TradingCenter's learning, research and self-repair serve one purpose: long-term 
 
 ## Strategy Advisor issue lifecycle
 
-Status (2026-10-22): implemented on branch `claude/upbeat-cannon-gf95o8`
-with migration `101_agent_advisor_issues.sql`; not yet deployed or
-migrated on the VPS.
+Status (2026-10-22): merged in PR #393 (main `90474aa`) and deployed:
+migration `101_agent_advisor_issues.sql` applied through the "Deploy VPS"
+`migrate` mode (run 39706261582, four tables and their indexes created,
+`MIGRATE_OK 90474aa…`, no historical migration re-run); the API switched to
+`90474aa` through `deploy-api` (run 39706323311, `API_RELEASE_VERIFIED`,
+`DEPLOY_API_OK`, rollback `3ec17d7`). On the VPS `/etc/tradingcenter/.env`
+has `ADVISOR_ISSUE_APPROVER_EMAILS` set to the operator; after the restart
+`tradingcenter-api.service` is `active` from the `90474aa` release,
+`/health` answers 200 and an unauthenticated `GET /v1/advisor/issues` 401.
+Not yet verified: issues created from a live report, an AI analysis or an
+approval. `ADVISOR_ISSUE_SYNC_ENABLED` is not set and the learning worker
+still runs an older release, so issues are observed only when the API
+builds a report.
 
 The advisor report is recomputed from current evidence, so a finding used to
 disappear as soon as its window moved or a source was down. The issue ledger
