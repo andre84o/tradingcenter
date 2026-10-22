@@ -347,7 +347,11 @@ with unresolved research: an open `research_feature_gaps` row, a queued
 unfinished document analysis. A candidate parked for short-side execution
 and its `short_side_execution` gap row do not count (its rules live in the
 database). Removing a kept source remains an explicit
-operator action.
+operator action: the delete button on the source in Research-inläsning
+(`POST /v1/research/sources/{source_id}/delete`, docs/deletion.md) removes
+the source's rows, its deletable candidates with their experiments and its
+files, but only when nothing of it runs and no strategy from it is in
+validation, validated, a Challenger or a Champion.
 
 ## Settings
 

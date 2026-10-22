@@ -1,6 +1,11 @@
 # Deleting items from the dashboard
 
-Status: in development (contract). Migration `102_operator_deletions.sql`.
+Status: backend implemented for research sources, Research Hub tests and
+Strategy Lab library strategies (`backend/app/services/operator_deletion.py`,
+not yet deployed; apply migration `102_operator_deletions.sql` before moving
+the API). **Strategy Lab AI proposal deletion is not implemented**: the
+schema does not allow it (see "Strategy Lab AI proposals" below). The
+dashboard controls are built separately.
 
 One shared way to delete things from the dashboard so that the item is
 really removed from the database and disk on the VPS, never silently, and
@@ -45,7 +50,11 @@ user, owner check where the resource has an owner):
 
 Responses: `200 {"deleted": true, "resource_type": ..., "resource_id": ...}`;
 `404` unknown; `409 {"detail": {"reason": "<code>", "message": "..."}}` when
-not allowed.
+not allowed (raised as `operator_deletion.DeletionBlocked`, mapped in
+`main.py`); `503` when PostgreSQL or the queue cannot be read.
+
+`{"allowed": false, "reason": null}` means the decision could not be read
+(database or queue unavailable): no button, nothing is guessed.
 
 Reason codes (stable, translated in the UI under `common.delete.reasons`):
 
@@ -58,6 +67,91 @@ Reason codes (stable, translated in the UI under `common.delete.reasons`):
 | `is_champion` | it is, or produced, a promoted / Champion strategy (or one with a PAPER Shadow run) |
 | `has_dependent_tests` | later test steps or results depend on it |
 | `not_owner` | belongs to another user |
+
+## Rules per resource (backend)
+
+Shared candidate rules (`operator_deletion.candidate_protection` /
+`candidate_reason`). A `strategy_candidates` row is **protected** when its
+status is `queued_backtest`, `backtesting`, `walk_forward` (`in_validation`),
+`validated` (`validated`), `challenger` (`is_challenger`) or `promoted`
+(`is_champion`), when a `challengers` or `strategy_versions` row has it as
+`source_candidate_id` (`is_challenger`), or when a `champion_history`,
+`paper_shadow_runs` or `paper_strategy_activations` row belongs to that
+version or Challenger (`is_champion`). Deleting it with its experiments is
+additionally refused when a Research Hub entry that is `pending` or
+`running` tests or produced it, or the queue cannot be read (`running`),
+and when it would break or lose evidence (`has_dependent_tests`): a
+`closed_learning_evolution_runs` row of it, an experiment of it referenced
+by `challenger_research_experiments`, `learning_analysis_runs`,
+`research_data_usage`, `historical_research_hypotheses` or
+`historical_research_candidate_precommits` (all `on delete restrict`, most
+append-only), or a `strategy_lab_proposals.build` that lists it (its
+Research Hub profile). Only `draft`, `rejected`, `needs_feature` and
+`archived` candidates are ever deleted.
+
+**Research source** (`GET /v1/research/jobs` items carry `deletion` for
+their `source_id`). Owner only (`not_owner`). `running` while a job is not
+`completed`/`failed` or has a live lease, a rule review runs with a live
+lease, a re-extraction is `queued`, or a document section analysis holds a
+cost reservation (`reserved`). Every candidate of the source must be
+deletable by the rules above, otherwise the strongest reason. The delete
+locks the source's jobs, the source and its candidates (`for update
+nowait`; a row a worker holds answers `running`), re-checks, deletes the
+candidates' experiments and the candidates, then the `research_sources` row
+(cascading jobs, segments, frames, section analyses, re-extractions,
+feature gaps, capability gap events) and writes the audit row, all in one
+transaction. The candidates' experiments are deleted with them (their FK
+would only set `candidate_id` to NULL and leave undeletable `lineage:`
+items in Strategy Lab). After the commit the files are removed
+(`delete_stored_source` for `storage_key`, `delete_source_workdir` for
+`uploads`, `downloads`, `audio`, `frames`, `tmp`); a refused or failed
+delete keeps every file. Summary: filename, title, source type, status,
+`storage_key`, counts of jobs, segments, frames, section analyses,
+candidates and experiments.
+
+**Research Hub test** (`GET /v1/research/queue` items). `pending`, `failed`
+and `skipped_insufficient_data` as the existing "Ta bort"; `running` gives
+`running`; `completed` and `rejected` only when no entry has it as
+`parent_id` (next period or AI rerun: `has_dependent_tests`) and no
+candidate it tested (`candidate_id`) or produced (`result.candidate_id`) is
+protected. The delete locks those candidates in the audit transaction,
+removes the entry with `Queue.update` (the rules checked again on the
+locked queue; a candidate that appeared since the check refuses with
+`running`) and commits the audit row (profile, family, symbols, step,
+status, period, candidate id). No database row of the candidate is
+deleted; `research_ai_proposals` and `strategy_lab_test_learnings` rows of
+the entry stay as the record. The queue file is written just before the
+commit: a failed commit at that moment is the only case of an entry gone
+without its audit row. The existing `DELETE /v1/research/queue/{id}` is
+unchanged (no audit row).
+
+**Strategy (Strategy Lab library)** (`GET /v1/research/strategies` items).
+A library `id` is the candidate id; the delete removes that candidate and
+all its `research_experiments` (cascading windows, Research Hub cards and
+explanations; the candidate cascades checkpoints, feature gaps, diagnoses,
+counterfactuals, entry backfills and rankings, capability gap events).
+Rules: the shared candidate rules. A `lineage:<lineage>` item (experiments
+without a candidate: baselines) is never deletable here
+(`has_dependent_tests`). Strategy Lab AI-built candidates are therefore not
+deletable while their proposal lists them.
+
+**Strategy Lab AI proposals: not implemented.** Every proposal has rows in
+`strategy_lab_proposal_events` (`on delete restrict`, and an append-only
+trigger that refuses any delete), tested proposals have
+`strategy_lab_test_learnings` rows (`on delete restrict`, append-only) and
+duplicates point at it through `duplicate_of`. A proposal row can therefore
+not be removed without a schema decision (for example a migration that
+lets the operator deletion remove the events and learnings, or keeps them
+with the proposal id set to NULL). `GET /v1/strategy-lab/proposals` items
+carry no `deletion` field and `POST /v1/strategy-lab/proposals/{id}/delete`
+does not exist yet.
+
+Kept on every deletion: `ai_usage` (its `research_job_id` becomes NULL),
+the capability ledgers without a foreign key
+(`research_capability_operationalization_decisions`, `..._approval_requests`,
+`..._approval_events`, `..._feature_generations`), Knowledge Bank items that
+name a deleted experiment or source as `source_id`, and the agent advisor
+ledgers that name a candidate id as text.
 
 ## Frontend contract
 

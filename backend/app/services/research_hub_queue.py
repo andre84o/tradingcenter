@@ -35,6 +35,9 @@ _ACTIVE_STATUSES = {"pending", "running", "completed", "rejected"}
 # "Ta bort": a job that never produced a result. Running, completed and
 # rejected jobs stay as the record of what was tested.
 REMOVABLE_STATUSES = {"pending", "failed", "skipped_insufficient_data"}
+# Operator deletion (docs/deletion.md): additionally a finished test when no
+# later step depends on it and its candidate is not protected.
+DELETABLE_FINISHED_STATUSES = {"completed", "rejected"}
 # "Kör igen": back to pending; a finished test is never rerun as is.
 RESETTABLE_STATUSES = {"failed", "skipped_insufficient_data"}
 # "Kör nu": only a job that waits for the nightly run.
@@ -119,6 +122,61 @@ def _next_step_queued(payload: dict[str, Any], entry: dict[str, Any]) -> bool:
     )
 
 
+def _has_dependents(payload: dict[str, Any], entry: dict[str, Any]) -> bool:
+    """A later step or rerun entry whose parent is this entry."""
+    return any(e.get("parent_id") == entry["id"] for e in payload.get("entries") or [])
+
+
+def hub_test_reason(
+    payload: dict[str, Any],
+    entry: dict[str, Any],
+    protections: dict[str, str | None] | None,
+) -> str | None | bool:
+    """Why this Research Hub test cannot be deleted (a reason code), None
+    when it can, or False when the decision needs candidate protections
+    that are not available (``protections`` None).
+
+    pending, failed and skipped_insufficient_data: always (as "Ta bort").
+    running: ``running``. completed and rejected: when no later step or
+    rerun entry has it as parent (``has_dependent_tests``) and no candidate
+    it tested or produced is protected (``protections``: candidate id ->
+    reason from ``operator_deletion.candidate_protection``).
+    """
+    from app.services.operator_deletion import (
+        HAS_DEPENDENT_TESTS,
+        RUNNING,
+        hub_entry_candidate_ids,
+        strongest,
+    )
+
+    status = entry.get("status")
+    if status in REMOVABLE_STATUSES:
+        return None
+    if status == "running":
+        return RUNNING
+    if status not in DELETABLE_FINISHED_STATUSES:
+        return HAS_DEPENDENT_TESTS
+    if _has_dependents(payload, entry):
+        return HAS_DEPENDENT_TESTS
+    ids = hub_entry_candidate_ids(entry)
+    if not ids:
+        return None
+    if protections is None or any(i not in protections for i in ids):
+        return False
+    return strongest(protections.get(i) for i in ids)
+
+
+def hub_test_deletion(
+    payload: dict[str, Any],
+    entry: dict[str, Any],
+    protections: dict[str, str | None] | None,
+) -> dict[str, Any]:
+    from app.services.operator_deletion import decision, undecided
+
+    reason = hub_test_reason(payload, entry, protections)
+    return undecided() if reason is False else decision(reason)
+
+
 def _proposal(entry: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any] | None:
     """The entry's AI proposal; the database row holds the approval state."""
     queued = entry.get("ai_proposal") if isinstance(entry.get("ai_proposal"), dict) else None
@@ -161,8 +219,12 @@ def queue_jobs(
     names: dict[str, dict[str, Any]] | None = None,
     provenance: dict[str, dict[str, Any]] | None = None,
     chains: dict[str, str] | None = None,
+    protections: dict[str, str | None] | None = None,
 ) -> list[dict[str, Any]]:
     """One job per queue entry, newest first, for the Research Hub cards.
+
+    ``protections`` (candidate id -> protection reason) decides the
+    ``deletion`` of finished tests; without it they are undecided.
 
     ``proposals`` maps queue entry id to its research_ai_proposals row and
     ``names`` maps candidate id to its strategy name and number.
@@ -234,6 +296,7 @@ def queue_jobs(
                     else None
                 ),
                 "can_remove": entry["status"] in REMOVABLE_STATUSES,
+                "deletion": hub_test_deletion(payload, entry, protections),
                 "can_reset": entry["status"] in RESETTABLE_STATUSES,
                 "can_run_now": entry["status"] in RUN_NOW_STATUSES,
                 "can_run_next_step": bool(
@@ -357,6 +420,33 @@ def remove_job(queue: Queue, entry_id: str) -> dict[str, Any]:
     return queue.update(mutate)
 
 
+def delete_test(
+    queue: Queue,
+    entry_id: str,
+    protections: dict[str, str | None],
+) -> dict[str, Any]:
+    """Operator deletion of one Research Hub test under the queue lock:
+    the rules of ``hub_test_reason`` are checked again on the locked
+    queue (``DeletionBlocked`` when not allowed, ``QueueEntryNotFound`` for
+    an unknown id). ``protections`` must cover the entry's candidates; a
+    candidate that appeared since they were read (the robot finished the
+    test meanwhile) refuses with ``running`` so the caller re-checks."""
+    from app.services.operator_deletion import RUNNING, DeletionBlocked
+    from app.services.research_queue import find_entry
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        entry = find_entry(payload, entry_id)
+        reason = hub_test_reason(payload, entry, protections)
+        if reason is False:
+            raise DeletionBlocked(RUNNING, "The test changed while it was checked; try again.")
+        if reason:
+            raise DeletionBlocked(reason)
+        payload["entries"].remove(entry)
+        return dict(entry)
+
+    return queue.update(mutate)
+
+
 def reset_job(queue: Queue, entry_id: str) -> dict[str, Any]:
     """Put a failed or skipped job back to pending for the next run."""
     from app.services.research_queue import find_entry
@@ -462,6 +552,9 @@ __all__ = [
     "add_next_step",
     "add_profile_test",
     "check_rerun_possible",
+    "delete_test",
+    "hub_test_deletion",
+    "hub_test_reason",
     "parent_entry",
     "queue_approved_rerun",
     "queue_jobs",
