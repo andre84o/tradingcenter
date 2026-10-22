@@ -40,6 +40,8 @@ import {
 import { openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
+import { DeleteControl } from "./delete-control";
+import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -930,8 +932,9 @@ function RunMetrics({ run }: { run: LabRun }) {
 
 
 /** One strategy: identity, status and latest run; runs and origin inside. */
-function LabStrategyRow({ s }: { s: LabStrategy }) {
+function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: string; onDeleted: () => void }) {
   const t = useT();
+  const getToken = useToken();
   const ls = t.lab.strategy;
   const locale = useDateLocale();
   const run = latestRun(s);
@@ -971,6 +974,16 @@ function LabStrategyRow({ s }: { s: LabStrategy }) {
                 {labelFor(ls.enums.reusability, s.reusability.status)}
               </Chip>
             </span>
+            {/* Inside the Expandable's button: a span trigger, clicks stopped. */}
+            <DeleteControl
+              nested
+              deletion={s.deletion}
+              what={t.common.delete.what.strategy}
+              onDelete={async () => {
+                await deleteRequest(`${apiUrl}${strategyDeletePath(s.id)}`, await getToken(), t.common.delete);
+                onDeleted();
+              }}
+            />
           </span>
           <span className="block truncate text-xs text-slate-500" title={meta}>
             {meta}
@@ -1343,7 +1356,7 @@ export function StrategyLabTile({
           {labRows.length === 0 ? (
             <Status s={strategies} empty={t.lab.strategy.empty} />
           ) : (
-            labRows.map((s) => <LabStrategyRow key={s.id} s={s} />)
+            labRows.map((s) => <LabStrategyRow key={s.id} s={s} apiUrl={apiUrl} onDeleted={strategies.reload} />)
           )}
         </div>
         {labTotal > STRATEGY_LAB_PAGE_SIZE && (
@@ -1789,6 +1802,10 @@ type ResearchJob = {
   original_filename?: string | null;
   title?: string | null;
   created_at?: string;
+  /** The research source the job reads; the delete removes the source. */
+  source_id?: string | null;
+  /** Operator delete decision (docs/deletion.md); absent on older APIs. */
+  deletion?: Deletion;
   candidates?: Array<{
     id: string;
     status: string;
@@ -1855,8 +1872,10 @@ function useJobs(apiUrl: string) {
   );
 }
 
-function IngestionJob({ job }: { job: ResearchJob }) {
+function IngestionJob({ job, apiUrl, onDeleted }: { job: ResearchJob; apiUrl: string; onDeleted: () => void }) {
   const t = useT();
+  const getToken = useToken();
+  const sourceId = job.source_id;
   const dateLocale = useDateLocale();
   const idx = STAGE_INDEX[job.stage] ?? -1;
   const finished = DONE_STATUSES.includes(job.status) || job.progress_pct >= 100;
@@ -1893,6 +1912,17 @@ function IngestionJob({ job }: { job: ResearchJob }) {
             <span className="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style={{ background: st.bg, color: st.fg }}>
               {stLabel}
             </span>
+            {sourceId && (
+              <DeleteControl
+                nested
+                deletion={job.deletion}
+                what={t.common.delete.what.source}
+                onDelete={async () => {
+                  await deleteRequest(`${apiUrl}${sourceDeletePath(sourceId)}`, await getToken(), t.common.delete);
+                  onDeleted();
+                }}
+              />
+            )}
             <span className="text-sm text-slate-500">{open ? "–" : "+"}</span>
           </span>
         </div>
@@ -2331,7 +2361,9 @@ export function LearningTiles({
             {(jobs.data ?? []).length === 0 ? (
               <Status s={jobs} empty={t.learning.ingestion.empty} />
             ) : (
-              (jobs.data ?? []).map((job) => <IngestionJob key={job.id} job={job} />)
+              (jobs.data ?? []).map((job) => (
+                <IngestionJob key={job.id} job={job} apiUrl={apiUrl} onDeleted={jobs.reload} />
+              ))
             )}
           </div>
         )}

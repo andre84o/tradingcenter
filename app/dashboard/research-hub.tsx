@@ -27,6 +27,8 @@ import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
 import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
+import { DeleteControl } from "./delete-control";
+import { deleteRequest, queueDeletePath } from "./delete-model";
 import {
   HUB_PROFILES_PATH,
   STRATEGY_LAB_BUILT_EVENT,
@@ -384,9 +386,28 @@ export function ResearchHub({
             return (
               <div
                 key={chain.id}
-                className="flex min-w-0 flex-col overflow-hidden rounded-xl border"
+                className="relative flex min-w-0 flex-col overflow-hidden rounded-xl border"
                 style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
               >
+                {/* Beside the card button (not inside it). Deletes the chain's
+                    latest step; earlier steps answer has_dependent_tests. */}
+                {job.deletion && (
+                  <span className="absolute right-2 top-2 z-10">
+                    <DeleteControl
+                      deletion={job.deletion}
+                      what={t.common.delete.what.test}
+                      onDelete={async () => {
+                        await deleteRequest(
+                          `${apiUrl}${queueDeletePath(job.id)}`,
+                          await requireAccessToken(supabase),
+                          t.common.delete,
+                        );
+                        if (chain.jobs.some((j) => j.id === openId)) closeDetail();
+                        jobs.reload();
+                      }}
+                    />
+                  </span>
+                )}
                 <button
                   type="button"
                   data-testid="research-hub-card"
@@ -394,7 +415,7 @@ export function ResearchHub({
                   aria-label={fill(tr.card.open, { name })}
                   className="flex min-w-0 flex-1 flex-col gap-1.5 p-3 text-left transition-colors hover:bg-black/[0.03]"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className={`flex items-center gap-2${job.deletion ? " pr-7" : ""}`}>
                     <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
                     <span className="truncate text-sm font-semibold text-slate-800" title={job.id}>
                       {name}

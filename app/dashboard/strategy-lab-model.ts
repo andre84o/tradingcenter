@@ -87,6 +87,8 @@ export type LabHubJob = {
 
 export type LabStrategy = {
   id: string;
+  /** Operator delete decision (docs/deletion.md); absent on older APIs. */
+  deletion?: { allowed: boolean; reason: string | null };
   candidate_id: string | null;
   title: string | null;
   lineage: string | null;

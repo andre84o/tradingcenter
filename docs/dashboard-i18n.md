@@ -16,7 +16,7 @@ on the dashboard; the choice is stored per browser in `localStorage`
 
   | Key | File | Covers |
   | --- | --- | --- |
-  | `t.common` | `common.ts` | loading/unavailable states, `ago`, shared enum maps (agent lifecycle, trade side, decision action, exit reasons, direction, freshness) |
+  | `t.common` | `common.ts` | loading/unavailable states, `ago`, shared enum maps (agent lifecycle, trade side, decision action, exit reasons, direction, freshness), the shared delete button and confirm popover (`t.common.delete`: question, Avbryt/Ta bort, nouns per item and the deletion reason codes, see `docs/deletion.md`) |
   | `t.lab` | `lab.ts` | trade blotter, Strategy Lab (AI proposal workflow, discovery state and test results in `t.lab.workflow`; strategies with origin, test history, reusability status and Research Hub links in `t.lab.strategy`; A/B experiments, indicator stability), Champion & shadows, Challengers |
   | `t.learning` | `learning.ts` | Research ingestion, add source, Capability center, cost-drag/return attribution, confidence calibration (the Learning findings tile was removed; findings stay in the API) |
   | `t.colony` | `colony.ts` | Champion health, correlated exposure, decision detail, Agent colony, agent popup and trade history |
