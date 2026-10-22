@@ -160,13 +160,23 @@ export const advisorIssues = {
       cost: "kostnad",
     },
     approval: {
-      confirm: "Godkänna exakt den här åtgärden?\n\n{executes}\n\nInget mergas eller driftsätts, och PAPER, LIVE och Risk Guard ändras inte.",
+      confirm: "Godkänna exakt den här åtgärden?\n\n{effect}\n\n{executes}\n\nInget mergas eller driftsätts, och PAPER, LIVE och Risk Guard ändras inte.",
       rejectReason: "Varför avvisar du planen? (valfritt)",
       noApprover: "Godkännanden är avstängda: ingen godkännare är konfigurerad (ADVISOR_ISSUE_APPROVER_EMAILS).",
       notAllowed: "Du är inte godkännare för rådgivarens ärenden.",
       rejected: "Den här planen har avvisats och erbjuds inte igen.",
       noApprovalNeeded: "Den här vägen har inget att godkänna.",
       autoRepairNo: "Automatisk AI-kodreparation är inte tillåten för de här filerna ({reason}); använd prompten och en granskad pull request.",
+      effectTitle: "Vad godkännandet gör",
+      effects: {
+        queues_research_validation:
+          "Köar Research-validering av hypotesen (advisorns valideringskö, sedan Research Runner). Ingen AI-kodreparation startas.",
+        records_manual_code_fix:
+          "Registrerar ditt beslut om en manuell kodfix: använd Generera prompt med Claude Code och länka sedan den granskade pull requesten här. Ingen AI-kodreparation startas.",
+        records_manual_decision:
+          "Registrerar ditt beslut; operatören utför stegen med de dokumenterade rutinerna. Inget körs härifrån och ingen AI-kodreparation startas.",
+        nothing_to_approve: "Inget att godkänna för den här vägen.",
+      },
       prompt: "Pull request-nummer eller URL",
       prInvalid: "Det är inget pull request-nummer.",
       reopenReason: "Varför öppnar du ärendet igen? (valfritt)",
@@ -340,13 +350,23 @@ export const advisorIssues = {
       cost: "cost",
     },
     approval: {
-      confirm: "Approve exactly this action?\n\n{executes}\n\nNothing is merged or deployed, and PAPER, LIVE and Risk Guard are not changed.",
+      confirm: "Approve exactly this action?\n\n{effect}\n\n{executes}\n\nNothing is merged or deployed, and PAPER, LIVE and Risk Guard are not changed.",
       rejectReason: "Reason for rejecting this plan (optional)",
       noApprover: "Approvals are off: no approver is configured (ADVISOR_ISSUE_APPROVER_EMAILS).",
       notAllowed: "You are not an approver for advisor issues.",
       rejected: "This plan was rejected and is not offered again.",
       noApprovalNeeded: "No approval applies to this route.",
       autoRepairNo: "Automatic AI code repair is not allowed for these files ({reason}); use the prompt and a reviewed pull request.",
+      effectTitle: "What Approve does",
+      effects: {
+        queues_research_validation:
+          "Queues research validation of this hypothesis (advisor validation queue, then the Research Runner). No AI code repair starts.",
+        records_manual_code_fix:
+          "Records your decision for a manual code fix: use Generate Prompt with Claude Code, then link the reviewed pull request here. No AI code repair starts.",
+        records_manual_decision:
+          "Records your decision; the operator carries out the steps with the documented procedures. Nothing runs from here and no AI code repair starts.",
+        nothing_to_approve: "Nothing to approve on this route.",
+      },
       prompt: "Pull request number or URL",
       prInvalid: "Not a pull request number.",
       reopenReason: "Why reopen this issue? (optional)",

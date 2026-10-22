@@ -699,6 +699,24 @@ _ROUTE_SUMMARY = {
 }
 
 
+# What pressing "Approve Fix" does, shown before the operator decides.
+# There is no AI repair effect: no advisor problem type is inside the
+# Capability Center's repair policy (every advisor code plan touches
+# agent_advisor.py, and the two code-defect types need a migration or shared
+# gate code), and that policy is not widened. A code fix goes through the
+# generated prompt and a reviewed pull request the operator links.
+EFFECT_RESEARCH_VALIDATION = "queues_research_validation"
+EFFECT_MANUAL_CODE_FIX = "records_manual_code_fix"
+EFFECT_MANUAL_DECISION = "records_manual_decision"
+EFFECT_NONE = "nothing_to_approve"
+
+_APPROVAL_EFFECT = {
+    ROUTE_RESEARCH: EFFECT_RESEARCH_VALIDATION,
+    ROUTE_CODE: EFFECT_MANUAL_CODE_FIX,
+    ROUTE_SERVICE: EFFECT_MANUAL_DECISION,
+}
+
+
 def plan_action(
     *,
     issue_key: str,
@@ -764,6 +782,8 @@ def plan_action(
         "files": files,
         "classified_in": _CLASSIFIED_IN.get(str(finding.get("code") or ""), "agent_advisor.py"),
         "code_repair": code_repair_scope(files) if route == ROUTE_CODE else None,
+        "approval_effect": _APPROVAL_EFFECT.get(route, EFFECT_NONE),
+        "starts_ai_repair": False,
         "safety": {
             "paper_change": False,
             "live_change": False,
@@ -863,15 +883,41 @@ def probe(
     if code == "advisor_evidence_unavailable":
         return clean("section_available") if _section_ok(report, str(component)) else unverified("section_unavailable")
     if code in {"learning_worker_disabled", "improvement_loop_disabled", "advisor_runs_queued_runner_disabled"}:
-        # Settings are read in full on every build: absence is a fact.
-        return clean("settings_read")
+        # Re-read the flags the finding is computed from; a missing settings
+        # snapshot proves nothing.
+        from app.services.agent_advisor import IMPROVEMENT_LOOP_FLAGS
+
+        settings = evidence.get("settings")
+        if not settings:
+            return unavailable("settings_unreadable")
+        if code == "learning_worker_disabled":
+            return clean("learning_enabled") if settings.get("learning_enabled") else unverified("learning_still_disabled")
+        if code == "improvement_loop_disabled":
+            off = [env for key, env in IMPROVEMENT_LOOP_FLAGS if not settings.get(key)]
+            return clean("improvement_loop_enabled") if not off else unverified("improvement_loop_flags_off")
+        if settings.get("research_auto_parameter_evolution_enabled"):
+            return clean("parameter_evolution_runner_enabled")
+        runs = evidence.get("validation_runs") if _section_ok(report, "validation_runs") else None
+        if runs is None:
+            return unavailable("validation_runs_unreadable")
+        queued = [
+            r for r in runs
+            if str(r.get("run_status") or "") == "queued"
+            and str(r.get("created_by") or "").startswith("agent-strategy-advisor")
+        ]
+        return clean("no_queued_advisor_runs") if not queued else unverified("advisor_runs_still_queued")
     if code == "learning_backlog":
         backlog = evidence.get("learning_backlog")
         if backlog is None:
             return unavailable("learning_backlog_unreadable")
         return clean("no_missing_outcomes") if int(backlog.get("missing_outcomes") or 0) == 0 else unverified("backlog_remaining")
     if code == "halt_reason_constraint_mismatch":
-        return clean("schema_check_passed") if evidence.get("schema_checks") else unavailable("schema_checks_unreadable")
+        from app.services.agent_advisor import halt_reason_constraint_ok
+
+        allowed = halt_reason_constraint_ok(evidence.get("schema_checks"))
+        if allowed is None:
+            return unavailable("schema_checks_unreadable")
+        return clean("schema_check_passed") if allowed else unverified("constraint_still_missing_value")
     if code in _SYSTEM_SOURCE_SECTION:
         section = _SYSTEM_SOURCE_SECTION[code]
         if not _section_ok(report, section):
@@ -883,6 +929,13 @@ def probe(
         return unverified("no_probe_for_problem_type")
 
     status = row.get("evidence_status") or {}
+    lifecycle = str(row.get("lifecycle_state") or "").upper()
+    if code != "agent_capital_eroding" and lifecycle in {"RETIRED", "DEAD"}:
+        # The advisor stops diagnosing a retired agent: absence is not health.
+        return unverified(f"agent_{lifecycle.lower()}")
+    if code != "agent_execution_halted" and row.get("execution_halted"):
+        # A halted agent is not evaluated for flow, risk or profit findings.
+        return unverified("agent_execution_halted")
     if code == "agent_execution_halted":
         return clean("agent_not_halted") if not row.get("execution_halted") else unverified("still_halted")
     if code == "agent_not_evaluated":
@@ -892,12 +945,20 @@ def probe(
     if code in _NO_TRADE_RISK_CODES:
         if not (_section_ok(report, "risk_evaluations") and _section_ok(report, "decisions")):
             return unavailable("risk_or_decisions_unavailable")
-        # Without new BUY requests there is nothing Risk Guard could approve.
-        return (
-            clean("entries_approved")
-            if (row.get("buy_requests") or 0) > 0 and (row.get("approved_entries") or 0) > 0
-            else unverified("no_new_buy_requests")
-        )
+        # Without new BUY requests there is nothing Risk Guard could approve;
+        # with them, the same counts must no longer raise this finding.
+        from app.services.agent_advisor import entry_block_code
+
+        buys = row.get("buy_requests")
+        approved = row.get("approved_entries")
+        rejected = row.get("rejected_entries")
+        if buys is None or approved is None or rejected is None:
+            return unavailable("risk_counts_unreadable")
+        if buys <= 0 or approved <= 0:
+            return unverified("no_approved_buy_requests")
+        if entry_block_code(int(buys), int(approved), int(rejected)) is not None:
+            return unverified("entries_still_blocked")
+        return clean("entries_approved")
     if code in _NO_TRADE_REACH_CODES:
         if not (_section_ok(report, "decisions") and _section_ok(report, "reachability")):
             return unavailable("decisions_or_reachability_unavailable")
@@ -906,14 +967,25 @@ def probe(
             if status.get("sufficient_for_no_trade_analysis")
             else unverified("decisions_below_analysis_floor")
         )
+    if code == "risk_evaluations_missing_for_decisions":
+        if not _section_ok(report, "risk_evaluations"):
+            return unavailable("risk_evaluations_unavailable")
+        return clean("risk_evaluations_recorded") if (row.get("evaluations") or 0) > 0 else unverified("no_risk_evaluations")
     if code in _EXECUTION_CODES:
         if not _section_ok(report, "executions"):
             return unavailable("executions_unavailable")
-        return (
-            clean("approved_entries_executed")
-            if (row.get("approved_entries") or 0) > 0 and (row.get("filled_buy_decisions") or 0) > 0
-            else unverified("no_executions_to_check")
-        )
+        approved_buys = row.get("approved_buy_decisions")
+        missing = row.get("missing_buy_orders")
+        unfilled = row.get("unfilled_buy_orders")
+        if approved_buys is None or missing is None or unfilled is None:
+            return unavailable("execution_counts_unreadable")
+        if code == "approved_buy_missing_order":
+            if approved_buys <= 0:
+                return unverified("no_approved_buys_to_check")
+            return clean("approved_buys_have_orders") if missing == 0 else unverified("orders_still_missing")
+        if (row.get("submitted_buy_orders") or 0) <= 0:
+            return unverified("no_orders_to_check")
+        return clean("orders_filled") if unfilled == 0 else unverified("orders_still_unfilled")
     if code in _PROFIT_CODES:
         if not _section_ok(report, "outcomes"):
             return unavailable("outcomes_unavailable")
@@ -932,6 +1004,21 @@ def probe(
         # A finding that only left the 30-day window proves nothing.
         return unverified("too_few_new_outcomes")
     if code == "agent_capital_eroding":
+        # The detection condition, re-read from the current report row:
+        # recovered only when equity is above the threshold and the agent
+        # is out of PROBATION. A retired agent did not recover.
+        from app.services.agent_advisor import capital_erosion_state
+
+        state = capital_erosion_state(row)
+        if state is None:
+            return unavailable("capital_unreadable")
+        lifecycle = state["lifecycle_state"]
+        if lifecycle is None:
+            return unavailable("lifecycle_state_unreadable")
+        if lifecycle in {"RETIRED", "DEAD"}:
+            return unverified(f"agent_{lifecycle.lower()}")
+        if state["eroding"]:
+            return unverified("capital_still_eroding")
         return clean("equity_recovered")
     if code == "normalization_gate_integrity":
         root = row.get("root_cause")
@@ -950,7 +1037,10 @@ def probe(
             return unverified("now_insufficient_evidence")
         return clean(f"reclassified_{current}")
     if code == "legacy_genome_runtime_defaults":
-        return clean("genome_not_legacy") if not (row.get("genome_identity") or {}).get("legacy") else unverified("still_legacy")
+        identity_row = row.get("genome_identity")
+        if not isinstance(identity_row, dict) or "legacy" not in identity_row:
+            return unavailable("genome_identity_unreadable")
+        return clean("genome_not_legacy") if not identity_row.get("legacy") else unverified("still_legacy")
     return unverified("no_probe_for_problem_type")
 
 
@@ -1504,6 +1594,7 @@ def build_issue_view(
                 for key in (
                     "route", "requires_approval", "approvable", "blockers", "executes", "steps", "files",
                     "classified_in", "code_repair", "safety", "action_fingerprint",
+                    "approval_effect", "starts_ai_repair",
                 )
             }
             | {"rejected_by_operator": rejected},
