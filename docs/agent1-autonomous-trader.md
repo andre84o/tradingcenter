@@ -1,13 +1,36 @@
 # Agent #1 Autonomous Trader v1
 
-Status: on `main`, **not activated**. Every flag below is `false` by
-default; with the flags off the colony, learning worker, research runner,
-Risk Guard and the Champion flow behave exactly as before. **Production
-2026-10-22 (main `dd6b6f1`):** migration `105_agent1_autonomous_trader.sql`
-applied through the GitHub "Deploy VPS" `migrate` mode (`MIGRATE_OK`) and the
-API switched to `dd6b6f1` (`DEPLOY_API_OK`, rollback `e7c6c6e`). The workers
-(colony, learning, research-runner) were not moved and no ENV flag was set,
-so nothing runs autonomously yet.
+Status: **active in production since 2026-10-22 13:10 CEST** with the main
+flag only; learning and validation are still off. Every flag below is
+`false` by default; with the flags off the colony, learning worker, research
+runner, Risk Guard and the Champion flow behave exactly as before.
+
+Production record 2026-10-22 (release `dd6b6f1`):
+
+- migration `105_agent1_autonomous_trader.sql` applied through the GitHub
+  "Deploy VPS" `migrate` mode (`MIGRATE_OK`); API switched to `dd6b6f1`
+  (`DEPLOY_API_OK`, rollback `e7c6c6e`);
+- colony (from `b4e7a8c`), learning (from `824d55a`) and research-runner
+  (from `b0e8308`) moved to `dd6b6f1` with
+  `docs/worker-release-operations.md`, each `active`, `NRestarts=0`;
+- `/etc/tradingcenter/.env`: `AGENT1_AUTONOMOUS_TRADER_ENABLED=true`,
+  `AGENT1_AUTONOMOUS_TRADER_AGENT_ID=5ce75ba8-0b9b-48de-9d39-0261f6d24311`,
+  `AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER=1` (backup `.env.bak-agent1`);
+  `AGENT1_AUTONOMOUS_LEARNING_ENABLED` and
+  `AGENT1_AUTONOMOUS_VALIDATION_ENABLED` not set (off);
+- the operator pause of 2026-10-20 (`docs/agent-lifecycle-policy-v1.md`) was
+  lifted for this agent only (`status = 'active'`, guarded by id, flat,
+  not halted, `lifecycle_state = 'ACTIVE'`); `news-reactive-day` stays paused;
+- verified: colony `agents=3` without errors; G0 `CREATED` + `ACTIVATED` by
+  `system:bootstrap` at 13:10:05; her decisions carry
+  `autonomous_trader.status = active`, `generation = 0` and her own score
+  (first cycles HOLD/SELL on a bearish market, SELL without a position
+  rejected `no_open_position`).
+
+With 100 USD equity and G0's 5 % entry cash share, an entry is about 5 USD,
+at the 5 USD minimum notional, so Risk Guard may reject entries with
+`risk_policy_below_min_notional` until a validated generation raises
+`entry_cash_pct`.
 
 Agent #1 (`conservative-day`, G0) is the first PAPER agent that decides,
 learns and develops her own strategy. It is a bounded experiment with one
