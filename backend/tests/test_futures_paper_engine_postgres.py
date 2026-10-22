@@ -625,6 +625,7 @@ def test_flag_off_blocks_adds_but_never_traps_a_position():
     async def body():
         inst, other = Instrument(), Instrument()
         world = await _world(inst, other)
+        await _db_mark(inst, mark="1000", mark_at=world.now - timedelta(seconds=1))
         assert (await world.run(inst, LONG, OPEN, "20", leverage="2")).status == "filled"
         off = world.engine(paper_futures_execution_enabled=False)
         result = await world.run(other, LONG, OPEN, "10", leverage="2", engine=off)
@@ -797,7 +798,7 @@ def test_idempotent_replay_and_conflict():
     async def body():
         inst = Instrument()
         world = await _world(inst)
-        req = await world.request(inst, LONG, OPEN, "10", leverage="2", key="same-key")
+        req = await world.request(inst, LONG, OPEN, "10", leverage="2", key=f"same-key:{uuid4()}")
         first = await world.engine().execute(req)
         assert first.status == "filled" and not first.replayed
         counts = await _counts(world.agent_id)
@@ -828,7 +829,7 @@ def test_crash_after_apply_rolls_back_and_retry_executes_once(monkeypatch):
     async def body():
         inst = Instrument()
         world = await _world(inst)
-        req = await world.request(inst, SHORT, OPEN, "10", leverage="2", key="crash-key")
+        req = await world.request(inst, SHORT, OPEN, "10", leverage="2", key=f"crash-key:{uuid4()}")
         monkeypatch.setattr(repository_module._LockedFuturesState, "apply", crashing)
         with pytest.raises(RuntimeError, match="simulated crash"):
             await world.engine().execute(req)
@@ -858,6 +859,8 @@ def test_concurrent_opens_exceeding_free_cash_only_one_succeeds():
         a, b = Instrument(), Instrument()
         # Each OPEN needs 200.02 margin + 0.10001 fee at 1x; 300 cash fits one.
         world = await _world(a, b, cash="300", net_equity="10000")
+        for inst in (a, b):  # the loser must see the winner valued, not unknown
+            await _db_mark(inst, mark="1000", mark_at=world.now - timedelta(seconds=1))
         req_a = await world.request(a, LONG, OPEN, "20", leverage="1")
         req_b = await world.request(b, LONG, OPEN, "20", leverage="1")
         results = await asyncio.gather(
@@ -916,6 +919,8 @@ def test_periodic_funding_long_pays_short_receives_once():
     async def body():
         long_inst, short_inst, gap_inst = Instrument(), Instrument(), Instrument()
         world = await _world(long_inst, short_inst, gap_inst)
+        for inst in (long_inst, short_inst, gap_inst):
+            await _db_mark(inst, mark="1000", mark_at=world.now - timedelta(seconds=1))
         long_r = await world.run(long_inst, LONG, OPEN, "20", leverage="2")
         short_r = await world.run(short_inst, SHORT, OPEN, "20", leverage="2")
         gap_r = await world.run(gap_inst, LONG, OPEN, "10", leverage="2")
@@ -1315,5 +1320,26 @@ def test_spot_fill_and_equity_after_futures_activity():
         expected = account["cash_balance_usd"] + D("500") + D("0.2") * (D("1010") - D("1000.1"))
         assert D(str(refreshed["gross_equity_usd"])) == expected
         assert D(str(refreshed["net_equity_usd"])) == expected
+
+    run(body)
+
+
+def test_funding_due_before_close_is_settled_after_the_close():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        opened = await world.run(inst, LONG, OPEN, "20", leverage="2")
+        t1 = world.now + timedelta(hours=1)
+        await _funding_snapshots(inst, t1, rate="0.0001", mark="1000")
+        # Closed one hour after the funding time, before any accrual run.
+        world.now = t1 + timedelta(hours=1)
+        world.provider.set(inst.inputs(world.now))
+        assert (await world.run(inst, LONG, CLOSE, "20")).status == "filled"
+        await world.engine().accrue_funding(now=world.now + timedelta(minutes=1))
+        events = await _all(
+            "select amount_usd from public.futures_paper_funding_events where position_episode_id = %s",
+            (opened.position_episode_id,),
+        )
+        assert [row["amount_usd"] for row in events] == [D("-0.02")]
 
     run(body)

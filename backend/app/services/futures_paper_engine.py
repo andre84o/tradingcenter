@@ -25,7 +25,7 @@ permission, so a position is never trapped.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Mapping
 
@@ -59,6 +59,11 @@ from app.services.futures_risk_guard import (
     evaluate_futures_pre_trade,
 )
 from app.services.market_data.okx_futures import FundingModel
+
+
+# A closed episode keeps owing the funding that fell due while it was open;
+# it is settled as soon as the mark and rate for that time are recorded.
+FUNDING_SETTLEMENT_LOOKBACK_DAYS = 7
 
 
 def _utcnow() -> datetime:
@@ -307,8 +312,18 @@ class FuturesPaperExecutionEngine:
                 {"reason": "funding_model_not_periodic"}
             )
             return report
-        for position in await self.repository.list_open_futures_positions():
-            inputs, error = await self._inputs(position.symbol, now)
+        closed_since = now - timedelta(
+            days=FUNDING_SETTLEMENT_LOOKBACK_DAYS
+        )
+        inputs_by_symbol: dict[str, tuple[Any, str | None]] = {}
+        for position in await self.repository.list_funding_targets(
+            closed_since=closed_since
+        ):
+            if position.symbol not in inputs_by_symbol:
+                inputs_by_symbol[position.symbol] = await self._inputs(
+                    position.symbol, now
+                )
+            inputs, error = inputs_by_symbol[position.symbol]
             if inputs is None or inputs.funding_model is not (
                 FundingModel.PERIODIC_VERIFIED
             ):
@@ -319,9 +334,10 @@ class FuturesPaperExecutionEngine:
                     }
                 )
                 continue
-            since = position.last_funding_at or position.opened_at
+            since = position.since
+            until = min(position.until, now) if position.until else now
             times = await self.repository.funding_times_between(
-                position.symbol, since, now
+                position.symbol, since, until
             )
             accruals: list[FundingAccrual] = []
             for funding_time in times:

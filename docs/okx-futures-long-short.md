@@ -576,9 +576,12 @@ has a stable code from `RejectCode`.
 - Accrues only when `OKX_FUTURES_FUNDING_MODEL=periodic` and the resolved
   model is `periodic_verified`. `none` accrues nothing; `unknown` blocks adds
   (`funding_model_unknown`) but not reduces.
-- Per open position, every funding time OKX announced (`next_funding_at` of a
-  `rate_published` snapshot) after `last_funding_at` (or the open time) and
-  not after now, in order.
+- Per futures position episode (open, or closed within the last 7 days,
+  `list_funding_targets`), every funding time OKX announced
+  (`next_funding_at` of a `rate_published` snapshot) after the latest
+  settled funding time of the episode (or its open time) and not after its
+  close (or now), in order. A position closed after a funding time but
+  before the worker settled it still pays or receives that funding.
 - Amount: `-sign x q(T) x mark(T) x rate`, sign +1 LONG, -1 SHORT (a positive
   rate makes LONG pay and SHORT receive). `q(T)` is rebuilt from the
   episode's fills with `filled_at <= T`; `mark(T)` is the latest stored mark
@@ -719,8 +722,8 @@ funding model and settle currency, and a caller, which phase C does not have.
   data; between cycles, or while health is unknown, a position can fall
   further than OKX would allow.
 - Funding is converted with the FX available at accrual time, not at the
-  funding time. A funding time not yet accrued when the position closes is
-  not accrued afterwards (only open positions are scanned).
+  funding time. Funding that fell due before a close is settled after the
+  close only within 7 days of it (`FUNDING_SETTLEMENT_LOOKBACK_DAYS`).
 - No resting orders: every simulated fill is taker; `LIMIT_IOC` only.
 - Book depth is the 5-level snapshot the worker/provider reads; size beyond
   it is not filled. The top-of-book fallback fills the full size at one

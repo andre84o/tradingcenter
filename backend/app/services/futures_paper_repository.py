@@ -147,6 +147,27 @@ class FundingSnapshot:
     rate_observed_at: datetime
 
 
+@dataclass(frozen=True)
+class FundingTarget:
+    """One futures position episode that may still owe funding.
+
+    Funding times in ``(since, until]`` are due: ``since`` is the latest
+    settled funding time of the episode (or its opening), ``until`` its
+    closing time, or ``None`` while it is open. A closed episode stays a
+    target so funding that fell due before the close is still settled.
+    """
+
+    agent_id: str
+    symbol: str
+    instrument_id: str
+    position_episode_id: str
+    side: PositionSide
+    price_currency: str
+    settle_currency: str
+    since: datetime
+    until: datetime | None
+
+
 class _LockedFuturesState:
     """``LockedFuturesState`` bound to one open transaction."""
 
@@ -1127,6 +1148,59 @@ class PostgresFuturesPaperRepository(_PostgresBase):
             (agent_id, agent_id),
         )
         return [_position_from_row(row) for row in rows]
+
+    async def list_funding_targets(
+        self, *, closed_since: datetime
+    ) -> list[FundingTarget]:
+        """Open futures episodes and those closed at or after ``closed_since``."""
+        rows = await self._fetchall(
+            """
+            select e.id as position_episode_id, e.agent_id, e.symbol,
+                   e.instrument_id, e.position_side, e.opened_at,
+                   e.closed_at,
+                   coalesce(p.price_currency, f.price_currency)
+                       as price_currency,
+                   coalesce(p.settle_currency, f.settle_currency)
+                       as settle_currency,
+                   (select max(fe.funding_time)
+                      from public.futures_paper_funding_events fe
+                     where fe.position_episode_id = e.id) as last_funding_at
+              from public.position_episodes e
+              left join public.paper_positions p
+                on p.position_episode_id = e.id
+               and p.market_type = 'FUTURES'
+              left join lateral (
+                select x.price_currency, x.settle_currency
+                  from public.execution_fills x
+                 where x.position_episode_id = e.id
+                   and x.market_type = 'FUTURES'
+                 order by x.filled_at, x.id
+                 limit 1
+              ) f on true
+             where e.market_type = 'FUTURES'
+               and (e.closed_at is null or e.closed_at >= %s)
+             order by e.agent_id, e.symbol, e.opened_at
+            """,
+            (closed_since,),
+        )
+        targets = []
+        for row in rows:
+            if not row["price_currency"] or not row["settle_currency"]:
+                continue
+            targets.append(
+                FundingTarget(
+                    agent_id=str(row["agent_id"]),
+                    symbol=str(row["symbol"]),
+                    instrument_id=str(row["instrument_id"]),
+                    position_episode_id=str(row["position_episode_id"]),
+                    side=PositionSide(str(row["position_side"])),
+                    price_currency=str(row["price_currency"]),
+                    settle_currency=str(row["settle_currency"]),
+                    since=row["last_funding_at"] or row["opened_at"],
+                    until=row["closed_at"],
+                )
+            )
+        return targets
 
     async def liquidation_count(self, position_episode_id: str) -> int:
         row = await self._fetchone(
