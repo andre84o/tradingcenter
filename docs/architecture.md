@@ -3878,9 +3878,19 @@ The follow-up of PR #396 (probes that re-check the detection condition,
 `approval_effect`) is deployed on the API: Deploy VPS `verify` (run 57)
 and `deploy-api` (run 58) on 2026-10-22 on main `824d55a`
 (`API_RELEASE_VERIFIED`, `DEPLOY_API_OK 824d55ac…`, rollback `b5f1193`,
-workers unchanged). The learning worker still runs an older release and
-`ADVISOR_ISSUE_SYNC_ENABLED` is not set. Not yet verified on the VPS: a
-probe result or an approval effect on a live issue.
+workers unchanged). **Learning-worker sync enabled on the VPS on
+2026-10-22:** the operator set `ADVISOR_ISSUE_SYNC_ENABLED=true`
+(`LEARNING_ENABLED=true`) and moved `tradingcenter-learning` from `90474aa`
+to `824d55a` with the worker procedure (`docs/worker-release-operations.md`;
+drop-in backup `.bak-90474aa…`): `ActiveState=active`, `NRestarts=0`, and
+the first cycle logged `[learning] advisor_issue_sync observed=31 created=0
+resolved=0 reopened=0 pull_requests_checked=0 errors=0`. The flag was on
+while the worker still ran `90474aa` (the probe before #396) for a short
+time; a read-only query on `agent_advisor_issues` right after the move
+returned no `RESOLVED_VERIFIED` issue (0 rows), so nothing was resolved by
+the old probe. Not yet verified on the VPS: a probe result or an approval
+effect on a live issue, and PR follow-up (needs
+`CAPABILITY_REPAIR_GITHUB_TOKEN` in the learning worker's environment).
 
 The advisor report is recomputed from current evidence, so a finding used to
 disappear as soon as its window moved or a source was down. The issue ledger
@@ -4041,7 +4051,8 @@ closed; with the default 60-minute interval two clean observations are at
 least an hour apart, as verification requires. PRs are followed only when
 `CAPABILITY_REPAIR_GITHUB_TOKEN` is set. An exception earlier in the
 learning cycle (outcome production) ends that cycle before the sync runs;
-the next cycle tries again. Not enabled on the VPS (2026-10-22).
+the next cycle tries again. Enabled on the VPS on 2026-10-22 (status
+above).
 
 **Endpoints.**
 
