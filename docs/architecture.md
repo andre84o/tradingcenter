@@ -122,7 +122,11 @@ and relative volume features. Three fixed Research Hub profiles A/B/C
 are registered with the Test-Robot for BTC/USD and ETH/USD LONG-only
 research on 1h, with optional 4h EMA200 context. All three share
 identical 2.5 ATR initial stops and 3 ATR trails for filter comparison,
-with no custom AI scoring or automatic activation. See
+with no custom AI scoring or automatic activation. The 4h A v2 clone
+and seven isolated BTC/USD-only 4h v3 follow-ups use the same runner
+and Research Hub profile registry. New `development_only` profiles
+refuse the previously observed 2025–2026 holdout at both queue
+construction and entry validation; no new PAPER/LIVE rights. See
 [`multi-factor-trend-research.md`](multi-factor-trend-research.md).
 
 ## Market data
@@ -1313,7 +1317,15 @@ the strategy family) already has a holdout look (`holdout_skipped`), so the
 holdout is not reused to pick a winner across symbols or related
 strategies. `holdout_exposure` counts the lineage's holdout runs and every
 evidence status follows `entry_is_holdout` (the holdout of the entry's own
-timeframe). Final verification needs data no selection has used, or
+timeframe). Fixed profiles explicitly marked `development_only=True` (the 4h
+Multi-factor A v2 and its post-holdout v3 isolated hypotheses) suppress
+block 5 even in generation 0. `validation_batch_entries` and
+`validate_profile_entry` both enforce this; manually constructing a
+block-5 entry cannot bypass it. This is separate from the existing
+same-family `chain_saw_holdout` guard, which does not by itself detect
+related lineages with different family names.
+
+Final verification needs data no selection has used, or
 forward PAPER shadow; it is not part of this change.
 
 **Selection bias.** `variants_tested` counts the frozen versions of the
