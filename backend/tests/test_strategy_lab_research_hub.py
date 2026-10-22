@@ -98,7 +98,16 @@ def test_next_step_tests_the_unchanged_spec_once_and_stops_at_the_holdout(tmp_pa
     profiles = lab_profiles_from([row])
     key = next(iter(profiles))
     queue = Queue(tmp_path / "queue.json")
-    first = add_profile_test(queue, profile=key, symbol="BTC/USD", lab_profiles=profiles)
+    # A new test is a validation batch: its blocks run by themselves, so a
+    # block has no "next step".
+    batch = add_profile_test(queue, profile=key, symbol="BTC/USD", lab_profiles=profiles)
+    queue.update_entry(batch["id"], {"status": "rejected", "result": {"per_symbol": {}}})
+    assert {j["id"]: j for j in queue_jobs(queue.load())}[batch["id"]]["can_run_next_step"] is False
+    with pytest.raises(HubQueueConflict):
+        add_next_step(queue, batch["id"])
+    # The legacy step flow stays valid for entries queued before Validation v2.
+    first = profile_entry(key, symbol="BTC/USD", existing_ids=set(), lab_profiles=profiles)
+    queue.update(lambda payload: payload.update(entries=[first]))
     with pytest.raises(HubQueueConflict):
         add_next_step(queue, first["id"])  # still pending
     queue.update_entry(first["id"], {"status": "rejected", "result": {"per_symbol": {}}})

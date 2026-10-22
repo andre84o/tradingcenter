@@ -955,6 +955,11 @@ the requested entry `breakout-trend-v2-btc-usd-s1-ai`
 `validate`, with logs under
 `/var/lib/tradingcenter/research-orchestrator/runs/<entry>/`.
 
+**Since Research Validation v2 (2026-10-22, see that section)** this
+per-entry proposal applies only to legacy step entries; a validation batch
+is analysed once as a whole, after all its relevant blocks, with several
+possible changes and an approve/decline per change.
+
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
 `research_proposal` AI role (DeepSeek Flash, thinking off, 700 output
@@ -1047,11 +1052,13 @@ timeframe and period cannot be queued from the UI, and a parameter change
 is only ever proven on data it was not derived from
 (`backend/app/services/research_test_profiles.py`, `research-test-profiles-v1`).
 
-**Test steps** (fixed, sequential, non-overlapping): step 0 in-sample
+**Test steps** (legacy; superseded for new tests by "Research Validation
+v2: validation batches and generations" below): step 0 in-sample
 2020-01-01 – 2021-12-31, step 1 out-of-sample 2022-01-01 – 2023-12-31,
-step 2 out-of-sample 2024-01-01 – 2026-06-30. A new test starts at step 0;
-an approved AI proposal is tested on the next step only; after step 2 there
-is no rerun.
+step 2 out-of-sample 2024-01-01 – 2026-06-30. Entries queued before
+Validation v2 keep this model: an approved AI proposal is tested on the
+next step only; after step 2 there is no rerun. A new test (Research Hub,
+`add --profile`, the autopilot) is a validation batch instead.
 
 **Profiles** (profile → frozen candidate, timeframe, replay cadence;
 symbols BTC/USD, ETH/USD, XRP/USD, DOGE/USD each):
@@ -1113,9 +1120,11 @@ the "Kör nu" service runs every test):
   missing data, the strategy's human name and the AI proposal with its
   approval state from `research_ai_proposals` (`can_approve` only for a
   `proposed` proposal with a next step).
-- `POST /v1/research/queue` `{"profile", "symbol"}`: appends step 0 (409
-  when that profile, symbol and step is already pending, running,
-  completed or rejected; 400 for an unknown profile or symbol).
+- `POST /v1/research/queue` `{"profile", "symbol"}`: appends a validation
+  batch (Research Validation v2; 409 when a generation-0 test of that
+  profile and symbol is already pending, running, completed or rejected;
+  400 for an unknown profile or symbol).
+- `POST /v1/research/proposals/{id}/decline`: declines a batch proposal.
 - `POST /v1/research/proposals/{id}/approve`: see "Approval and rerun".
 - `POST /v1/research/queue/{id}/reset` ("Kör igen"): a `failed` or
   `skipped_insufficient_data` job back to `pending` (409 for any other
@@ -1141,7 +1150,7 @@ the same locks; the path is `RESEARCH_ORCHESTRATOR_QUEUE_PATH` (default
 `/var/lib/tradingcenter/research-orchestrator/queue.json`).
 
 ```bash
-$PY scripts/run_research_orchestrator.py --queue $Q add --profile breakout-trend-v2 --symbol BTC/USD   # step 0, same as "Starta test"
+$PY scripts/run_research_orchestrator.py --queue $Q add --profile breakout-trend-v2 --symbol BTC/USD   # a validation batch, same as "Starta test"
 ```
 
 **Tests.** `backend/tests/test_research_test_profiles.py` (steps, every
@@ -1149,6 +1158,166 @@ profile resolves to its candidate and timeframe, tampered entries fail,
 next step and last step, data-check rules and a PostgreSQL read, the run
 skipping an entry without data and continuing, queue jobs, API start and
 approve).
+
+### Research Validation v2: validation batches and generations
+
+**Status:** implemented 2026-10-22 in the repository (branch
+`claude/lucid-keller-wumjxj`); verified by unit and API tests only. Not
+deployed: migration 103 is not applied on the VPS, and no batch has run
+against production data yet. Research only; no PAPER, Risk Guard,
+Champion, promotion or LIVE authority.
+
+A new research test is no longer one step but a **validation batch**: one
+frozen strategy version run on chronological **evaluation blocks**, all
+automatically and in order, before any AI looks at it.
+
+**Blocks** (`research_test_profiles.VALIDATION_BLOCKS`, calendar quarters,
+together 2020-01-01 – 2026-06-30 without gaps or overlap):
+
+| Block | Kind | Period |
+|---|---|---|
+| 1 | development | 2020-01-01 – 2021-03-31 |
+| 2 | development | 2021-04-01 – 2022-06-30 |
+| 3 | validation | 2022-07-01 – 2023-09-30 |
+| 4 | validation | 2023-10-01 – 2024-12-31 |
+| 5 | holdout (locked) | 2025-01-01 – 2026-06-30 |
+
+1m strategies keep their three verified short periods as blocks
+(`VALIDATION_BLOCKS_1M`: 2023-09/10 development, 2023-11/12 validation,
+2024-01/02 holdout) with the short 1m windows; no 1m range was added.
+
+**Blocks are not walk-forward windows.** Each block entry validates with
+`walk_forward.anchor = "test_start"` (`RESEARCH_WALK_FORWARD_ANCHOR`, new
+setting, default `train` for every other caller): its internal walk-forward
+test windows (90 days, 1-day purge, 7-day embargo) tile the block itself
+instead of starting `train_days` after it, and every window loads its
+indicator warmup from the real history before its test start. The
+validation end date is the day after the block (exclusive), so contiguous
+blocks leave no day out. The train span stays reserved and unevaluated, as
+before. A 456-day block gets four 90-day windows (about 79 % of the block
+tested; `tested_share` is shown per block), the holdout five. The anchor is
+part of the checkpoint fingerprint only when it is not the default, so
+existing checkpoints stay valid and an interrupted block resumes from its
+own checkpoints.
+
+**One verdict over the blocks.** A finished block is always `completed`:
+its own challenger gate (a few windows) is stored as `result.block_gate`
+and is never the verdict. Every walk-forward window is an independent
+fresh-capital test with its own warmup, so the union of the development
+blocks' windows is exactly one continuous validation grouped by block. The
+batch verdict is the **unchanged** challenger gate
+(`research_validation.challenger_eligibility`, same version, symbol mode and
+thresholds) over those windows (`research_validation_batches.combined_gate`).
+The runner's `validate` output now carries minimal per-window rows
+(`windows`) that the robot stores in the block result. No threshold was
+lowered; a single block never fails for having few windows.
+
+Development evidence (`classify_development`): `passed` / `failed` (the
+gate), or insufficient evidence — `insufficient_data` (a block skipped for
+missing candles, or less than half a block tested), `insufficient_trades`
+(fewer than `RESEARCH_CHALLENGER_MIN_TRADES`, or a gate that failed only on
+its sample checks) and `gate_unavailable` (a block without stored windows;
+no verdict is guessed). A block the validation refused before any window
+(an invalid spec, a missing feature) makes the batch `blocked` with that
+reason. Too few trades or missing data is never shown as an unprofitable
+strategy.
+
+**Order and resume** (`scripts/run_research_orchestrator.py`). A block runs
+only when every earlier block of its batch is terminal (completed, rejected
+or skipped for missing data); a failed block holds the rest, so the
+holdout always runs last. A block left `running` (orphaned) or interrupted
+by a stop goes back to `pending` at most `MAX_AUTO_RESUMES` (2) times and
+reuses its checkpoints; any other failure stays failed for "Kör igen".
+"Kör nu" marks every pending block of the batch; "Ta bort" removes a batch
+only while no block has a result; operator deletion (docs/deletion.md)
+removes a finished batch as a whole when no later generation depends on it
+and none of its candidates is protected.
+
+**Generations.** Generation 0 is the original strategy on every block.
+After the whole run (generation 0: all blocks; generation 1+: the
+development blocks) the robot makes **one** `research_proposal` analysis
+(DeepSeek Flash) of the development blocks only
+(`research_validation_batches.analysis_payload`: per block and together —
+trades, net result, fees and slippage, drawdown, window Sharpe, regimes,
+exit reasons — the evidence classification, the parent comparison, the
+versions the lineage already tested or was offered, and the allow-listed
+parameters with bounds). The answer explains why the strategy works or
+fails and may contain up to `RESEARCH_AI_PROPOSAL_MAX_PER_ANALYSIS` (3)
+separate changes, each one allow-listed parameter with its own rationale.
+`validate_proposals` refuses a change outside the allow-list or bounds, one
+that changes nothing, and one that repeats a version the lineage already
+tested or was offered (or another change of the same answer). Each change
+is a `research_ai_proposals` row (migration 103: `batch_id`,
+`proposal_index`, `generation`, `lineage_root`, `resulting_overrides`,
+`variants_tested`, `invalid_reason`, status `declined`). The analysis is
+stored once per batch (`batch_analysis` on its first block entry); a failed
+call is retried at most twice; with the flag off or after
+`RESEARCH_AI_PROPOSAL_MAX_ANALYSES_PER_DAY` (12) analyses in 24 hours it is
+deferred, not lost. The robot never acts on a proposal.
+
+The operator approves (`POST /v1/research/proposals/{id}/approve`) or
+declines (`POST /v1/research/proposals/{id}/decline`) each proposal. An
+approval appends the next generation: a derived, frozen version
+(`research_parameter_overrides.derive_candidate`, cumulative overrides,
+own fingerprint and id) on the development blocks only, linked to its
+parent (`parent_batch_id`, `lineage_root`, `proposal_id`). There is no
+generation limit and no limit on the number of improvements over time;
+what is bounded is concurrency (at most one waiting or running batch per
+lineage, `MAX_ACTIVE_BATCHES_PER_LINEAGE`; a further approval answers 409
+until it finished), cost (one analysis per batch, the daily cap, the flag)
+and repetition (idempotent per proposal, no repeated versions). The
+research-only Strategy Lab autopilot does not approve these proposals.
+
+**Comparison with the parent** (`compare_generations`): every development
+block through `strategy_comparison.compare` (identical symbol, timeframe,
+period, fees, slippage, window capital and length, data source), then the
+development totals. `improved` needs a higher net result and mean window
+return without a deeper drawdown; `worse`, `mixed`, `insufficient_evidence`
+or `not_comparable` (with the reasons) otherwise. `needs_verification` is
+always true: the development blocks were used to choose the change.
+
+**Holdout protection.** Block 5 runs once, for generation 0, and its result
+is shown (`holdout.used_for_ai = false`) but never sent to an AI, Research
+Learning, discovery or a comparison. Generation 1+ cannot run it (the queue
+refuses such an entry). A generation-0 batch leaves the holdout out when
+its strategy chain (`research_evidence_status`: the Strategy Lab idea, else
+the strategy family) already has a holdout look (`holdout_skipped`), so the
+holdout is not reused to pick a winner across symbols or related
+strategies. `holdout_exposure` counts the lineage's holdout runs and every
+evidence status follows `entry_is_holdout` (the holdout of the entry's own
+timeframe). Final verification needs data no selection has used, or
+forward PAPER shadow; it is not part of this change.
+
+**Selection bias.** `variants_tested` counts the frozen versions of the
+lineage that finished the development blocks; it is shown in the Research
+Hub, sent to the AI and stored with each proposal for a later
+selection-bias control.
+
+**Research Learning and discovery.** A batch is learned from once, as
+`<batch_id>:development` (the development blocks together); single blocks
+and the holdout are never learned from. Discovery reads data up to the end
+of block 4 (2024-12-31) and no holdout result (`holdout-filter-v3`; runs
+recorded with v2 stay verified because v2 was stricter).
+
+**Legacy entries.** Queue entries from before this change keep the step
+model (`TEST_STEPS`, `validation_model` absent) and its per-entry proposals;
+the legacy step 2 (2024-01-01 – 2026-06-30) still counts as a holdout look.
+
+**API.** `GET /v1/research/queue` returns `jobs` (unchanged, plus `batch_id`,
+`block`, `generation`, `lineage_root`, `parent_batch_id`) and `batches`
+(`research_hub_queue.queue_batches`: blocks with progress and results,
+development total, gate and evidence, holdout, parent comparison, lineage
+history, tested variants, holdout exposure, and the analysis with its
+proposals once the batch finished). `POST /v1/research/queue` appends a
+batch. Code: `research_test_profiles.py`, `research_validation_batches.py`,
+`research_hub_queue.py`, `research_ai_proposals.py`,
+`scripts/run_research_orchestrator.py`; tests:
+`backend/tests/test_research_validation_v2.py`.
+
+**Deploy order.** Apply migration 103 before the API or the robot runs
+this code (`--apply-explicit 103_research_validation_batches.sql
+--acknowledge-legacy-ledger`): the proposal queries use its columns and the
+new unique key.
 
 ### Capability Center (dashboard)
 
@@ -1200,6 +1369,21 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
 
 Since 2026-10-21 (research test profiles, above) the hub is the front of
 the semi-automatic test loop:
+
+- **Validation batches (Research Validation v2, 2026-10-22, not yet
+  deployed):** a batch card per original strategy and symbol
+  (`research-hub-batch.tsx`, `lineageCards`) shows the latest generation's
+  block progress (one segment per block, the holdout outlined), status,
+  development trades and net PnL, open proposals and "Kör nu". Its popup
+  has a tab per generation and shows every block (kind, period, status,
+  trades, net PnL, return, drawdown, fees and slippage, window Sharpe,
+  windows, share tested), the development blocks together with the
+  verdict and its evidence class, generation 0's locked holdout (or why it
+  was skipped) with the holdout exposure, the comparison with the parent
+  generation, the generation history with each change, the tested
+  variants, and the AI analysis with its proposals only after the run
+  finished ("Godkänn och testa som ny generation", "Avböj"). Legacy step
+  jobs keep the cards below.
 
 - **Header notification (2026-10-22):** next to the title a chip "{n} nya
   att testa" counts the built Strategy Lab strategies (profiles with

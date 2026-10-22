@@ -31,8 +31,8 @@ with ``knowledge_retrieval.rank_for_research_focus``. Nothing here is
 causal proof; the labels say what kind of evidence an item is.
 
 Holdout: no item may come from the holdout period. Test results and
-Knowledge Bank results must end on or before the discovery cut-off (step 1
-end) and carry a period; a book's verification only counts tests on that
+Knowledge Bank results must end on or before the discovery cut-off (the end
+of validation block 4, Research Validation v2) and carry a period; a book's verification only counts tests on that
 period. Research only: no PAPER, Risk Guard, promotion or LIVE authority.
 """
 
@@ -42,11 +42,11 @@ import json
 import math
 from typing import Any
 
-from app.services.research_evidence_status import touches_holdout
-from app.services.research_test_profiles import TEST_STEPS
+from app.services.research_evidence_status import entry_is_holdout
+from app.services.research_test_profiles import development_blocks
 
 KNOWLEDGE_VERSION = "strategy-lab-knowledge-v1"
-DATA_END = TEST_STEPS[1]["end"]
+DATA_END = development_blocks()[-1]["end"]
 
 # Strategy families and the catalog features that express them. A feature
 # may belong to more than one family (RSI: momentum and mean reversion).
@@ -692,8 +692,10 @@ class PostgresStrategyLabKnowledgeReader:
             """,
             (DATA_END,),
         )
-        rows = [r for r in rows if not touches_holdout(
-            {"start": _day(r.get("test_period_start")), "end": _day(r.get("test_period_end"))})]
+        rows = [r for r in rows if not entry_is_holdout({
+            "timeframe_minutes": r.get("timeframe_minutes"),
+            "test_period": {"start": _day(r.get("test_period_start")), "end": _day(r.get("test_period_end"))},
+        })]
         rows.sort(key=lambda r: (str(r.get("created_at")), str(r.get("id"))), reverse=True)
         return rows[:limit]
 

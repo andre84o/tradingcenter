@@ -743,6 +743,7 @@ async def execute_walk_forward(
     research_entry_risk: dict[str, Any] | None = None,
     project_knowledge_on_completion: bool = True,
     selection_trial_count: int = 1,
+    window_anchor: str = "train",
 ) -> dict[str, Any]:
     worker_count = validate_worker_count(workers)
     selection_trial_count = max(1, int(selection_trial_count))
@@ -857,6 +858,7 @@ async def execute_walk_forward(
         test_days=test_days,
         purge_minutes=purge_minutes,
         embargo_minutes=embargo_days * 24 * 60,
+        anchor=window_anchor,
     )
     if max_windows > 0:
         windows = windows[:max_windows]

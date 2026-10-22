@@ -59,6 +59,34 @@ def finish(queue, entry_id, *, trades=80, ret=6.0, dd=8.0, status="completed", r
     }})
 
 
+def blocks(queue, entry=None):
+    """The block entries of the (first) validation batch, in block order."""
+    entries = queue.load()["entries"]
+    batch = (entry or entries[0])["batch_id"]
+    return sorted((e for e in entries if e.get("batch_id") == batch), key=lambda e: e["block"])
+
+
+def finish_development(queue, entry=None, **kwargs):
+    """Finish blocks 1-4 of a batch (the holdout block stays pending)."""
+    dev = [e for e in blocks(queue, entry) if e["block"] <= 4]
+    for e in dev:
+        finish(queue, e["id"], **kwargs)
+    return dev
+
+
+def legacy_first_step(queue):
+    """Replace the autopilot's batch by a legacy step-0 entry (the step
+    flow that stays valid for entries queued before Validation v2)."""
+    from app.services.research_test_profiles import _lab_parent_profile, profile_entry
+
+    first = queue.load()["entries"][0]
+    legacy = profile_entry(first["profile"], symbol=first["symbols"][0], existing_ids=set(),
+                           lab_profiles=_lab_parent_profile(first))
+    legacy.update(added_by=first["added_by"], added_at=first.get("added_at"))
+    queue.update(lambda payload: payload.update(entries=[legacy]))
+    return legacy
+
+
 def learn(repo, queue):
     payload = queue.load()
     return run(record_learnings(repository=repo, payload=payload, jobs=queue_jobs(payload),
@@ -78,8 +106,10 @@ def test_a_validated_proposal_is_built_and_tested_without_any_click(tmp_path):
     assert row["status"] == "ready_for_test" and row["approval_mode"] == "autopilot"
     assert [e["event_type"] for e in repo.events_log][:1] == ["auto_approved"]
     entries = queue.load()["entries"]
-    assert len(entries) == 1 and entries[0]["step"] == 0 and entries[0]["added_by"] == ACTOR
-    assert entries[0]["status"] == "pending"  # the Test-Robot runs it; nothing ran here
+    # Research Validation v2: one batch, every block, the holdout last.
+    assert [e["block"] for e in entries] == [1, 2, 3, 4, 5] and entries[0]["step"] == 0
+    assert {e["added_by"] for e in entries} == {ACTOR} and len({e["batch_id"] for e in entries}) == 1
+    assert {e["status"] for e in entries} == {"pending"}  # the Test-Robot runs it; nothing ran here
     assert row["build"]["paper_authority"] is False and row["build"]["live_authority"] is False
 
 
@@ -104,7 +134,8 @@ def test_builds_per_run_and_pending_tests_are_capped(tmp_path):
     autopilot(repo, queue, candidates, cfg=settings(strategy_lab_autopilot_max_builds_per_run=2,
                                                     strategy_lab_autopilot_max_pending_tests=3))
     assert sum(1 for r in repo.rows.values() if r["status"] == "ready_for_test") == 2
-    assert len(queue.load()["entries"]) == 3
+    # A batch counts as one test.
+    assert len({e["batch_id"] for e in queue.load()["entries"]}) == 3
 
 
 def test_a_missing_capability_stops_at_the_capability_center(tmp_path):
@@ -161,7 +192,11 @@ def test_concurrent_events_queue_each_test_once(tmp_path):
         t.join()
     assert not errors
     keys = [(e["profile"], e["symbols"][0], e["step"]) for e in queue.load()["entries"]]
-    assert len(keys) == len(set(keys)) == 2
+    # BTC/USD: five blocks; ETH/USD: the same idea's chain already has a
+    # holdout look queued, so its batch leaves the holdout out.
+    assert len(keys) == len(set(keys)) == 9
+    assert len({e["batch_id"] for e in queue.load()["entries"]}) == 2
+    assert sum(1 for e in queue.load()["entries"] if e.get("holdout_skipped")) == 4
 
 
 def test_a_removed_test_is_not_queued_again(tmp_path):
@@ -177,11 +212,16 @@ def test_learning_judges_the_result_against_the_thesis(tmp_path):
     autopilot(repo, queue, candidates)
     entry = queue.load()["entries"][0]
     finish(queue, entry["id"])
+    assert learn(repo, queue) == []  # one block is never learned from on its own
+    finish_development(queue)
     stored = learn(repo, queue)
     assert len(stored) == 1
     learning = stored[0]
+    # The development blocks together, never the holdout.
+    assert learning["queue_entry_id"] == f"{entry['batch_id']}:development"
+    assert (learning["test_period_start"], learning["test_period_end"]) == ("2020-01-01", "2024-12-31")
     assert learning["verdict"] == "promising" and learning["holdout"] is False
-    assert learning["metrics"]["trades"] == 80 and learning["metrics"]["beats_buy_and_hold"] is True
+    assert learning["metrics"]["trades"] == 320 and learning["metrics"]["beats_buy_and_hold"] is True
     assert learning["analysis"]["regimes_worked"] == ["uptrend/low"]
     assert learning["analysis"]["regimes_failed"] == ["downtrend/high"]
     assert learning["analysis"]["independent"] is False
@@ -192,12 +232,11 @@ def test_learning_judges_the_result_against_the_thesis(tmp_path):
 def test_thin_and_failed_results_are_told_apart(tmp_path):
     repo, queue, candidates = chain(tmp_path)
     autopilot(repo, queue, candidates)
-    entry = queue.load()["entries"][0]
-    finish(queue, entry["id"], trades=8, ret=-12.0)
+    finish_development(queue, trades=2, ret=-3.0)
     thin = learn(repo, queue)[0]
     assert thin["verdict"] == "insufficient_evidence"
     assert any(p.startswith("entry_rarely_triggers") for p in thin["analysis"]["problems"])
-    finish(queue, entry["id"], trades=90, ret=-4.0, status="rejected")
+    finish_development(queue, trades=90, ret=-4.0)
     failed = learn(repo, queue)[0]
     assert failed["verdict"] == "falsified"  # a new result is a new learning
 
@@ -205,7 +244,7 @@ def test_thin_and_failed_results_are_told_apart(tmp_path):
 def test_a_promising_step_continues_and_a_falsified_one_stops(tmp_path):
     repo, queue, candidates = chain(tmp_path)
     autopilot(repo, queue, candidates)
-    first = queue.load()["entries"][0]
+    first = legacy_first_step(queue)
     finish(queue, first["id"])
     learn(repo, queue)
     autopilot(repo, queue, candidates, build=False)
@@ -222,7 +261,7 @@ def test_a_promising_step_continues_and_a_falsified_one_stops(tmp_path):
 def test_a_promising_validation_step_reaches_the_holdout_once(tmp_path):
     repo, queue, candidates = chain(tmp_path)
     autopilot(repo, queue, candidates)
-    first = queue.load()["entries"][0]
+    first = legacy_first_step(queue)
     finish(queue, first["id"])
     learn(repo, queue)
     autopilot(repo, queue, candidates, build=False)
@@ -243,7 +282,7 @@ def test_a_promising_validation_step_reaches_the_holdout_once(tmp_path):
 def test_the_holdout_runs_at_most_once_per_idea(tmp_path):
     repo, queue, candidates = chain(tmp_path)
     autopilot(repo, queue, candidates)
-    first = queue.load()["entries"][0]
+    first = legacy_first_step(queue)
     finish(queue, first["id"])
     learn(repo, queue)
     autopilot(repo, queue, candidates, build=False)
@@ -372,8 +411,9 @@ def test_the_view_shows_why_a_strategy_was_created_and_what_the_test_taught(tmp_
     assert view["knowledge_refs"][0]["ref"] == "R1" and view["knowledge_refs"][0]["title"] == "EMA trend v2"
     assert view["can_approve"] is False  # nothing left to click
     entry = queue.load()["entries"][0]
-    finish(queue, entry["id"])
+    finish_development(queue)
     learned = learn(repo, queue)[0]
-    tests = lab_test_results(queue_jobs(queue.load()), learnings={entry["id"]: learning_view(learned)})
-    test = tests[str(row["id"])]["tests"][0]
+    tests = lab_test_results(queue_jobs(queue.load()),
+                             learnings={learned["queue_entry_id"]: learning_view(learned)})
+    test = next(t for t in tests[str(row["id"])]["tests"] if t["job_id"] == entry["id"])
     assert test["learning"]["verdict"] == "promising" and test["learning"]["regimes_worked"] == ["uptrend/low"]

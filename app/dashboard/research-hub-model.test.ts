@@ -283,3 +283,98 @@ test("the header counts built Strategy Lab strategies until a test starts", () =
   assert.deepEqual(newLabStrategies(profiles, [...jobs, { profile: "strategy-lab-a-v1-4h", status: "failed" }, { profile: "strategy-lab-b-v1-1h", status: "completed" }]), []);
   assert.deepEqual(newLabStrategies([], []), []);
 });
+
+/* Research Validation v2 batches. */
+import {
+  batchTone,
+  blockFigures,
+  blockTone,
+  canRemoveBatch,
+  changesText,
+  classificationTone,
+  declinePath,
+  declineRequest,
+  legacyJobs,
+  lineageCards,
+  resettableBlocks,
+  runnableEntry,
+  type HubBatch,
+} from "./research-hub-model.ts";
+
+function batchOf(changes: Partial<HubBatch>): HubBatch {
+  return {
+    batch_id: "b-g0",
+    generation: 0,
+    lineage_root: "b-g0",
+    parent_batch_id: null,
+    profile: "breakout-trend-v2",
+    symbol: "BTC/USD",
+    timeframe_minutes: 60,
+    parameter_overrides: {},
+    state: "pending",
+    progress: { done: 0, total: 5 },
+    blocks: [1, 2, 3, 4, 5].map((n) => ({
+      block: n,
+      kind: n === 5 ? "holdout" : n <= 2 ? "development" : "validation",
+      period: { start: "2020-01-01", end: "2021-03-31" },
+      entry_id: `b-g0-b${n}`,
+      status: "pending",
+      holdout: n === 5,
+      metrics: null,
+    })),
+    development: { blocks: [1, 2, 3, 4], aggregate: {}, gate: null, evidence: { classification: "incomplete", reasons: [] } },
+    holdout: null,
+    analysis_ready: false,
+    analysis: null,
+    proposals: [],
+    parent_comparison: null,
+    lineage: { root: "b-g0", generations: [], variants_tested: 0, holdout: { holdout_runs: 0 } },
+    ...changes,
+  } as HubBatch;
+}
+
+test("lineage cards group generations under the original strategy, latest last", () => {
+  const g0 = batchOf({});
+  const g1 = batchOf({ batch_id: "b-g1", generation: 1, parent_batch_id: "b-g0" });
+  const other = batchOf({ batch_id: "c-g0", lineage_root: "c-g0" });
+  const cards = lineageCards([g1, other, g0]);
+  assert.deepEqual(cards.map((c) => c.root), ["b-g0", "c-g0"]);
+  assert.deepEqual(cards[0].batches.map((b) => b.generation), [0, 1]);
+  assert.equal(cards[0].latest.batch_id, "b-g1");
+});
+
+test("block jobs leave the legacy job cards", () => {
+  assert.deepEqual(legacyJobs([{ id: "a" }, { id: "b", batch_id: "x" }]).map((j) => j.id), ["a"]);
+});
+
+test("insufficient evidence is never shown as a loss", () => {
+  assert.equal(classificationTone("insufficient_trades"), "neutral");
+  assert.equal(classificationTone("insufficient_data"), "neutral");
+  assert.equal(classificationTone("failed"), "neg");
+  assert.equal(classificationTone("passed"), "pos");
+  assert.equal(batchTone("development_completed"), "pos");
+  assert.equal(blockTone("skipped_insufficient_data"), "neutral");
+});
+
+test("batch actions: run now on the first pending block, reset failed blocks, remove only without results", () => {
+  const b = batchOf({});
+  assert.equal(runnableEntry(b), "b-g0-b1");
+  assert.equal(canRemoveBatch(b), true);
+  const done = batchOf({
+    blocks: b.blocks.map((x) => (x.block === 1 ? { ...x, status: "completed" } : x.block === 2 ? { ...x, status: "failed" } : x)),
+  });
+  assert.equal(canRemoveBatch(done), false);
+  assert.deepEqual(resettableBlocks(done).map((x) => x.block), [2]);
+});
+
+test("figures, changes and the decline call", () => {
+  const f = blockFigures({ trade_count: 12, net_pnl_usd: "-1.5", tested_share: 0.79 });
+  assert.equal(f.trades, 12);
+  assert.equal(f.netPnlUsd, -1.5);
+  assert.equal(f.testedShare, 0.79);
+  assert.equal(blockFigures(null).trades, null);
+  assert.equal(changesText({ trail_atr_multiple: "4" }), "trail_atr_multiple = 4");
+  assert.equal(changesText({}), "");
+  assert.equal(declinePath("a b"), "/v1/research/proposals/a%20b/decline");
+  assert.equal(declineRequest("tok").method, "POST");
+});

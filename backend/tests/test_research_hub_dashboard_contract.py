@@ -63,14 +63,20 @@ def test_start_only_appends_to_the_queue():
 def test_cards_are_queue_jobs_with_five_states_and_open_the_modal():
     hub = _read("app/dashboard/research-hub.tsx")
     i18n = _read("app/i18n/dashboard/research.ts")
-    assert "apiGet<{ jobs: HubJob[] }>(apiUrl, HUB_QUEUE_PATH" in hub
+    assert "apiGet<{ jobs: HubJob[]; batches?: HubBatch[] }>(" in hub and "HUB_QUEUE_PATH," in hub
     assert 'data-testid="research-hub-card"' in hub
+    # Research Validation v2: one batch card per lineage with block
+    # progress; legacy step jobs keep their chain cards.
+    batch = _read("app/dashboard/research-hub-batch.tsx")
+    assert "lineageCards(queue.data?.batches ?? [])" in hub and "<BatchCard" in hub
+    assert 'data-testid="research-hub-blocks"' in batch and 'data-testid="research-hub-analysis"' in batch
+    assert "!b.analysis_ready" in batch  # proposals only after the run finished
     # An approved rerun joins its parent's card (jobChains); the popup has
     # one tab per test step.
-    assert "jobChains(jobs.data ?? [])" in hub
+    assert "jobChains(legacyJobs(queue.data?.jobs ?? []))" in hub
     assert "onClick={() => setOpenId(chain.latest.id)}" in hub
     assert 'data-testid="research-hub-steps"' in hub
-    assert "{open && (\n        <ResearchHubDetail" in hub
+    assert "{open && !openCard && (\n        <ResearchHubDetail" in hub
     # The modal fills the screen on mobile (below md), centered from md up.
     assert "<AgentModal onClose={onClose}>" in hub
     tiles = _read("app/dashboard/sage-live-tiles.tsx")

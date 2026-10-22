@@ -119,6 +119,10 @@ def validate_entry(entry: Any) -> dict[str, Any]:
             or value < minimum
         ):
             raise QueueError(f"entry {entry_id}: {key} must be an integer >= {minimum}")
+    if entry.get("validation_model") is not None and entry.get("profile") is None:
+        raise QueueError(f"entry {entry_id}: a validation batch block needs a profile")
+    if entry.get("batch_analysis") is not None and not isinstance(entry["batch_analysis"], dict):
+        raise QueueError(f"entry {entry_id}: batch_analysis must be an object")
     if entry.get("profile") is not None:
         from app.services.research_test_profiles import (
             ResearchProfileError,
