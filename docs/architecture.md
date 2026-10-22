@@ -1106,6 +1106,13 @@ the "Kör nu" service runs every test):
   or `skipped_insufficient_data` job. Running, completed and rejected jobs
   cannot be removed; they are the record of what was tested. The robot skips
   an entry removed before or while it ran and continues.
+- `POST /v1/research/queue/{id}/delete` (operator deletion, docs/deletion.md):
+  every job carries `deletion` (`{allowed, reason}`); besides pending,
+  failed and skipped jobs it also deletes a `completed` or `rejected` test
+  when no later step or rerun has it as parent and its candidate is not
+  protected (in validation, validated, Challenger, Champion), re-checked
+  under the queue lock, and writes one `operator_deletions` row. Running
+  jobs answer 409 `running`. No candidate or experiment row is deleted.
 - `POST /v1/research/queue/{id}/run-now` ("Kör nu"): marks a `pending` job
   (`can_run_now`, `run_now_requested_at` in the job) and writes the run-now
   request file (409 for any other status, 404 for an unknown id;
@@ -1214,7 +1221,8 @@ the semi-automatic test loop:
   approved; approving queues the next step on the same card, closes the
   popup and shows the queued entry id. A failed or skipped job has "Kör igen" and, with a
   confirmation, "Ta bort" (also for a pending job); both only change the
-  queue.
+  queue. The operator deletion (docs/deletion.md) also offers a finished
+  test whose result nothing depends on.
 - **Strategy Lab strategies** (2026-10-21; deployed with the API on `ae79b4f`): the strategy
   list also offers every built Strategy Lab strategy ("Strategy Lab · …",
   one entry per timeframe, symbols from its build); a Strategy Lab link

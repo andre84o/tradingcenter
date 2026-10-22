@@ -113,12 +113,27 @@ from app.services.research_hub_queue import (
     add_next_step,
     add_profile_test,
     check_rerun_possible,
+    delete_test as delete_hub_test_entry,
     parent_entry,
     queue_approved_rerun,
     queue_jobs,
     remove_job,
     request_run_now,
     reset_job,
+)
+from app.services.operator_deletion import (
+    HAS_DEPENDENT_TESTS,
+    RESOURCE_RESEARCH_HUB_TEST,
+    RESOURCE_RESEARCH_SOURCE,
+    RESOURCE_STRATEGY_CANDIDATE,
+    DeletionBlocked,
+    DeletionNotFound,
+    PostgresOperatorDeletionRepository,
+    active_hub_candidate_ids,
+    decision as deletion_decision,
+    deleted_response,
+    hub_entry_candidate_ids,
+    undecided as deletion_undecided,
 )
 from app.services.research_queue import (
     Queue as ResearchQueue,
@@ -285,6 +300,7 @@ from app.services.research_ingestion import (
     classify_upload,
     DOCUMENT_MIME_TYPES,
     DOCUMENT_UPLOAD_KINDS,
+    delete_source_workdir,
     delete_stored_source,
     parse_document,
     read_uploaded_document,
@@ -366,6 +382,18 @@ async def _unhandled_exception_handler(
 
 
 app.add_exception_handler(Exception, _unhandled_exception_handler)
+
+
+async def _deletion_blocked_handler(request: Request, exc: Exception) -> JSONResponse:
+    """docs/deletion.md: 409 {"detail": {"reason": code, "message": ...}}."""
+    return JSONResponse(
+        status_code=409,
+        content={"detail": exc.detail()},
+        headers=_cors_headers_for(request),
+    )
+
+
+app.add_exception_handler(DeletionBlocked, _deletion_blocked_handler)
 
 public_api = APIRouter(prefix="/v1")
 protected_api = APIRouter(
@@ -2547,12 +2575,98 @@ async def research_strategies(
             detail="Strategy Lab unavailable",
         ) from exc
     try:
-        jobs = queue_jobs(_research_queue(get_settings()).load())
+        queue_payload = _research_queue(get_settings()).load()
+        jobs = queue_jobs(queue_payload)
     except Exception:
-        jobs = None
-    return strategy_lab_page(
+        queue_payload, jobs = None, None
+    page = strategy_lab_page(
         raw, queue_jobs=jobs, limit=limit, offset=offset
     )
+    await _add_strategy_deletions(page["strategies"], queue_payload)
+    return page
+
+
+def _operator_deletion_repository(settings):
+    return PostgresOperatorDeletionRepository(database_url=settings.database_url)
+
+
+def _require_operator_deletions():
+    settings = get_settings()
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(status_code=503, detail="Deleting needs PostgreSQL")
+    return settings, _operator_deletion_repository(settings)
+
+
+def _active_hub_candidates(queue_payload) -> set[str] | None:
+    if queue_payload is None:
+        return None
+    return active_hub_candidate_ids(queue_payload.get("entries") or [])
+
+
+async def _add_strategy_deletions(strategies: list[dict], queue_payload) -> None:
+    """docs/deletion.md: a library item is a candidate (``id`` = candidate
+    id). A ``lineage:<lineage>`` item (experiments without a candidate:
+    baselines and runs of earlier deleted candidates) is never deletable
+    here (``has_dependent_tests``)."""
+    ids = [s["candidate_id"] for s in strategies if s.get("candidate_id")]
+    decisions: dict | None = {}
+    if ids:
+        settings = get_settings()
+        try:
+            decisions = await _operator_deletion_repository(settings).candidate_deletions(
+                candidate_ids=ids,
+                active_hub_candidates=_active_hub_candidates(queue_payload),
+            )
+        except Exception:
+            decisions = None
+    for strategy in strategies:
+        candidate_id = strategy.get("candidate_id")
+        if not candidate_id:
+            strategy["deletion"] = deletion_decision(HAS_DEPENDENT_TESTS)
+        elif decisions is None or candidate_id not in decisions:
+            strategy["deletion"] = deletion_undecided()
+        else:
+            strategy["deletion"] = decisions[candidate_id]
+
+
+@protected_api.post("/research/strategies/{strategy_id}/delete")
+async def research_strategy_delete(
+    strategy_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """Delete one Strategy Lab library strategy: the candidate and its
+    research experiments (docs/deletion.md). Re-checked in the deleting
+    transaction; 409 with the reason when it is protected."""
+    if strategy_id.startswith("lineage:"):
+        raise DeletionBlocked(
+            HAS_DEPENDENT_TESTS,
+            "Runs without a strategy (baselines) are not deleted here.",
+        )
+    try:
+        candidate_id = UUID(strategy_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Strategy not found") from exc
+    settings, repository = _require_operator_deletions()
+    try:
+        queue_payload = _research_queue(settings).load()
+    except Exception:
+        queue_payload = None
+    try:
+        await repository.delete_strategy_candidate(
+            candidate_id=candidate_id,
+            deleted_by=UUID(str(user["id"])),
+            active_hub_candidates=_active_hub_candidates(queue_payload),
+        )
+    except DeletionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Strategy not found") from exc
+    except (DeletionBlocked, HTTPException):
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Strategy delete unavailable") from exc
+    return deleted_response(RESOURCE_STRATEGY_CANDIDATE, str(candidate_id))
 
 
 @protected_api.post("/research/explain")
@@ -2851,9 +2965,22 @@ async def research_queue_jobs():
         except Exception:
             names = {}
     provenance, chains = await _lab_evidence_context(settings)
+    protections = None
+    if settings.database_url:
+        try:
+            protections = await _operator_deletion_repository(settings).candidate_protections(
+                candidate_ids=[c for e in entries for c in hub_entry_candidate_ids(e)]
+            )
+            # A candidate that no longer exists protects nothing.
+            for e in entries:
+                for c in hub_entry_candidate_ids(e):
+                    protections.setdefault(c, None)
+        except Exception:
+            protections = None
     return {
         "jobs": queue_jobs(
-            payload, proposals=proposals, names=names, provenance=provenance, chains=chains
+            payload, proposals=proposals, names=names, provenance=provenance,
+            chains=chains, protections=protections,
         )
     }
 
@@ -2955,6 +3082,44 @@ async def research_queue_remove(entry_id: str):
     Running, completed and rejected jobs stay as the test record."""
     removed = _queue_job_change(remove_job, entry_id)
     return {"removed": removed["id"], "status": removed["status"]}
+
+
+@protected_api.post("/research/queue/{entry_id}/delete")
+async def research_queue_delete(
+    entry_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """Operator deletion of one Research Hub test (docs/deletion.md):
+    pending, failed and skipped_insufficient_data as "Ta bort", and a
+    completed or rejected test when no later step depends on it and its
+    candidate is not protected. Only the queue entry goes; no candidate or
+    experiment row is deleted. Re-checked under the queue lock with the
+    candidates locked in the audit transaction."""
+    settings, repository = _require_operator_deletions()
+    queue = _research_queue(settings)
+    try:
+        payload = queue.load()
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
+    entry = next((e for e in payload.get("entries") or [] if e["id"] == entry_id), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Queue job not found")
+    try:
+        await repository.delete_hub_test(
+            entry_id=entry_id,
+            candidate_ids=hub_entry_candidate_ids(entry),
+            deleted_by=UUID(str(user["id"])),
+            remove=lambda protections: delete_hub_test_entry(queue, entry_id, protections),
+        )
+    except QueueEntryNotFound as exc:
+        raise HTTPException(status_code=404, detail="Queue job not found") from exc
+    except (DeletionBlocked, HTTPException):
+        raise
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Research Hub delete unavailable") from exc
+    return deleted_response(RESOURCE_RESEARCH_HUB_TEST, entry_id)
 
 
 def _strategy_lab_repository(settings):
@@ -3698,7 +3863,63 @@ async def research_jobs(
             status_code=503,
             detail="Research jobs unavailable",
         ) from exc
+    try:
+        decisions = await _operator_deletion_repository(settings).source_deletions(
+            owner_user_id=UUID(str(user["id"])),
+            source_ids=[job["source_id"] for job in jobs],
+        )
+    except Exception:
+        decisions = {}
+    for job in jobs:
+        job["deletion"] = decisions.get(str(job["source_id"])) or deletion_undecided()
     return {"enabled": True, "jobs": jobs}
+
+
+def _remove_source_files(data_dir: str, source_id: UUID, storage_key: str | None) -> None:
+    """Files of a deleted source, after its rows were committed away:
+    the stored original and every work area (uploads, downloads, audio,
+    frames, tmp). Best effort; a file left behind is logged."""
+    if storage_key:
+        try:
+            delete_stored_source(data_dir=data_dir, storage_key=storage_key)
+        except Exception as exc:
+            _logger.warning("research_source_delete_file source=%s error=%s", source_id, exc)
+    for area in ("uploads", "downloads", "audio", "frames", "tmp"):
+        try:
+            delete_source_workdir(data_dir=data_dir, source_id=source_id, area=area)
+        except Exception as exc:
+            _logger.warning(
+                "research_source_delete_dir source=%s area=%s error=%s", source_id, area, exc
+            )
+
+
+@protected_api.post("/research/sources/{source_id}/delete")
+async def research_source_delete(
+    source_id: UUID,
+    user=Depends(require_authenticated_user),
+):
+    """Delete one research source (Research-inläsning) with its jobs,
+    segments, frames, analyses, its deletable candidates and their
+    experiments, then its files (docs/deletion.md). Owner only; 409 with
+    the reason when it is running or a strategy from it is protected."""
+    settings, repository = _require_operator_deletions()
+    try:
+        summary = await repository.delete_research_source(
+            owner_user_id=UUID(str(user["id"])),
+            source_id=source_id,
+            deleted_by=UUID(str(user["id"])),
+        )
+    except DeletionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Research source not found") from exc
+    except (DeletionBlocked, HTTPException):
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Research source delete unavailable") from exc
+    # Only after the commit: a refused or failed delete keeps every file.
+    await asyncio.to_thread(
+        _remove_source_files, settings.research_data_dir, source_id, summary.get("storage_key")
+    )
+    return deleted_response(RESOURCE_RESEARCH_SOURCE, str(source_id))
 
 
 @protected_api.get("/research/jobs/{job_id}")
