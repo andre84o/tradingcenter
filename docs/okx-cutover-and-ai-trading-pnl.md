@@ -122,3 +122,10 @@ candles across both USDC markets and all required timeframes.
 stale or depegged quotes fail closed. An operational release must
 confirm the fallback/recovery story, including protecting any open
 PAPER position during a transient FX outage.
+
+## Related: OKX X-Perps futures
+
+The FUTURES LONG/SHORT extension on OKX EEA X-Perps is a separate track with
+its own adapter (`market_data/okx_futures.py`), symbols (`BTC/USD:XPERP`) and
+flags; it does not change this spot USDC cutover or its guards. See
+`docs/okx-futures-long-short.md`.

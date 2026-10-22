@@ -24,6 +24,10 @@ from app.services.execution_order_state import (
 from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
+from app.services.trading_permissions import (
+    AgentTradingPermissions,
+    permissions_from_row,
+)
 from app.services.lifecycle_v2 import LifecycleEvaluation
 from app.services.knowledge_bank import canonical_fingerprint
 from app.services.agent_names import (
@@ -423,6 +427,99 @@ class PostgresMarketDataRepository(_PostgresBase):
             raise MarketDataRepositoryError(
                 f"Postgres market-data write failed: {exc}"
             ) from exc
+
+
+class PostgresFuturesMarketRepository(_PostgresBase):
+    """OKX futures metadata and mark/index/funding observations (107)."""
+
+    async def save_futures_instrument_snapshot(
+        self,
+        row: dict[str, Any],
+    ) -> int:
+        """Idempotent per (venue, instrument, metadata fingerprint)."""
+        columns = (
+            "venue", "internal_symbol", "instrument_id",
+            "instrument_family", "rule_type", "state", "contract_type",
+            "contract_value", "contract_value_currency",
+            "contract_multiplier", "settle_currency", "tick_size",
+            "lot_size", "min_size", "max_leverage", "listed_at",
+            "expires_at", "metadata_fingerprint", "raw", "observed_at",
+        )
+        values = tuple(
+            _json(row[name]) if name == "raw" else row[name]
+            for name in columns
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"""
+                        insert into public.futures_instrument_snapshots (
+                            {", ".join(columns)}
+                        )
+                        values ({", ".join(["%s"] * len(columns))})
+                        on conflict (venue, instrument_id, metadata_fingerprint)
+                        do nothing
+                        returning id
+                        """,
+                        values,
+                    )
+                    inserted = await cur.fetchone()
+                    if inserted is not None:
+                        return int(inserted["id"])
+                    await cur.execute(
+                        """
+                        select id
+                          from public.futures_instrument_snapshots
+                         where venue = %s
+                           and instrument_id = %s
+                           and metadata_fingerprint = %s
+                        """,
+                        (
+                            row["venue"],
+                            row["instrument_id"],
+                            row["metadata_fingerprint"],
+                        ),
+                    )
+                    existing = await cur.fetchone()
+                    return int(existing["id"])
+        except Exception as exc:
+            raise RuntimeError(
+                f"Postgres futures instrument snapshot failed: {exc}"
+            ) from exc
+
+    async def save_futures_market_snapshot(
+        self,
+        row: dict[str, Any],
+    ) -> int:
+        columns = (
+            "venue", "internal_symbol", "instrument_id", "price_currency",
+            "mark_price", "mark_observed_at", "index_price",
+            "index_observed_at", "last_price", "bid_price", "ask_price",
+            "quote_observed_at", "funding_status", "funding_rate",
+            "next_funding_at", "source", "quality", "observed_at",
+        )
+        values = tuple(
+            _json(row[name]) if name == "quality" else row[name]
+            for name in columns
+        )
+        try:
+            row_id = await self._fetchone(
+                f"""
+                insert into public.futures_market_snapshots (
+                    {", ".join(columns)}
+                )
+                values ({", ".join(["%s"] * len(columns))})
+                returning id
+                """,
+                values,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Postgres futures market snapshot failed: {exc}"
+            ) from exc
+        assert row_id is not None
+        return int(row_id["id"])
 
 
 class PostgresQuantRepository(_PostgresBase):
@@ -2095,6 +2192,116 @@ class PostgresColonyRepository(_PostgresBase):
             raise ColonyRepositoryError(
                 f"Postgres position read failed: {exc}"
             ) from exc
+
+    async def get_agent_trading_permissions(
+        self,
+        agent_id: UUID | str,
+    ) -> AgentTradingPermissions:
+        """Operator-owned permissions (migration 107); no row = SPOT/LONG."""
+        try:
+            row = await self._fetchone(
+                """
+                select *
+                  from public.agent_trading_permissions
+                 where agent_id = %s
+                """,
+                (agent_id,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres trading permissions read failed: {exc}"
+            ) from exc
+        return permissions_from_row(agent_id, row)
+
+    async def list_agent_trading_permissions(self) -> list[dict[str, Any]]:
+        try:
+            return await self._fetchall(
+                """
+                select p.*, a.agent_number, a.full_name, a.lineage
+                  from public.agent_trading_permissions p
+                  join public.agents a on a.id = p.agent_id
+                 order by a.agent_number
+                """
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres trading permissions list failed: {exc}"
+            ) from exc
+
+    async def set_agent_trading_permissions(
+        self,
+        *,
+        permissions: AgentTradingPermissions,
+        expected_version: int,
+        actor: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Write one permissions version; the table trigger audits it.
+
+        ``expected_version`` is the version the operator reviewed (0 for a
+        new row); a concurrent change makes the write fail instead of
+        overwriting it.
+        """
+        values = (
+            permissions.futures_enabled,
+            sorted(item.value for item in permissions.allowed_market_types),
+            sorted(item.value for item in permissions.allowed_directions),
+            sorted(permissions.allowed_futures_symbols),
+            permissions.max_leverage,
+            permissions.max_position_notional_usd,
+            permissions.max_margin_utilization_pct,
+            actor,
+            reason,
+        )
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    if expected_version == 0:
+                        await cur.execute(
+                            """
+                            insert into public.agent_trading_permissions (
+                                futures_enabled, allowed_market_types,
+                                allowed_directions, allowed_futures_symbols,
+                                max_leverage, max_position_notional_usd,
+                                max_margin_utilization_pct, updated_by,
+                                reason, agent_id, version
+                            )
+                            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1)
+                            on conflict (agent_id) do nothing
+                            returning *
+                            """,
+                            (*values, permissions.agent_id),
+                        )
+                    else:
+                        await cur.execute(
+                            """
+                            update public.agent_trading_permissions
+                               set futures_enabled = %s,
+                                   allowed_market_types = %s,
+                                   allowed_directions = %s,
+                                   allowed_futures_symbols = %s,
+                                   max_leverage = %s,
+                                   max_position_notional_usd = %s,
+                                   max_margin_utilization_pct = %s,
+                                   updated_by = %s,
+                                   reason = %s,
+                                   version = version + 1
+                             where agent_id = %s and version = %s
+                            returning *
+                            """,
+                            (*values, permissions.agent_id, expected_version),
+                        )
+                    row = await cur.fetchone()
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres trading permissions write failed: {exc}"
+            ) from exc
+        if row is None:
+            raise ColonyRepositoryError(
+                "Trading permissions changed since they were reviewed "
+                f"(expected version {expected_version})"
+            )
+        return dict(row)
 
     async def get_open_positions(
         self,

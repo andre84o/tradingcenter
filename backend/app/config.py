@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from uuid import UUID
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.domain.models import ExecutionMode
@@ -387,6 +387,27 @@ class Settings(BaseSettings):
     )
     okx_venue_observer_persist_seconds: float = 10.0
 
+    # OKX EEA FUTURES / X-Perps (docs/okx-futures-long-short.md). All off.
+    # OKX EEA answered 403 to Python-urllib and 200 to this explicit agent.
+    okx_http_user_agent: str = "TradingCenter-ConnectivityCheck/1.0"
+    okx_futures_market_data_enabled: bool = False
+    okx_futures_account_read_enabled: bool = False
+    okx_futures_symbols: str = "BTC/USD:XPERP,ETH/USD:XPERP"
+    # Optional pins "BTC/USD:XPERP=BTC-USD_UM_XPERP-310404,..."; a pin must
+    # still be a live instrument on OKX.
+    okx_futures_instrument_pins: str = ""
+    okx_futures_max_market_age_seconds: Decimal = Decimal("10")
+    # Operator-verified contract terms. "unverified" blocks PAPER futures.
+    okx_futures_funding_model: str = "unverified"
+    # Settlement currencies verified for valuation in the USD PAPER ledger.
+    okx_futures_verified_settle_currencies: str = ""
+    okx_readonly_api_key: SecretStr = SecretStr("")
+    okx_readonly_api_secret: SecretStr = SecretStr("")
+    okx_readonly_api_passphrase: SecretStr = SecretStr("")
+    # Futures PAPER execution is phase C; the flag exists so it can be
+    # refused explicitly until then.
+    paper_futures_execution_enabled: bool = False
+
     def ai_provider_budget_limits(
         self,
         provider: str,
@@ -497,6 +518,41 @@ class Settings(BaseSettings):
                 continue
             values.append(int(raw))
         return values
+
+    @property
+    def okx_futures_symbol_list(self) -> list[str]:
+        symbols = []
+        for raw in self.okx_futures_symbols.split(","):
+            symbol = raw.strip().upper()
+            if symbol and symbol not in symbols:
+                symbols.append(symbol)
+        return symbols
+
+    @property
+    def okx_futures_instrument_pin_map(self) -> dict[str, str]:
+        pins: dict[str, str] = {}
+        for raw in self.okx_futures_instrument_pins.split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            symbol, sep, instrument_id = item.partition("=")
+            symbol = symbol.strip().upper()
+            instrument_id = instrument_id.strip()
+            if not sep or not symbol or not instrument_id or symbol in pins:
+                raise ValueError(
+                    "OKX_FUTURES_INSTRUMENT_PINS must be "
+                    "SYMBOL=INSTRUMENT_ID pairs without duplicates"
+                )
+            pins[symbol] = instrument_id
+        return pins
+
+    @property
+    def okx_futures_verified_settle_currency_set(self) -> frozenset[str]:
+        return frozenset(
+            item.strip().upper()
+            for item in self.okx_futures_verified_settle_currencies.split(",")
+            if item.strip()
+        )
 
     @property
     def okx_venue_observer_instrument_list(self) -> list[str]:
@@ -870,6 +926,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "OKX PAPER requires authenticated TLS WebSocket URL"
                 )
+
+        self._validate_okx_futures()
 
         if self.market_data_poll_seconds < 10:
             raise ValueError("MARKET_DATA_POLL_SECONDS must be at least 10")
@@ -1504,6 +1562,78 @@ class Settings(BaseSettings):
                 raise ValueError("LIVE mode cannot use the paper exchange provider")
 
         return self
+
+
+    def _validate_okx_futures(self) -> None:
+        from app.services.market_data.okx_futures import FUTURES_SYMBOLS
+
+        if not self.okx_http_user_agent.strip():
+            raise ValueError("OKX_HTTP_USER_AGENT cannot be empty")
+        if self.paper_futures_execution_enabled:
+            raise ValueError(
+                "PAPER_FUTURES_EXECUTION_ENABLED is not implemented in this "
+                "release (futures PAPER execution is phase C)"
+            )
+        funding_model = self.okx_futures_funding_model.strip().lower()
+        if funding_model not in {"unverified", "none", "periodic"}:
+            raise ValueError(
+                "OKX_FUTURES_FUNDING_MODEL must be unverified, none or periodic"
+            )
+        self.okx_futures_funding_model = funding_model
+        if self.okx_futures_max_market_age_seconds <= Decimal("0"):
+            raise ValueError(
+                "OKX_FUTURES_MAX_MARKET_AGE_SECONDS must be positive"
+            )
+        unknown = [
+            symbol
+            for symbol in self.okx_futures_symbol_list
+            if symbol not in FUTURES_SYMBOLS
+        ]
+        if unknown:
+            raise ValueError(
+                f"Unsupported OKX_FUTURES_SYMBOLS: {','.join(unknown)}"
+            )
+        pins = self.okx_futures_instrument_pin_map
+        if set(pins) - set(self.okx_futures_symbol_list):
+            raise ValueError(
+                "OKX_FUTURES_INSTRUMENT_PINS names a symbol that is not in "
+                "OKX_FUTURES_SYMBOLS"
+            )
+        futures_on = (
+            self.okx_futures_market_data_enabled
+            or self.okx_futures_account_read_enabled
+        )
+        if futures_on:
+            if (
+                self.live_trading_enabled
+                or self.execution_mode != ExecutionMode.PAPER
+                or self.exchange_provider.lower() != "paper"
+            ):
+                raise ValueError(
+                    "OKX futures data requires simulated PAPER and "
+                    "LIVE_TRADING_ENABLED=false"
+                )
+            if not self.okx_api_url.startswith("https://"):
+                raise ValueError("OKX futures data requires an https OKX_API_URL")
+        if self.okx_futures_account_read_enabled:
+            if not self.okx_futures_market_data_enabled:
+                raise ValueError(
+                    "OKX_FUTURES_ACCOUNT_READ_ENABLED requires "
+                    "OKX_FUTURES_MARKET_DATA_ENABLED=true"
+                )
+            if not all(
+                secret.get_secret_value().strip()
+                for secret in (
+                    self.okx_readonly_api_key,
+                    self.okx_readonly_api_secret,
+                    self.okx_readonly_api_passphrase,
+                )
+            ):
+                raise ValueError(
+                    "OKX_FUTURES_ACCOUNT_READ_ENABLED requires "
+                    "OKX_READONLY_API_KEY, OKX_READONLY_API_SECRET and "
+                    "OKX_READONLY_API_PASSPHRASE"
+                )
 
 
 @lru_cache

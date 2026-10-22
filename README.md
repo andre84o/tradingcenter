@@ -831,6 +831,12 @@ Persisted observations retain best bid/ask, spread bps, top-level size, five-lev
 
 `OKX_VENUE_OBSERVER_ENABLED` defaults to false. The observer has no exchange credentials, no order endpoint, no Risk Guard or Champion authority, and does not replace Kraken WebSocket realtime PAPER protection.
 
+## OKX X-Perps FUTURES LONG/SHORT (phase B, default off)
+
+TradingCenter is being extended from long-only spot to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps, in four reviewed phases. Phase B adds the domain model (`app/domain/trading.py`: market type, position side, order side derived from position effect), migration `107_futures_market_type_and_trading_permissions.sql` (additive: legacy rows stay SPOT/LONG; futures symbols such as `BTC/USD:XPERP` are kept apart from spot symbols; `paper_accounts.reserved_margin_usd`), operator-owned agent trading permissions outside the genome (`agent_trading_permissions`, audited, no row = SPOT/LONG only, leverage ceiling 3), the OKX futures read-only adapter (`app/services/market_data/okx_futures.py`: instrument metadata from OKX, mark/index/funding/order book/position tiers, signed GET-only account reads, configurable `OKX_HTTP_USER_AGENT`), and a standalone read-only VPS verification script for the X-Perps contract terms.
+
+Nothing executes futures yet: `PAPER_FUTURES_EXECUTION_ENABLED` is refused at startup, the PAPER venue supports SPOT only, no agent has a futures permission, and LIVE stays locked. Contract: `docs/okx-futures-long-short.md`.
+
 ## Alternative venue PAPER shadow
 
 TradingCenter can compare the economics of the same closed PAPER episodes against a frozen alternative-venue profile without changing the actual PAPER execution path.
@@ -864,6 +870,7 @@ Already enforced in code:
 - Risk Guard remains between strategy intent and PAPER execution;
 - Autonomous Strategy Evolution never mutates seed genomes, Risk Guard or capital-risk parameters, and every new artifact carries `execution_authority=false` / `live_authority=false`; research SUCCESS only reaches the existing Challenger → Shadow → Promotion Gate → PENDING chain;
 - risk-reducing exits are not trapped by entry-only restrictions;
+- futures trading permissions are operator-owned rows outside the genome (no row = SPOT/LONG only); the PAPER venue refuses FUTURES orders until futures PAPER execution exists;
 - the Agent #1 autonomous trader (default off) can change only her own bounded genome; her capital limits are a fixed code policy outside it, she is PAPER-only, and generation activation/rollback require an operator command.
 
 Detailed lifecycle and Risk Guard policy: `docs/agent-lifecycle-policy-v1.md`.
@@ -1018,6 +1025,7 @@ Use the root README for system orientation and current boundaries. Detailed cont
 - `docs/ai-contamination-probe.md` — contamination probe design and interpretation.
 - `docs/research-robustness.md` — Volatility Intelligence v1 and Monte Carlo Stress Testing v1 of stored research results.
 - `docs/agent1-autonomous-trader.md` — Agent #1 Autonomous Trader v1: flags, independence from shared AI, fixed risk policy, memory, generations, activation and rollback.
+- `docs/okx-futures-long-short.md` — OKX X-Perps FUTURES LONG/SHORT: phases, domain model, migration 107, agent trading permissions, OKX futures adapter, flags and VPS verification.
 - `AGENTS.md` — operational rules for automated coding/research work.
 
 ## Current plans and research order

@@ -9,6 +9,7 @@ from app.domain.models import (
     PaperOrderRequest,
     TradeAction,
 )
+from app.domain.trading import MarketType
 from app.services.paper import execute_paper_order
 
 
@@ -31,13 +32,24 @@ class ExecutionVenueCapabilities:
     supports_cancel: bool
     supports_update: bool
     supports_partial_fills: bool
+    # Futures PAPER execution is phase C (docs/okx-futures-long-short.md);
+    # until a venue declares FUTURES, futures orders fail closed here.
+    supported_market_types: frozenset[MarketType] = frozenset(
+        {MarketType.SPOT}
+    )
 
     def validate(
         self,
         *,
         action: TradeAction,
         order_type: str,
+        market_type: MarketType = MarketType.SPOT,
     ) -> None:
+        if market_type not in self.supported_market_types:
+            raise ExecutionVenueCapabilityError(
+                "Execution venue does not support market type: "
+                f"{market_type.value}"
+            )
         normalized_order_type = str(order_type).strip().lower()
         if normalized_order_type not in self.supported_order_types:
             raise ExecutionVenueCapabilityError(
