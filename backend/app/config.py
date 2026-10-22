@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     research_ai_proposal_enabled: bool = True
     research_ai_proposal_max_analyses_per_day: int = 12
     research_ai_proposal_max_per_analysis: int = 3
+    # Liquidity stress scenarios of the research risk analysis
+    # (app.services.research_risk_analysis): empty for the defaults, else a
+    # JSON list of {"name", "extra_spread_bps", "slippage_multiplier",
+    # "fee_multiplier", "volume_factor", "min_fill_fraction",
+    # "unfilled_exit_penalty_bps"}. Research only; never a PAPER/LIVE cost.
+    research_liquidity_stress_scenarios: str = ""
     # Capability Center (docs/capability-center.md). "Analysera med AI" is
     # one capability_diagnosis (DeepSeek Flash) call per click, reused for
     # every issue with the same evidence; at most this many calls per issue
@@ -1359,6 +1365,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RESEARCH_AI_PROPOSAL_MAX_PER_ANALYSIS must be between 1 and 5"
             )
+        from app.services.research_risk_analysis import (
+            ResearchRiskAnalysisError,
+            parse_stress_scenarios,
+        )
+
+        try:
+            parse_stress_scenarios(self.research_liquidity_stress_scenarios)
+        except ResearchRiskAnalysisError as exc:
+            raise ValueError(
+                f"RESEARCH_LIQUIDITY_STRESS_SCENARIOS is invalid: {exc}"
+            ) from exc
         if not (
             Decimal("0")
             < self.research_challenger_max_drawdown_pct

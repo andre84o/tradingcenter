@@ -1224,7 +1224,74 @@ async def _trade_diagnosis_for(
             candles=list(unique.values()),
             interval_minutes=interval,
         ),
+        "research_analysis": await _research_analysis_for(
+            backtest_repository=backtest_repository,
+            settings=settings,
+            candidate=candidate,
+            symbol=symbol,
+            results=results,
+            candles=list(unique.values()),
+            interval=interval,
+        ),
     }
+
+
+async def _research_analysis_for(
+    *,
+    backtest_repository,
+    settings,
+    candidate: dict[str, Any],
+    symbol: str,
+    results: list[dict[str, Any]],
+    candles: list[dict[str, Any]],
+    interval: int,
+) -> dict[str, Any]:
+    """CVaR, liquidity stress and decision-time regime performance of the
+    checkpointed windows (app.services.research_risk_analysis). Reuses the
+    stored results, never a new backtest; the candles are the backtest's
+    base interval (its fills used that candle's volume). A failure is
+    recorded, never raised: the test result stands without it."""
+    from app.services.research_risk_analysis import (
+        analyze_block,
+        parse_stress_scenarios,
+    )
+    from app.services.research_timeframe_synthesis import (
+        load_research_timeframe_candles,
+    )
+
+    try:
+        scenarios = parse_stress_scenarios(
+            settings.research_liquidity_stress_scenarios
+        )
+        per_symbol = (
+            (candidate.get("validation_summary") or {}).get("per_symbol") or {}
+        ).get(symbol) or {}
+        base = int(per_symbol.get("base_interval_minutes") or interval)
+        if base != interval:
+            loaded: list[dict[str, Any]] = []
+            for result in results:
+                window = result.get("window") or {}
+                rows = await load_research_timeframe_candles(
+                    repository=backtest_repository,
+                    exchange=settings.market_data_provider.lower(),
+                    symbol=symbol,
+                    target_interval_minutes=base,
+                    start=_parse_time(window["test_start"]),
+                    end=_parse_time(window["test_end"]),
+                )
+                loaded.extend(rows["rows"])
+            candles = list({str(r["open_time"]): r for r in loaded}.values())
+        return analyze_block(
+            results,
+            candles=candles,
+            interval_minutes=base,
+            scenarios=scenarios,
+        )
+    except Exception as exc:  # noqa: BLE001 - analysis only
+        return {
+            "status": "unavailable",
+            "reason": f"{type(exc).__name__}: {exc}"[:300],
+        }
 
 
 def no_history_diagnosis(symbol: str, history: dict) -> dict[str, Any]:

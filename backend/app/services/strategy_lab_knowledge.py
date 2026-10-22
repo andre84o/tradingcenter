@@ -387,6 +387,25 @@ def bank_item(row: dict[str, Any]) -> dict[str, Any]:
 # ---- test learnings (T) ------------------------------------------------
 
 
+def _research_analysis_item(analyses: Any) -> dict[str, Any]:
+    """The research risk analysis a learning carries, compact for discovery:
+    decision-time regime evidence, CVaR only with sufficient evidence, and
+    whether the edge survived the liquidity stress."""
+    if not isinstance(analyses, dict) or analyses.get("status") == "unavailable":
+        return {}
+    risk = analyses.get("risk") or {}
+    stress = analyses.get("liquidity_stress") or {}
+    regimes = analyses.get("regimes") or {}
+    return {
+        "regimes_positive_evidence": list(regimes.get("positive") or [])[:3],
+        "regimes_negative_evidence": list(regimes.get("negative") or [])[:3],
+        "cvar_95_pct": risk.get("cvar_95_pct") if risk.get("status") == "ok" else None,
+        "edge_survives_liquidity_stress": (
+            stress.get("edge_survives_all") if stress.get("status") == "ok" else None
+        ),
+    }
+
+
 def learning_item(row: dict[str, Any]) -> dict[str, Any]:
     analysis = _dict(row.get("analysis"))
     metrics = _dict(row.get("metrics"))
@@ -403,6 +422,7 @@ def learning_item(row: dict[str, Any]) -> dict[str, Any]:
         "regimes_worked": list(analysis.get("regimes_worked") or [])[:3],
         "regimes_failed": list(analysis.get("regimes_failed") or [])[:3],
         "overfitting": analysis.get("overfitting"),
+        **_research_analysis_item(analysis.get("research_analyses")),
         "trades": metrics.get("trades"),
         "return_pct": _r(metrics.get("return_pct")),
         "max_drawdown_pct": _r(metrics.get("max_drawdown_pct")),

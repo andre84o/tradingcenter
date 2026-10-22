@@ -182,6 +182,62 @@ def _regimes(entry: dict[str, Any], bank_regimes: list[dict[str, Any]]) -> tuple
     return sorted(set(worked)), sorted(set(failed))
 
 
+def research_analyses(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The CVaR, liquidity stress and decision-time regime analysis of the
+    test in learning form. A batch's development result carries the blocks
+    combined; a legacy one-symbol entry carries its own block analysis."""
+    from app.services.research_risk_analysis import (
+        NEGATIVE_EVIDENCE,
+        POSITIVE_EVIDENCE,
+        combine_blocks,
+        is_block_analysis,
+    )
+
+    stored = (entry.get("result") or {}).get("research_analysis")
+    if not isinstance(stored, dict):
+        return None
+    combined = stored if "risk" in stored and "regimes" in stored else None
+    if combined is None:
+        analyses = [a for a in stored.values() if is_block_analysis(a)]
+        if len(analyses) != 1 or len(stored) != 1:
+            return None
+        combined = combine_blocks([(1, "development", analyses[0])])
+    if combined.get("status") == "unavailable":
+        return {"status": "unavailable", "reasons": list(combined.get("reasons") or [])}
+    risk = combined.get("risk") or {}
+    stress = combined.get("liquidity_stress") or {}
+    worst = (stress.get("scenarios") or {}).get(stress.get("worst_scenario") or "") or {}
+    by_regime = (combined.get("regimes") or {}).get("by_regime") or {}
+    return {
+        "status": combined.get("status"),
+        "risk": {k: risk.get(k) for k in ("status", "reasons", "observations", "var_95_pct", "cvar_95_pct")},
+        "liquidity_stress": {
+            "status": stress.get("status"),
+            "worst_scenario": stress.get("worst_scenario"),
+            "worst_net_pnl_change_pct": worst.get("net_pnl_change_pct_of_baseline"),
+            "edge_survives_all": stress.get("edge_survives_all"),
+        },
+        "regimes": {
+            "positive": [n for n, r in by_regime.items() if r.get("evidence") == POSITIVE_EVIDENCE],
+            "negative": [n for n, r in by_regime.items() if r.get("evidence") == NEGATIVE_EVIDENCE],
+            "insufficient": [n for n, r in by_regime.items() if r.get("evidence") == "insufficient_evidence"],
+        },
+        "independent_validation": False,
+    }
+
+
+def _analysis_problems(analyses: dict[str, Any] | None) -> list[str]:
+    if not analyses or analyses.get("status") == "unavailable":
+        return []
+    out = []
+    stress = analyses.get("liquidity_stress") or {}
+    if stress.get("status") == "ok" and stress.get("edge_survives_all") is False:
+        out.append("edge_disappears_under_liquidity_stress")
+    for regime in (analyses.get("regimes") or {}).get("negative") or []:
+        out.append(f"loses_in_regime:{regime}")
+    return out
+
+
 def _earlier_step(entry: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The unchanged parent test on the previous step (same profile and
     symbols), for the out-of-sample degradation check."""
@@ -241,6 +297,7 @@ def analyze_entry(
         for c in comparisons_for(job, jobs, min_trades=min_trades, solid_trades=solid_trades, limit=3)["comparisons"]:
             comparisons.append({"vs": c["old_strategy"], "verdict": c["verdict"],
                                 "needs_verification": c["needs_verification"]})
+    analyses = research_analyses(entry)
     spec = (proposal or {}).get("spec") or {}
     indicators = list((proposal or {}).get("indicators") or [])
     period = entry.get("test_period") or {}
@@ -268,10 +325,13 @@ def analyze_entry(
             "failed_criteria": verdict.get("failed") or [],
             "passed_criteria": verdict.get("passed") or [],
             "min_trades_used": verdict.get("min_trades_used"),
-            "problems": _problems(metrics, thesis, min_trades=min_trades),
+            "problems": _problems(metrics, thesis, min_trades=min_trades) + _analysis_problems(analyses),
             "regimes_worked": worked,
             "regimes_failed": failed,
             "overfitting": overfitting,
+            # CVaR, liquidity stress and decision-time regime evidence
+            # (research_risk_analysis); never independent validation.
+            "research_analyses": analyses,
             "comparisons": comparisons,
             "evidence_level": level or None,
             "rejection_reason": result.get("rejection_reason"),
@@ -362,6 +422,7 @@ __all__ = [
     "analyze_entry",
     "pending_learnings",
     "record_learnings",
+    "research_analyses",
     "result_fingerprint",
     "test_metrics",
 ]

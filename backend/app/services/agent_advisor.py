@@ -2561,6 +2561,94 @@ def _research_findings(
     return findings
 
 
+RESEARCH_PROFILE_FINDINGS = 6
+
+
+def _regime_list(names: list[str]) -> str:
+    return ", ".join(names) if names else "-"
+
+
+def _research_analysis_findings(
+    analyses: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """One INFO finding per research strategy with a finished validation
+    analysis: the regimes where it has positive and negative evidence (on
+    development blocks only), its tail risk and liquidity sensitivity. A
+    profile, not a problem: never an advisor issue, no authority."""
+    findings = []
+    for profile in ((analyses or {}).get("profiles") or [])[:RESEARCH_PROFILE_FINDINGS]:
+        analysis = profile.get("analysis") or {}
+        if analysis.get("status") == "unavailable":
+            continue
+        regimes = analysis.get("regimes") or {}
+        best = list(regimes.get("best") or [])
+        worst = list(regimes.get("worst") or [])
+        risk = analysis.get("risk") or {}
+        stress = analysis.get("liquidity_stress") or {}
+        name = str(profile.get("profile_label") or profile.get("strategy_family") or profile.get("batch_id"))
+        label = f"{name} {profile.get('symbol')} gen {profile.get('generation')}"
+        cvar = (
+            f"CVaR 95 % {risk.get('cvar_95_pct')} % per day"
+            if risk.get("status") == "ok" else "CVaR: insufficient evidence"
+        )
+        survives = stress.get("edge_survives_all")
+        stress_en = (
+            "liquidity stress: insufficient evidence" if stress.get("status") != "ok"
+            else f"edge survives every stress scenario: {survives}" if survives is not None
+            else "no positive baseline edge to stress"
+        )
+        stress_sv = (
+            "likviditetsstress: otillräcklig evidens" if stress.get("status") != "ok"
+            else f"fördelen överlever alla stresscenarier: {survives}" if survives is not None
+            else "ingen positiv grundfördel att stresstesta"
+        )
+        cvar_sv = cvar.replace("per day", "per dag").replace("insufficient evidence", "otillräcklig evidens")
+        findings.append(
+            _finding(
+                code="research_regime_profile",
+                severity=INFO,
+                category=CATEGORY_RESEARCH,
+                scope={
+                    "type": "research_strategy",
+                    "lineage": profile.get("lineage_root"),
+                    "symbol": profile.get("symbol"),
+                },
+                title=_text(
+                    f"Forskningsstrategi {label}: passar {_regime_list(best)}; "
+                    f"passar inte {_regime_list(worst)}",
+                    f"Research strategy {label}: fits {_regime_list(best)}; "
+                    f"does not fit {_regime_list(worst)}",
+                ),
+                detail=_text(
+                    "Historiska utvecklingsblock (holdout ingår inte), regim vid "
+                    f"beslutstillfället. {cvar_sv}; {stress_sv}.",
+                    "Historical development blocks (holdout excluded), regime at "
+                    f"decision time. {cvar}; {stress_en}.",
+                ),
+                action=_text(
+                    "Endast forskningsunderlag: bekräfta på osedd data eller PAPER "
+                    "Shadow innan något används. Ingen aktivering sker.",
+                    "Research input only: confirm on unseen data or PAPER Shadow "
+                    "before anything is used. Nothing is activated.",
+                ),
+                evidence={
+                    "batch_id": profile.get("batch_id"),
+                    "regimes_best": best,
+                    "regimes_worst": worst,
+                    "regimes_insufficient": list(regimes.get("insufficient") or []),
+                    "risk_status": risk.get("status"),
+                    "cvar_95_pct": risk.get("cvar_95_pct"),
+                    "stress_status": stress.get("status"),
+                    "stress_worst_scenario": stress.get("worst_scenario"),
+                    "edge_survives_all": survives,
+                    "ai_risks": len(((profile.get("ai") or {}).get("risks")) or []),
+                },
+                hypothesis_family="research_regime_evidence",
+            )
+        )
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
@@ -3675,6 +3763,7 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
         )
     )
     findings.extend(_research_findings(evidence.get("research_recommendations")))
+    findings.extend(_research_analysis_findings(evidence.get("research_strategy_analyses")))
     findings.extend(
         _autonomy_findings(
             settings,
@@ -3764,6 +3853,9 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
             "agents": agent_rows,
             "recommendations": all_recommendations,
             "hypothesis_outcomes": hypothesis_outcomes,
+            # Research strategies by market regime, tail risk and liquidity
+            # stress (development blocks only, never the holdout).
+            "research_strategy_analyses": evidence.get("research_strategy_analyses"),
             "autonomy": _autonomy_status(
                 settings, hypothesis_outcomes, agent_rows,
                 last_run=evidence.get("autonomy_last_run"),

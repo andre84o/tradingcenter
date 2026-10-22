@@ -1,5 +1,5 @@
 // Strategy Lab AI proposals: pure data mapping for GET /v1/strategy-lab/proposals
-// and the decision calls. No React and no imports, so `node --test` runs it
+// and the decision calls. No React and no runtime imports, so `node --test` runs it
 // without a bundler (app/dashboard/strategy-lab-proposals-model.test.ts).
 //
 // The backend owns every status and permission
@@ -8,6 +8,15 @@
 // backend says it may be used (can_approve, can_reject, ...). A proposal is
 // a hypothesis until the Research Hub has tested it; nothing here turns a
 // result into a claim that a strategy is good.
+
+// Type-only import: erased at runtime, so `node --test` still needs no bundler.
+import type {
+  AiAnalysisBasis,
+  AiProposalBasis,
+  AiRisk,
+  AnalysisComparison,
+  ResearchAnalysis,
+} from "./research-analysis-model.ts";
 
 export const STRATEGY_LAB_PROPOSALS_PATH = "/v1/strategy-lab/proposals";
 
@@ -130,8 +139,37 @@ export type TestLearning = {
   regimes_worked: string[];
   regimes_failed: string[];
   overfitting: string[];
+  /** Research risk analysis the learning recorded (absent on older learnings). */
+  research_analyses?: {
+    status: string;
+    risk?: { status: string; var_95_pct: number | null; cvar_95_pct: number | null };
+    liquidity_stress?: { status: string; worst_scenario: string | null; edge_survives_all: boolean | null };
+    regimes?: { positive: string[]; negative: string[]; insufficient: string[] };
+  } | null;
   evidence_status: string | null;
   created_at: string | null;
+};
+
+/** One validation batch of a Strategy Lab strategy with its combined
+ *  analysis; the analysis is null until every planned test window finished. */
+export type LabValidationAnalysis = {
+  batch_id: string;
+  generation: number;
+  parent_batch_id: string | null;
+  symbol: string | null;
+  timeframe_minutes: number | null;
+  parameter_overrides: Record<string, string>;
+  state: string;
+  progress: { done: number; total: number };
+  analysis_ready: boolean;
+  analysis: ResearchAnalysis | null;
+  parent_comparison: AnalysisComparison | null;
+  ai: {
+    status?: string | null;
+    analysis_basis?: AiAnalysisBasis | null;
+    risks: AiRisk[];
+    proposals: AiProposalBasis[];
+  } | null;
 };
 
 export type Citation = { where: string; section?: number | null; quote: string; evidence_type: string };
@@ -238,7 +276,14 @@ export type LabProposal = {
   can_reject: boolean;
   can_retry_build: boolean;
   can_approve_code_work: boolean;
-  tests?: { tests: LabTest[]; finished: number; positive: number };
+  tests?: {
+    tests: LabTest[];
+    finished: number;
+    positive: number;
+    /** CVaR, liquidity stress and regime analysis per validation batch
+     *  (generation), absent on older APIs. */
+    validation_analyses?: LabValidationAnalysis[];
+  };
   /** Null for proposals stored before the mandatory trading thesis. */
   thesis?: Thesis | null;
   focus?: { id: string; family: string; symbol: string; timeframe_minutes: number } | null;
@@ -556,6 +601,14 @@ export function budgetNotice(
    pending, running, completed or rejected blocks a new one, because a
    finished test is never rerun as is. */
 const STEP0_BLOCKING_STATUSES = new Set(["pending", "running", "completed", "rejected"]);
+
+/** The validation analyses of a proposal, original version first, then
+ *  its improved generations (each compared with its parent). */
+export function validationAnalyses(p: Pick<LabProposal, "tests">): LabValidationAnalysis[] {
+  return [...(p.tests?.validation_analyses ?? [])].sort(
+    (a, b) => (a.symbol ?? "").localeCompare(b.symbol ?? "") || a.generation - b.generation || a.batch_id.localeCompare(b.batch_id),
+  );
+}
 
 export function step0Blocker(tests: LabTest[], profileKey: string, symbol: string): LabTest | null {
   return (
