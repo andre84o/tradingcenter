@@ -1,12 +1,13 @@
-"""Three frozen, LONG-only multi-factor trend research candidates.
+"""Three frozen 1h trend candidates plus a separate A-only 4h port.
 
 A: RSI(14) 20/80 guard + EMA20/50 + distance to pivot resistance.
 B: RSI + EMA20/50 + ADX/+DI/-DI + relative volume.
 C: combination of A and B plus a closed-4h EMA200 regime gate.
 
-All three share the SAME 1h ATR entry stop, 1h trailing exit, risk sizing,
+All original 1h candidates share the SAME 1h ATR entry stop, trailing exit, risk sizing,
 cost model and validation path. This is a controlled entry-filter comparison,
-not evidence of a profitable strategy. No PAPER/LIVE execution authority.
+not evidence of a profitable strategy. The 4h A version preserves all
+thresholds, sizing and exit multiples on 4h candles. No PAPER/LIVE authority.
 """
 
 from __future__ import annotations
@@ -28,7 +29,11 @@ step5b = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(step5b)
 
 SPEC_VERSION = "multi-factor-trend-candidates-v1"
-SPEC_VERSIONS = {SPEC_VERSION: {"frozen": True}}
+FOUR_HOUR_SPEC_VERSION = "multi-factor-trend-candidates-v2"
+SPEC_VERSIONS = {
+    SPEC_VERSION: {"frozen": True},
+    FOUR_HOUR_SPEC_VERSION: {"frozen": True},
+}
 RISK_LINEAGE = "macro-swing"
 SIGNAL_INTERVAL = 60
 REGIME_INTERVAL = 240
@@ -134,6 +139,8 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     spec_version = spec_version or SPEC_VERSION
     if spec_version not in SPEC_VERSIONS:
         raise ValueError(f"unknown frozen spec version {spec_version}")
+    if spec_version == FOUR_HOUR_SPEC_VERSION:
+        return [_build_a_4h_candidate()]
     seed = step5b._seed_genome(RISK_LINEAGE)
     risk = {key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed}
     risk.update(RISK_OVERRIDES)
@@ -217,6 +224,69 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
     return out
 
 
+
+def _build_a_4h_candidate() -> dict[str, Any]:
+    """Exact v1 Multi-factor A rules on closed 4h candles, isolated as v2.
+
+    Numeric thresholds, sizing, risk and exit multiples, and max hold are
+    unchanged. Only the signal/ATR timeframes and candidate identity differ.
+    The v1 A/B/C candidates and their fingerprints remain untouched.
+    """
+    candidate = deepcopy(build_candidates(SPEC_VERSION)[0])
+    genome = candidate["genome"]
+    candidate["label"] = "A4H"
+    candidate["lineage"] = "multi-factor-trend-a-4h"
+    candidate["title"] = (
+        "Multi-factor A: RSI + EMA + confirmed resistance room (4h)"
+    )
+    genome["lineage"] = candidate["lineage"]
+
+    for rule in genome["rule_spec"]["entry_rules"]:
+        if rule["timeframe_minutes"] != SIGNAL_INTERVAL:
+            raise ValueError("unexpected 1h A entry-rule timeframe")
+        rule["timeframe_minutes"] = REGIME_INTERVAL
+        if rule["feature"] == "mft_ema_bullish_60":
+            rule["feature"] = "mft_ema_bullish_240"
+
+    adapters_4h = genome["rule_spec"]["feature_adapters"]
+    ema_adapter = adapters_4h.pop("mft_ema_bullish_60")
+    ema_adapter["feature_key"] = "mft_ema_bullish_240"
+    adapters_4h["mft_ema_bullish_240"] = ema_adapter
+
+    genome["research_entry_risk"]["atr_timeframe_minutes"] = REGIME_INTERVAL
+    genome["research_exit_policy"]["atr_trail"]["atr_timeframe"] = REGIME_INTERVAL
+
+    provenance = candidate["evidence"]["provenance"]
+    provenance["spec_version"] = FOUR_HOUR_SPEC_VERSION
+    provenance["hypothesis_id"] = "multi-factor-trend-a-4h-operator-2026-10-22"
+    provenance["hypothesis_source"] = (
+        "Operator-requested timeframe-only port of frozen 1h Multi-factor A"
+    )
+    provenance["variant"] = "A4H"
+    provenance["known_simplifications"]["indicator_timeframes"] = (
+        "4h RSI(14), EMA20/50 and confirmed pivot resistance; no 4h regime gate"
+    )
+    provenance["known_simplifications"]["exit"] = (
+        "2.5 x 4h ATR initial stop / 3 x 4h ATR trail after +1R / 30d maximum"
+    )
+    candidate["hypothesis"]["statement"] = (
+        "The frozen Multi-factor A entry and exit rules, evaluated on closed "
+        "4h rather than 1h candles, may produce different research outcomes"
+    )
+    fingerprint = canonical_fingerprint({
+        "spec_version": FOUR_HOUR_SPEC_VERSION,
+        "genome": genome,
+        "provenance": provenance,
+    })
+    candidate["fingerprint"] = fingerprint
+    candidate["id"] = uuid5(
+        NAMESPACE_URL, "tradingcenter:multi-factor-trend:" + fingerprint
+    )
+    candidate["evidence"]["manual_design_fingerprint"] = fingerprint
+    candidate["evidence"]["design_version"] = FOUR_HOUR_SPEC_VERSION
+    return candidate
+
+
 COMMANDS = {
     name: step5b.COMMANDS[name]
     for name in ("plan", "create", "validate", "persist", "diagnose", "report")
@@ -224,7 +294,7 @@ COMMANDS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Three Research Hub multi-factor variants; no PAPER/LIVE rights")
+    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h) and A (4h); no PAPER/LIVE rights")
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--only", help="Candidate label A, B or C")
     parser.add_argument("--candidate", help="Diagnostic candidate label")
@@ -236,12 +306,12 @@ def main() -> None:
     parser.add_argument("--output")
     parser.add_argument("--diagnosis-file")
     parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--spec", choices=("v1",), default="v1")
+    parser.add_argument("--spec", choices=("v1", "v2"), default="v1")
     args = parser.parse_args()
 
     spec_version = f"multi-factor-trend-candidates-{args.spec}"
     step5b.SPEC_VERSION = spec_version
-    step5b.RUN_SUMMARY_KEY = "multi_factor_trend_run_v1"
+    step5b.RUN_SUMMARY_KEY = f"multi_factor_trend_run_{args.spec}"
     candidates = step5b._selected(build_candidates(spec_version), args.candidate or args.only)
     payload = asyncio.run(COMMANDS[args.command](args, candidates))
     serialized = json.dumps(payload, indent=2, sort_keys=True, default=str)

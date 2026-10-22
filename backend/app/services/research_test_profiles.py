@@ -203,6 +203,14 @@ PROFILES: dict[str, dict[str, Any]] = {
         "intelligence_poll_seconds": 3600,
         "symbols": ("BTC/USD", "ETH/USD"),
     },
+    "multi-factor-trend-a-4h": {
+        "label": "Multi-factor A · RSI / EMA / Structure (4h)",
+        "strategy_family": "multi-factor-trend-a-4h",
+        "spec_version": "v2",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+    },
     "breakout-trend-v2": {
         "label": "Breakout trend v2 (1h)",
         "strategy_family": "breakout-trend-v2-1h",
