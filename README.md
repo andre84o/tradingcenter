@@ -831,11 +831,13 @@ Persisted observations retain best bid/ask, spread bps, top-level size, five-lev
 
 `OKX_VENUE_OBSERVER_ENABLED` defaults to false. The observer has no exchange credentials, no order endpoint, no Risk Guard or Champion authority, and does not replace Kraken WebSocket realtime PAPER protection.
 
-## OKX X-Perps FUTURES LONG/SHORT (phase B, default off)
+## OKX X-Perps FUTURES LONG/SHORT (phases B and C, default off)
 
 TradingCenter is being extended from long-only spot to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps, in four reviewed phases. Phase B adds the domain model (`app/domain/trading.py`: market type, position side, order side derived from position effect), migration `107_futures_market_type_and_trading_permissions.sql` (additive: legacy rows stay SPOT/LONG; futures symbols such as `BTC/USD:XPERP` are kept apart from spot symbols; `paper_accounts.reserved_margin_usd`), operator-owned agent trading permissions outside the genome (`agent_trading_permissions`, audited, no row = SPOT/LONG only, leverage ceiling 3), the OKX futures read-only adapter (`app/services/market_data/okx_futures.py`: instrument metadata from OKX, mark/index/funding/order book/position tiers, signed GET-only account reads, configurable `OKX_HTTP_USER_AGENT`), and a standalone read-only VPS verification script for the X-Perps contract terms.
 
-Nothing executes futures yet: `PAPER_FUTURES_EXECUTION_ENABLED` is refused at startup, the PAPER venue supports SPOT only, no agent has a futures permission, and LIVE stays locked. Contract: `docs/okx-futures-long-short.md`.
+Phase C (branch, in review, migration `108_futures_paper_execution.sql`) adds the futures PAPER execution capability: a pure engine (`app/services/paper_futures.py`: isolated margin, IOC fills against the OKX order book with partial fills, maker/taker fees, explicit timestamped USDC→USD conversion, LONG/SHORT PnL, 8-hourly funding, maintenance margin and liquidation, insolvency recorded as `futures_deficit_usd`), a futures Risk Guard (`app/services/futures_risk.py`: permissions, leverage ≤ 3, margin utilization, combined spot+futures exposure on one capital base, liquidation distance, stress move, stale-data blocking; exits are never blocked by permissions or flags), transactional and idempotent PostgreSQL booking of orders, funding and liquidations (`app/services/futures_paper_repository.py`), a maintenance worker (`tradingcenter-futures-paper.service`), and SPOT isolation so futures rows never reach SPOT exits, learning or equity math (a SPOT buy may spend only cash − reserved margin).
+
+Nothing trades futures: every futures flag is off, `PAPER_FUTURES_EXECUTION_ENABLED` refuses to start without its prerequisites, no agent has a futures permission, nothing in production calls the futures order path, and LIVE stays locked. Contract and limitations: `docs/okx-futures-long-short.md`.
 
 ## Alternative venue PAPER shadow
 

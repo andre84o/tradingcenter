@@ -1,8 +1,8 @@
 # OKX EEA X-Perps: FUTURES LONG/SHORT
 
-Status: **phase B merged and deployed (migration 107 applied); phase C in
-progress on branch `claude/adoring-pascal-q3ukwk`, not merged and not
-deployed.** Nothing in this document enables futures trading: every futures
+Status: **phase B merged and deployed (migration 107 applied); phase C
+implemented on branch `claude/adoring-pascal-q3ukwk`, in review, not merged
+and not deployed.** Nothing in this document enables futures trading: every futures
 flag is off by default, no agent has a futures permission, and LIVE stays
 locked.
 
@@ -16,8 +16,8 @@ not a separate trading system.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
-| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Implemented, in review; contract terms verified from the VPS 2026-10-22 |
-| C | Futures PAPER execution, margin/PnL, futures Risk Guard, portfolio risk, futures market-data worker | Not started |
+| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421) and deployed; contract terms verified from the VPS 2026-10-22 |
+| C | Futures PAPER execution, margin/PnL, funding, liquidation, futures Risk Guard, shared capital base, SPOT isolation, maintenance worker (migration 108) | Implemented on branch, in review; not merged, not deployed |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
 | E | UI, regression tests, deployment plan | Not started |
 
@@ -266,7 +266,18 @@ All default off or to the fail-closed value. None is set in
 | `OKX_FUTURES_FUNDING_MODEL` | `unverified` | `unverified`, `none` or `periodic`, set only after the contract terms are verified. |
 | `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES` | empty | Settlement currencies verified for valuation in the USD ledger. Empty blocks every instrument. The verified X-Perps settlement for this account is `USDC` (account view). |
 | `OKX_READONLY_API_KEY`, `OKX_READONLY_API_SECRET`, `OKX_READONLY_API_PASSPHRASE` | empty | Read-only credentials (`SecretStr`, never rendered). |
-| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Refused at startup when true: futures PAPER execution is phase C. |
+| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Allows risk-increasing futures PAPER orders. Refused at startup unless PostgreSQL, simulated PAPER with LIVE off, both OKX futures flags, `PAPER_FUTURES_MAINTENANCE_ENABLED`, a verified `OKX_FUTURES_FUNDING_MODEL` and `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES` are set. Even then an agent needs a permission row. Exits, funding and liquidation of open positions do not depend on it. |
+| `PAPER_FUTURES_MAINTENANCE_ENABLED` | `false` | Runs `tradingcenter-futures-paper.service` (mark-to-market, funding, liquidation). Requires `OKX_FUTURES_MARKET_DATA_ENABLED`. Must stay on while any futures PAPER position is open. |
+| `PAPER_FUTURES_MAINTENANCE_INTERVAL_SECONDS` | `15` | Maintenance cycle (≥ 5). |
+| `PAPER_FUTURES_MAX_GROSS_EXPOSURE_MULTIPLE` | `1.0` | Σ spot value + Σ futures notional ≤ multiple × agent equity; range [1, 3]. |
+| `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT` | `0.20` | Estimated liquidation price at least this far from mark for an entry. |
+| `PAPER_FUTURES_STRESS_MOVE_PCT` | `0.15` | An adverse move of this size must not make the resulting position liquidatable. |
+| `PAPER_FUTURES_REDUCE_MAX_QUOTE_AGE_SECONDS` | `30` | Oldest book/quote a REDUCE/CLOSE or liquidation may use; older defers. |
+| `PAPER_FUTURES_FX_MAX_AGE_SECONDS` | `30` | Oldest USDC/USD quote any futures booking may use. |
+| `PAPER_FUTURES_MAX_BOOK_PARTICIPATION` | `0.25` | Share of each book level an order may take (liquidation: whole level). |
+| `PAPER_FUTURES_EXTRA_SLIPPAGE_BPS` | `0` | Extra adverse slippage on top of the book walk. |
+| `PAPER_FUTURES_BOOK_LEVELS` | `20` | Order book depth read from OKX. |
+| `OKX_FUTURES_TERMS_REFRESH_SECONDS` | `600` | How long verified contract terms are reused before re-reading OKX. |
 
 ## VPS verification
 
@@ -313,9 +324,9 @@ funding; that must be confirmed against OKX's contract terms.
 
 ## Phase C: execution model
 
-Status: **in progress on branch `claude/adoring-pascal-q3ukwk`** (migration
-`108_futures_paper_execution.sql`). Phase B (migration 107) is merged and
-deployed. Phase C builds the futures PAPER execution capability; it does not
+Status: **implemented on branch `claude/adoring-pascal-q3ukwk`, in review;
+not merged, not deployed** (migration `108_futures_paper_execution.sql` not
+applied on the VPS). Phase B (migration 107) is merged and deployed. Phase C builds the futures PAPER execution capability; it does not
 give any agent the right to use it.
 
 ### Units and currencies
@@ -475,13 +486,105 @@ book no older than `PAPER_FUTURES_REDUCE_MAX_QUOTE_AGE_SECONDS` and a real
 FX quote; without one the order is deferred (retried next cycle), never
 filled at an invented price.
 
-## What phase B does not do
+### Implementation (phase C)
 
-- No futures PAPER execution, margin accounting, liquidation simulation,
-  funding accrual or futures Risk Guard (phase C).
-- No worker polls OKX futures data yet (phase C).
-- No change to SPOT execution, Risk Guard, colony decisions, protective exits
-  or learning. Agent decisions cannot produce a futures order.
+| Part | Where |
+| --- | --- |
+| Shared types | `backend/app/domain/futures_paper.py` |
+| Pure engine (FX, terms, book walk, margin, PnL, funding, liquidation) | `backend/app/services/paper_futures.py` |
+| Futures Risk Guard | `backend/app/services/futures_risk.py` |
+| Persistence, locking, idempotency, reconciliation | `backend/app/services/futures_paper_repository.py` (`PostgresFuturesPaperMixin`, part of `PostgresColonyRepository`) |
+| Service and market data (OKX or fixtures) | `backend/app/services/futures_paper_service.py` |
+| Maintenance worker | `backend/app/workers/futures_paper.py`, unit `deploy/systemd/tradingcenter-futures-paper.service` (enabled by `bootstrap-vps.sh` only with `PAPER_FUTURES_MAINTENANCE_ENABLED=true`) |
+| SPOT isolation helpers | `backend/app/services/market_type_isolation.py` |
+
+Nothing calls `FuturesPaperService.place_order` in production: the colony's
+decision loop does not produce futures orders, no API route or script places
+one, and no permission row exists. Phase C is the capability only.
+
+Conventions the code follows:
+
+- `paper_positions.quantity` is the base quantity; contracts are in
+  `contract_quantity`; `average_entry_price_usd` is the entry price in the
+  instrument's price currency, so only USD-priced instruments are accepted
+  (`price_currency_not_usd`).
+- Futures positions have no time exit in v1: `max_exit_at` is the sentinel
+  `9999-12-31 UTC`, which also keeps SPOT time-exit readers away from them.
+- Every order is IOC. A partial fill books the filled contracts and the order
+  ends `cancelled` (events submitted → partially_filled → cancelled); the
+  service reports `partially_filled`.
+- OPEN sets `last_funding_at` to the open time, so no period before the
+  position existed is ever charged. The funding mark must be within 300 s of
+  the funding time; a missing published rate defers that period and every
+  later one (periods are booked in order), it is never guessed.
+- Fills and trades carry realized PnL net of the fill's fee (as SPOT);
+  the position's `realized_pnl_usd` and the ledger's `trading_pnl` are gross,
+  with fees in `fees_paid_usd` / `exchange_fee`. Amounts are rounded to the
+  database scale against the agent (credits down, costs and margins up).
+- Idempotency is per decision id: a decision that was executed or refused is
+  never evaluated again, so a retry of a refused order needs a new decision
+  id. Funding is unique per (episode, funding time), liquidation per
+  (episode, sequence).
+- A REDUCE/CLOSE or the maintenance of an open position builds contract terms
+  in reduce-only mode: only "near expiry" and "unknown funding" are tolerated,
+  so a position can always be exited; entries still need complete terms.
+- `reconcile_futures_paper_state(agent_id)` reports reserved margin vs Σ open
+  margins, contracts vs fills, base quantity, episode identity, closed
+  episodes that are not flat and open episodes without a position. It never
+  repairs anything.
+
+SPOT isolation (no FUTURES row reaches SPOT logic):
+
+- SPOT readers filter `market_type = 'SPOT'`: open positions (protective and
+  time exits, ATR trail, lifecycle close, portfolio heat), realtime position
+  refresh, portfolio PnL replay, OKX spot cutover preflight, learning episode
+  reconstruction (so `trade_learning_outcomes`, champion health, lifecycle
+  outcomes, confidence calibration, knowledge and shadows stay SPOT), learning
+  analysis, Strategy Advisor, agent replay, Agent #1 entry counts, and four
+  analysis scripts.
+- `apply_fill`, `PaperOrderRequest` and `PaperExecutionVenue` refuse futures
+  symbols. A SPOT BUY may spend only `cash − reserved_margin_usd`
+  (`insufficient_available_cash_reserved_margin`); exits are never blocked.
+  `apply_fill` now applies the fill's cash change to the locked balance
+  instead of overwriting it, so a concurrent futures fee or funding booking
+  is never lost (identical result when nothing else moved cash).
+- `refresh_agent_equity`: gross = cash + spot value + futures unrealized PnL;
+  net = max(0, gross − funding fee − data cost − futures deficit).
+- Colony total and per-symbol exposure include futures notional
+  (|base| × last mark, or entry price before the first mark).
+- Dashboard overview: `positions` and `recent_trades` stay SPOT; new
+  `futures_positions`; agent rows include `reserved_margin_usd` and
+  `futures_deficit_usd`. The UI does not show them yet (phase E).
+
+### Known limitations of phase C
+
+- **Simulation, not the exchange.** Fills walk a stored book snapshot with a
+  participation cap; queue position, latency, hidden liquidity and market
+  impact are not modelled. Liquidation is a full taker close at the first
+  fresh trigger; OKX's own engine, tier step-downs, insurance fund and ADL are
+  not modelled, and an estimated liquidation price does not guarantee the
+  exchange outcome.
+- **Funding** uses OKX's published rate for each settlement, observed by the
+  maintenance worker before the settlement; the ±0.75 % cap is not
+  re-enforced. If the worker was down across a settlement the period waits
+  until a rate for it exists (never guessed).
+- **Unmarked positions** count 0 unrealized PnL in equity until the
+  maintenance worker marks them (a warning is logged).
+- **Lifecycle:** the SPOT lifecycle does not close futures positions. An agent
+  that should die or retire while it holds a futures position stays in
+  `death_close_pending` / `retirement_close_pending` until the position is
+  closed. The safe direction (no loss is hidden), but an automatic futures
+  close on lifecycle exit is not implemented.
+- A futures trade starts the SPOT cooldown (`get_last_trade_at`).
+- Correlated exposure and portfolio heat stay SPOT-only; futures notional
+  counts in total and per-symbol exposure.
+- Maker fills are not simulated (every order is an IOC taker).
+- PROBATION agents may not open futures (no PROBATION cap for futures yet).
+
+## What phase C does not do
+
+- No agent has permission, no flag is on, nothing places futures orders in
+  production; no automatic activation after merge, migration or deploy.
 - No research/backtest SHORT support; parked short candidates stay parked
   (phase D).
 - No UI (phase E).

@@ -4776,7 +4776,7 @@ The current PAPER broker models long spot positions only:
 
 Short selling, leverage, futures and derivatives must be implemented as explicit exchange capabilities rather than being faked into the current spot model.
 
-That work is under way for OKX EEA X-Perps (`docs/okx-futures-long-short.md`). Phase B (branch, not deployed) adds the separate `MarketType`/`PositionSide`/`PositionEffect` model with a derived order side, migration 107 (legacy rows stay SPOT/LONG, futures symbols carry a `:XPERP` suffix and never share a row with spot), operator-owned `agent_trading_permissions` outside the genome, and a read-only OKX futures adapter. The PAPER venue still declares SPOT only and refuses FUTURES orders, so the broker behaviour listed above is unchanged.
+That work is under way for OKX EEA X-Perps (`docs/okx-futures-long-short.md`). Phase B (merged and deployed) adds the separate `MarketType`/`PositionSide`/`PositionEffect` model with a derived order side, migration 107 (legacy rows stay SPOT/LONG, futures symbols carry a `:XPERP` suffix and never share a row with spot), operator-owned `agent_trading_permissions` outside the genome, and a read-only OKX futures adapter. Phase C (branch, in review, migration 108) adds a separate futures PAPER engine, futures Risk Guard, persistence and maintenance worker; the SPOT broker above still refuses futures symbols, and the only SPOT change is that a BUY may spend only `cash − reserved_margin_usd`. No agent may use futures until an operator grants a permission and enables the flags.
 
 ## PAPER cost control
 
