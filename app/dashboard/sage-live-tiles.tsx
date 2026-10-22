@@ -1179,31 +1179,33 @@ function LabRunRow({ run }: { run: LabRun }) {
   const change = run.parameter_overrides
     ? Object.entries(run.parameter_overrides).map(([k, v]) => `${k}=${v}`).join(", ")
     : null;
+  const meta = [
+    fill(ls.history.tested, { date: tested }),
+    run.experiment_number ? fill(ls.run, { n: run.experiment_number }) : null,
+    run.spec_version,
+    change ? fill(ls.history.change, { change }) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Expandable
       card
+      // Stacked like the strategy card: run identity + status, one meta line,
+      // then the metrics at full width. Nothing wide goes in the `right` slot:
+      // it does not shrink and would squeeze the text into a narrow column.
       title={
-        <span className="min-w-0">
-          <span className="text-xs font-semibold text-slate-800" title={run.name}>
-            {[run.symbol, timeframeLabel(run.timeframe_minutes) ?? ls.unknown, periodLabel(run) ?? ls.unknown].join(" · ")}
+        <span className="flex w-full min-w-0 flex-col gap-1.5">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-800" title={run.name}>
+              {[run.symbol, timeframeLabel(run.timeframe_minutes) ?? ls.unknown, periodLabel(run) ?? ls.unknown].join(" · ")}
+            </span>
+            <span className="shrink-0">
+              <Chip tone={tone}>{(run.evidence_level ?? run.status).toLowerCase()}</Chip>
+            </span>
           </span>
-          <span className="block text-[11px] text-slate-500">
-            {[
-              fill(ls.history.tested, { date: tested }),
-              run.experiment_number ? fill(ls.run, { n: run.experiment_number }) : null,
-              run.spec_version,
-              change ? fill(ls.history.change, { change }) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </span>
-      }
-      right={
-        <>
+          <span className="block break-words text-[11px] leading-snug text-slate-500">{meta}</span>
           <RunMetrics run={run} />
-          <Chip tone={tone}>{(run.evidence_level ?? run.status).toLowerCase()}</Chip>
-        </>
+        </span>
       }
     >
       {run.rejection_reason && (
