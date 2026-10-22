@@ -1078,14 +1078,12 @@ def diagnose(
         and near_mean is not None
         and near_mean > round_trip_cost_pct
     ):
-        moves = [("entry_threshold", "decrease")]
-        if Decimal(str(genome["min_confidence"])) >= Decimal(
-            str(genome["entry_threshold"])
-        ):
-            moves.append(("min_confidence", "decrease"))
+        # The independent trader has no Risk Guard confidence veto:
+        # mutating min_confidence would be a no-op, so research only
+        # explores changing her actual entry threshold.
         add(
             "missed_opportunities",
-            moves,
+            [("entry_threshold", "decrease")],
             {
                 "entries_last_7d": digest.get("entries_last_7d"),
                 "near_miss_holds": near,

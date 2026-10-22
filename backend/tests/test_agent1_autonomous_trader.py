@@ -290,7 +290,16 @@ def test_seed_agents_still_need_their_components():
 def test_strategy_is_replayable_and_loads_its_filter_timeframes():
     definition = get_strategy_definition(g0())
     assert definition.research_only is False  # FAITHFUL walk-forward
-    assert set(required_timeframes_for_genome(g0())) >= {5, 15, 60, 240}
+    assert set(required_timeframes_for_genome(g0())) >= {5, 15, 60}
+    # Four-hour confirmation can still be explicitly opted into and tested.
+    opted_in = {
+        **g0(),
+        "higher_timeframe_entry_filter": {
+            **seed("conservative-day")["higher_timeframe_entry_filter"],
+            "enabled": True,
+        },
+    }
+    assert 240 in required_timeframes_for_genome(opted_in)
 
 
 # ---------------------------------------------------------------- risk guard
@@ -810,9 +819,23 @@ def test_agent1_decides_without_shared_intelligence(monkeypatch):
     autonomous = _AutonomousRepository()
     executed = []
 
+    fixed_snapshot_time = datetime.now(timezone.utc)
+
     class MissingSharedIntelligence(_Intelligence):
         async def get_latest_completed_run(self):
             return None
+
+        async def get_latest_quant_snapshots(self, **kwargs):
+            return {
+                "BTC/USD": {
+                    tf: {
+                        **snap(0.8, int(tf)),
+                        "calculated_at": fixed_snapshot_time,
+                        "source_candle_open_time": fixed_snapshot_time,
+                    }
+                    for tf in ("1", "5", "15", "60", "240", "1440")
+                }
+            }
 
     async def no_exits(**kwargs):
         return 0

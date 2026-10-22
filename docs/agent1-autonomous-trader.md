@@ -88,7 +88,7 @@ equal weight; risk values clamped down to the policy.
 
 | Parameter | Range |
 | --- | --- |
-| `entry_threshold`, `exit_threshold`, `min_confidence` | 0.10–0.90, 0.05–0.90, 0.05–0.90 |
+| `entry_threshold`, `exit_threshold`, `min_confidence` (retained for G0 compatibility, no entry veto) | 0.10–0.90, 0.05–0.90, 0.05–0.90 |
 | `indicator_weights.*` (selection = weight > 0) | 0–3 |
 | `timeframe_weights.{1,5,15,60}` | 0–1 |
 | `primary_timeframe`, `confirmation_timeframes`, `higher_timeframe_entry_filter`, `min_volume_ratio` | allowed timeframes; 0.5–3.0 |
