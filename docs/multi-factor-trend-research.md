@@ -1,4 +1,4 @@
-# Multi-factor trend research: three fixed Research Hub profiles
+# Multi-factor trend research: fixed profiles and isolated 4h experiments
 
 Status: **code-only, unvalidated research hypotheses**. No VPS deployment,
 Research Hub jobs, AI calls, backtests, PAPER/LIVE entries, or promotions are
@@ -119,3 +119,76 @@ strategy's 2020–2026 results had been viewed, including its 2025–2026
 holdout. A new 4h test over the same historical range is exploratory
 comparison, **not a new independent holdout**. Independent confirmation
 requires prospective data from after the variation was specified.
+
+## Multi-factor A: isolated 4h follow-up experiments (v3, BTC/USD)
+
+The previously frozen 1h A v1 and the identical-timeframe-port 4h A v2
+are **unchanged**. The new fixed profiles below copy the frozen 4h v2
+candidate into new lineage, candidate ID, fingerprint and v3 spec, then
+change **exactly one mechanism**. None inherit any trade/result as evidence.
+
+| Hub profile key suffix after `multi-factor-trend-a-4h-` | Isolated change versus v2 |
+| --- | --- |
+| `adx` | 4h ADX(14) strictly greater than 25 and rising versus the previous **closed** bar |
+| `partial` | Scale out 50% at +1.5R; original 3 ATR trail on the remainder |
+| `trail` | 4h trail becomes 1.9 ATR (from 3.0); no scale-out |
+| `time` | Force close after 24 × 4h bars (96h), replacing 30 days |
+| `room` | Require resistance distance >=3.0 ATR (from >=2.0 ATR) |
+| `stop` | Initial fixed stop becomes 2.2 ATR (from 2.5 ATR), **not** an entry-rejection cap |
+| `health` | Close remaining position after two consecutive **closed** 4h candle closes below their respective EMA20 values |
+
+The 4h baseline was proposed **after** the original historical holdout was
+observed (2025-01-01 to 2026-06-30). Consequently, the 4h v2 baseline
+and **every** v3 follow-up profile have `development_only=True`.
+Research Hub queues only blocks 1–4 (2020–2024); block 5 is **not run again**
+for these hypotheses, even if requested by a forged queue entry. An
+independent holdout requires genuinely unseen future data. Results on
+blocks 1–4 are exploratory and must not be sold as independent validation.
+
+These profiles are limited to **Kraken Spot BTC/USD LONG research**, 4h
+closed candles, a 14400-second decision cadence and the existing research
+cost model (no new fees or slippage assumptions). No futures, SHORT,
+PAPER/LIVE permission, promotion, agent change, or new VPS service is
+introduced. No tests are enqueued by merge or deploy.
+
+### Research Hub workflow
+
+After an approved, verified backend research-service deployment, start
+**one profile at a time** in Research Hub for BTC/USD. Compare each
+completed batch's blocks 1–4 to the frozen 4h v2 baseline under identical
+historical windows and execution assumptions. Use the existing replay,
+purged walk-forward, regime safety, liquidity stress and checkpoint
+reports. Only after individual effects are understood should a separately
+frozen *combined* hypothesis be considered.
+
+Measure trade count, positive/negative windows, costs and after-cost
+net R per trade, 4h Transition-regime share (target <40% only when sample
+size is meaningful), MFE/MAE and giveback by exit reason. The supplied
+15%-of-gross net target is not a meaningful standalone robustness
+gate: a strategy can still have negative expected performance and high
+cost sensitivity. Preserve the existing promotion and evidence gates.
+
+**Important distinctions:** the original A's stop is fixed at 2.5 ATR,
+so a separate rule "reject stops >2.2 ATR" would reject **100% of its
+trades**. The `stop` variant instead tests a fixed 2.2 ATR stop.
+The partial exit is an independently supported research v2 scale-out.
+The `time` variant is a 96-hour *maximum holding period*, not
+"exit only if the trail has not activated". The `health` exit is
+rule-based and can close before the trail, consistent with
+`exit_logic=any`. Neither ADX strength nor a target share of Transition
+automatically proves an edge.
+
+The proposed optional regime-classification hard block was **not** added:
+it would need a verified point-in-time entry feature rather than a
+retrospectively assigned risk-analysis label. Likewise, no
+unsupported structure-stop cap was smuggled into the frozen ATR stop.
+
+### Validation and operations
+
+From `backend/`, targeted unit tests:
+`python -m pytest -q tests/test_multi_factor_trend_candidates.py tests/test_research_validation_v2.py`.
+Manual research preview: `python scripts/run_multi_factor_trend_candidates.py plan --spec v3 --only ADX`
+in the isolated TradingCenter research checkout, with runtime preflight,
+without `--apply`. `--spec v1`/`v2` remain supported. The Research Hub
+API/robot discover v3 through the existing runner registry. A code merge
+alone does not make a card appear on an already pinned VPS backend.

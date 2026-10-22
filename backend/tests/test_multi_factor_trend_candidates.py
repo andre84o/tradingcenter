@@ -193,3 +193,115 @@ def test_four_hour_a_profile_resolves_to_distinct_research_runner():
     assert listed["multi-factor-trend-a-4h"]["validation_model"] == (
         listed["multi-factor-trend-a"]["validation_model"]
     )
+
+
+def test_isolated_4h_variants_change_exactly_one_element_from_v2():
+    from copy import deepcopy
+    from app.services.strategy_registry import normalize_research_exit_policy
+    from app.services.research_feature_engine import verify_history_feature_spec
+
+    baseline = multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)[0]
+    variants = multi.build_candidates(multi.ISOLATED_SPEC_VERSION)
+    assert {candidate["label"] for candidate in variants} == set(multi.ISOLATED_VARIANTS)
+    assert variants == multi.build_candidates(multi.ISOLATED_SPEC_VERSION)
+    assert len({str(candidate["id"]) for candidate in variants + [baseline]}) == 8
+
+    for candidate in variants:
+        label = candidate["label"]
+        assert candidate["genome"]["research_only"] is True
+        assert candidate["evidence"]["provenance"]["execution_authority"] is False
+        assert candidate["fingerprint"] != baseline["fingerprint"]
+        actual = deepcopy(candidate["genome"])
+        expected = deepcopy(baseline["genome"])
+        expected["lineage"] = actual["lineage"]
+
+        if label == "ADX":
+            key = "mft_adx_14_rising_240"
+            expected["rule_spec"]["entry_rules"] += [
+                multi._rule(240, "adx_14", "gt", 25),
+                multi._rule(240, key, "eq", True),
+            ]
+            expected["rule_spec"]["feature_adapters"][key] = actual["rule_spec"]["feature_adapters"][key]
+            assert verify_history_feature_spec(
+                actual["rule_spec"]["feature_adapters"][key]
+            )["auto_implementable"]
+        elif label == "PART":
+            expected["research_exit_policy"]["partial_exit"] = {"trigger_r": 1.5, "fraction": 0.5}
+            assert normalize_research_exit_policy(actual["research_exit_policy"])["partial_exit"] == {
+                "trigger_r": "1.5", "fraction": "0.5",
+            }
+        elif label == "TRAIL":
+            expected["research_exit_policy"]["atr_trail"]["atr_multiple"] = 1.9
+        elif label == "TIME":
+            expected["research_max_hold_minutes"] = 24 * 240
+        elif label == "ROOM":
+            expected["rule_spec"]["entry_rules"][-1]["value"] = 3.0
+        elif label == "STOP":
+            expected["research_entry_risk"]["atr_multiple"] = 2.2
+        elif label == "HEALTH":
+            key = "mft_two_closes_below_ema20_240"
+            expected["rule_spec"]["exit_rules"].append(multi._rule(240, key, "eq", True))
+            expected["rule_spec"]["feature_adapters"][key] = actual["rule_spec"]["feature_adapters"][key]
+            assert verify_history_feature_spec(
+                actual["rule_spec"]["feature_adapters"][key]
+            )["auto_implementable"]
+        else:
+            pytest.fail(f"unrecognized variant {label}")
+        assert actual == expected, f"{label} changed an unintended genome field"
+
+
+def test_4h_trend_health_needs_two_closed_bars_below_ema20():
+    from app.services.research_feature_engine import evaluate_history_feature
+
+    candidates = {c["label"]: c for c in multi.build_candidates(multi.ISOLATED_SPEC_VERSION)}
+    spec = candidates["HEALTH"]["genome"]["rule_spec"]["feature_adapters"][
+        "mft_two_closes_below_ema20_240"
+    ]
+    candles = [{"close": "100"} for _ in range(118)]
+    assert evaluate_history_feature(spec, candles=candles + [
+        {"close": "70"}, {"close": "60"},
+    ]) is True
+    assert evaluate_history_feature(spec, candles=candles + [
+        {"close": "70"}, {"close": "105"},
+    ]) is False
+    assert evaluate_history_feature(spec, candles=candles[:30]) is None
+
+
+def test_isolated_4h_hub_profiles_never_queue_the_previously_seen_holdout(tmp_path):
+    from app.services.research_queue import Queue
+    from app.services.research_hub_queue import add_profile_test
+    from app.services.research_test_profiles import (
+        ResearchProfileError, validate_profile_entry,
+    )
+    import json
+
+    orchestrator_spec = importlib.util.spec_from_file_location(
+        "run_research_orchestrator_isolated_4h",
+        SCRIPTS / "run_research_orchestrator.py",
+    )
+    orchestrator = importlib.util.module_from_spec(orchestrator_spec)
+    orchestrator_spec.loader.exec_module(orchestrator)
+
+    for label, (_, kind) in multi.ISOLATED_VARIANTS.items():
+        key = f"multi-factor-trend-a-4h-{kind}"
+        profile = PROFILES[key]
+        assert profile["development_only"] is True
+        assert profile["symbols"] == ("BTC/USD",)
+        runner = orchestrator.resolve_runner(profile["strategy_family"], "v3")
+        assert runner["label"] == label
+        assert runner["signal_interval_minutes"] == 240
+
+        queue = Queue(tmp_path / f"{kind}.json")
+        add_profile_test(queue, profile=key, symbol="BTC/USD")
+        entries = queue.load()["entries"]
+        assert [entry["block"] for entry in entries] == [1, 2, 3, 4]
+        assert all(entry["holdout_skipped"] == "chain_already_saw_holdout" for entry in entries)
+        holdout = {
+            **entries[0],
+            "id": "forbidden-b5",
+            "block": 5,
+            "step": 4,
+            "test_period": {"start": "2025-01-01", "end": "2026-06-30"},
+        }
+        with pytest.raises(ResearchProfileError, match="forbids reused holdout"):
+            validate_profile_entry(holdout)
