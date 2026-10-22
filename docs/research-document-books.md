@@ -312,6 +312,20 @@ parsing:
 }
 ```
 
+### Use in Strategy Lab
+
+The stored candidates of a book (and of videos, images and text) are read
+by Strategy Lab discovery as S items (`strategy_lab_knowledge.py`, migration
+100), only for the owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`. Nothing is
+re-read or re-analysed: the item is built from `strategy_candidates.evidence`
+(citations with locator and quote, evidence type, missing parameters,
+critic review). A `book_quote` is only a verified book-text citation; figure
+summaries are `figure_analysis`, user notes `user_note`, and a candidate
+without a verified book or figure citation is an `unsourced_hypothesis`. A
+book rule is labelled `untested_source_claim` until a test on
+discovery-period data exists. See `docs/strategy-lab-ai-discovery.md`,
+"Knowledge retrieval".
+
 ## Duplicates
 
 On upload the SHA-256 of the original is compared with the owner's existing

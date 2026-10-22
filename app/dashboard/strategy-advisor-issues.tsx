@@ -1,7 +1,7 @@
 "use client";
 
 // Strategy Advisor issues: one card per persistent issue (backend issue
-// ledger, migration 100) with its evidence, status, history, AI analysis,
+// ledger, migration 101) with its evidence, status, history, AI analysis,
 // prompt and the approval of exactly one action. The backend decides which
 // buttons exist (`issue.buttons`) and authorizes every decision; this view
 // only renders codes through app/i18n and calls the endpoints.
@@ -384,7 +384,7 @@ export function AdvisorIssuesSection({
   lang: Lang;
   /** Changes when the advisor report is rebuilt, so the ledger is re-read. */
   reloadKey: string | null;
-  /** Shown when the ledger is unavailable (e.g. migration 100 not applied). */
+  /** Shown when the ledger is unavailable (e.g. migration 101 not applied). */
   fallback: ReactNode;
 }) {
   const t = useT().advisorIssues;

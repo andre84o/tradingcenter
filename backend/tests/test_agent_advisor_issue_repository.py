@@ -1,4 +1,4 @@
-"""Strategy Advisor issue ledger against PostgreSQL (migration 100).
+"""Strategy Advisor issue ledger against PostgreSQL (migration 101).
 
 Requires a migrated, isolated TEST_DATABASE_URL (CI applies all migrations
 to a fresh database). Covers: repeated and concurrent syncs create no

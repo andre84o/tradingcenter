@@ -23,7 +23,7 @@ def test_research_hub_is_its_own_dashboard_section():
     dashboard = _read("app/dashboard/sage-dashboard.tsx")
     hub = _read("app/dashboard/research-hub.tsx")
     assert '{ id: "sg-research-hub", key: "researchHub" }' in dashboard
-    assert "<ResearchHub apiUrl={apiUrl} />" in dashboard
+    assert "<ResearchHub apiUrl={apiUrl}" in dashboard
     assert 'id="sg-research-hub"' in hub
     # Not part of Strategy Lab and not the Strategy Advisor.
     assert "sg-research-hub" not in _read("app/dashboard/sage-live-tiles.tsx")

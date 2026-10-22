@@ -573,8 +573,8 @@ def test_settings_default_off_and_fail_closed() -> None:
 
 
 def test_new_tables_carry_no_execution_authority() -> None:
-    sql = (Path(__file__).resolve().parents[1] / "postgres" / "migrations" / "100_agent_advisor_issues.sql").read_text()
+    sql = (Path(__file__).resolve().parents[1] / "postgres" / "migrations" / "101_agent_advisor_issues.sql").read_text()
     assert sql.count("check (execution_authority = false)") == 3
     assert "check (merge_allowed = false)" in sql
     manifest = (Path(__file__).resolve().parents[1] / "postgres" / "migrations" / "manifest.txt").read_text().split()
-    assert manifest[-1] == "100_agent_advisor_issues.sql"
+    assert manifest[-1] == "101_agent_advisor_issues.sql"

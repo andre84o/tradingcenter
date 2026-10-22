@@ -1,4 +1,4 @@
-"""PostgreSQL persistence for the Strategy Advisor issue ledger (migration 100).
+"""PostgreSQL persistence for the Strategy Advisor issue ledger (migration 101).
 
 The advisor runs on PostgreSQL only (``_require_agent_advisor_repository``),
 so there is no Supabase counterpart. Every write is transactional:

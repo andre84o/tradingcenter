@@ -116,6 +116,66 @@ export type LabTestResult = {
   rejection_reason?: string | null;
 };
 
+/** Research Learning of one finished test (backend strategy_lab_learning):
+ *  the verdict against the proposal's falsification criterion. */
+export type LearningVerdict = "promising" | "falsified" | "insufficient_evidence" | "no_thesis";
+
+export type TestLearning = {
+  id: string;
+  queue_entry_id: string;
+  verdict: LearningVerdict;
+  metrics: Record<string, unknown>;
+  reasons: string[];
+  problems: string[];
+  regimes_worked: string[];
+  regimes_failed: string[];
+  overfitting: string[];
+  evidence_status: string | null;
+  created_at: string | null;
+};
+
+export type Citation = { where: string; section?: number | null; quote: string; evidence_type: string };
+
+/** One knowledge item the AI cited, resolved by the backend against what
+ *  discovery actually retrieved (an invented reference never gets here). */
+export type KnowledgeRef = {
+  ref: string;
+  role: "supports" | "contradicts";
+  kind: string;
+  title: string | null;
+  source_type?: string | null;
+  claim?: string | null;
+  verification?: string | null;
+  evidence_source?: string | null;
+  citations: Citation[];
+  verdict?: string | null;
+  period?: (string | null)[] | null;
+  return_pct?: number | null;
+  trades?: number | null;
+  regime?: string | null;
+  provenance: Record<string, unknown>;
+};
+
+export type Thesis = {
+  version: string;
+  market_problem: string;
+  edge_hypothesis: string;
+  edge_basis: "documented_source_claim" | "observed_test_result" | "market_statistic" | "mechanism_hypothesis";
+  causality: "observed_correlation" | "plausible_mechanism";
+  causality_note: string;
+  prior_research: { supports: string[]; contradicts: string[]; missing: string };
+  rule_rationale: string;
+  do_not_use_when: string[];
+  falsification: {
+    min_trades: number;
+    min_net_return_pct: number;
+    max_drawdown_pct: number;
+    min_positive_window_share: number;
+    must_beat_buy_and_hold: boolean;
+    notes: string;
+  };
+};
+
 export type LabTest = {
   job_id: string;
   profile: string;
@@ -131,6 +191,7 @@ export type LabTest = {
   can_run_next_step?: boolean;
   evidence_status?: EvidenceStatus | null;
   comparison?: ComparisonBlock | null;
+  learning?: TestLearning | null;
 };
 
 export type LabProposal = {
@@ -176,6 +237,12 @@ export type LabProposal = {
   can_retry_build: boolean;
   can_approve_code_work: boolean;
   tests?: { tests: LabTest[]; finished: number; positive: number };
+  /** Null for proposals stored before the mandatory trading thesis. */
+  thesis?: Thesis | null;
+  focus?: { id: string; family: string; symbol: string; timeframe_minutes: number } | null;
+  knowledge_refs?: KnowledgeRef[];
+  approval_mode?: "operator" | "autopilot";
+  autopilot_eligible?: boolean;
 };
 
 export type DiscoveryRun = {
@@ -192,6 +259,8 @@ export type DiscoveryRun = {
   proposals_created: number | null;
   duplicates: number | null;
   invalid: number | null;
+  /** Why the run created no strategy (the AI abstained, or too little evidence). */
+  abstain_reason?: string | null;
   started_at: string | null;
   finished_at: string | null;
 };
@@ -214,8 +283,55 @@ export type ProposalsResponse = {
     budget_used_today_usd?: string;
     runs: DiscoveryRun[];
     lessons: Lesson[];
+    knowledge_sources_allowed?: boolean;
   };
+  autopilot?: { enabled: boolean; max_builds_per_run: number; max_pending_tests: number; max_retries: number };
 };
+
+/** The cited knowledge in the groups the detail view shows: research
+ *  sources (books, videos ...), earlier tests, Research Learning results,
+ *  and everything that speaks against the idea. Market statistics only
+ *  appear among the technical references. */
+export function knowledgeGroups(refs: KnowledgeRef[] | undefined) {
+  const out = { sources: [] as KnowledgeRef[], tests: [] as KnowledgeRef[], learnings: [] as KnowledgeRef[], against: [] as KnowledgeRef[] };
+  const seen = new Set<string>();
+  for (const r of refs ?? []) {
+    const key = `${r.role}:${r.ref}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (r.role === "contradicts") out.against.push(r);
+    else if (r.kind === "S") out.sources.push(r);
+    else if (r.kind === "T") out.learnings.push(r);
+    else if (r.kind !== "M") out.tests.push(r);
+  }
+  return out;
+}
+
+export function learningTone(verdict: LearningVerdict | string | null | undefined): Tone {
+  switch (verdict) {
+    case "promising":
+      return "pos";
+    case "falsified":
+      return "neg";
+    case "insufficient_evidence":
+      return "warn";
+    default:
+      return "neutral";
+  }
+}
+
+/** The falsification criterion as values for the "promising when" line. */
+export function falsificationValues(thesis: Pick<Thesis, "falsification"> | null | undefined) {
+  if (!thesis?.falsification) return null;
+  const f = thesis.falsification;
+  return {
+    trades: f.min_trades,
+    ret: f.min_net_return_pct,
+    dd: f.max_drawdown_pct,
+    share: Math.round(f.min_positive_window_share * 100),
+    buyHold: f.must_beat_buy_and_hold,
+  };
+}
 
 export type WorkflowSection = "proposals" | "inProgress" | "ready" | "results" | "closed";
 
@@ -404,4 +520,28 @@ export function budgetNotice(
   const used = toNumber(discovery.budget_used_today_usd ?? discovery.cost_today_usd);
   if (limit === null || used === null || limit <= 0) return null;
   return used >= limit * 0.9 ? "near" : null;
+}
+
+/* Which symbols a built strategy can still start step 0 for. Mirrors the
+   Test-Robot queue rule (backend/app/services/research_hub_queue.py,
+   add_profile_test): a step 0 of the same profile and symbol that is
+   pending, running, completed or rejected blocks a new one, because a
+   finished test is never rerun as is. */
+const STEP0_BLOCKING_STATUSES = new Set(["pending", "running", "completed", "rejected"]);
+
+export function step0Blocker(tests: LabTest[], profileKey: string, symbol: string): LabTest | null {
+  return (
+    tests.find(
+      (t) =>
+        t.profile === profileKey &&
+        t.step === 0 &&
+        t.symbols.length === 1 &&
+        t.symbols[0] === symbol &&
+        STEP0_BLOCKING_STATUSES.has(t.status),
+    ) ?? null
+  );
+}
+
+export function startableSymbols(tests: LabTest[], profileKey: string, symbols: string[]): string[] {
+  return symbols.filter((symbol) => step0Blocker(tests, profileKey, symbol) === null);
 }

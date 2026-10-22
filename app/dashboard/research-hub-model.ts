@@ -316,6 +316,14 @@ export function hubHash(target: HubTarget): string {
     : `#research-hub/profile/${encodeURIComponent(target.profile)}`;
 }
 
+/** Opens a Research Hub job or profile; the Hub listens to the hash. Works
+ *  again when the same link is already in the address bar. */
+export function openInResearchHub(target: HubTarget): void {
+  const hash = hubHash(target);
+  if (window.location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));
+  else window.location.hash = hash;
+}
+
 /** The Research Hub target in a location hash, or null. */
 export function parseHubHash(hash: string): HubTarget | null {
   const m = /^#?research-hub\/(job|profile)\/(.+)$/.exec(hash || "");

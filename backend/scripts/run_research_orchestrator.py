@@ -417,6 +417,8 @@ def outcome_from_outputs(
                 # the buy-and-hold benchmark on the same windows.
                 "window_sharpe_annualized", "mean_return_pct",
                 "buy_hold_mean_return_pct",
+                # Per market regime (window returns), for Research Learning.
+                "regimes",
             )
         }
         for symbol, metrics in sorted((report.get("per_symbol") or {}).items())
@@ -664,8 +666,10 @@ async def build_data_check(settings, symbols: list[str], timeframes: list[int]) 
 
 
 def strategy_lab_maintenance(queue: Queue, *, discover: bool = True, force: bool = False) -> dict[str, Any]:
-    """Resume interrupted Strategy Lab builds, then run discovery when it
-    is due. Never raises: a Strategy Lab problem must not stop the tests."""
+    """Resume interrupted Strategy Lab builds, record missing test
+    learnings, run discovery when it is due, then the research-only
+    autopilot when it is enabled. Never raises: a Strategy Lab problem must
+    not stop the tests."""
     import asyncio
 
     from app.config import get_settings
@@ -696,13 +700,92 @@ def strategy_lab_maintenance(queue: Queue, *, discover: bool = True, force: bool
         outcome["resumed_builds"] = asyncio.run(resume())
     except Exception as exc:  # noqa: BLE001
         outcome["resume_error"] = f"{type(exc).__name__}: {exc}"[:300]
+    # Research Learning first, so discovery reads every finished test.
+    outcome["learnings"] = strategy_lab_learn(settings, queue)
     if discover:
         try:
             outcome["discovery"] = run_strategy_lab_discovery(settings, queue, force=force)
         except Exception as exc:  # noqa: BLE001
             outcome["discovery"] = {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+    outcome["autopilot"] = strategy_lab_autopilot(settings, queue, build=True)
     print("strategy_lab " + json.dumps(outcome, default=str, sort_keys=True), flush=True)
     return outcome
+
+
+def _lab_jobs(repository, payload) -> list[dict[str, Any]]:
+    """Queue jobs with their evidence status (Strategy Lab provenance)."""
+    import asyncio
+
+    from app.services.research_evidence_status import lab_chains, lab_provenance
+    from app.services.research_hub_queue import queue_jobs
+
+    rows = asyncio.run(repository.list(limit=500))
+    runs = asyncio.run(repository.runs_by_ids(run_ids=[r.get("discovery_run_id") for r in rows]))
+    provenance = {
+        str(r["id"]): lab_provenance(r, runs.get(str(r.get("discovery_run_id") or ""))) for r in rows
+    }
+    return queue_jobs(payload, provenance=provenance, chains=lab_chains(rows))
+
+
+def strategy_lab_learn(settings, queue: Queue) -> dict[str, Any]:
+    """Research Learning of every finished Strategy Lab test without a
+    learning for its current result (deterministic, no AI, idempotent).
+    Never raises; a failure is reported, never as success."""
+    import asyncio
+
+    from app.services.strategy_lab_learning import record_learnings
+    from app.services.strategy_lab_proposals import PostgresStrategyLabRepository
+
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        return {"status": "unavailable", "reason": "PostgreSQL is required"}
+    try:
+        repository = PostgresStrategyLabRepository(database_url=settings.database_url)
+        payload = queue.load()
+        stored = asyncio.run(record_learnings(
+            repository=repository, payload=payload, jobs=_lab_jobs(repository, payload),
+            min_trades=settings.research_challenger_min_trades,
+            solid_trades=settings.research_challenger_symbol_min_trades,
+        ))
+        return {"status": "completed",
+                "stored": [f"{r['queue_entry_id']}={r['verdict']}" for r in stored]}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def strategy_lab_autopilot(settings, queue: Queue, *, build: bool) -> dict[str, Any]:
+    """The research-only autopilot (strategy_lab_autopilot), when enabled."""
+    import asyncio
+
+    from app.services.strategy_lab_autopilot import run_autopilot
+
+    if not settings.strategy_lab_autopilot_enabled:
+        return {"status": "disabled"}
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        return {"status": "unavailable", "reason": "PostgreSQL is required"}
+    try:
+        services = strategy_lab_services(settings)
+        return asyncio.run(run_autopilot(
+            settings=settings, queue=queue, repository=services["repository"],
+            candidate_repository=services["candidate_repository"],
+            capability_center=services["capability_center"], data_check=services["data_check"],
+            build=build,
+        ))
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def strategy_lab_after_test(queue: Queue, entry: dict[str, Any]) -> None:
+    """After a Strategy Lab test: learn from it and, with the autopilot,
+    queue the next period of a promising strategy (run this same night)."""
+    from app.config import get_settings
+    from app.services.research_test_profiles import is_lab_profile
+
+    if not is_lab_profile(entry.get("profile")) or entry.get("status") not in ("completed", "rejected"):
+        return
+    settings = get_settings()
+    outcome = {"learnings": strategy_lab_learn(settings, queue),
+               "autopilot": strategy_lab_autopilot(settings, queue, build=False)}
+    print("strategy_lab_after_test " + json.dumps(outcome, default=str, sort_keys=True), flush=True)
 
 
 def run_strategy_lab_discovery(settings, queue: Queue, *, force: bool = False) -> dict[str, Any]:
@@ -949,6 +1032,10 @@ def cmd_run(args) -> int:
                     print(f"entry={entry['id']} removed while it ran", flush=True)
                     continue
             done += 1
+            try:
+                strategy_lab_after_test(queue, final)
+            except Exception as exc:  # noqa: BLE001 - the test outcome stands
+                print(f"strategy_lab_after_test failed: {type(exc).__name__}: {exc}", flush=True)
             print(f"entry={final['id']} status={final['status']}"
                   + (" proposed_verdict=TESTED_NOT_SUPPORTED"
                      if (final.get("proposed_verdict") or {}).get("status") == "proposed"
@@ -958,7 +1045,8 @@ def cmd_run(args) -> int:
 
 
 def cmd_discover(args) -> int:
-    """Strategy Lab discovery now (and interrupted builds), outside the
+    """Strategy Lab discovery now (with interrupted builds, missing test
+    learnings and, when enabled, the research-only autopilot), outside the
     nightly run. --force skips the interval and unchanged-evidence checks;
     the flag, the daily cost cap, the open-proposal cap and the AI budget
     still apply."""

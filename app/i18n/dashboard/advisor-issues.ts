@@ -8,7 +8,7 @@ const texts = {
   title: "Issues",
   subtitle:
     "Persistent problems with their evidence, status, history and approved actions. An issue is closed only by new positive evidence, never because it left a time window.",
-  unavailable: "The issue ledger is unavailable (migration 100 not applied or database error). The current findings are shown instead.",
+  unavailable: "The issue ledger is unavailable (migration 101 not applied or database error). The current findings are shown instead.",
   empty: "No issues in this view.",
   loading: "Loading issues…",
   filters: { active: "Active", resolved: "Resolved", superseded: "Superseded", all: "All" },

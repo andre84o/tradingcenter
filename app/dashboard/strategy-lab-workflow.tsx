@@ -1,37 +1,46 @@
 "use client";
 
 // Strategy Lab: the AI strategy research workflow (GET /v1/strategy-lab/proposals).
-// DeepSeek proposes hypotheses; the operator approves or rejects them; an
-// approved proposal is built into a frozen research strategy that the
-// Research Hub tests when the operator starts the test. Every button calls
+// DeepSeek proposes hypotheses, each resting on a trading thesis and on the
+// knowledge it cited (books, earlier tests, Research Learning); the operator
+// approves or rejects them, or, with autonomous research on, the backend's
+// research-only autopilot builds them and queues the historical tests. The
+// card stays short (problem, hypothesis, status); the research basis and
+// the technical references sit in the expanded detail view. Every button calls
 // a real backend operation and is only shown when the backend allows it
 // (can_approve, can_reject, ...); the backend checks the operator again.
 // Results are shown as tested, never as proof: a proposal is a hypothesis,
 // and a result is compared only on the same data.
 
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
-import { fill, useDateLocale } from "@/app/i18n/labels";
+import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
-import { hubHash, jobState, jobTone } from "./research-hub-model";
+import { hubHash, jobState, jobTone, openInResearchHub } from "./research-hub-model";
 import { StrategyComparison } from "./strategy-comparison";
 import {
   STRATEGY_LAB_PROPOSALS_PATH,
   actionPath,
+  startableSymbols,
+  step0Blocker,
   actionRequest,
   budgetNotice,
   evidenceTone,
+  falsificationValues,
   groupProposals,
+  knowledgeGroups,
+  learningTone,
   latestRun,
   multipleTestingWarning,
   riskFacts,
   ruleText,
   statusTone,
   testFigures,
+  type KnowledgeRef,
   type LabProposal,
   type ProposalAction,
   type ProposalsResponse,
@@ -49,21 +58,93 @@ async function send(url: string, init: RequestInit): Promise<unknown> {
   return res.json();
 }
 
-export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
-  const t = useT();
-  const w = t.lab.workflow;
-  const locale = useDateLocale();
-  const [section, setSection] = useState<WorkflowSection>("proposals");
+type WorkflowView = WorkflowSection | "all";
+
+/** Shared state of the workflow: the proposals and the chosen filter tab.
+ *  The tabs (StrategyLabWorkflowTabs) sit at the top of the Strategy Lab
+ *  tile, the proposal list (StrategyLabWorkflow) below the library. */
+type WorkflowState = {
+  data: ReturnType<typeof useLoad<ProposalsResponse>>;
+  grouped: ReturnType<typeof groupProposals>;
+  visibleSections: WorkflowSection[];
+  section: WorkflowView;
+  setSection: (view: WorkflowView) => void;
+  allProposals: LabProposal[];
+};
+
+const WorkflowContext = createContext<WorkflowState | null>(null);
+
+function useWorkflow(): WorkflowState {
+  const state = useContext(WorkflowContext);
+  if (!state) throw new Error("Strategy Lab workflow parts need StrategyLabWorkflowProvider");
+  return state;
+}
+
+export function StrategyLabWorkflowProvider({ apiUrl, children }: { apiUrl: string; children: ReactNode }) {
+  const [chosen, setSection] = useState<WorkflowView>("all");
   const data = useLoad(
     [apiUrl],
     async (getToken, force) => apiGet<ProposalsResponse>(apiUrl, STRATEGY_LAB_PROPOSALS_PATH, await getToken(), force),
     60_000,
   );
   const grouped = useMemo(() => groupProposals(data.data?.proposals ?? []), [data.data]);
+  // "Alla" first, then only the sections that hold something. A chosen
+  // section that empties falls back to "Alla".
+  const visibleSections = SECTIONS.filter((key) => grouped[key].length > 0);
+  const section: WorkflowView = chosen !== "all" && visibleSections.includes(chosen) ? chosen : "all";
+  const allProposals = SECTIONS.flatMap((key) => grouped[key]);
+  return (
+    <WorkflowContext.Provider value={{ data, grouped, visibleSections, section, setSection, allProposals }}>
+      {children}
+    </WorkflowContext.Provider>
+  );
+}
+
+/** Filter tabs ("Alla" + the non-empty steps) for the top of the tile. A
+ *  chosen step's proposals are listed right under the tabs, so a click shows
+ *  its result where the tabs are; "Alla" leaves the library directly below. */
+export function StrategyLabWorkflowTabs({ apiUrl }: { apiUrl: string }) {
+  const w = useT().lab.workflow;
+  const { grouped, visibleSections, section, setSection, allProposals } = useWorkflow();
+  if (visibleSections.length === 0) return null;
+  return (
+    <div className="space-y-3">
+    <div role="tablist" className="flex flex-wrap gap-1.5">
+      {(["all", ...visibleSections] as const).map((key) => {
+        const selected = key === section;
+        const count = key === "all" ? allProposals.length : grouped[key].length;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => setSection(key)}
+            className="rounded-full border px-2.5 py-1 text-xs font-medium"
+            style={{
+              borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
+              background: selected ? "#e9f1ea" : SAGE.SURFACE,
+              color: selected ? "#1f2937" : "#64748b",
+            }}
+          >
+            {w.tabs[key]} <span className="tabular-nums">({count})</span>
+          </button>
+        );
+      })}
+    </div>
+    {section !== "all" && <ProposalList apiUrl={apiUrl} />}
+    </div>
+  );
+}
+
+export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const w = t.lab.workflow;
+  const locale = useDateLocale();
+  const { data, section } = useWorkflow();
   const discovery = data.data?.discovery ?? null;
   const run = discovery ? latestRun(discovery.runs) : null;
   const when = (v: string | null) => (v ? new Date(v).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "—");
-  const list = grouped[section];
 
   return (
     <div data-testid="strategy-lab-workflow" className="mb-5 space-y-3">
@@ -103,6 +184,20 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
           {budgetNotice(discovery, run) === "stopped" && (
             <p data-testid="strategy-lab-budget-stopped" style={{ color: SAGE.AMBER }}>{w.discovery.budgetStopped}</p>
           )}
+          {data.data?.autopilot && (
+            <p data-testid="strategy-lab-autopilot">
+              {data.data.autopilot.enabled
+                ? fill(w.research.autopilotOn, {
+                    builds: data.data.autopilot.max_builds_per_run,
+                    pending: data.data.autopilot.max_pending_tests,
+                  })
+                : w.research.autopilotOff}
+            </p>
+          )}
+          {discovery.knowledge_sources_allowed === false && <p>{w.research.sourcesOff}</p>}
+          {run?.status === "completed" && run.abstain_reason && (
+            <p>{fill(w.research.abstained, { reason: run.abstain_reason })}</p>
+          )}
           {budgetNotice(discovery, run) === "near" && (
             <p style={{ color: SAGE.AMBER }}>
               {fill(w.discovery.budgetNear, {
@@ -121,34 +216,36 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
         <p className="text-xs text-slate-500">{w.notApprover}</p>
       )}
 
-      <div role="tablist" className="flex flex-wrap gap-1.5">
-        {SECTIONS.map((key) => {
-          const selected = key === section;
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => setSection(key)}
-              className="rounded-full border px-2.5 py-1 text-xs font-medium"
-              style={{
-                borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
-                background: selected ? "#e9f1ea" : SAGE.SURFACE,
-                color: selected ? "#1f2937" : "#64748b",
-              }}
-            >
-              {w.tabs[key]} <span className="tabular-nums">({grouped[key].length})</span>
-            </button>
-          );
-        })}
-      </div>
 
+      {/* With "Alla" every proposal is listed here; a chosen step is listed
+          right under the tabs at the top instead (StrategyLabWorkflowTabs). */}
+      {section === "all" && <ProposalList apiUrl={apiUrl} />}
+    </div>
+  );
+}
+
+/** The proposals of the chosen view, with the results disclaimer and the
+ *  AI's lessons on the results step. */
+function ProposalList({ apiUrl }: { apiUrl: string }) {
+  const w = useT().lab.workflow;
+  const { data, grouped, section, allProposals } = useWorkflow();
+  const discovery = data.data?.discovery ?? null;
+  const list = section === "all" ? allProposals : grouped[section];
+  return (
+    <div className="space-y-3">
       <div className="space-y-2">
         {list.length === 0 ? (
-          <Status s={data} empty={w.empty[section]} />
+          <Status s={data} empty={w.empty[section === "all" ? "proposals" : section]} />
         ) : (
-          list.map((p) => <ProposalCard key={p.id} apiUrl={apiUrl} p={p} onChanged={data.reload} />)
+          list.map((p) => (
+            <ProposalCard
+              key={p.id}
+              apiUrl={apiUrl}
+              p={p}
+              autopilot={Boolean(data.data?.autopilot?.enabled)}
+              onChanged={data.reload}
+            />
+          ))
         )}
       </div>
 
@@ -173,7 +270,17 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
   );
 }
 
-function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal; onChanged: () => void }) {
+function ProposalCard({
+  apiUrl,
+  p,
+  autopilot,
+  onChanged,
+}: {
+  apiUrl: string;
+  p: LabProposal;
+  autopilot: boolean;
+  onChanged: () => void;
+}) {
   const t = useT();
   const w = t.lab.workflow;
   const locale = useDateLocale();
@@ -229,6 +336,7 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
           </p>
         </div>
         <span className="flex flex-wrap items-center gap-1.5">
+          {p.approval_mode === "autopilot" && <Chip tone="accent">{w.research.autopilotBadge}</Chip>}
           {p.status !== "ready_for_test" && <Chip tone="warn">{w.hypothesis}</Chip>}
           <Chip tone={tone}>{w.status[p.status]}</Chip>
         </span>
@@ -241,10 +349,23 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
       </div>
 
       <p className="mt-2 text-sm leading-relaxed text-slate-700">{p.summary}</p>
-      <p className="mt-1 text-xs leading-relaxed text-slate-600">
-        <span className="font-medium">{w.fields.why}: </span>
-        {p.why}
-      </p>
+      {p.thesis ? (
+        <>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            <span className="font-medium">{w.research.problem}: </span>
+            {p.thesis.market_problem}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            <span className="font-medium">{w.research.hypothesis}: </span>
+            {p.thesis.edge_hypothesis}
+          </p>
+        </>
+      ) : (
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          <span className="font-medium">{w.fields.why}: </span>
+          {p.why}
+        </p>
+      )}
       {(p.market_conditions.risky ?? []).length > 0 && (
         <p className="mt-1 text-xs text-slate-600">
           <span className="font-medium">{w.fields.risky}: </span>
@@ -286,10 +407,29 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
                   </p>
                 ))}
               {b.timeframe_minutes === 1 && <p className="text-slate-500">{w.ready.oneMinute}</p>}
-              {b.testable_symbols.length > 0 && (
+              {b.testable_symbols.length > 0 &&
+                startableSymbols(tests, b.profile_key, b.testable_symbols).length === 0 && (
+                  <p className="text-slate-500">
+                    {fill(w.ready.alreadyTested, {
+                      symbols: b.testable_symbols.join(", "),
+                      status: b.testable_symbols
+                        .map((symbol) => step0Blocker(tests, b.profile_key, symbol)?.status)
+                        .filter(Boolean)
+                        // The Research Hub shows a rejected test as failed ("Misslyckad").
+                        .map((status) => labelFor(t.researchHub.status, status === "rejected" ? "failed" : (status as string)))
+                        .join(", "),
+                    })}
+                  </p>
+                )}
+              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && (
                 <a
                   href={hubHash({ profile: b.profile_key })}
-                  className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white"
+                  onClick={(event) => {
+                    // Re-fires when the same link is already in the address bar.
+                    event.preventDefault();
+                    openInResearchHub({ profile: b.profile_key });
+                  }}
+                  className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
                   style={{ background: SAGE.ACCENT }}
                 >
                   {w.ready.runTest}
@@ -297,7 +437,9 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
               )}
             </div>
           ))}
-          {tests.length === 0 && <p className="text-xs text-slate-400">{w.ready.note}</p>}
+          {tests.length === 0 && (
+            <p className="text-xs text-slate-400">{autopilot && p.thesis ? w.research.autoNote : w.ready.note}</p>
+          )}
         </div>
       )}
 
@@ -325,6 +467,11 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
                     test.holdout && <Chip tone="warn">{w.results.holdout}</Chip>
                   )}
                   <Chip tone={jobTone(jobState(test)) as ChipTone}>{t.researchHub.status[jobState(test)]}</Chip>
+                  {test.learning && (
+                    <Chip tone={learningTone(test.learning.verdict) as ChipTone}>
+                      {w.research.learning[test.learning.verdict] ?? test.learning.verdict}
+                    </Chip>
+                  )}
                   {test.test_period && (
                     <span className="text-slate-400">
                       {test.test_period.start} – {test.test_period.end}
@@ -373,10 +520,11 @@ function ProposalCard({ apiUrl, p, onChanged }: { apiUrl: string; p: LabProposal
         style={{ color: SAGE.ACCENT }}
         aria-expanded={open}
       >
-        {open ? w.actions.hide : w.actions.details}
+        {open ? (p.thesis ? w.research.hide : w.actions.hide) : p.thesis ? w.research.details : w.actions.details}
       </button>
       {open && (
         <div className="mt-2 space-y-2 text-xs text-slate-600">
+          {p.thesis && <ResearchBasis p={p} />}
           {p.spec && (
             <>
               <div>
@@ -542,4 +690,138 @@ function InProgress({ p, copied, onCopy }: { p: LabProposal; copied: boolean; on
     );
   }
   return null;
+}
+
+function RefLine({ r }: { r: KnowledgeRef }) {
+  const w = useT().lab.workflow.research;
+  const label = (map: Record<string, string>, key: string | null | undefined) => (key ? (map[key] ?? key) : null);
+  const facts = [
+    r.source_type,
+    label(w.verification, r.verification),
+    r.verdict ? label(w.learning as Record<string, string>, r.verdict) : null,
+    r.regime,
+    r.period && r.period[0] ? `${r.period[0]} – ${r.period[1] ?? ""}` : null,
+    r.trades !== null && r.trades !== undefined ? `${r.trades} trades` : null,
+    r.return_pct !== null && r.return_pct !== undefined ? `${r.return_pct} %` : null,
+  ].filter(Boolean);
+  return (
+    <li>
+      <span className="font-medium">{r.title ?? r.ref}</span>
+      {facts.length > 0 && <span className="text-slate-500"> · {facts.join(" · ")}</span>}
+      {r.claim && <p className="text-slate-500">{r.claim}</p>}
+      {r.citations.map((c, i) => (
+        <p key={i} className="text-slate-500">
+          {c.where}: <q>{c.quote}</q> ({label(w.evidenceSource, c.evidence_type)})
+        </p>
+      ))}
+    </li>
+  );
+}
+
+function RefGroup({ title, refs }: { title: string; refs: KnowledgeRef[] }) {
+  if (refs.length === 0) return null;
+  return (
+    <div>
+      <Label>{title}</Label>
+      <ul className="mt-0.5 list-disc space-y-1 pl-4">
+        {refs.map((r) => (
+          <RefLine key={`${r.role}-${r.ref}`} r={r} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// The research basis of one proposal: why it was created, what it used,
+// what speaks against it and what it must show to count as promising.
+function ResearchBasis({ p }: { p: LabProposal }) {
+  const w = useT().lab.workflow.research;
+  const thesis = p.thesis!;
+  const groups = knowledgeGroups(p.knowledge_refs);
+  const f = falsificationValues(thesis);
+  const learned = (p.tests?.tests ?? []).filter((t) => t.learning);
+  return (
+    <div data-testid="strategy-lab-research-basis" className="space-y-2">
+      <p>
+        <span className="font-medium">{w.basis[thesis.edge_basis] ?? thesis.edge_basis}</span>
+        {" · "}
+        {w.causality[thesis.causality] ?? thesis.causality}. {thesis.causality_note}
+      </p>
+      <RefGroup title={w.sources} refs={groups.sources} />
+      <RefGroup title={w.tests} refs={groups.tests} />
+      <RefGroup title={w.learnings} refs={groups.learnings} />
+      <RefGroup title={w.against} refs={groups.against} />
+      <p>
+        <span className="font-medium">{w.missing}: </span>
+        {thesis.prior_research.missing}
+      </p>
+      <p>
+        <span className="font-medium">{w.rules}: </span>
+        {thesis.rule_rationale}
+      </p>
+      <p>
+        <span className="font-medium">{w.notWhen}: </span>
+        {thesis.do_not_use_when.join(" · ")}
+      </p>
+      {f && (
+        <p>
+          <span className="font-medium">{w.promisingWhen}: </span>
+          {fill(w.falsification, { trades: f.trades, ret: f.ret, dd: f.dd, share: f.share })}
+          {f.buyHold ? w.beatsBuyHold : ""}.
+        </p>
+      )}
+      {learned.map((t) => (
+        <div key={t.job_id} className="rounded-lg p-2" style={{ background: SAGE.SURFACE_ALT }}>
+          <Label>{w.learningTitle}</Label>
+          <p className="mt-0.5">
+            {t.symbols.join(", ")} · {t.test_period ? `${t.test_period.start} – ${t.test_period.end}` : ""} ·{" "}
+            {w.learning[t.learning!.verdict] ?? t.learning!.verdict}
+          </p>
+          {t.learning!.reasons.length > 0 && <p className="text-slate-500">{t.learning!.reasons.join(" · ")}</p>}
+          {t.learning!.problems.length > 0 && (
+            <p>
+              {w.problems}: {t.learning!.problems.join(" · ")}
+            </p>
+          )}
+          {t.learning!.regimes_worked.length > 0 && (
+            <p>
+              {w.regimesWorked}: {t.learning!.regimes_worked.join(", ")}
+            </p>
+          )}
+          {t.learning!.regimes_failed.length > 0 && (
+            <p>
+              {w.regimesFailed}: {t.learning!.regimes_failed.join(", ")}
+            </p>
+          )}
+          {t.learning!.overfitting.length > 0 && (
+            <p style={{ color: SAGE.AMBER }}>
+              {w.overfitting}: {t.learning!.overfitting.join(" · ")}
+            </p>
+          )}
+        </div>
+      ))}
+      {(p.knowledge_refs ?? []).length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-slate-400">{w.technical}</summary>
+          <ul className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+            {(p.knowledge_refs ?? []).map((r) => (
+              <li key={`${r.role}-${r.ref}`}>
+                {r.ref} ({r.role}, {r.kind}
+                {r.evidence_source ? `, ${r.evidence_source}` : ""}):{" "}
+                {Object.entries(r.provenance)
+                  .filter(([, v]) => v !== null && v !== undefined && v !== "")
+                  .map(([k, v]) => `${k}=${String(v)}`)
+                  .join(" ")}
+              </li>
+            ))}
+            {p.focus && (
+              <li>
+                focus {p.focus.id}: {p.focus.family} {p.focus.symbol} {p.focus.timeframe_minutes}m
+              </li>
+            )}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
 }
