@@ -1,12 +1,13 @@
-"""Three frozen, LONG-only multi-factor trend research candidates.
+"""Three frozen 1h trend candidates plus a separate A-only 4h port.
 
 A: RSI(14) 20/80 guard + EMA20/50 + distance to pivot resistance.
 B: RSI + EMA20/50 + ADX/+DI/-DI + relative volume.
 C: combination of A and B plus a closed-4h EMA200 regime gate.
 
-All three share the SAME 1h ATR entry stop, 1h trailing exit, risk sizing,
+All original 1h candidates share the SAME 1h ATR entry stop, trailing exit, risk sizing,
 cost model and validation path. This is a controlled entry-filter comparison,
-not evidence of a profitable strategy. No PAPER/LIVE execution authority.
+not evidence of a profitable strategy. The 4h A version preserves all
+thresholds, sizing and exit multiples on 4h candles. No PAPER/LIVE authority.
 """
 
 from __future__ import annotations
@@ -293,7 +294,7 @@ COMMANDS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Three Research Hub multi-factor variants; no PAPER/LIVE rights")
+    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h) and A (4h); no PAPER/LIVE rights")
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--only", help="Candidate label A, B or C")
     parser.add_argument("--candidate", help="Diagnostic candidate label")
@@ -310,7 +311,7 @@ def main() -> None:
 
     spec_version = f"multi-factor-trend-candidates-{args.spec}"
     step5b.SPEC_VERSION = spec_version
-    step5b.RUN_SUMMARY_KEY = "multi_factor_trend_run_v1"
+    step5b.RUN_SUMMARY_KEY = f"multi_factor_trend_run_{args.spec}"
     candidates = step5b._selected(build_candidates(spec_version), args.candidate or args.only)
     payload = asyncio.run(COMMANDS[args.command](args, candidates))
     serialized = json.dumps(payload, indent=2, sort_keys=True, default=str)
