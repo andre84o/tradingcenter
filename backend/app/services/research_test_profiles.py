@@ -20,6 +20,21 @@ frozen candidate before it runs. No profile is written by hand per strategy.
 On a lab profile the last step is the holdout: discovery never sees data or
 results from that period.
 
+Research Validation v2 (validation batches). A new test is no longer one
+step: it is a validation batch of chronological blocks that runs one frozen
+strategy version on every block automatically and in order
+(``VALIDATION_BLOCKS``: four development/validation blocks and the locked
+holdout, together 2020-01-01 .. 2026-06-30 without gaps or overlap). The
+blocks are evaluation partitions, not walk-forward windows: each block entry
+validates with ``walk_forward.anchor = "test_start"``, so its internal
+walk-forward test windows tile the block itself and every window warms up on
+the real history before it. Generation 0 (the original strategy) runs all
+blocks; generation 1+ (an approved AI proposal: a derived, frozen version)
+runs the development blocks only. 1m strategies keep their three short,
+verified periods as blocks (two development, one holdout); no candle range
+is added for them. Legacy step entries (``TEST_STEPS``) stay valid and keep
+their behaviour.
+
 Research only: profiles grant no PAPER, Risk Guard, promotion or LIVE
 authority.
 """
@@ -77,6 +92,73 @@ ONE_MINUTE_WALK_FORWARD = {
     "purge_minutes": 240,
     "embargo_days": 0,
 }
+
+
+# Research Validation v2: the five evaluation blocks (calendar quarters:
+# 15/15/15/15/18 months). Blocks 1-4 are used for development and
+# validation (AI analysis reads them); block 5 is the locked holdout: only
+# generation 0 runs it once and no AI, learning, discovery or comparison
+# reads it.
+BLOCK_MODEL = "blocks-v2"
+VALIDATION_BLOCKS: tuple[dict[str, Any], ...] = (
+    {"block": 1, "kind": "development", "start": "2020-01-01", "end": "2021-03-31"},
+    {"block": 2, "kind": "development", "start": "2021-04-01", "end": "2022-06-30"},
+    {"block": 3, "kind": "validation", "start": "2022-07-01", "end": "2023-09-30"},
+    {"block": 4, "kind": "validation", "start": "2023-10-01", "end": "2024-12-31"},
+    {"block": 5, "kind": "holdout", "start": "2025-01-01", "end": "2026-06-30"},
+)
+# 1m: the verified short periods of TEST_STEPS_1M as blocks; the last one
+# is the 1m holdout. No longer 1m range is invented.
+VALIDATION_BLOCKS_1M: tuple[dict[str, Any], ...] = (
+    {"block": 1, "kind": "development", "start": "2023-09-01", "end": "2023-10-31"},
+    {"block": 2, "kind": "validation", "start": "2023-11-01", "end": "2023-12-31"},
+    {"block": 3, "kind": "holdout", "start": "2024-01-01", "end": "2024-02-29"},
+)
+HOLDOUT_KIND = "holdout"
+# Block entries place their walk-forward test windows inside the block.
+BLOCK_WINDOW_ANCHOR = "test_start"
+
+
+def blocks_for(timeframe_minutes: Any = None) -> tuple[dict[str, Any], ...]:
+    """The validation blocks of a timeframe (1m: the short verified ones)."""
+    return VALIDATION_BLOCKS_1M if timeframe_minutes == ONE_MINUTE else VALIDATION_BLOCKS
+
+
+def development_blocks(timeframe_minutes: Any = None) -> tuple[dict[str, Any], ...]:
+    return tuple(b for b in blocks_for(timeframe_minutes) if b["kind"] != HOLDOUT_KIND)
+
+
+def holdout_block(timeframe_minutes: Any = None) -> dict[str, Any]:
+    return next(b for b in blocks_for(timeframe_minutes) if b["kind"] == HOLDOUT_KIND)
+
+
+def get_block(block: Any, timeframe_minutes: Any = None) -> dict[str, Any]:
+    blocks = blocks_for(timeframe_minutes)
+    if isinstance(block, bool) or not isinstance(block, int) or not 1 <= block <= len(blocks):
+        raise ResearchProfileError(f"unknown validation block {block!r}")
+    return dict(blocks[block - 1])
+
+
+def is_batch_entry(entry: dict[str, Any] | None) -> bool:
+    """A Research Validation v2 block entry (part of a validation batch)."""
+    return bool(entry) and entry.get("validation_model") == BLOCK_MODEL
+
+
+def block_walk_forward(timeframe_minutes: Any = None) -> dict[str, Any]:
+    """The walk-forward settings of a block entry: windows anchored at the
+    block start, plus the short 1m windows for a 1m strategy."""
+    return {**(walk_forward_for(timeframe_minutes) or {}), "anchor": BLOCK_WINDOW_ANCHOR}
+
+
+def entry_timeframe(entry: dict[str, Any]) -> int | None:
+    profile = entry.get("profile")
+    if is_lab_profile(profile):
+        try:
+            return parse_lab_profile_key(profile)["timeframe_minutes"]
+        except ResearchProfileError:
+            return None
+    fixed = PROFILES.get(str(profile or ""))
+    return fixed["timeframe_minutes"] if fixed else None
 
 
 def steps_for(timeframe_minutes: Any = None) -> tuple[dict[str, Any], ...]:
@@ -229,6 +311,8 @@ def describe_profiles(
             "timeframe": timeframe_label(profile["timeframe_minutes"]),
             "symbols": list(profile["symbols"]),
             "steps": [dict(step) for step in TEST_STEPS],
+            "validation_model": BLOCK_MODEL,
+            "blocks": [dict(b) for b in blocks_for(profile["timeframe_minutes"])],
         }
         for key, profile in PROFILES.items()
     ]
@@ -246,6 +330,8 @@ def describe_profiles(
                 "timeframe": timeframe_label(profile["timeframe_minutes"]),
                 "symbols": list(profile["symbols"]),
                 "steps": steps,
+                "validation_model": BLOCK_MODEL,
+                "blocks": [dict(b) for b in blocks_for(profile["timeframe_minutes"])],
                 "strategy_lab_proposal_id": profile.get("strategy_lab_proposal_id"),
                 "candidate_id": profile.get("candidate_id"),
                 "strategy_full_name": profile.get("strategy_full_name"),
@@ -265,6 +351,67 @@ def validate_profile_entry(entry: dict[str, Any]) -> None:
         profile = parse_lab_profile_key(entry["profile"])
     else:
         profile = get_profile(entry.get("profile"))
+    if is_batch_entry(entry):
+        _validate_block_entry(entry, profile)
+    else:
+        if entry.get("validation_model") is not None:
+            raise ResearchProfileError(
+                f"entry {entry.get('id')}: unknown validation_model "
+                f"{entry.get('validation_model')!r}"
+            )
+        _validate_step_entry(entry, profile)
+    if "symbols" not in profile:
+        return
+    outside = sorted(set(entry.get("symbols") or []) - set(profile["symbols"]))
+    if outside:
+        raise ResearchProfileError(
+            f"entry {entry.get('id')}: symbols {', '.join(outside)} are not in "
+            f"profile {entry['profile']}"
+        )
+
+
+def _validate_block_entry(entry: dict[str, Any], profile: dict[str, Any]) -> None:
+    entry_id = entry.get("id")
+    timeframe = profile.get("timeframe_minutes")
+    block = get_block(entry.get("block"), timeframe)
+    generation = entry.get("generation")
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+        raise ResearchProfileError(f"entry {entry_id}: generation must be an integer >= 0")
+    for key in ("batch_id", "lineage_root"):
+        if not isinstance(entry.get(key), str) or not entry[key]:
+            raise ResearchProfileError(f"entry {entry_id}: {key} is required")
+    if generation > 0:
+        if block["kind"] == HOLDOUT_KIND:
+            # Generation 1+ never touches the holdout (holdout protection).
+            raise ResearchProfileError(
+                f"entry {entry_id}: generation {generation} may not run the holdout block"
+            )
+        if not entry.get("parent_batch_id") or not entry.get("parameter_overrides"):
+            raise ResearchProfileError(
+                f"entry {entry_id}: generation {generation} needs parent_batch_id "
+                "and parameter_overrides"
+            )
+    elif entry.get("parent_batch_id") or entry.get("parameter_overrides"):
+        raise ResearchProfileError(
+            f"entry {entry_id}: generation 0 is the unchanged original strategy"
+        )
+    expected = {
+        "strategy_family": profile["strategy_family"],
+        "spec_version": profile["spec_version"],
+        "step": block["block"] - 1,
+        "test_period": {"start": block["start"], "end": block["end"]},
+        "intelligence_poll_seconds": profile["intelligence_poll_seconds"],
+        "walk_forward": block_walk_forward(timeframe),
+    }
+    for key, value in expected.items():
+        if entry.get(key) != value:
+            raise ResearchProfileError(
+                f"entry {entry_id}: {key} {entry.get(key)!r} does not match "
+                f"profile {entry['profile']} block {block['block']} ({value!r})"
+            )
+
+
+def _validate_step_entry(entry: dict[str, Any], profile: dict[str, Any]) -> None:
     step = get_step(entry.get("step"), profile.get("timeframe_minutes"))
     entry_id = entry.get("id")
     expected = {
@@ -280,14 +427,6 @@ def validate_profile_entry(entry: dict[str, Any]) -> None:
                 f"entry {entry_id}: {key} {entry.get(key)!r} does not match "
                 f"profile {entry['profile']} step {step['step']} ({value!r})"
             )
-    if "symbols" not in profile:
-        return
-    outside = sorted(set(entry.get("symbols") or []) - set(profile["symbols"]))
-    if outside:
-        raise ResearchProfileError(
-            f"entry {entry_id}: symbols {', '.join(outside)} are not in "
-            f"profile {entry['profile']}"
-        )
 
 
 def _slug(value: str) -> str:
@@ -397,3 +536,89 @@ def next_step_entry(
     entry["symbols"] = symbols
     validate_profile_entry(entry)
     return entry
+
+
+def validation_batch_entries(
+    key: str,
+    *,
+    symbol: str,
+    existing_ids: set[str],
+    generation: int = 0,
+    parameter_overrides: dict[str, Any] | None = None,
+    parent_batch: dict[str, Any] | None = None,
+    proposal_id: str | None = None,
+    lab_profiles: dict[str, dict[str, Any]] | None = None,
+    include_holdout: bool = True,
+) -> list[dict[str, Any]]:
+    """The pending block entries of one validation batch, in block order.
+
+    Generation 0 is the unchanged frozen strategy on every block, the
+    holdout last. Generation 1+ (``parent_batch``: any block entry of the
+    parent batch; ``parameter_overrides``: the cumulative approved changes)
+    is a new frozen version on the development blocks only. Every entry of
+    the batch carries the same family, spec, overrides, symbol and cadence,
+    so the whole batch tests exactly one frozen version.
+    """
+    profile = get_profile(key, lab_profiles)
+    if symbol not in profile["symbols"]:
+        raise ResearchProfileError(f"symbol {symbol!r} is not in profile {key}")
+    if generation < 0:
+        raise ResearchProfileError("generation must be >= 0")
+    if generation and (parent_batch is None or not parameter_overrides):
+        raise ResearchProfileError("a later generation needs its parent batch and overrides")
+    timeframe = profile.get("timeframe_minutes")
+    full = generation == 0 and include_holdout
+    blocks = blocks_for(timeframe) if full else development_blocks(timeframe)
+    ids = set(existing_ids)
+    base = f"{key}-{_slug(symbol)}-g{generation}"[:66]
+    batch_id = base
+    n = 2
+    while batch_id in ids or any(i.startswith(batch_id + "-b") for i in ids):
+        batch_id = f"{base}-{n}"
+        n += 1
+        if n > 999:
+            raise ResearchProfileError(f"no free batch id for {base}")
+    root = batch_id if generation == 0 else str(parent_batch["lineage_root"])
+    entries = []
+    for block in blocks:
+        entry: dict[str, Any] = {
+            "id": f"{batch_id}-b{block['block']}",
+            "profile": key,
+            "profiles_version": PROFILES_VERSION,
+            "validation_model": BLOCK_MODEL,
+            "batch_id": batch_id,
+            "block": block["block"],
+            "step": block["block"] - 1,
+            "generation": generation,
+            "lineage_root": root,
+            "strategy_family": profile["strategy_family"],
+            "spec_version": profile["spec_version"],
+            "test_period": {"start": block["start"], "end": block["end"]},
+            "symbols": [symbol],
+            "intelligence_poll_seconds": profile["intelligence_poll_seconds"],
+            "walk_forward": block_walk_forward(timeframe),
+            "status": "pending",
+        }
+        if is_lab_profile(key):
+            entry["profile_label"] = profile["label"]
+            entry["strategy_lab_proposal_id"] = profile.get("strategy_lab_proposal_id")
+            if profile.get("candidate_id"):
+                entry["candidate_id"] = profile["candidate_id"]
+        if generation == 0 and not include_holdout:
+            # The strategy chain already looked at the holdout once: a
+            # second look would reuse it for selection.
+            entry["holdout_skipped"] = "chain_already_saw_holdout"
+        if generation:
+            entry["parameter_overrides"] = dict(parameter_overrides or {})
+            entry["parent_batch_id"] = parent_batch["batch_id"]
+            if proposal_id:
+                entry["proposal_id"] = proposal_id
+        validate_profile_entry(entry)
+        entries.append(entry)
+    return entries
+
+
+def batch_profile(entry: dict[str, Any]) -> dict[str, dict[str, Any]] | None:
+    """A Strategy Lab block entry's own profile (rebuilt from the entry, as
+    for a next step), or None for a fixed profile."""
+    return _lab_parent_profile(entry) if is_lab_profile(entry.get("profile")) else None

@@ -29,6 +29,10 @@ deterministically, without an AI call:
   ``falsified`` or ``insufficient_evidence`` (too few trades is never
   "falsified"), or ``no_thesis`` for proposals stored before the thesis.
 
+Research Validation v2: a batch is learned from once its development
+blocks are finished, as one result (``<batch_id>:development``, the blocks'
+totals); single blocks and the holdout block are never learned from.
+
 Each record is keyed by queue entry, result fingerprint and learning
 version (``strategy_lab_test_learnings``, append-only): an unchanged result
 is never analysed again. The next discovery reads them as T items (never
@@ -42,8 +46,8 @@ import math
 from hashlib import sha256
 from typing import Any
 
-from app.services.research_evidence_status import touches_holdout
-from app.services.research_test_profiles import is_lab_profile, parse_lab_profile_key
+from app.services.research_evidence_status import entry_is_holdout
+from app.services.research_test_profiles import is_batch_entry, is_lab_profile, parse_lab_profile_key
 from app.services.strategy_lab_spec import canonical_json
 from app.services.strategy_lab_thesis import evaluate_falsification
 
@@ -189,10 +193,11 @@ def _volatility(
 ) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     """States worked/failed from the entry's stored volatility profiles of
     the same evidence partition (a holdout profile only on a holdout
-    learning); ``SYMBOL:state`` when the entry tested several symbols."""
+    learning); ``SYMBOL:state`` when the entry tested several symbols. A
+    batch's development result unites its blocks' profiles."""
     from app.services.volatility_intelligence import summary_for_learning
 
-    holdout = bool(touches_holdout(entry.get("test_period") or {}))
+    holdout = bool(entry_is_holdout(entry))
     ids = {str(e.get("experiment_id")) for e in (entry.get("result") or {}).get("experiments") or []}
     several = len(entry.get("symbols") or []) > 1
     worked: list[str] = []
@@ -289,7 +294,7 @@ def analyze_entry(
         "timeframe_minutes": _timeframe(entry.get("profile")),
         "test_period_start": period.get("start"),
         "test_period_end": period.get("end"),
-        "holdout": bool(touches_holdout(period)),
+        "holdout": bool(entry_is_holdout(entry)),
         "evidence_status": status.get("status"),
         "experiment_ids": [str(e.get("experiment_id")) for e in result.get("experiments") or [] if e.get("experiment_id")],
         "metrics": metrics,
@@ -333,6 +338,23 @@ def _timeframe(profile: Any) -> int | None:
         return None
 
 
+def learnable_entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """What Research Learning reads: legacy step entries one by one, and for
+    a Research Validation v2 batch its development blocks together (one
+    ``<batch_id>:development`` result once they are finished). A single
+    block and the holdout block are never learned from."""
+    from app.services.research_validation_batches import batch_entries, development_entry
+
+    out = [e for e in payload.get("entries") or [] if not is_batch_entry(e)]
+    for entries in batch_entries(payload).values():
+        if not is_lab_profile(entries[0].get("profile")):
+            continue
+        combined = development_entry(entries)
+        if combined is not None:
+            out.append(combined)
+    return out
+
+
 def pending_learnings(
     payload: dict[str, Any],
     *,
@@ -341,7 +363,7 @@ def pending_learnings(
 ) -> list[dict[str, Any]]:
     """Finished Strategy Lab entries whose current result has no learning."""
     out = []
-    for entry in payload.get("entries") or []:
+    for entry in learnable_entries(payload):
         if not is_lab_profile(entry.get("profile")) or entry.get("status") not in FINISHED:
             continue
         if not isinstance(entry.get("result"), dict):
@@ -368,7 +390,7 @@ async def record_learnings(
     profiles of the entry's experiments are part of the learning."""
     proposals = {str(p["id"]): p for p in await repository.list(limit=500)}
     known = await repository.learning_keys()
-    entries = list(payload.get("entries") or [])
+    entries = learnable_entries(payload)
     by_id = {j["id"]: j for j in jobs}
     stored = []
     for entry in pending_learnings(payload, known=known, proposals=proposals):

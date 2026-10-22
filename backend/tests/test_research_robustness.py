@@ -1,5 +1,5 @@
 """Research robustness reports: offline orchestration, storage, the
-read-only API, Strategy Lab Learning, the Test-Robot hook and migration 103."""
+read-only API, Strategy Lab Learning, the Test-Robot hook and migration 104."""
 
 from __future__ import annotations
 
@@ -195,6 +195,14 @@ def test_timeframe_and_evidence_partition():
     assert holdout["holdout"] is True
     development = evidence_partition({"evaluation_start": "2020-01-01T00:00:00+00:00", "evaluation_end": "2021-12-31T00:00:00+00:00"})
     assert development["holdout"] is False
+    # Validation block 4 ends 2024-12-31; its stored end is exclusive
+    # (2025-01-01, the holdout's first day) and must not count as holdout.
+    block_4 = evidence_partition({"evaluation_start": "2023-10-01T00:00:00+00:00",
+                                  "evaluation_end": "2025-01-01T00:00:00+00:00"}, 60)
+    assert block_4 == {"period": {"start": "2023-10-01", "end": "2024-12-31"}, "holdout": False}
+    holdout_block = evidence_partition({"evaluation_start": "2025-01-01T00:00:00+00:00",
+                                        "evaluation_end": "2026-07-01T00:00:00+00:00"}, 60)
+    assert holdout_block["holdout"] is True
 
 
 # ---- read-only API --------------------------------------------------------
@@ -365,11 +373,11 @@ def test_settings_bounds():
     assert Settings(_env_file=None).research_robustness_reports_enabled is False
 
 
-# ---- migration 103 ----------------------------------------------------------
+# ---- migration 104 ----------------------------------------------------------
 
 
 def test_migration_is_append_only_research_storage():
-    sql = (ROOT / "postgres" / "migrations" / "103_research_robustness_reports.sql").read_text()
+    sql = (ROOT / "postgres" / "migrations" / "104_research_robustness_reports.sql").read_text()
     assert "create table if not exists public.research_robustness_reports" in sql
     assert "before update on public.research_robustness_reports" in sql
     assert "unique (report_kind, report_version, input_fingerprint)" in sql
@@ -378,4 +386,5 @@ def test_migration_is_append_only_research_storage():
     for table in ("paper_", "risk_", "champion", "challengers", "agent_decisions", "live_"):
         assert f"public.{table}" not in sql
     manifest = (ROOT / "postgres" / "migrations" / "manifest.txt").read_text().split()
-    assert manifest[-1] == "103_research_robustness_reports.sql"
+    assert "104_research_robustness_reports.sql" in manifest
+    assert manifest.index("104_research_robustness_reports.sql") > manifest.index("103_research_validation_batches.sql")

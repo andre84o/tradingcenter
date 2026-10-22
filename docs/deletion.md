@@ -133,6 +133,15 @@ commit: a failed commit at that moment is the only case of an entry gone
 without its audit row. The existing `DELETE /v1/research/queue/{id}` is
 unchanged (no audit row).
 
+A block of a Research Validation v2 batch (docs/architecture.md) is deleted
+with its whole batch: `running` while any block runs, `has_dependent_tests`
+while a later generation has the batch as `parent_batch_id`, otherwise
+allowed when every block is pending/failed/skipped or no candidate of the
+batch is protected. The candidates of every block are locked, every block
+entry is removed, and one audit row is written for the entry the operator
+deleted. "Ta bort" removes a batch only while no block has a result. The
+batch card's delete control uses the latest generation's first block.
+
 **Strategy (Strategy Lab library)** (`GET /v1/research/strategies` items).
 A library `id` is the candidate id; the delete removes that candidate and
 all its `research_experiments` (cascading windows, Research Hub cards and

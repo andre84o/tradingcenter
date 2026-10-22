@@ -1,5 +1,11 @@
 """Research Hub on top of the Test-Robot queue.
 
+Research Validation v2: "Starta test" appends a validation batch (every
+block of the profile for one symbol, generation 0), and an approved batch
+proposal appends the next generation's batch (development blocks only).
+Remove, delete and "Kör nu" act on a whole batch; "Kör igen" resets one
+failed or skipped block and the robot continues the batch from there.
+
 The Research Hub shows one card per queued test (job) and may only append to
 the queue: a new profile test on step 0, or the rerun of an approved AI
 proposal on the profile's next step. Running, validating and calling DeepSeek
@@ -22,11 +28,16 @@ from app.services.research_test_profiles import (
     RESEARCH_WINDOW_CAPITAL_USD,
     ResearchProfileError,
     TEST_STEPS,
+    batch_profile,
+    blocks_for,
+    entry_timeframe,
     get_profile,
     has_next_step,
+    is_batch_entry,
     is_lab_profile,
     next_step_entry,
     profile_entry,
+    validation_batch_entries,
 )
 
 # A profile test already exists unless it failed (reset it) or was skipped
@@ -149,6 +160,8 @@ def hub_test_reason(
         strongest,
     )
 
+    if is_batch_entry(entry):
+        return _batch_test_reason(payload, entry, protections)
     status = entry.get("status")
     if status in REMOVABLE_STATUSES:
         return None
@@ -159,6 +172,48 @@ def hub_test_reason(
     if _has_dependents(payload, entry):
         return HAS_DEPENDENT_TESTS
     ids = hub_entry_candidate_ids(entry)
+    if not ids:
+        return None
+    if protections is None or any(i not in protections for i in ids):
+        return False
+    return strongest(protections.get(i) for i in ids)
+
+
+def batch_of(payload: dict[str, Any], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every block entry of the entry's validation batch, in block order."""
+    return sorted(
+        (e for e in payload.get("entries") or []
+         if is_batch_entry(e) and e.get("batch_id") == entry.get("batch_id")),
+        key=lambda e: int(e.get("block") or 0),
+    )
+
+
+def _child_batches(payload: dict[str, Any], batch_id: str) -> list[dict[str, Any]]:
+    return [e for e in payload.get("entries") or [] if e.get("parent_batch_id") == batch_id]
+
+
+def _batch_test_reason(
+    payload: dict[str, Any],
+    entry: dict[str, Any],
+    protections: dict[str, str | None] | None,
+) -> str | None | bool:
+    """A batch is deleted as a whole: never while a block runs or a later
+    generation depends on it, nor when a candidate it tested is protected."""
+    from app.services.operator_deletion import (
+        HAS_DEPENDENT_TESTS,
+        RUNNING,
+        hub_entry_candidate_ids,
+        strongest,
+    )
+
+    entries = batch_of(payload, entry)
+    if any(e.get("status") == "running" for e in entries):
+        return RUNNING
+    if _child_batches(payload, str(entry.get("batch_id"))):
+        return HAS_DEPENDENT_TESTS
+    if all(e.get("status") in REMOVABLE_STATUSES for e in entries):
+        return None
+    ids = sorted({i for e in entries for i in hub_entry_candidate_ids(e)})
     if not ids:
         return None
     if protections is None or any(i not in protections for i in ids):
@@ -212,6 +267,27 @@ def _proposal(entry: dict[str, Any], stored: dict[str, Any] | None) -> dict[str,
     }
 
 
+def _step_kind(entry: dict[str, Any]) -> str | None:
+    step = entry.get("step")
+    if is_batch_entry(entry):
+        blocks = blocks_for(entry_timeframe(entry))
+        block = entry.get("block")
+        return blocks[block - 1]["kind"] if isinstance(block, int) and 1 <= block <= len(blocks) else None
+    return (
+        TEST_STEPS[step]["kind"]
+        if isinstance(step, int) and 0 <= step < len(TEST_STEPS)
+        else None
+    )
+
+
+def _is_holdout_job(entry: dict[str, Any], lab: bool) -> bool:
+    if is_batch_entry(entry):
+        return _step_kind(entry) == "holdout"
+    step = entry.get("step")
+    # The last legacy step of a Strategy Lab strategy is its holdout.
+    return bool(lab and isinstance(step, int) and step == len(TEST_STEPS) - 1)
+
+
 def queue_jobs(
     payload: dict[str, Any],
     *,
@@ -257,15 +333,18 @@ def queue_jobs(
                 "strategy_lab_proposal_id": entry.get("strategy_lab_proposal_id"),
                 # The last step of a Strategy Lab strategy is its holdout:
                 # discovery never saw data or results from that period.
-                "holdout": bool(lab and isinstance(step, int) and step == len(TEST_STEPS) - 1),
+                "holdout": _is_holdout_job(entry, lab),
+                # Research Validation v2: the block of a validation batch.
+                "validation_model": entry.get("validation_model"),
+                "batch_id": entry.get("batch_id"),
+                "block": entry.get("block"),
+                "generation": entry.get("generation"),
+                "lineage_root": entry.get("lineage_root"),
+                "parent_batch_id": entry.get("parent_batch_id"),
                 "strategy_family": entry["strategy_family"],
                 "spec_version": entry["spec_version"],
                 "step": step,
-                "step_kind": (
-                    TEST_STEPS[step]["kind"]
-                    if isinstance(step, int) and 0 <= step < len(TEST_STEPS)
-                    else None
-                ),
+                "step_kind": _step_kind(entry),
                 "test_period": entry["test_period"],
                 "symbols": entry["symbols"],
                 "status": entry["status"],
@@ -289,18 +368,27 @@ def queue_jobs(
                 "strategy_full_name": name.get("full_name"),
                 "strategy_number": name.get("strategy_number"),
                 "result": result,
-                "ai_proposal": _proposal(entry, proposals.get(entry["id"])),
+                # A batch's proposals belong to the batch (queue_batches).
+                "ai_proposal": (
+                    None if is_batch_entry(entry)
+                    else _proposal(entry, proposals.get(entry["id"]))
+                ),
                 "run_now_requested_at": (
                     entry.get("run_now_requested_at")
                     if entry["status"] in RUN_NOW_STATUSES
                     else None
                 ),
-                "can_remove": entry["status"] in REMOVABLE_STATUSES,
+                "can_remove": (
+                    all(e["status"] in REMOVABLE_STATUSES for e in batch_of(payload, entry))
+                    if is_batch_entry(entry)
+                    else entry["status"] in REMOVABLE_STATUSES
+                ),
                 "deletion": hub_test_deletion(payload, entry, protections),
                 "can_reset": entry["status"] in RESETTABLE_STATUSES,
                 "can_run_now": entry["status"] in RUN_NOW_STATUSES,
                 "can_run_next_step": bool(
                     lab
+                    and not is_batch_entry(entry)
                     and entry["status"] in NEXT_STEP_FROM
                     and not entry.get("parameter_overrides")
                     and isinstance(step, int)
@@ -324,6 +412,7 @@ def add_profile_test(
     symbol: str,
     lab_profiles: dict[str, dict[str, Any]] | None = None,
     added_by: str = "research-hub",
+    chains: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Append step 0 of a profile for one symbol (the robot runs it). A
     Strategy Lab profile must be in ``lab_profiles`` (the built strategies
@@ -332,30 +421,73 @@ def add_profile_test(
     get_profile(profile, lab_profiles)
 
     def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        # A test of the original strategy exists while its step 0 (legacy)
+        # or any block of its generation-0 batch is active or has a result;
+        # a batch whose blocks were all skipped for missing data or failed
+        # may be queued again (the data may have arrived since).
         for existing in payload["entries"]:
             if (
                 existing.get("profile") == profile
-                and existing.get("step") == 0
+                and (existing.get("step") == 0 or (
+                    is_batch_entry(existing) and existing.get("generation") == 0
+                ))
                 and existing.get("symbols") == [symbol]
                 and not existing.get("parameter_overrides")
                 and existing.get("status") in _ACTIVE_STATUSES
             ):
                 raise HubQueueConflict(
-                    f"{profile} {symbol} step 0 is already {existing['status']} "
+                    f"{profile} {symbol} is already {existing['status']} "
                     f"({existing['id']})"
                 )
-        entry = profile_entry(
+        resolved = get_profile(profile, lab_profiles)
+        entries = validation_batch_entries(
             profile,
             symbol=symbol,
             existing_ids={e["id"] for e in payload["entries"]},
             lab_profiles=lab_profiles,
+            include_holdout=not chain_saw_holdout(
+                payload,
+                strategy_family=resolved["strategy_family"],
+                proposal_id=resolved.get("strategy_lab_proposal_id"),
+                chains=chains,
+            ),
         )
-        entry["added_at"] = now_iso()
-        entry["added_by"] = added_by
-        payload["entries"].append(entry)
-        return dict(entry)
+        added = now_iso()
+        for entry in entries:
+            entry["added_at"] = added
+            entry["added_by"] = added_by
+        payload["entries"].extend(entries)
+        return {**entries[0], "batch_entry_ids": [e["id"] for e in entries]}
 
     return queue.update(mutate)
+
+
+def chain_saw_holdout(
+    payload: dict[str, Any],
+    *,
+    strategy_family: str,
+    proposal_id: str | None = None,
+    chains: dict[str, str] | None = None,
+) -> bool:
+    """Whether the strategy chain (``research_evidence_status``: the
+    Strategy Lab idea, else the strategy family) already has a holdout look
+    that ran, runs or waits. Its next original test then skips the holdout."""
+    from app.services.research_evidence_status import entry_is_holdout
+
+    chains = chains or {}
+
+    def chain(family: Any, pid: Any) -> str:
+        if pid and str(pid) in chains:
+            return chains[str(pid)]
+        return f"family:{family}"
+
+    mine = chain(strategy_family, proposal_id)
+    return any(
+        e.get("status") in _ACTIVE_STATUSES
+        and chain(e.get("strategy_family"), e.get("strategy_lab_proposal_id")) == mine
+        and entry_is_holdout(e)
+        for e in payload.get("entries") or []
+    )
 
 
 def add_next_step(
@@ -372,6 +504,11 @@ def add_next_step(
 
     def mutate(payload: dict[str, Any]) -> dict[str, Any]:
         parent = find_entry(payload, entry_id)
+        if is_batch_entry(parent):
+            raise HubQueueConflict(
+                f"{entry_id} is a validation block; every block of its batch "
+                "runs automatically"
+            )
         if not is_lab_profile(parent.get("profile")):
             raise HubQueueConflict(f"{entry_id} is not a Strategy Lab test")
         if parent["status"] not in NEXT_STEP_FROM:
@@ -409,6 +546,19 @@ def remove_job(queue: Queue, entry_id: str) -> dict[str, Any]:
 
     def mutate(payload: dict[str, Any]) -> dict[str, Any]:
         entry = find_entry(payload, entry_id)
+        if is_batch_entry(entry):
+            # A batch is removed as a whole, and only before any block
+            # produced a result.
+            entries = batch_of(payload, entry)
+            busy = [e for e in entries if e["status"] not in REMOVABLE_STATUSES]
+            if busy:
+                raise HubQueueConflict(
+                    f"batch {entry['batch_id']} has {busy[0]['status']} block "
+                    f"{busy[0]['block']}; only a batch without results can be removed"
+                )
+            for e in entries:
+                payload["entries"].remove(e)
+            return {**dict(entry), "removed_entry_ids": [e["id"] for e in entries]}
         if entry["status"] not in REMOVABLE_STATUSES:
             raise HubQueueConflict(
                 f"{entry_id} is {entry['status']}; only pending, failed or "
@@ -441,6 +591,11 @@ def delete_test(
             raise DeletionBlocked(RUNNING, "The test changed while it was checked; try again.")
         if reason:
             raise DeletionBlocked(reason)
+        if is_batch_entry(entry):
+            entries = batch_of(payload, entry)
+            for e in entries:
+                payload["entries"].remove(e)
+            return {**dict(entry), "removed_entry_ids": [e["id"] for e in entries]}
         payload["entries"].remove(entry)
         return dict(entry)
 
@@ -485,6 +640,11 @@ def request_run_now(queue: Queue, entry_id: str) -> dict[str, Any]:
                 f"{entry_id} is {entry['status']}; only a pending job can run now"
             )
         entry.setdefault("run_now_requested_at", now_iso())
+        if is_batch_entry(entry):
+            # The whole batch runs now, still block by block.
+            for other in batch_of(payload, entry):
+                if other["status"] in RUN_NOW_STATUSES:
+                    other.setdefault("run_now_requested_at", entry["run_now_requested_at"])
         return dict(entry)
 
     entry = queue.update(mutate)
@@ -505,12 +665,114 @@ def parent_entry(queue: Queue, entry_id: str) -> dict[str, Any] | None:
     return None
 
 
-def check_rerun_possible(parent: dict[str, Any] | None) -> None:
+def check_rerun_possible(
+    parent: dict[str, Any] | None,
+    payload: dict[str, Any] | None = None,
+    proposal: dict[str, Any] | None = None,
+) -> None:
+    if parent is not None and is_batch_entry(parent):
+        check_generation_possible(payload or {"entries": []}, parent, proposal)
+        return
     if parent is not None and parent.get("profile") and not has_next_step(int(parent["step"])):
         raise HubQueueConflict(
             f"{parent['id']} is on the last test step; there is no unused "
             "period for a rerun"
         )
+
+
+# At most this many validation batches of one original strategy (lineage)
+# wait or run at once; further approvals wait until one has finished. There
+# is no limit on generations over time.
+MAX_ACTIVE_BATCHES_PER_LINEAGE = 1
+
+
+def check_generation_possible(
+    payload: dict[str, Any],
+    parent: dict[str, Any],
+    proposal: dict[str, Any] | None,
+) -> None:
+    """A batch proposal may start the next generation once its batch is
+    analysis-ready, while the lineage has no other batch waiting or
+    running, and when the same version is not already queued."""
+    from app.services.research_validation_batches import ACTIVE, analysis_ready
+
+    entries = batch_of(payload, parent)
+    if not analysis_ready(entries):
+        raise HubQueueConflict(
+            f"batch {parent.get('batch_id')} has not finished its blocks; "
+            "proposals follow a finished batch"
+        )
+    if proposal is not None:
+        if any(e.get("proposal_id") == str(proposal.get("id")) for e in payload.get("entries") or []):
+            return  # already queued (idempotent)
+        wanted = proposal.get("resulting_overrides")
+        for e in payload.get("entries") or []:
+            if (
+                is_batch_entry(e) and wanted
+                and e.get("lineage_root") == parent.get("lineage_root")
+                and e.get("symbols") == parent.get("symbols")
+                and (e.get("parameter_overrides") or {}) == dict(wanted)
+            ):
+                raise HubQueueConflict(
+                    f"this version is already tested in batch {e['batch_id']}"
+                )
+    active = {
+        e.get("batch_id") for e in payload.get("entries") or []
+        if is_batch_entry(e) and e.get("lineage_root") == parent.get("lineage_root")
+        and e.get("status") in ACTIVE
+    }
+    if len(active) >= MAX_ACTIVE_BATCHES_PER_LINEAGE:
+        raise HubQueueConflict(
+            "another generation of this strategy is still waiting or running; "
+            "approve this proposal after it has finished"
+        )
+
+
+def generation_entries(
+    payload: dict[str, Any],
+    proposal: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """The next generation's batch for an approved batch proposal."""
+    from app.services.research_ai_proposals import rerun_overrides
+
+    parents = [
+        e for e in payload.get("entries") or []
+        if is_batch_entry(e) and e.get("batch_id") == proposal.get("batch_id")
+    ]
+    if not parents:
+        raise HubQueueConflict(f"batch {proposal.get('batch_id')} is no longer in the queue")
+    parent = sorted(parents, key=lambda e: int(e.get("block") or 0))[0]
+    check_generation_possible(payload, parent, proposal)
+    return validation_batch_entries(
+        parent["profile"],
+        symbol=parent["symbols"][0],
+        existing_ids={e["id"] for e in payload["entries"]},
+        generation=int(parent.get("generation") or 0) + 1,
+        parameter_overrides=rerun_overrides(proposal),
+        parent_batch=parent,
+        proposal_id=str(proposal["id"]),
+        lab_profiles=batch_profile(parent),
+    )
+
+
+def append_generation(
+    payload: dict[str, Any],
+    proposal: dict[str, Any],
+    *,
+    added_by: str,
+) -> str:
+    """Append the next generation once per proposal; returns its first
+    block's entry id (idempotent)."""
+    for existing in payload["entries"]:
+        if existing.get("proposal_id") == str(proposal["id"]):
+            return existing["id"]
+    entries = generation_entries(payload, proposal)
+    added = now_iso()
+    for entry in entries:
+        entry["added_at"] = added
+        entry["added_by"] = added_by
+    payload["entries"].extend(entries)
+    return entries[0]["id"]
 
 
 def queue_approved_rerun(
@@ -524,6 +786,8 @@ def queue_approved_rerun(
     from app.services.research_ai_proposals import rerun_entry
 
     def mutate(payload: dict[str, Any]) -> str:
+        if proposal.get("batch_id"):
+            return append_generation(payload, proposal, added_by="research-hub-approval")
         for existing in payload["entries"]:
             if existing.get("proposal_id") == str(proposal["id"]):
                 return existing["id"]
@@ -545,12 +809,109 @@ def queue_approved_rerun(
     return queue.update(mutate)
 
 
+def _batch_proposal(row: dict[str, Any], *, can_queue: str | None) -> dict[str, Any]:
+    def text(value: Any) -> str | None:
+        return None if value is None else format(Decimal(str(value)).normalize(), "f")
+
+    status = str(row.get("status") or "")
+    return {
+        "id": str(row["id"]),
+        "index": int(row.get("proposal_index") or 0),
+        "status": status,
+        "explanation": row.get("explanation"),
+        "parameter": row.get("parameter"),
+        "current_value": text(row.get("current_value")),
+        "proposed_value": text(row.get("proposed_value")),
+        "resulting_overrides": row.get("resulting_overrides"),
+        "invalid_reason": row.get("invalid_reason"),
+        "rerun_entry_id": row.get("rerun_entry_id"),
+        "can_approve": status == "proposed" and can_queue is None,
+        "can_decline": status == "proposed",
+        "blocked_reason": can_queue if status == "proposed" else None,
+    }
+
+
+def queue_batches(
+    payload: dict[str, Any],
+    *,
+    jobs: list[dict[str, Any]] | None = None,
+    proposals: dict[str, list[dict[str, Any]]] | None = None,
+    settings: Any = None,
+) -> list[dict[str, Any]]:
+    """One view per validation batch (newest first): the blocks with their
+    progress and results, the development total and its evidence, the
+    gen-0 holdout (never used by AI), the parent comparison, the lineage's
+    generation history, tested variants and holdout exposure, and the AI
+    analysis with its proposals (only after the batch finished)."""
+    from app.services.research_validation_batches import (
+        batch_entries,
+        batch_summary,
+        compare_generations,
+        generation_history,
+        holdout_exposure,
+        variants_tested,
+    )
+
+    if settings is None:
+        from app.config import get_settings
+
+        settings = get_settings()
+    proposals = proposals or {}
+    statuses = {j["id"]: j.get("evidence_status") for j in jobs or []}
+    groups = batch_entries(payload)
+    summaries = {bid: batch_summary(entries, settings=settings) for bid, entries in groups.items()}
+    all_summaries = list(summaries.values())
+    entries_all = list(payload.get("entries") or [])
+    order = {e.get("batch_id"): i for i, e in enumerate(entries_all) if is_batch_entry(e)}
+    out = []
+    for batch_id, summary in sorted(summaries.items(), key=lambda kv: -order.get(kv[0], 0)):
+        entries = groups[batch_id]
+        root = str(summary.get("lineage_root") or batch_id)
+        parent_id = summary.get("parent_batch_id")
+        comparison = (
+            compare_generations(
+                entries, groups[parent_id],
+                min_trades=int(settings.research_challenger_min_trades),
+                solid_trades=int(settings.research_challenger_symbol_min_trades),
+            )
+            if parent_id and parent_id in groups else None
+        )
+        for block in summary["blocks"]:
+            block["evidence_status"] = statuses.get(block.get("entry_id") or "")
+        try:
+            check_generation_possible(payload, entries[0], None)
+            blocked = None
+        except HubQueueConflict as exc:
+            blocked = str(exc)
+        out.append({
+            **summary,
+            "parent_comparison": comparison,
+            "lineage": {
+                "root": root,
+                "generations": generation_history(all_summaries, root),
+                "variants_tested": variants_tested(all_summaries, root),
+                "holdout": holdout_exposure(entries_all, root),
+            },
+            "proposals": (
+                [_batch_proposal(row, can_queue=blocked) for row in proposals.get(batch_id, [])]
+                if summary["analysis_ready"] else []
+            ),
+            "added_at": entries[0].get("added_at"),
+            "added_by": entries[0].get("added_by"),
+        })
+    return out
+
+
 __all__ = [
     "HubQueueConflict",
     "QueueError",
     "ResearchProfileError",
     "add_next_step",
     "add_profile_test",
+    "append_generation",
+    "batch_of",
+    "check_generation_possible",
+    "queue_batches",
     "check_rerun_possible",
     "delete_test",
     "hub_test_deletion",

@@ -177,18 +177,22 @@ def test_hub_queue_adds_step_zero_once_and_lists_jobs(tmp_path):
     queue = _queue(tmp_path)
     entry = add_profile_test(queue, profile="breakout-trend-v2", symbol="BTC/USD")
     assert entry["step"] == 0 and entry["status"] == "pending"
+    # Research Validation v2: one batch of five blocks.
+    assert len(entry["batch_entry_ids"]) == 5
     with pytest.raises(HubQueueConflict):
         add_profile_test(queue, profile="breakout-trend-v2", symbol="BTC/USD")
     with pytest.raises(ResearchProfileError):
         add_profile_test(queue, profile="breakout-trend-v2", symbol="SOL/USD")
-    # A test skipped for missing data may be queued again.
-    queue.update_entry(entry["id"], {"status": "skipped_insufficient_data",
-                                     "data_check": {"ok": False, "missing": ["x"]}})
+    # A batch whose blocks were all skipped for missing data may be queued again.
+    for entry_id in entry["batch_entry_ids"]:
+        queue.update_entry(entry_id, {"status": "skipped_insufficient_data",
+                                      "data_check": {"ok": False, "missing": ["x"]}})
     again = add_profile_test(queue, profile="breakout-trend-v2", symbol="BTC/USD")
-    assert again["id"] == "breakout-trend-v2-btc-usd-s0-2"
+    assert again["id"] == "breakout-trend-v2-btc-usd-g0-2-b1"
     jobs = queue_jobs(queue.load())
-    assert [j["id"] for j in jobs] == [again["id"], entry["id"]]
-    assert jobs[1]["missing_data"] == ["x"]
+    assert [j["id"] for j in jobs][4] == again["id"]
+    assert [j["id"] for j in jobs][-1] == entry["id"]
+    assert jobs[-1]["missing_data"] == ["x"]
     assert jobs[0]["profile_label"] == PROFILES["breakout-trend-v2"]["label"]
 
 
@@ -278,7 +282,21 @@ class FakeProposals:
 
     async def for_entries(self, *, entry_ids):
         return {row["queue_entry_id"]: row for row in self.rows.values()
-                if row["queue_entry_id"] in entry_ids}
+                if row["queue_entry_id"] in entry_ids and not row.get("batch_id")}
+
+    async def for_batches(self, *, batch_ids):
+        out = {}
+        for row in sorted(self.rows.values(), key=lambda r: r.get("proposal_index", 0)):
+            if row.get("batch_id") in batch_ids:
+                out.setdefault(row["batch_id"], []).append(dict(row))
+        return out
+
+    async def decline(self, *, proposal_id, declined_by):
+        row = self.rows.get(proposal_id)
+        if row is None or row["status"] != "proposed":
+            return None
+        row.update(status="declined", declined_by=declined_by)
+        return dict(row)
 
 
 class FakeHub:
@@ -313,10 +331,15 @@ def test_api_profiles_and_start_test_only_append_to_the_queue(tmp_path, monkeypa
                                                        "symbol": "ETH/USD"}).status_code == 409
         assert client.post("/v1/research/queue", json={"profile": "nope",
                                                        "symbol": "ETH/USD"}).status_code == 400
-        jobs = client.get("/v1/research/queue").json()["jobs"]
-        assert [(j["profile"], j["status"], j["symbols"]) for j in jobs] == [
-            ("trend-following", "pending", ["ETH/USD"])
+        body = client.get("/v1/research/queue").json()
+        jobs = body["jobs"]
+        # One validation batch: five block jobs, one batch view.
+        assert [(j["profile"], j["status"], j["symbols"], j["block"]) for j in jobs] == [
+            ("trend-following", "pending", ["ETH/USD"], block) for block in (5, 4, 3, 2, 1)
         ]
+        assert len(body["batches"]) == 1
+        assert body["batches"][0]["progress"] == {"done": 0, "total": 5}
+        assert body["batches"][0]["proposals"] == []
         assert not (tmp_path / "runs").exists()
     finally:
         app.dependency_overrides.clear()

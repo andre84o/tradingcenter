@@ -1467,6 +1467,7 @@ async def validate_strategy_candidate(
                 * 24
                 * 60
             ),
+            anchor=settings.research_walk_forward_anchor,
         )
         symbol_plans.append(
             {
@@ -1806,6 +1807,7 @@ async def validate_strategy_candidate(
                 on_result=persist_parallel_result,
                 research_exit_policy=research_exit_policy,
                 research_entry_risk=research_entry_risk,
+                window_anchor=settings.research_walk_forward_anchor,
             )
             window_results = [
                 dict(item)

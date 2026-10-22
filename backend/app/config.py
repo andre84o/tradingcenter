@@ -62,9 +62,15 @@ class Settings(BaseSettings):
     # Research Hub "Explain with AI": one DeepSeek Flash call per click
     # (research_explain role), budget guarded, cached per experiment version.
     research_explain_ai_enabled: bool = True
-    # Test-Robot: one DeepSeek Flash proposal per rejected or no-trade test
-    # (research_proposal role), applied only after operator approval.
+    # Test-Robot: one DeepSeek Flash analysis per finished validation batch
+    # (Research Validation v2: blocks 1-4, never the holdout; legacy step
+    # entries: per rejected or no-trade test), research_proposal role. Each
+    # proposed change runs only after operator approval. At most
+    # RESEARCH_AI_PROPOSAL_MAX_ANALYSES_PER_DAY batch analyses per rolling
+    # 24 hours and RESEARCH_AI_PROPOSAL_MAX_PER_ANALYSIS changes each.
     research_ai_proposal_enabled: bool = True
+    research_ai_proposal_max_analyses_per_day: int = 12
+    research_ai_proposal_max_per_analysis: int = 3
     # Capability Center (docs/capability-center.md). "Analysera med AI" is
     # one capability_diagnosis (DeepSeek Flash) call per click, reused for
     # every issue with the same evidence; at most this many calls per issue
@@ -308,6 +314,10 @@ class Settings(BaseSettings):
     research_walk_forward_test_days: int = 90
     research_walk_forward_purge_minutes: int = 1440
     research_walk_forward_embargo_days: int = 7
+    # "train" (default): test windows start train_days after the range
+    # start. "test_start": test windows tile the range itself (Research
+    # Validation v2 blocks; the Test-Robot sets it per block entry).
+    research_walk_forward_anchor: str = "train"
     research_max_volume_participation_pct: Decimal = Decimal("0.10")
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
@@ -1345,6 +1355,18 @@ class Settings(BaseSettings):
         if self.research_walk_forward_embargo_days < 0:
             raise ValueError(
                 "RESEARCH_WALK_FORWARD_EMBARGO_DAYS cannot be negative"
+            )
+        if self.research_walk_forward_anchor not in {"train", "test_start"}:
+            raise ValueError(
+                "RESEARCH_WALK_FORWARD_ANCHOR must be train or test_start"
+            )
+        if not 1 <= self.research_ai_proposal_max_analyses_per_day <= 200:
+            raise ValueError(
+                "RESEARCH_AI_PROPOSAL_MAX_ANALYSES_PER_DAY must be between 1 and 200"
+            )
+        if not 1 <= self.research_ai_proposal_max_per_analysis <= 5:
+            raise ValueError(
+                "RESEARCH_AI_PROPOSAL_MAX_PER_ANALYSIS must be between 1 and 5"
             )
         if not (
             Decimal("0")

@@ -1,7 +1,7 @@
 # Research robustness reports: Volatility Intelligence v1 and Monte Carlo Stress Testing v1
 
 **Status:** implemented 2026-10-22 on branch `claude/clever-maxwell-wvr6ee`;
-not merged, not deployed, migration 103 not applied on the VPS. Verified with
+not merged, not deployed, migration 104 not applied on the VPS. Verified with
 unit tests and with walk-forward windows produced by the real backtest engine
 (fees 40 bps, slippage 5 bps, 100 USD per window) on synthetic candles; no
 report has been computed from production data yet.
@@ -24,7 +24,7 @@ trade, independent evidence or an extra out-of-sample window.
 | Offline orchestration, Postgres repository, API view | `backend/app/services/research_robustness.py` |
 | Operator CLI | `backend/scripts/run_research_robustness.py` |
 | Test-Robot hook | `backend/scripts/run_research_orchestrator.py` (`research_robustness`, `research_robustness_after_test`) |
-| Storage | `backend/postgres/migrations/103_research_robustness_reports.sql` |
+| Storage | `backend/postgres/migrations/104_research_robustness_reports.sql` |
 | Read-only API | `GET /v1/research/experiments/{experiment_id}/robustness` (`backend/app/main.py`) |
 | Dashboard | Research Hub popup, "Volatility & stress (research only)" (`app/dashboard/research-robustness.tsx`, `research-robustness-model.ts`); Strategy Lab learning lines |
 
@@ -198,7 +198,7 @@ held positions). Without an overlap the section says
 `NO_CONCURRENT_EXPOSURE`; without prices `INSUFFICIENT_DATA`. No correlation
 is assumed.
 
-## Storage: `research_robustness_reports` (migration 103)
+## Storage: `research_robustness_reports` (migration 104)
 
 One row per report kind, report version and input fingerprint (`unique`):
 the fingerprint covers the stored trades, the candles (count, first, last,
@@ -211,11 +211,17 @@ experiment deletes its reports. Columns: `report_kind`
 `queue_entry_id`, `symbol`, `timeframe_minutes`, `status` (`READY`,
 `INSUFFICIENT_DATA`, `LIMIT_EXCEEDED`), `seed`, `simulations`,
 `sample_size`, `report` (aggregates and percentiles only, at most 256 KB;
-no per-trade rows). Every report also records `evidence_partition` (whether
-the period reaches the holdout).
+no per-trade rows). Every report also records `evidence_partition`: whether
+the experiment's period reaches the holdout of its timeframe
+(`research_evidence_status.touches_holdout`; the stored exclusive end counts
+as the day before, so validation block 4 ending 2024-12-31 is not holdout).
+
+With Research Validation v2 every block of a validation batch is its own
+queue entry with its own experiments, so each block gets its own reports;
+the holdout block's reports are marked holdout.
 
 Apply before enabling the robot hook or using `--apply`:
-`deploy/apply-postgres-migrations.sh --apply-explicit 103_research_robustness_reports.sql --acknowledge-legacy-ledger`
+`deploy/apply-postgres-migrations.sh --apply-explicit 104_research_robustness_reports.sql --acknowledge-legacy-ledger`
 (see `docs/migration-ledger-legacy.md`).
 
 ## When reports are computed
@@ -246,7 +252,7 @@ report that covers it: `{experiment_id, reports: [{id, report_kind,
 report_version, input_fingerprint, experiment_id, experiment_ids,
 queue_entry_id, symbol, timeframe_minutes, status, seed, simulations,
 sample_size, created_at, report}], authority}`. `409` without PostgreSQL,
-`503` when the table cannot be read (for example before migration 103).
+`503` when the table cannot be read (for example before migration 104).
 
 The Research Hub popup of a finished test has a collapsed section
 "Volatility & stress (research only)". Opening it reads the endpoint for each
@@ -266,7 +272,11 @@ reports exist. `strategy_lab_learning.analyze_entry` then adds
 the test had several symbols) and `volatility_profiles` (report id,
 experiment, version, input fingerprint, status) to the learning's
 `analysis`. Only `READY` profiles give states, and only a profile of the same
-evidence partition (a holdout profile only on a holdout learning). The
+evidence partition (a holdout profile only on a holdout learning, decided by
+`research_evidence_status.entry_is_holdout` like the learning's own
+`holdout`). A batch's development result (`<batch_id>:development`) unites
+the profiles of its development blocks' experiments; the holdout block is
+never learned from. The
 learning's result fingerprint and version are unchanged; a learning stored
 before its profile existed keeps no volatility states (learnings are
 append-only). Strategy Lab discovery reads the states through the learning's

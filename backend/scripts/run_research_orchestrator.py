@@ -45,6 +45,25 @@ of the same length. Before validating an entry the robot checks
 an entry without data ``skipped_insufficient_data`` instead of failing. The
 nightly ``tradingcenter-research-orchestrator.timer`` runs ``run`` at 02:00.
 
+Research Validation v2 (validation batches). A profile test is a batch of
+block entries (app.services.research_test_profiles.validation_batch_entries)
+that share one frozen version. The robot runs a block only after every
+earlier block of its batch is terminal (completed, rejected or skipped for
+missing data), so the blocks run in order and generation 0's holdout runs
+last. A block entry validates with ``RESEARCH_WALK_FORWARD_ANCHOR=test_start``
+(its walk-forward test windows tile the block; warmup comes from the real
+history before each window) and an exclusive end date of the day after the
+block, so contiguous blocks leave no day out. A finished block is always
+``completed``: its own challenger gate is kept as ``block_gate`` only, and
+the verdict is the unchanged gate over all development blocks' windows
+(app.services.research_validation_batches). Once a batch is finished
+(generation 0: every block; generation 1+: the development blocks) the robot
+makes one ``research_proposal`` analysis of the development blocks only
+(never the holdout), stores the validated proposals and acts on none of
+them; an operator approval queues the next generation. A block left
+``running`` or interrupted by a stop is resumed from its checkpoints (at
+most ``MAX_AUTO_RESUMES`` times) instead of failing the batch.
+
 Robustness reports. With ``RESEARCH_ROBUSTNESS_REPORTS_ENABLED`` the robot
 stores a Volatility Intelligence profile and a Monte Carlo stress report of
 every finished test's experiments (and BTC/ETH together) after each test and
@@ -74,7 +93,7 @@ import re
 import signal
 import subprocess
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -103,9 +122,14 @@ from app.services.research_queue import find_entry as _find_entry  # noqa: E402
 from app.services.research_test_profiles import (  # noqa: E402,F401
     RESEARCH_WINDOW_CAPITAL_USD,
     RUNNER_SCRIPTS,
+    is_batch_entry,
 )
 
 STEPS = ("create", "validate", "report", "diagnose", "persist")
+# An interrupted or orphaned block resumes from its checkpoints this often
+# before it stays failed (an operator then uses "Kör igen").
+MAX_AUTO_RESUMES = 2
+RESUMABLE_REASONS = ("orphaned_running_entry", "interrupted")
 
 
 def find_entry(payload: dict[str, Any], entry_id: str) -> dict[str, Any]:
@@ -296,10 +320,14 @@ def entry_environment(
     path = [str(BACKEND_DIR)]
     if env.get("PYTHONPATH"):
         path.append(env["PYTHONPATH"])
+    end = entry["test_period"]["end"]
+    if is_batch_entry(entry):
+        # Blocks are inclusive periods; validation's end date is exclusive.
+        end = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
     env.update(
         {
             "RESEARCH_VALIDATION_START_DATE": entry["test_period"]["start"],
-            "RESEARCH_VALIDATION_END_DATE": entry["test_period"]["end"],
+            "RESEARCH_VALIDATION_END_DATE": end,
             "MARKET_DATA_SYMBOLS": ",".join(entry["symbols"]),
             "INTELLIGENCE_POLL_SECONDS": str(poll),
             "NEWS_CACHE_TTL_SECONDS": str(max(news_ttl, poll)),
@@ -312,10 +340,11 @@ def entry_environment(
     # A 1m entry validates with its profile's short walk-forward windows
     # (research_test_profiles.ONE_MINUTE_WALK_FORWARD); every other entry
     # keeps the runtime settings.
+    env.pop(WALK_FORWARD_ENV["anchor"], None)
     for name, key in WALK_FORWARD_ENV.items():
         value = (entry.get("walk_forward") or {}).get(name)
         if value is not None:
-            env[key] = str(int(value))
+            env[key] = str(value) if name == "anchor" else str(int(value))
     if entry.get("parameter_overrides"):
         env[OVERRIDES_ENV] = json.dumps(entry["parameter_overrides"], sort_keys=True)
     return env
@@ -327,6 +356,7 @@ WALK_FORWARD_ENV = {
     "test_days": "RESEARCH_WALK_FORWARD_TEST_DAYS",
     "purge_minutes": "RESEARCH_WALK_FORWARD_PURGE_MINUTES",
     "embargo_days": "RESEARCH_WALK_FORWARD_EMBARGO_DAYS",
+    "anchor": "RESEARCH_WALK_FORWARD_ANCHOR",
 }
 ENV_KEYS = (
     OVERRIDES_ENV,
@@ -452,6 +482,26 @@ def outcome_from_outputs(
         "experiments": experiments,
         "run_dir": str(run_dir),
     }
+    if is_batch_entry(entry):
+        # A block is one part of a validation batch: its own challenger gate
+        # (a few windows) is recorded, never the verdict. The batch verdict
+        # is the gate over every development block's windows.
+        result["block_gate"] = {
+            "candidate_status": candidate_status,
+            "rejection_reason": validated.get("rejection_reason"),
+            "verdict": False,
+        }
+        result["windows"] = {
+            symbol: rows
+            for symbol, rows in (validated.get("windows") or {}).items()
+            if symbol in entry["symbols"] and isinstance(rows, list)
+        }
+        return {
+            "status": "completed",
+            "finished_at": _now(),
+            "result": result,
+            "error": None,
+        }
     changes: dict[str, Any] = {
         "status": "rejected" if candidate_status == "rejected" else "completed",
         "finished_at": _now(),
@@ -556,6 +606,8 @@ def ai_proposal_for(
         propose,
     )
 
+    if is_batch_entry(entry):
+        return None  # a batch is analysed as a whole (batch_analysis_for)
     result = changes.get("result") or {}
     if not needs_proposal(changes.get("status", ""), result):
         return None
@@ -608,6 +660,13 @@ def import_approved_proposals(queue: Queue, *, today: date | None = None) -> lis
     added: list[str] = []
     for proposal in asyncio.run(repository.approved()):
         def mutate(payload, proposal=proposal):
+            if proposal.get("batch_id"):
+                from app.services.research_hub_queue import append_generation
+
+                entry_id = append_generation(payload, proposal, added_by="research-orchestrator-approval")
+                first = next(e for e in payload["entries"] if e["id"] == entry_id)
+                resolve_runner(first["strategy_family"], first["spec_version"], first["parameter_overrides"])
+                return entry_id
             if any(e.get("proposal_id") == str(proposal["id"]) for e in payload["entries"]):
                 return next(e["id"] for e in payload["entries"] if e.get("proposal_id") == str(proposal["id"]))
             entry = rerun_entry(
@@ -628,12 +687,241 @@ def import_approved_proposals(queue: Queue, *, today: date | None = None) -> lis
         try:
             entry_id = queue.update(mutate)
         except (QueueError, ValueError) as exc:
+            # HubQueueConflict is a ValueError: e.g. another generation of
+            # the lineage still runs; the next run tries again.
             print(f"proposal={proposal['id']} not queued: {exc}", flush=True)
             continue
         asyncio.run(repository.mark_queued(proposal_id=proposal["id"], rerun_entry_id=entry_id))
         added.append(entry_id)
         print(f"proposal={proposal['id']} queued entry={entry_id}", flush=True)
     return added
+
+
+def block_is_runnable(payload: dict[str, Any], entry: dict[str, Any]) -> bool:
+    from app.services.research_validation_batches import block_is_runnable as runnable
+
+    return runnable(payload, entry)
+
+
+def resume_interrupted_blocks(payload: dict[str, Any]) -> list[str]:
+    """A block that was orphaned or interrupted goes back to pending (its
+    completed windows are checkpointed, so only the unfinished one reruns),
+    at most MAX_AUTO_RESUMES times. A step that failed for any other reason
+    stays failed."""
+    resumed = []
+    for entry in payload["entries"]:
+        if not is_batch_entry(entry) or entry["status"] != "failed":
+            continue
+        reason = (entry.get("error") or {}).get("reason")
+        tries = int(entry.get("auto_resumes") or 0)
+        if reason not in RESUMABLE_REASONS or tries >= MAX_AUTO_RESUMES:
+            continue
+        entry.update({
+            "status": "pending", "auto_resumes": tries + 1, "resumed_at": _now(),
+            "resumed_from": entry.get("error"), "error": None, "current_step": None,
+            "finished_at": None,
+        })
+        resumed.append(entry["id"])
+    return resumed
+
+
+def _lineage_versions(database_url: str, entries, root, base_genome) -> set:
+    """Effective parameter versions the lineage tested or was offered."""
+    import asyncio
+
+    from app.services.research_ai_proposals import PostgresResearchProposalRepository
+    from app.services.research_parameter_overrides import apply_overrides, current_values
+    from app.services.research_validation_batches import version_key
+
+    overrides = [
+        e.get("parameter_overrides") or {}
+        for e in entries
+        if is_batch_entry(e) and e.get("lineage_root") == root
+    ]
+    if database_url:
+        overrides += asyncio.run(
+            PostgresResearchProposalRepository(database_url=database_url)
+            .lineage_versions(lineage_root=root)
+        )
+    versions = set()
+    for item in overrides:
+        try:
+            genome = apply_overrides(base_genome, item) if item else base_genome
+        except ValueError:
+            continue
+        versions.add(version_key(current_values(genome)))
+    return versions
+
+
+def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[str, Any] | None:
+    """One AI analysis of a finished batch (development blocks only), once.
+
+    Idempotent: a batch with a stored analysis is never analysed again; a
+    failed call is retried at most twice. Disabled or over the daily budget
+    is recorded and retried by a later run without counting as an attempt.
+    The robot never acts on a proposal."""
+    import asyncio
+
+    from app.ai.providers import AIProviderClient
+    from app.config import get_settings
+    from app.services.research_ai_proposals import (
+        PostgresResearchProposalRepository,
+        analyze_batch,
+        batch_prompt_parameters,
+    )
+    from app.services.research_validation_batches import (
+        analyses_in_last_day,
+        analysis_anchor,
+        analysis_of,
+        analysis_payload,
+        analysis_ready,
+        batch_entries,
+        batch_summary,
+        compare_generations,
+        validate_proposals,
+        variants_tested,
+    )
+
+    settings = settings or get_settings()
+    payload = queue.load()
+    groups = batch_entries(payload)
+    entries = groups.get(batch_id) or []
+    if not analysis_ready(entries):
+        return None
+    stored = analysis_of(entries) or {}
+    if stored.get("status") in ("completed", "skipped") or int(stored.get("attempts") or 0) >= 2:
+        return None
+    anchor = analysis_anchor(entries)
+
+    def store(analysis: dict[str, Any]) -> dict[str, Any]:
+        queue.update_entry(anchor["id"], {"batch_analysis": analysis})
+        return analysis
+
+    base = {"version": "research-batch-analysis-v1", "attempts": int(stored.get("attempts") or 0)}
+    if not settings.research_ai_proposal_enabled:
+        return store({**base, "status": "disabled", "reason": "RESEARCH_AI_PROPOSAL_ENABLED is false"})
+    budget = int(settings.research_ai_proposal_max_analyses_per_day)
+    if analyses_in_last_day(payload) >= budget:
+        return store({**base, "status": "deferred_budget",
+                      "reason": f"{budget} batch analyses in the last 24 hours"})
+    postgres = settings.database_backend.strip().lower() == "postgres" and bool(settings.database_url)
+    root = str(anchor.get("lineage_root"))
+    attempt = {**base, "attempts": base["attempts"] + 1, "called_at": _now()}
+    try:
+        runner = resolve_runner(anchor["strategy_family"], anchor["spec_version"])
+        base_genome = _candidate_genome({**anchor, "parameter_overrides": None}, runner)
+        tested_genome = _candidate_genome(anchor, runner)
+        summaries = [batch_summary(group, settings=settings) for group in groups.values()]
+        variants = variants_tested(summaries, root)
+        parent_id = anchor.get("parent_batch_id")
+        comparison = (
+            compare_generations(
+                entries, groups[parent_id],
+                min_trades=int(settings.research_challenger_min_trades),
+                solid_trades=int(settings.research_challenger_symbol_min_trades),
+            )
+            if parent_id in groups else None
+        )
+        known = _lineage_versions(
+            settings.database_url if postgres else "", payload["entries"], root, base_genome,
+        )
+        evidence = analysis_payload(
+            entries,
+            settings=settings,
+            current_parameters=batch_prompt_parameters(tested_genome),
+            tested_versions=[dict(v) for v in sorted(known)],
+            parent_comparison=comparison,
+            variants=variants,
+        )
+        max_count = int(settings.research_ai_proposal_max_per_analysis)
+        answer = asyncio.run(analyze_batch(
+            payload=evidence,
+            providers=AIProviderClient(settings),
+            database_url=settings.database_url if postgres else None,
+            max_count=max_count,
+        ))
+        proposals = validate_proposals(
+            answer["proposals"],
+            base_genome=base_genome,
+            current_overrides=anchor.get("parameter_overrides") or {},
+            known_versions=known,
+            max_count=max_count,
+        )
+        experiment_ids = [
+            x["experiment_id"]
+            for e in entries if int(e.get("block") or 0) in set(evidence_blocks(evidence))
+            for x in (e.get("result") or {}).get("experiments") or []
+        ]
+        rows = []
+        if postgres and proposals:
+            dev_periods = [b["period"] for b in evidence["blocks"]]
+            rows = asyncio.run(
+                PostgresResearchProposalRepository(database_url=settings.database_url).save_batch(
+                    anchor=anchor,
+                    batch={
+                        "batch_id": batch_id,
+                        "generation": int(anchor.get("generation") or 0),
+                        "lineage_root": root,
+                        "variants_tested": variants,
+                        "period": {"start": dev_periods[0]["start"], "end": dev_periods[-1]["end"]},
+                    },
+                    analysis=answer,
+                    proposals=proposals,
+                    experiment_ids=experiment_ids,
+                )
+            )
+        ids = {int(r["proposal_index"]): str(r["id"]) for r in rows}
+        return store({
+            **attempt,
+            "status": "completed",
+            "explanation": answer["explanation"],
+            "evidence": evidence["evidence"],
+            "variants_tested": variants,
+            "development_blocks": evidence_blocks(evidence),
+            "holdout_used": False,
+            "proposals": [
+                {**{k: p.get(k) for k in ("status", "parameter", "current_value", "proposed_value",
+                                         "invalid_reason", "explanation", "resulting_overrides")},
+                 "index": i, "proposal_id": ids.get(i)}
+                for i, p in enumerate(proposals)
+            ],
+            "provider": answer["provider"],
+            "model": answer["model"],
+            "input_tokens": answer["input_tokens"],
+            "output_tokens": answer["output_tokens"],
+            "estimated_cost_usd": answer["estimated_cost_usd"],
+        })
+    except Exception as exc:  # noqa: BLE001 - the test results stand
+        return store({**attempt, "status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:500]})
+
+
+def evidence_blocks(evidence: dict[str, Any]) -> list[int]:
+    return [int(b["block"]) for b in evidence.get("blocks") or []]
+
+
+def pending_batch_analyses(queue: Queue) -> list[str]:
+    """Analyse every finished batch that has no analysis yet. Never raises."""
+    from app.services.research_validation_batches import analysis_of, analysis_ready, batch_entries
+
+    done = []
+    try:
+        groups = batch_entries(queue.load())
+    except (QueueError, OSError):
+        return done
+    for batch_id, entries in groups.items():
+        stored = analysis_of(entries) or {}
+        if not analysis_ready(entries) or stored.get("status") in ("completed", "skipped"):
+            continue
+        try:
+            outcome = batch_analysis_for(queue, batch_id)
+        except Exception as exc:  # noqa: BLE001
+            print(f"batch={batch_id} analysis failed: {type(exc).__name__}: {exc}", flush=True)
+            continue
+        if outcome:
+            done.append(f"{batch_id}={outcome.get('status')}")
+    if done:
+        print("batch_analyses " + " ".join(done), flush=True)
+    return done
 
 
 def strategy_lab_services(settings):
@@ -1058,12 +1346,15 @@ def cmd_run(args) -> int:
                         "error": {"step": entry.get("current_step"),
                                   "reason": "orphaned_running_entry"},
                     })
+            resume_interrupted_blocks(payload)
         queue.update(orphaned)
         if not getattr(args, "requested", False) and not args.entry:
             # Strategy Lab: resume interrupted builds and propose new
             # strategies (when enabled and due) before the tests run.
             strategy_lab_maintenance(queue)
         import_approved_proposals(queue)
+        # Batches that finished while the AI was off, over budget or failed.
+        pending_batch_analyses(queue)
         done = 0
         while args.limit is None or done < args.limit:
             payload = queue.load()
@@ -1073,6 +1364,8 @@ def cmd_run(args) -> int:
                 and (not args.entry or e["id"] in args.entry)
                 and (not getattr(args, "requested", False)
                      or e.get("run_now_requested_at"))
+                # A block waits for every earlier block of its batch.
+                and block_is_runnable(payload, e)
             ]
             if not pending:
                 break
@@ -1082,7 +1375,8 @@ def cmd_run(args) -> int:
             except (Interrupted, KeyboardInterrupt) as exc:
                 queue.update_entry(entry["id"], {
                     "status": "failed", "finished_at": _now(),
-                    "error": {"reason": "interrupted", "detail": str(exc)},
+                    "error": {"reason": "interrupted", "detail": str(exc),
+                              "step": entry.get("current_step")},
                 })
                 raise
             except QueueEntryNotFound:
@@ -1099,6 +1393,11 @@ def cmd_run(args) -> int:
                     print(f"entry={entry['id']} removed while it ran", flush=True)
                     continue
             done += 1
+            if is_batch_entry(final):
+                try:
+                    batch_analysis_for(queue, final["batch_id"])
+                except Exception as exc:  # noqa: BLE001 - the test outcome stands
+                    print(f"batch_analysis failed: {type(exc).__name__}: {exc}", flush=True)
             try:
                 research_robustness_after_test(queue, final)
             except Exception as exc:  # noqa: BLE001 - the test outcome stands
@@ -1221,26 +1520,30 @@ def cmd_add(args) -> int:
 
 
 def cmd_add_profile(args) -> int:
-    """Step 0 of a research profile: the profile owns timeframe, period and
-    cadence (app.services.research_test_profiles)."""
+    """A validation batch of a research profile (every block, generation 0):
+    the profile owns timeframe, blocks and cadence
+    (app.services.research_test_profiles)."""
     from app.services.research_test_profiles import (
         ResearchProfileError,
-        profile_entry,
+        validation_batch_entries,
     )
 
     if not args.symbol:
         raise SystemExit("add --profile needs --symbol, e.g. BTC/USD")
 
     def mutate(payload):
-        entry = profile_entry(
+        # Research Validation v2: every block of the profile, generation 0.
+        entries = validation_batch_entries(
             args.profile,
             symbol=args.symbol,
             existing_ids={e["id"] for e in payload["entries"]},
         )
-        entry["added_at"] = _now()
-        resolve_runner(entry["strategy_family"], entry["spec_version"])
-        payload["entries"].append(entry)
-        return entry["id"]
+        resolve_runner(entries[0]["strategy_family"], entries[0]["spec_version"])
+        for entry in entries:
+            entry["added_at"] = _now()
+            entry["added_by"] = "operator-cli"
+        payload["entries"].extend(entries)
+        return entries[0]["batch_id"]
 
     try:
         entry_id = Queue(args.queue).update(mutate)

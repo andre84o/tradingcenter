@@ -1,0 +1,546 @@
+"use client";
+
+// Research Hub, Research Validation v2: one card per original strategy and
+// symbol (a lineage of validation batches). The card shows the latest
+// generation's block progress; the popup shows every block, the blocks
+// together, generation 0's locked holdout, the comparison with the parent
+// generation, the generation history and, only after the run finished, the
+// AI analysis with its proposals. Every figure comes from the backend
+// (GET /v1/research/queue "batches"); buttons only append to or change the
+// queue, the Test-Robot runs the tests.
+
+import { useMemo, useState } from "react";
+
+import { createClient } from "@/lib/supabase/client";
+import { requireAccessToken } from "@/lib/supabase/access-token";
+import { useT } from "@/app/i18n/useT";
+import { fill, useDateLocale } from "@/app/i18n/labels";
+import { SAGE, pct, usd } from "./sage-ui";
+import { AgentModal, Chip, Label } from "./sage-live-tiles";
+import { DeleteControl } from "./delete-control";
+import {
+  approvePath,
+  approveRequest,
+  batchTone,
+  blockFigures,
+  blockTone,
+  canRemoveBatch,
+  changesText,
+  classificationTone,
+  declinePath,
+  declineRequest,
+  removePath,
+  removeRequest,
+  resetPath,
+  resetRequest,
+  runNowPath,
+  runNowRequest,
+  runnableEntry,
+  resettableBlocks,
+  type BatchBlockMetrics,
+  type HubBatch,
+  type JobTone,
+  type LineageCard,
+} from "./research-hub-model";
+
+const DOT: Record<JobTone, string> = { warn: SAGE.AMBER, pos: SAGE.POS, neg: SAGE.NEG, neutral: "#94a3b8" };
+
+async function send(url: string, init: RequestInit): Promise<unknown> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail ? String(body.detail) : `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+const signColor = (v: number | null) => (v === null ? undefined : v >= 0 ? SAGE.POS : SAGE.NEG);
+
+function batchName(batch: HubBatch): string {
+  return batch.strategy_full_name?.trim() || batch.profile_label || batch.profile;
+}
+
+/** The card of one lineage: the latest generation's progress. */
+export function BatchCard({
+  card,
+  onOpen,
+  onRunNow,
+  runningNow,
+  deletion,
+  onDelete,
+}: {
+  card: LineageCard;
+  onOpen: (batchId: string) => void;
+  onRunNow: (entryId: string) => void;
+  runningNow: string | null;
+  /** The operator deletion of the latest batch (its first block's job). */
+  deletion?: { allowed: boolean; reason: string | null };
+  onDelete?: () => Promise<void>;
+}) {
+  const t = useT();
+  const tr = t.researchHub;
+  const b = card.latest;
+  const tone = batchTone(b.state);
+  const dev = blockFigures(b.development.aggregate);
+  const pending = runnableEntry(b);
+  const proposals = b.proposals.filter((p) => p.can_approve).length;
+  return (
+    <div
+      data-testid="research-hub-batch-card"
+      className="relative flex min-w-0 flex-col overflow-hidden rounded-xl border"
+      style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}
+    >
+      {deletion && onDelete && (
+        <span className="absolute right-2 top-2 z-10">
+          <DeleteControl deletion={deletion} what={t.common.delete.what.test} onDelete={onDelete} />
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => onOpen(b.batch_id)}
+        aria-label={fill(tr.card.open, { name: batchName(b) })}
+        className="flex min-w-0 flex-1 flex-col gap-1.5 p-3 text-left transition-colors hover:bg-black/[0.03]"
+      >
+        <span className={`flex items-center gap-2${deletion ? " pr-7" : ""}`}>
+          <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
+          <span className="truncate text-sm font-semibold text-slate-800" title={b.batch_id}>
+            {batchName(b)}
+            {b.strategy_number ? <span className="ml-1.5 font-normal text-slate-400">#{b.strategy_number}</span> : null}
+          </span>
+        </span>
+        <span className="truncate text-xs text-slate-500">
+          {b.profile_label ?? b.profile} · {b.symbol} ·{" "}
+          {b.generation === 0 ? tr.batch.original : fill(tr.batch.generation, { n: b.generation })}
+        </span>
+        {/* One segment per block: progress and status at a glance. */}
+        <span className="flex gap-1" aria-label={fill(tr.batch.progress, b.progress)}>
+          {b.blocks.map((block) => (
+            <span
+              key={block.block}
+              title={`${fill(tr.batch.block, { n: block.block })} · ${tr.batch.kinds[block.kind]} · ${
+                (tr.batch.blockStatus as Record<string, string>)[block.status] ?? block.status
+              }`}
+              className="h-1.5 flex-1 rounded-full"
+              style={{
+                background: DOT[blockTone(block.status)],
+                opacity: block.status === "pending" ? 0.35 : 1,
+                outline: block.holdout ? `1px dashed ${SAGE.AMBER}` : undefined,
+                outlineOffset: 1,
+              }}
+            />
+          ))}
+        </span>
+        <span className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-slate-500">
+          <Chip tone={tone}>{(tr.batch.state as Record<string, string>)[b.state] ?? b.state}</Chip>
+          <span>{fill(tr.batch.progress, b.progress)}</span>
+          {dev.trades !== null && b.development.aggregate.blocks_finished ? (
+            <span>{fill(tr.card.trades, { n: dev.trades })}</span>
+          ) : null}
+          {dev.netPnlUsd !== null && b.development.aggregate.blocks_finished ? (
+            <span style={{ color: signColor(dev.netPnlUsd) }}>{usd(dev.netPnlUsd, 2)}</span>
+          ) : null}
+          {proposals > 0 && <Chip tone="accent">{fill(tr.batch.proposalsTitle, { n: proposals })}</Chip>}
+          {card.batches.length > 1 && <Chip tone="neutral">{fill(tr.batch.generation, { n: b.generation })}</Chip>}
+        </span>
+      </button>
+      {pending && (
+        <div className="px-3 pb-3">
+          <button
+            type="button"
+            disabled={runningNow !== null}
+            onClick={() => onRunNow(pending)}
+            className="w-full rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+            style={{ background: SAGE.ACCENT }}
+          >
+            {runningNow === pending ? tr.card.runNowStarting : tr.card.runNow}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Figures({ m }: { m: BatchBlockMetrics | null }) {
+  const t = useT();
+  const tr = t.researchHub;
+  const f = blockFigures(m);
+  if (!m) return <span className="text-slate-400">—</span>;
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+      <span>{f.trades !== null ? fill(tr.card.trades, { n: f.trades }) : tr.card.noTrades}</span>
+      {f.netPnlUsd !== null && <span style={{ color: signColor(f.netPnlUsd) }}>{usd(f.netPnlUsd, 2)}</span>}
+      {f.returnPct !== null && <span style={{ color: signColor(f.returnPct) }}>{pct(f.returnPct, 2)}</span>}
+      {f.maxDrawdownPct !== null && <span>DD {f.maxDrawdownPct.toFixed(2)}%</span>}
+      {f.feesUsd !== null && <span>{tr.modal.fees}: {usd(f.feesUsd, 2)}</span>}
+      {f.sharpe !== null && <span>{tr.batch.sharpe} {f.sharpe.toFixed(2)}</span>}
+      {f.windows !== null && <span>{fill(tr.batch.windows, { n: f.windows })}</span>}
+      {f.testedShare !== null && <span>{fill(tr.batch.tested, { share: `${Math.round(f.testedShare * 100)}%` })}</span>}
+    </span>
+  );
+}
+
+/** The popup of one lineage: generation tabs and the selected batch. */
+export function BatchDetail({
+  apiUrl,
+  card,
+  initialBatchId,
+  onChanged,
+  onClose,
+}: {
+  apiUrl: string;
+  card: LineageCard;
+  initialBatchId: string | null;
+  onChanged: (message: string) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const tr = t.researchHub;
+  const locale = useDateLocale();
+  const supabase = useMemo(() => createClient(), []);
+  const [batchId, setBatchId] = useState<string | null>(initialBatchId);
+  const b = card.batches.find((x) => x.batch_id === batchId) ?? card.latest;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const date = (v: string) => new Date(v).toLocaleDateString(locale);
+  const parent = card.batches.find((x) => x.batch_id === b.parent_batch_id) ?? null;
+
+  const act = async (url: string, init: (token: string) => RequestInit, message: (res: unknown) => string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await send(`${apiUrl}${url}`, init(await requireAccessToken(supabase)));
+      onChanged(message(res));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+
+  const dev = b.development;
+  const devBlocks = dev.blocks.join("–");
+  const analysisStatus = b.analysis?.status ?? null;
+
+  return (
+    <AgentModal onClose={onClose}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="truncate text-lg font-semibold text-slate-800" title={b.batch_id}>
+            {batchName(b)}
+          </h3>
+          <p className="text-xs text-slate-500">
+            {b.profile_label ?? b.profile} · {b.symbol} ·{" "}
+            {b.generation === 0 ? tr.batch.original : fill(tr.batch.generation, { n: b.generation })}
+          </p>
+        </div>
+        <span className="flex items-center gap-2">
+          <Chip tone={batchTone(b.state)}>{(tr.batch.state as Record<string, string>)[b.state] ?? b.state}</Chip>
+          <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-black/[0.05]">
+            {tr.modal.close}
+          </button>
+        </span>
+      </div>
+
+      {card.batches.length > 1 && (
+        <div role="tablist" className="mt-3 flex flex-wrap gap-1.5">
+          {card.batches.map((x) => {
+            const selected = x.batch_id === b.batch_id;
+            return (
+              <button
+                key={x.batch_id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setBatchId(x.batch_id)}
+                className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
+                style={{
+                  borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
+                  background: selected ? "#e9f1ea" : SAGE.SURFACE,
+                  color: selected ? "#1f2937" : "#64748b",
+                }}
+              >
+                <span className="inline-block h-2 w-2 rounded-full" style={{ background: DOT[batchTone(x.state)] }} aria-hidden />
+                {fill(tr.batch.generation, { n: x.generation })}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="sage-scroll mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto">
+        <p className="text-xs text-slate-500">{fill(tr.batch.intro, { n: b.blocks.length })}</p>
+        <p className="text-xs text-slate-600">
+          {tr.batch.testVersion}: {changesText(b.parameter_overrides) || tr.batch.unchanged}
+        </p>
+
+        {/* Every block: period, progress, result. */}
+        <div data-testid="research-hub-blocks">
+          <Label>{tr.batch.blocksTitle}</Label>
+          <ul className="mt-1 space-y-1.5">
+            {b.blocks.map((block) => (
+              <li
+                key={block.block}
+                className="rounded-lg p-2 text-xs text-slate-600"
+                style={{
+                  background: SAGE.SURFACE_ALT,
+                  boxShadow: block.holdout ? `inset 0 0 0 1px ${SAGE.AMBER}` : undefined,
+                }}
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: DOT[blockTone(block.status)] }} aria-hidden />
+                  <span className="font-medium text-slate-800">{fill(tr.batch.block, { n: block.block })}</span>
+                  <span>{tr.batch.kinds[block.kind]}</span>
+                  <span>
+                    {date(block.period.start)}–{date(block.period.end)}
+                  </span>
+                  <Chip tone={blockTone(block.status)}>
+                    {(tr.batch.blockStatus as Record<string, string>)[block.status] ?? block.status}
+                    {block.status === "running" && block.current_step ? ` · ${block.current_step}` : ""}
+                  </Chip>
+                </span>
+                <span className="mt-1 block">
+                  <Figures m={block.metrics} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* Blocks 1-4 together: the verdict with the unchanged gate. */}
+        <div data-testid="research-hub-development" className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER }}>
+          <Label>{fill(tr.batch.developmentTitle, { blocks: devBlocks })}</Label>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-slate-500">{tr.batch.verdict}:</span>
+            <Chip tone={classificationTone(dev.evidence.classification)}>
+              {(tr.batch.classification as Record<string, string>)[dev.evidence.classification] ?? dev.evidence.classification}
+            </Chip>
+          </p>
+          <p className="mt-1 text-xs text-slate-600">
+            <Figures m={dev.aggregate} />
+          </p>
+          {dev.gate?.available && (
+            <p className="mt-1 text-xs text-slate-500">{fill(tr.batch.gateNote, { n: dev.gate.window_count ?? 0 })}</p>
+          )}
+          <p className="mt-1 text-xs text-slate-500">{fill(tr.batch.variants, { n: b.lineage.variants_tested })}</p>
+        </div>
+
+        {/* Generation 0's holdout: shown, never used. */}
+        {b.generation === 0 && (b.holdout || b.holdout_skipped) && (
+          <div data-testid="research-hub-holdout" className="rounded-xl border p-3" style={{ borderColor: SAGE.AMBER }}>
+            <Label>{fill(tr.batch.holdoutTitle, { n: b.blocks.length + (b.holdout_skipped ? 1 : 0) })}</Label>
+            {b.holdout ? (
+              <>
+                <p className="mt-1 text-xs text-slate-600">
+                  <Figures m={b.holdout.metrics} />
+                </p>
+                <p className="mt-1 text-xs" style={{ color: SAGE.AMBER }}>{tr.batch.holdoutNote}</p>
+              </>
+            ) : (
+              <p className="mt-1 text-xs" style={{ color: SAGE.AMBER }}>{tr.batch.holdoutSkipped}</p>
+            )}
+            <p className="mt-1 text-xs text-slate-500">{fill(tr.batch.holdoutRuns, { n: b.lineage.holdout.holdout_runs })}</p>
+          </div>
+        )}
+
+        {/* The child against its parent on the same blocks. */}
+        {b.parent_comparison && parent && (
+          <div data-testid="research-hub-parent" className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER }}>
+            <Label>{fill(tr.batch.parentTitle, { n: parent.generation })}</Label>
+            <p className="mt-1">
+              <Chip
+                tone={
+                  b.parent_comparison.verdict === "improved"
+                    ? "pos"
+                    : b.parent_comparison.verdict === "worse"
+                      ? "neg"
+                      : "neutral"
+                }
+              >
+                {(tr.batch.comparison as Record<string, string>)[b.parent_comparison.verdict] ?? b.parent_comparison.verdict}
+              </Chip>
+            </p>
+            {b.parent_comparison.valid ? (
+              <ul className="mt-1 text-xs tabular-nums text-slate-600">
+                {(["net_pnl_usd", "return_pct", "max_drawdown_pct", "window_sharpe", "trade_count"] as const).map((key) => {
+                  const row = b.parent_comparison?.development[key];
+                  if (!row) return null;
+                  return (
+                    <li key={key}>
+                      {fill(tr.batch.delta, {
+                        metric: tr.batch.metric[key],
+                        child: String(row.child ?? "—"),
+                        parent: String(row.parent ?? "—"),
+                      })}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs text-slate-600">
+                {fill(tr.batch.notComparable, { reasons: b.parent_comparison.blockers.join(", ") })}
+              </p>
+            )}
+            <p className="mt-1 text-xs text-slate-500">{tr.batch.comparisonNote}</p>
+          </div>
+        )}
+
+        {/* AI analysis and proposals: only once the whole run is done. */}
+        <div data-testid="research-hub-analysis" className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER }}>
+          <Label>{tr.batch.analysisTitle}</Label>
+          {!b.analysis_ready ? (
+            <p className="mt-1 text-xs text-slate-500">{tr.batch.analysisWaiting}</p>
+          ) : analysisStatus === "completed" ? (
+            <>
+              {b.analysis?.explanation && (
+                <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{b.analysis.explanation}</p>
+              )}
+              <p className="mt-2 text-xs font-medium text-slate-600">{fill(tr.batch.proposalsTitle, { n: b.proposals.length })}</p>
+              {b.proposals.length === 0 && <p className="mt-1 text-xs text-slate-500">{tr.batch.noProposals}</p>}
+              <ul className="mt-1 space-y-2">
+                {b.proposals.map((p) => (
+                  <li key={p.id} className="rounded-lg p-2 text-xs text-slate-600" style={{ background: SAGE.SURFACE_ALT }}>
+                    <span className="flex flex-wrap items-center gap-2">
+                      {p.parameter && p.proposed_value !== null && (
+                        <span className="font-medium text-slate-800">
+                          {fill(tr.batch.proposal, { parameter: p.parameter, from: p.current_value ?? "—", to: p.proposed_value })}
+                        </span>
+                      )}
+                      <Chip tone={p.status === "proposed" ? "accent" : p.status === "invalid" ? "warn" : "neutral"}>
+                        {(tr.batch.proposalStatus as Record<string, string>)[p.status] ?? p.status}
+                      </Chip>
+                    </span>
+                    {p.explanation && <p className="mt-1 whitespace-pre-wrap">{p.explanation}</p>}
+                    {p.status === "invalid" && p.invalid_reason && (
+                      <p className="mt-1" style={{ color: SAGE.AMBER }}>{fill(tr.batch.invalid, { reason: p.invalid_reason })}</p>
+                    )}
+                    {p.blocked_reason && <p className="mt-1 text-slate-500">{fill(tr.batch.blocked, { reason: p.blocked_reason })}</p>}
+                    {(p.can_approve || p.can_decline) && (
+                      <span className="mt-2 flex flex-wrap gap-2">
+                        {p.can_approve && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              act(approvePath(p.id), approveRequest, (res) =>
+                                fill(tr.batch.approvedToast, {
+                                  entry: String((res as { rerun_entry_id?: string | null })?.rerun_entry_id ?? "—"),
+                                }),
+                              )
+                            }
+                            className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                            style={{ background: SAGE.ACCENT }}
+                          >
+                            {tr.batch.approve}
+                          </button>
+                        )}
+                        {p.can_decline && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => act(declinePath(p.id), declineRequest, () => tr.batch.declinedToast)}
+                            className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                            style={{ borderColor: SAGE.BORDER, color: "#475569", background: SAGE.SURFACE }}
+                          >
+                            {tr.batch.decline}
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-slate-500">{tr.batch.notImprovement}</p>
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">
+              {analysisStatus
+                ? (tr.batch.analysisStatus as Record<string, string>)[analysisStatus] ?? analysisStatus
+                : tr.batch.analysisPending}
+            </p>
+          )}
+        </div>
+
+        {/* The lineage's generations and their changes. */}
+        {b.lineage.generations.length > 1 && (
+          <div data-testid="research-hub-generations">
+            <Label>{tr.batch.historyTitle}</Label>
+            <ul className="mt-1 space-y-1 text-xs text-slate-600">
+              {b.lineage.generations.map((g) => (
+                <li key={g.batch_id} className="flex flex-wrap items-center gap-2">
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: DOT[batchTone(g.state)] }} aria-hidden />
+                  <span className="font-medium text-slate-800">{fill(tr.batch.generation, { n: g.generation })}</span>
+                  <span>
+                    {Object.keys(g.change).length
+                      ? Object.entries(g.change)
+                          .map(([k, v]) => `${k}: ${v.from ?? "—"} → ${v.to}`)
+                          .join(", ")
+                      : tr.batch.historyNone}
+                  </span>
+                  <Chip tone={classificationTone(g.classification)}>
+                    {(tr.batch.classification as Record<string, string>)[g.classification] ?? g.classification}
+                  </Chip>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Queue actions on the batch. */}
+        <div className="flex flex-wrap items-center gap-2">
+          {resettableBlocks(b).map((block) => (
+            <button
+              key={block.block}
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                act(resetPath(block.entry_id as string), resetRequest, () =>
+                  fill(tr.modal.resetToast, { entry: block.entry_id as string }),
+                )
+              }
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: SAGE.ACCENT }}
+            >
+              {fill(tr.batch.resetBlock, { n: block.block })}
+            </button>
+          ))}
+          {runnableEntry(b) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                act(runNowPath(runnableEntry(b) as string), runNowRequest, () =>
+                  fill(tr.card.runNowToast, { entry: b.batch_id }),
+                )
+              }
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: SAGE.ACCENT }}
+            >
+              {tr.card.runNow}
+            </button>
+          )}
+          {canRemoveBatch(b) && b.blocks[0]?.entry_id && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm(fill(tr.batch.removeConfirm, { entry: b.batch_id }))) {
+                  void act(removePath(b.blocks[0].entry_id as string), removeRequest, () =>
+                    fill(tr.modal.removedToast, { entry: b.batch_id }),
+                  );
+                }
+              }}
+              className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+              style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
+            >
+              {tr.batch.removeBatch}
+            </button>
+          )}
+          {error && (
+            <p className="w-full text-xs" style={{ color: SAGE.NEG }}>
+              {fill(tr.modal.changeError, { error })}
+            </p>
+          )}
+        </div>
+      </div>
+    </AgentModal>
+  );
+}

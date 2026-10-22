@@ -112,10 +112,12 @@ from app.services.research_hub_queue import (
     HubQueueConflict,
     add_next_step,
     add_profile_test,
+    batch_of,
     check_rerun_possible,
     delete_test as delete_hub_test_entry,
     parent_entry,
     queue_approved_rerun,
+    queue_batches,
     queue_jobs,
     remove_job,
     request_run_now,
@@ -2879,7 +2881,10 @@ async def research_proposal_approve(
 ):
     """Approve one Test-Robot AI proposal ("Godkänn förslag och kör igen").
 
-    For a profile test the rerun (the approved change on the profile's next
+    A Research Validation v2 batch proposal starts the next generation: a
+    derived, frozen version on the development blocks (refused with 409
+    while the batch is unfinished, another generation of the lineage still
+    waits or runs, or the same version was already tested). For a profile test the rerun (the approved change on the profile's next
     test step) is appended to the queue at once and the nightly robot runs
     it; on the last step there is nothing to rerun (409). A free-form
     operator entry, or a queue the API could not write, is queued by the
@@ -2904,8 +2909,9 @@ async def research_proposal_approve(
             detail=f"Proposal is {existing['status']}, not proposed",
         )
     try:
+        payload = queue.load()
         parent = parent_entry(queue, str(existing.get("queue_entry_id") or ""))
-        check_rerun_possible(parent)
+        check_rerun_possible(parent, payload, existing)
     except HubQueueConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (QueueError, OSError):
@@ -2934,7 +2940,7 @@ async def research_proposal_approve(
     try:
         entry_id = queue_approved_rerun(queue, approved)
         await repository.mark_queued(proposal_id=proposal_id, rerun_entry_id=entry_id)
-    except (QueueError, ResearchProfileError, OSError) as exc:
+    except (QueueError, ResearchProfileError, HubQueueConflict, OSError) as exc:
         # Approved stays approved; the nightly run queues it instead.
         return {**response, "queue_error": str(exc)[:300]}
     return {
@@ -2943,6 +2949,34 @@ async def research_proposal_approve(
         "rerun_entry_id": entry_id,
         "queued_by": "research hub (runs in the next nightly robot run)",
     }
+
+
+@protected_api.post("/research/proposals/{proposal_id}/decline")
+async def research_proposal_decline(
+    proposal_id: UUID,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Decline one Test-Robot AI proposal: it stays stored as declined and
+    nothing is queued. The same version is never offered again."""
+    _require_research_results_repository()
+    repository = _research_proposal_repository(get_settings())
+    try:
+        declined = await repository.decline(
+            proposal_id=proposal_id,
+            declined_by=str(user.get("id")) if user.get("id") else None,
+        )
+        existing = None if declined else await repository.get(proposal_id=proposal_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Research proposals unavailable"
+        ) from exc
+    if declined is None:
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Proposal not found")
+        raise HTTPException(
+            status_code=409, detail=f"Proposal is {existing['status']}, not proposed"
+        )
+    return {"id": str(declined["id"]), "status": declined["status"]}
 
 
 def _research_queue(settings):
@@ -3023,12 +3057,29 @@ async def research_queue_jobs():
                     protections.setdefault(c, None)
         except Exception:
             protections = None
-    return {
-        "jobs": queue_jobs(
-            payload, proposals=proposals, names=names, provenance=provenance,
-            chains=chains, protections=protections,
-        )
-    }
+    jobs = queue_jobs(
+        payload, proposals=proposals, names=names, provenance=provenance,
+        chains=chains, protections=protections,
+    )
+    batch_proposals: dict = {}
+    batch_ids = sorted({e["batch_id"] for e in entries if e.get("batch_id")})
+    if settings.database_url and batch_ids:
+        try:
+            batch_proposals = await _research_proposal_repository(settings).for_batches(
+                batch_ids=batch_ids
+            )
+        except Exception:
+            batch_proposals = {}
+    try:
+        batches = queue_batches(payload, jobs=jobs, proposals=batch_proposals, settings=settings)
+    except Exception:
+        # A malformed batch never hides the job cards.
+        batches = []
+    for batch in batches:
+        name = names.get(str(batch.get("candidate_id") or "")) or {}
+        batch["strategy_full_name"] = name.get("full_name")
+        batch["strategy_number"] = name.get("strategy_number")
+    return {"jobs": jobs, "batches": batches}
 
 
 async def _lab_evidence_context(settings, rows=None):
@@ -3056,20 +3107,24 @@ async def _lab_evidence_context(settings, rows=None):
 
 @protected_api.post("/research/queue")
 async def research_queue_add(request: ResearchQueueAddRequest):
-    """"Starta test": append step 0 of a profile for one symbol. Only a
-    queue entry is written; the nightly Test-Robot runs it."""
+    """"Starta test": append a validation batch of a profile for one symbol
+    (Research Validation v2: every block, the holdout last unless the
+    strategy chain already looked at it). Only queue entries are written;
+    the nightly Test-Robot runs them block by block."""
     settings = get_settings()
     lab = None
     if is_lab_profile(request.profile):
         lab = await _strategy_lab_profiles(settings)
         if lab is None:
             raise HTTPException(status_code=503, detail="Strategy Lab unavailable")
+    _, chains = await _lab_evidence_context(settings)
     try:
         entry = add_profile_test(
             _research_queue(settings),
             profile=request.profile,
             symbol=request.symbol,
             lab_profiles=lab,
+            chains=chains,
         )
     except HubQueueConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3151,9 +3206,10 @@ async def research_queue_delete(
     if entry is None:
         raise HTTPException(status_code=404, detail="Queue job not found")
     try:
+        group = batch_of(payload, entry) if entry.get("batch_id") else [entry]
         await repository.delete_hub_test(
             entry_id=entry_id,
-            candidate_ids=hub_entry_candidate_ids(entry),
+            candidate_ids=sorted({c for e in group for c in hub_entry_candidate_ids(e)}),
             deleted_by=UUID(str(user["id"])),
             remove=lambda protections: delete_hub_test_entry(queue, entry_id, protections),
         )

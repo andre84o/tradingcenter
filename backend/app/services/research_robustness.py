@@ -8,7 +8,7 @@ what the validation stored (``research_experiments`` and
 ``research_experiment_windows``) and the closed historical candles of the
 tested symbol and timeframe (``load_research_timeframe_candles``, the same
 loader and synthesis as candidate validation), and store one append-only
-row per report in ``research_robustness_reports`` (migration 103). An
+row per report in ``research_robustness_reports`` (migration 104). An
 unchanged input is not analysed twice.
 
 Research only: no report changes a stored result, a strategy, Quant, Risk
@@ -72,12 +72,16 @@ def experiment_timeframe(experiment: dict[str, Any], windows: list[dict[str, Any
     return None
 
 
-def evidence_partition(experiment: dict[str, Any]) -> dict[str, Any]:
-    """Whether the experiment's period reaches the holdout. A holdout
-    report is shown but never handed to Strategy Lab discovery."""
+def evidence_partition(experiment: dict[str, Any], timeframe_minutes: int | None = None) -> dict[str, Any]:
+    """Whether the experiment's period reaches the holdout of its timeframe
+    (``research_evidence_status``). The stored end is exclusive, so its last
+    day is the day before (a block ending 2024-12-31 is stored with an end of
+    2025-01-01). A holdout report is shown but never handed to Strategy Lab
+    discovery."""
     start, end = parse_time(experiment.get("evaluation_start")), parse_time(experiment.get("evaluation_end"))
-    period = {"start": start.date().isoformat() if start else None, "end": end.date().isoformat() if end else None}
-    return {"period": period, "holdout": bool(touches_holdout(period))}
+    last = end - timedelta(microseconds=1) if end else None
+    period = {"start": start.date().isoformat() if start else None, "end": last.date().isoformat() if last else None}
+    return {"period": period, "holdout": bool(touches_holdout(period, timeframe_minutes))}
 
 
 def report_row(
@@ -178,7 +182,7 @@ async def analyze_experiment(
             candle_repository=candle_repository, exchange=exchange, symbol=symbol,
             interval_minutes=timeframe, start=experiment["evaluation_start"], end=experiment["evaluation_end"],
         )
-    partition = evidence_partition(experiment)
+    partition = evidence_partition(experiment, timeframe)
     volatility = build_volatility_profile(
         experiment=experiment, sample=sample, candles=candles["rows"],
         interval_minutes=timeframe or 1, candle_source=candles["source"],
@@ -316,7 +320,7 @@ def report_view(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class PostgresResearchRobustnessRepository:
-    """``research_robustness_reports`` (migration 103). Production runs
+    """``research_robustness_reports`` (migration 104). Production runs
     PostgreSQL only; there is no Supabase variant of this table."""
 
     def __init__(self, *, database_url: str) -> None:

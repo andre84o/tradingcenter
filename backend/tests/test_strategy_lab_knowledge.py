@@ -195,8 +195,8 @@ def test_no_holdout_or_future_data_in_the_knowledge_queries(monkeypatch):
 
     async def rows(self, sql, params):
         captured.append((sql, params))
-        return [{"id": "x", "queue_entry_id": "q", "test_period_start": "2023-11-01",
-                 "test_period_end": "2024-02-29", "created_at": "2026-01-01"}]
+        return [{"id": "x", "queue_entry_id": "q", "test_period_start": "2024-11-01",
+                 "test_period_end": "2025-02-28", "created_at": "2026-01-01"}]
 
     monkeypatch.setattr(PostgresStrategyLabKnowledgeReader, "_rows", rows)
     reader = PostgresStrategyLabKnowledgeReader(database_url="postgresql://x")
@@ -204,7 +204,7 @@ def test_no_holdout_or_future_data_in_the_knowledge_queries(monkeypatch):
     asyncio.run(reader.knowledge_bank_results(owner_ids=[]))
     # A learning whose period reaches the holdout is dropped in Python too.
     assert asyncio.run(reader.test_learnings()) == []
-    assert all(params[0] == DATA_END == "2023-12-31" for _, params in captured)
+    assert all(params[0] == DATA_END == "2024-12-31" for _, params in captured)
     assert "evidence_period_end is not null" in captured[1][0]
     assert "not holdout" in captured[2][0]
 

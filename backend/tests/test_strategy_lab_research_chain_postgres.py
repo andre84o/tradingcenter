@@ -251,42 +251,50 @@ def test_the_whole_research_chain_runs_without_clicks_and_learns(tmp_path):
     def mine():
         return [e for e in queue.load()["entries"] if e["strategy_lab_proposal_id"] == str(proposal["id"])]
 
+    # Research Validation v2: one validation batch, every block in order.
     entries = mine()
-    assert [(e["step"], e["symbols"]) for e in entries] == [(0, ["BTC/USD"])]
+    assert [(e["block"], e["symbols"]) for e in entries] == [(b, ["BTC/USD"]) for b in (1, 2, 3, 4, 5)]
+    assert len({e["batch_id"] for e in entries}) == 1
     events = [e["event_type"] for e in run(repo.events(proposal_id=proposal["id"]))]
     assert events[:4] == ["proposed", "auto_approved", "build_started", "built"] and "auto_test_queued" in events
     # A second pass (another nightly run) queues nothing twice.
     run(run_autopilot(settings=cfg, queue=queue, build=True, **services))
-    assert len(mine()) == 1
+    assert len(mine()) == 5
 
-    # The Test-Robot's result, parsed by its own outcome code.
+    # The Test-Robot's results for the development blocks, parsed by its
+    # own outcome code.
     orchestrator = _orchestrator()
-    entry = entries[0]
     candidate_id = built["build"]["candidates"][0]["candidate_id"]
-    experiment_id = str(uuid4())
-    run_dir = tmp_path / "runs" / entry["id"]
-    write_outputs(run_dir, candidate_id=candidate_id, experiment_id=experiment_id)
     runner = {"candidate_id": candidate_id, "label": "A", "script": "run_strategy_lab_candidates.py",
               "spec_version": "x", "signal_interval_minutes": 15}
-    queue.update_entry(entry["id"], orchestrator.outcome_from_outputs(
-        entry, runner, run_dir, costs={"fee_bps_per_side": 10.0, "slippage_bps_per_side": 5.0}))
-    project_regime_result(experiment_id)
+    experiment_ids = []
+    for entry in entries[:4]:
+        experiment_id = str(uuid4())
+        experiment_ids.append(experiment_id)
+        run_dir = tmp_path / "runs" / entry["id"]
+        write_outputs(run_dir, candidate_id=candidate_id, experiment_id=experiment_id)
+        queue.update_entry(entry["id"], orchestrator.outcome_from_outputs(
+            entry, runner, run_dir, costs={"fee_bps_per_side": 10.0, "slippage_bps_per_side": 5.0}))
+    assert {e["status"] for e in mine()[:4]} == {"completed"}
+    project_regime_result(experiment_ids[0])
 
-    # 6-7. Research Learning stores the conclusion once.
+    # 6-7. Research Learning stores the conclusion of the development
+    # blocks together, once (never a single block or the holdout).
+    development = f"{entries[0]['batch_id']}:development"
     payload = queue.load()
     learned = run(record_learnings(repository=repo, payload=payload, jobs=queue_jobs(payload),
                                    min_trades=10, solid_trades=50))
-    learned = [r for r in learned if r["queue_entry_id"] == entry["id"]]
-    assert [r["verdict"] for r in learned] == ["promising"]
+    learned = [r for r in learned if str(r["proposal_id"]) == str(proposal["id"])]
+    assert [(r["queue_entry_id"], r["verdict"]) for r in learned] == [(development, "promising")]
+    assert learned[0]["holdout"] is False
     assert learned[0]["analysis"]["regimes_failed"] == ["downtrend/low_volatility"]
     again = run(record_learnings(repository=repo, payload=payload, jobs=queue_jobs(payload),
                                  min_trades=10, solid_trades=50))
-    assert entry["id"] not in {r["queue_entry_id"] for r in again}
+    assert development not in {r["queue_entry_id"] for r in again}
 
-    # A promising step continues on the next, unseen period.
+    # The blocks run by themselves: the autopilot adds no "next step".
     run(run_autopilot(settings=cfg, queue=queue, build=False, **services))
-    steps = sorted(e["step"] for e in mine())
-    assert steps == [0, 1]
+    assert len(mine()) == 5
 
     # The next discovery reads the learning (T) and the Knowledge Bank
     # regime result (B) of this test.

@@ -30,6 +30,7 @@ import { usePersistentOpen } from "./use-persistent-open";
 import { ResearchRobustness } from "./research-robustness";
 import { DeleteControl } from "./delete-control";
 import { deleteRequest, queueDeletePath } from "./delete-model";
+import { BatchCard, BatchDetail } from "./research-hub-batch";
 import {
   HUB_PROFILES_PATH,
   STRATEGY_LAB_BUILT_EVENT,
@@ -38,6 +39,8 @@ import {
   approveRequest,
   canApprove,
   jobChains,
+  legacyJobs,
+  lineageCards,
   jobMetrics,
   symbolRows,
   jobName,
@@ -59,6 +62,7 @@ import {
   startRequest,
   HUB_TILE_ID,
   parseHubHash,
+  type HubBatch,
   type HubChain,
   type HubJob,
   type HubProfile,
@@ -202,6 +206,7 @@ export function ResearchHub({
   // does not open it again and the same link works the next time.
   const closeDetail = () => {
     setOpenId(null);
+    setOpenBatch(null);
     if (parseHubHash(window.location.hash)) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
@@ -224,14 +229,24 @@ export function ResearchHub({
     window.addEventListener(STRATEGY_LAB_BUILT_EVENT, reload);
     return () => window.removeEventListener(STRATEGY_LAB_BUILT_EVENT, reload);
   }, []);
-  const jobs = useLoad(
+  const queue = useLoad(
     [apiUrl],
     async (getToken, force) => {
-      const res = await apiGet<{ jobs: HubJob[] }>(apiUrl, HUB_QUEUE_PATH, await getToken(), force);
-      return res.jobs ?? [];
+      const res = await apiGet<{ jobs: HubJob[]; batches?: HubBatch[] }>(
+        apiUrl,
+        HUB_QUEUE_PATH,
+        await getToken(),
+        force,
+      );
+      return { jobs: res.jobs ?? [], batches: res.batches ?? [] };
     },
     30_000,
   );
+  // Research Validation v2 batches get one card per lineage; legacy step
+  // jobs keep their chain cards.
+  const jobs = { ...queue, data: queue.data?.jobs };
+  const batchCards = useMemo(() => lineageCards(queue.data?.batches ?? []), [queue.data]);
+  const [openBatch, setOpenBatch] = useState<string | null>(null);
   const profile = selectedProfile(profiles.data ?? [], profileKey);
 
   // Feedback for a Strategy Lab "run test" link once the profiles are loaded:
@@ -264,8 +279,14 @@ export function ResearchHub({
     setFormFlash(true);
     window.setTimeout(() => setFormFlash(false), 1800);
   };
-  const firstStep = profile?.steps[0] ?? null;
-  const chains = useMemo(() => jobChains(jobs.data ?? []), [jobs.data]);
+  const blocks = profile?.blocks ?? [];
+  const firstStep = blocks[0] ?? profile?.steps[0] ?? null;
+  const lastStep = blocks[blocks.length - 1] ?? firstStep;
+  const chains = useMemo(() => jobChains(legacyJobs(queue.data?.jobs ?? [])), [queue.data]);
+  // A link to a block job opens its batch.
+  const linkedBatch = (queue.data?.jobs ?? []).find((j) => j.id === openId && j.batch_id)?.batch_id ?? null;
+  const batchId = openBatch ?? linkedBatch;
+  const openCard = batchCards.find((c) => c.batches.some((b) => b.batch_id === batchId)) ?? null;
   // openId is a job: a card opens its latest step, a Strategy Lab link the
   // linked job; either way the popup shows that job's chain.
   const open = chains.find((c) => c.jobs.some((j) => j.id === openId)) ?? null;
@@ -376,7 +397,8 @@ export function ResearchHub({
             ? fill(profile.source === "strategy_lab" ? tr.form.labRules : tr.form.rules, {
                 timeframe: profile.timeframe,
                 start: firstStep.start,
-                end: firstStep.end,
+                end: lastStep?.end ?? firstStep.end,
+                n: blocks.length || 1,
               })
             : tr.form.noProfiles}
         </p>
@@ -404,7 +426,31 @@ export function ResearchHub({
       )}
 
       <div className="mt-4 grid grid-cols-1 gap-3 @md:grid-cols-2 @5xl:grid-cols-4">
-        {chains.length === 0 ? (
+        {batchCards.map((card) => {
+          const firstBlock = card.latest.blocks[0]?.entry_id ?? null;
+          const blockJob = (queue.data?.jobs ?? []).find((j) => j.id === firstBlock);
+          return (
+            <BatchCard
+              key={card.root}
+              card={card}
+              onOpen={setOpenBatch}
+              onRunNow={(entryId) => void runNow(entryId)}
+              runningNow={runningNow}
+              deletion={blockJob?.deletion}
+              onDelete={async () => {
+                if (!firstBlock) return;
+                await deleteRequest(
+                  `${apiUrl}${queueDeletePath(firstBlock)}`,
+                  await requireAccessToken(supabase),
+                  t.common.delete,
+                );
+                if (card.batches.some((b) => b.batch_id === batchId)) closeDetail();
+                jobs.reload();
+              }}
+            />
+          );
+        })}
+        {chains.length === 0 && batchCards.length === 0 ? (
           <div className="col-span-full">
             <Status s={jobs} empty={tr.empty} />
           </div>
@@ -499,7 +545,21 @@ export function ResearchHub({
       </>
       )}
 
-      {open && (
+      {openCard && (
+        <BatchDetail
+          key={batchId ?? openCard.root}
+          apiUrl={apiUrl}
+          card={openCard}
+          initialBatchId={batchId}
+          onChanged={(message) => {
+            closeDetail();
+            setToast(message);
+            jobs.reload();
+          }}
+          onClose={closeDetail}
+        />
+      )}
+      {open && !openCard && (
         <ResearchHubDetail
           key={openId}
           apiUrl={apiUrl}

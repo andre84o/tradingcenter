@@ -1246,7 +1246,15 @@ def lab_test_results(
             "comparable": k is not None,
             "tested_on_same_data": len(groups.get(k, ())) if k else None,
             "can_run_next_step": job.get("can_run_next_step"),
-            "learning": (learnings or {}).get(job["id"]),
+            # A validation batch is learned from as a whole (its
+            # development blocks); every block shows that learning.
+            "learning": (learnings or {}).get(job["id"]) or (
+                (learnings or {}).get(f"{job['batch_id']}:development")
+                if job.get("batch_id") else None
+            ),
+            "batch_id": job.get("batch_id"),
+            "block": job.get("block"),
+            "generation": job.get("generation"),
             # Strategy Comparison with every earlier strategy on the same
             # data (strategy_comparison); read-only, never queues a test.
             "comparison": comparisons_for(
