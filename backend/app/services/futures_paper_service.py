@@ -572,6 +572,7 @@ class FuturesPaperService:
             risk=risk,
             request=request,
             simulate=simulate,
+            terms=terms,
             venue="okx",
             instrument_id=terms.instrument_id if terms else "",
             now=now,
@@ -691,6 +692,7 @@ class FuturesPaperService:
                 venue="okx",
                 instrument_id=terms.instrument_id,
                 now=now,
+                mark_observed_at=observation.mark_observed_at,
             )
             if outcome == "applied":
                 summary["funding_applied"] += 1
@@ -743,6 +745,7 @@ class FuturesPaperService:
                 "strategy_snapshot": {},
             },
             simulate=simulate,
+            terms=terms,
             trigger={
                 "mark": health.mark_price,
                 "mark_observed_at": health.mark_observed_at,

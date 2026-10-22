@@ -203,9 +203,11 @@ def test_futures_positions_need_their_own_symbol_venue_and_contract_fields():
                       agent_id, symbol, quantity, average_entry_price_usd, max_exit_at,
                       position_episode_id, market_type, position_side, venue, instrument_id,
                       contract_quantity, contract_size, leverage, initial_margin_usd,
-                      maintenance_margin_usd, liquidation_price_usd, instrument_metadata_fingerprint
+                      maintenance_margin_usd, liquidation_price_usd, instrument_metadata_fingerprint,
+                      price_currency, settle_currency
                     ) values (%s, 'BTC/USD:XPERP', 0.01, 100000, %s, %s, 'FUTURES', 'SHORT',
-                              'okx', 'BTC-USD_UM_XPERP-310404', %s, 0.001, 1, 1000, 4, 198000, %s)
+                              'okx', 'BTC-USD_UM_XPERP-310404', %s, 0.001, 1, 1000, 4, 198000, %s,
+                              'USD', 'USDC')
                 """
                 fingerprint = "a" * 64
                 await _expect_error(conn, futures_insert, (agent_id, exit_at, episode, 0, fingerprint))
@@ -240,9 +242,13 @@ def test_order_side_must_match_position_side_and_effect():
                     insert into public.trades (
                       agent_id, exchange, symbol, side, quantity, market_type,
                       position_side, position_effect, reduce_only, venue,
-                      instrument_id, contract_quantity
+                      instrument_id, contract_quantity, liquidity, fee_bps,
+                      settle_currency, settle_realized_pnl, settle_fee,
+                      fx_rate_to_usd, fx_side, fx_observed_at, fx_source
                     ) values (%s, 'paper', 'BTC/USD:XPERP', %s, 0.01, 'FUTURES',
-                              %s, %s, %s, 'okx', 'BTC-USD_UM_XPERP-310404', 10)
+                              %s, %s, %s, 'okx', 'BTC-USD_UM_XPERP-310404', 10,
+                              'taker', 5, 'USDC', 0, 0.05, 1.0002, 'ask', now(),
+                              'kraken_public_USDCUSD')
                 """
                 # Open SHORT is a sell; close SHORT is a reduce-only buy.
                 await conn.execute(insert, (agent_id, "sell", "SHORT", "OPEN", False))

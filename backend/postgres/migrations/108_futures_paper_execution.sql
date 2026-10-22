@@ -172,7 +172,8 @@ create table if not exists public.futures_funding_events (
   model_version text not null check (btrim(model_version) <> ''),
   created_at timestamptz not null default now(),
   unique (position_episode_id, funding_time),
-  check (sign(amount_usd) = sign(amount_settle))
+  -- A tiny settlement amount may round to 0 USD; otherwise signs agree.
+  check (amount_usd = 0 or sign(amount_usd) = sign(amount_settle))
 );
 
 create index if not exists futures_funding_events_agent_idx
