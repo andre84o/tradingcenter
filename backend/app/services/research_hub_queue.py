@@ -260,10 +260,12 @@ def add_profile_test(
     profile: str,
     symbol: str,
     lab_profiles: dict[str, dict[str, Any]] | None = None,
+    added_by: str = "research-hub",
 ) -> dict[str, Any]:
     """Append step 0 of a profile for one symbol (the robot runs it). A
     Strategy Lab profile must be in ``lab_profiles`` (the built strategies
-    the API read from the database)."""
+    the API read from the database). ``added_by`` records who queued it
+    (the Research Hub, or the research-only Strategy Lab autopilot)."""
     get_profile(profile, lab_profiles)
 
     def mutate(payload: dict[str, Any]) -> dict[str, Any]:
@@ -286,14 +288,20 @@ def add_profile_test(
             lab_profiles=lab_profiles,
         )
         entry["added_at"] = now_iso()
-        entry["added_by"] = "research-hub"
+        entry["added_by"] = added_by
         payload["entries"].append(entry)
         return dict(entry)
 
     return queue.update(mutate)
 
 
-def add_next_step(queue: Queue, entry_id: str) -> dict[str, Any]:
+def add_next_step(
+    queue: Queue,
+    entry_id: str,
+    *,
+    added_by: str = "research-hub-next-step",
+    allow_holdout: bool = True,
+) -> dict[str, Any]:
     """"Testa nästa period": a finished Strategy Lab test's unchanged spec
     on the next step (once per entry). Only lab strategies: a fixed profile
     moves on through an approved AI proposal instead."""
@@ -321,8 +329,10 @@ def add_next_step(queue: Queue, entry_id: str) -> dict[str, Any]:
             )
         except ResearchProfileError as exc:
             raise HubQueueConflict(str(exc)) from exc
+        if not allow_holdout and entry["step"] == len(TEST_STEPS) - 1:
+            raise HubQueueConflict(f"the next period of {entry_id} is the holdout")
         entry["added_at"] = now_iso()
-        entry["added_by"] = "research-hub-next-step"
+        entry["added_by"] = added_by
         payload["entries"].append(entry)
         return dict(entry)
 

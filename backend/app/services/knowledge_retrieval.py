@@ -316,6 +316,160 @@ def rank_relevant_knowledge(
     }
 
 
+# Research-focus retrieval (Strategy Lab discovery). Same principle as the
+# anchor retrieval above (deterministic, scope overlap first, evidence state
+# and quality only as tie-breakers), but the query is a research focus (a
+# strategy family on a symbol and timeframe) instead of one Knowledge Bank
+# item, and the candidates are the discovery's evidence items of every kind
+# (research results, book and video rules, Knowledge Bank results, test
+# learnings). No vector store, no AI call.
+FOCUS_RETRIEVAL_VERSION = "knowledge-focus-retrieval-v1"
+# A tested result outranks a book quote, a quote outranks a figure or an AI
+# interpretation (tie-breaker only).
+_SOURCE_RANK = {
+    "tested": 4,
+    "book_quote": 3,
+    "figure_analysis": 2,
+    "user_note": 1,
+    "ai_interpretation": 1,
+}
+# Outcomes that speak against an idea; they are ranked up, never hidden.
+CONTRADICTING_OUTCOMES = frozenset({"not_supported", "falsified"})
+
+
+def _focus_score(
+    focus: dict[str, Any],
+    meta: dict[str, Any],
+) -> tuple[int, list[str]]:
+    score = 0
+    reasons: list[str] = []
+    families = set(meta.get("families") or [])
+    if focus.get("family") in families:
+        score += 40
+        reasons.append("FAMILY_MATCH")
+    symbols = list(meta.get("symbols") or [])
+    if focus.get("symbol") in symbols:
+        score += 15
+        reasons.append("SYMBOL_SCOPE_OVERLAP")
+    elif not symbols:
+        score += 5
+        reasons.append("SYMBOL_UNSCOPED")
+    timeframes = list(meta.get("timeframes") or [])
+    if focus.get("timeframe_minutes") in timeframes:
+        score += 10
+        reasons.append("TIMEFRAME_SCOPE_OVERLAP")
+    elif not timeframes:
+        score += 3
+        reasons.append("TIMEFRAME_UNSCOPED")
+    if meta.get("new"):
+        score += 10
+        reasons.append("NEW_SINCE_LAST_RUN")
+    if (
+        "FAMILY_MATCH" in reasons
+        and meta.get("outcome") in CONTRADICTING_OUTCOMES
+    ):
+        score += 5
+        reasons.append("CONTRADICTING_EVIDENCE")
+    return score, reasons
+
+
+def rank_for_research_focus(
+    *,
+    focuses: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+    limit: int,
+    per_kind_limit: int | None = None,
+    min_per_kind: int = 0,
+) -> dict[str, Any]:
+    """Rank evidence items for one or more research focuses.
+
+    Each item is ``{"key", "kind", "item", "meta"}``; ``meta`` carries the
+    scope used for ranking (symbols, timeframes in minutes, families,
+    outcome, evidence state/quality, source kind, new). An item's score is
+    its best score over the focuses; without a focus every item scores 0
+    and the tie-breakers decide. Returns the kept items in rank order with
+    their score, matched focus and reason codes, and the rest as dropped.
+    ``min_per_kind`` reserves room for the best relevant items of every
+    kind (a book rule is never crowded out by many test results), then the
+    rest is filled in rank order."""
+    if limit < 1:
+        raise KnowledgeRetrievalError(
+            "retrieval limit must be at least 1"
+        )
+    ranked: list[dict[str, Any]] = []
+    for row in items:
+        meta = dict(row.get("meta") or {})
+        best, best_reasons, best_focus = 0, [], None
+        for focus in focuses:
+            score, reasons = _focus_score(focus, meta)
+            if score > best:
+                best, best_reasons, best_focus = score, reasons, focus.get("id")
+        ranked.append(
+            {
+                **row,
+                "relevance_score": best,
+                "focus": best_focus,
+                "reason_codes": sorted(set(best_reasons)),
+                "evidence_state_rank": _STATE_RANK.get(
+                    str(meta.get("state") or ""), 0
+                ),
+                "evidence_quality_rank": _QUALITY_RANK.get(
+                    str(meta.get("quality") or "unknown"), 0
+                ),
+                "source_rank": _SOURCE_RANK.get(
+                    str(meta.get("source") or ""), 0
+                ),
+            }
+        )
+    ranked.sort(
+        key=lambda row: (
+            -int(row["relevance_score"]),
+            -int(row["evidence_state_rank"]),
+            -int(row["evidence_quality_rank"]),
+            -int(row["source_rank"]),
+            str(row.get("kind") or ""),
+            str(row.get("key") or ""),
+        )
+    )
+    reserved: set[int] = set()
+    if min_per_kind > 0:
+        taken: dict[str, int] = {}
+        for index, row in enumerate(ranked):
+            kind = str(row.get("kind") or "")
+            if row["relevance_score"] > 0 and taken.get(kind, 0) < min_per_kind and len(reserved) < limit:
+                taken[kind] = taken.get(kind, 0) + 1
+                reserved.add(index)
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    per_kind: dict[str, int] = {}
+    for index, row in enumerate(ranked):
+        kind = str(row.get("kind") or "")
+        if index in reserved:
+            per_kind[kind] = per_kind.get(kind, 0) + 1
+            kept.append(row)
+            continue
+        if len(kept) + sum(1 for i in reserved if i > index) >= limit or (
+            per_kind_limit is not None
+            and per_kind.get(kind, 0) >= per_kind_limit
+        ):
+            dropped.append(row)
+            continue
+        per_kind[kind] = per_kind.get(kind, 0) + 1
+        kept.append(row)
+    return {
+        "retrieval_version": FOCUS_RETRIEVAL_VERSION,
+        "items": kept,
+        "dropped": dropped,
+        "matched_count": sum(1 for r in ranked if r["relevance_score"] > 0),
+        "authority": {
+            "candidate_creation": False,
+            "paper": False,
+            "promotion": False,
+            "live": False,
+        },
+    }
+
+
 async def retrieve_relevant_knowledge(
     *,
     repository: Any,

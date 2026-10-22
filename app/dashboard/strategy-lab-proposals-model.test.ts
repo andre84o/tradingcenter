@@ -8,7 +8,10 @@ import {
   budgetNotice,
   comparisonRows,
   evidenceTone,
+  falsificationValues,
   groupProposals,
+  knowledgeGroups,
+  learningTone,
   latestRun,
   multipleTestingWarning,
   riskFacts,
@@ -16,6 +19,7 @@ import {
   sectionOf,
   statusTone,
   testFigures,
+  type KnowledgeRef,
   type LabProposal,
 } from "./strategy-lab-proposals-model.ts";
 
@@ -124,4 +128,28 @@ test("the budget notice says when the AI budget stopped or nearly stopped a run"
   // Reservations and unsettled calls count, not only booked cost.
   assert.equal(budgetNotice({ ...discovery, budget_used_today_usd: "0.95" }, null), "near");
   assert.equal(budgetNotice({ daily_cost_limit_usd: "0", cost_today_usd: "0" }, null), null);
+});
+
+function ref(ref: string, kind: string, role: KnowledgeRef["role"] = "supports"): KnowledgeRef {
+  return { ref, kind, role, title: ref, citations: [], provenance: {} };
+}
+
+test("cited knowledge is grouped into sources, tests, learnings and counter-evidence", () => {
+  const g = knowledgeGroups([ref("S1", "S"), ref("R1", "R"), ref("T1", "T"), ref("M1", "M"), ref("T2", "T", "contradicts"), ref("S1", "S")]);
+  assert.deepEqual(g.sources.map((r) => r.ref), ["S1"]);
+  assert.deepEqual(g.tests.map((r) => r.ref), ["R1"]);
+  assert.deepEqual(g.learnings.map((r) => r.ref), ["T1"]);
+  assert.deepEqual(g.against.map((r) => r.ref), ["T2"]);
+  assert.deepEqual(knowledgeGroups(undefined).sources, []);
+});
+
+test("learning verdicts get their tone and the falsification criterion its values", () => {
+  assert.equal(learningTone("promising"), "pos");
+  assert.equal(learningTone("falsified"), "neg");
+  assert.equal(learningTone("insufficient_evidence"), "warn");
+  assert.equal(learningTone("no_thesis"), "neutral");
+  assert.equal(falsificationValues(null), null);
+  const v = falsificationValues({ falsification: { min_trades: 30, min_net_return_pct: 0, max_drawdown_pct: 20,
+    min_positive_window_share: 0.55, must_beat_buy_and_hold: true, notes: "" } });
+  assert.deepEqual(v, { trades: 30, ret: 0, dd: 20, share: 55, buyHold: true });
 });

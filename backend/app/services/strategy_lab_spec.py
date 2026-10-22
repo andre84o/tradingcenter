@@ -444,15 +444,27 @@ def normalize_proposal(
     universe: dict[str, list[int]],
     evidence_refs: set[str],
     evidence_numbers: list[float] | None = None,
+    thesis_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A validated, normalized proposal or StrategySpecError.
 
     ``universe`` maps each testable symbol to its testable timeframes (the
     discovery data check); a proposal may only use those combinations, and
     a timeframe must be testable on at least one of its symbols.
+
+    With ``thesis_context`` (what discovery retrieved: ``refs``, ``focuses``,
+    ``contradictions``, ``numbers``) the proposal must carry a valid trading
+    thesis and every cited id must exist (``strategy_lab_thesis``); the
+    result then also has ``thesis``, ``focus`` and ``knowledge_refs``.
+    Without it (proposals stored before the thesis) the old rules apply.
     """
     if not isinstance(raw, dict):
         raise StrategySpecError("invalid_proposal", "a proposal must be an object")
+    if thesis_context is not None:
+        from app.services.strategy_lab_thesis import check_cited_refs
+
+        # Fabricated or unknown references reject the whole proposal.
+        check_cited_refs(raw, thesis_context["refs"])
     forbidden = _forbidden(raw)
     if forbidden:
         raise StrategySpecError(
@@ -569,7 +581,7 @@ def normalize_proposal(
         "risk": risk,
         "new_capabilities": capabilities,
     }
-    return {
+    out = {
         "name": name,
         "summary": summary,
         "why": why,
@@ -586,7 +598,15 @@ def normalize_proposal(
         "indicators": indicators_of(spec),
         "spec_fingerprint": spec_fingerprint(spec),
         "logic_fingerprint": logic_fingerprint(spec),
+        "thesis": None,
+        "focus": None,
+        "knowledge_refs": [],
     }
+    if thesis_context is not None:
+        from app.services.strategy_lab_thesis import normalize_thesis
+
+        out.update(normalize_thesis(raw, normalized=out, context=thesis_context))
+    return out
 
 
 def indicators_of(spec: dict[str, Any]) -> list[str]:

@@ -4,25 +4,38 @@
 
 **Follow-up (four gaps, #388, migration 097). Deployed on the VPS on 2026-10-21:** migration 097 through Deploy VPS `migrate` (`MIGRATE_OK 569e7a7…`), API on `569e7a7` through `deploy-api` (`DEPLOY_API_OK 569e7a7…`, rollback `f2cabc7`), Test-Robot and "Kör nu" pinned to the `569e7a7` release with `setup-research-orchestrator.sh` (both `WorkingDirectory` verified); `STRATEGY_LAB_TIMEFRAMES` is not set in `/etc/tradingcenter/.env`, so the default with 1m applies. The VPS has no verified 1m history yet, so 1m shows as not testable until 1m candles exist. bounded 1m research profile, automatic fair Strategy Comparison, holdout evidence statuses (`HOLDOUT_INDEPENDENCE_UNVERIFIED` and friends, never "independent"), and an atomic per-call AI cost reservation. A discovery run, a 1m test and a comparison on the new code are not yet verified in production; see the sections "1m research profile", "Strategy Comparison", "Holdout evidence status" and "AI cost cap".
 
+**Knowledge-driven research chain (migration 100), implemented 2026-10-21 on branch `claude/elegant-noether-qwzo13`; not merged, not deployed.** Discovery now reads the rules and hypotheses Research Learning extracted from books, videos, images and text (S items, only for the owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`), the Knowledge Bank historical-validation and regime results (B) and a deterministic Research Learning record of every finished Strategy Lab test (T); it ranks them for a research focus, requires a trading thesis (steps A–F) per proposal, rejects invented references, quotes and hidden contradictions, and may abstain. A research-only autopilot (`STRATEGY_LAB_AUTOPILOT_ENABLED`, off by default) builds validated proposals and queues bounded historical tests without clicks. See "Knowledge retrieval", "Trading thesis", "Test learning" and "Autonomous research". Verified with unit tests and a full-chain test against PostgreSQL with a mocked DeepSeek; no real DeepSeek call, real backtest or VPS run has been made with this code.
+
 The flow uses existing parts of TradingCenter and adds no parallel system:
 
 ```text
-DeepSeek discovers (Test-Robot, nightly, budget-capped)
-  -> strict validation and duplicate check (Python)
+New research source (book, video, image, text) or a finished test
+  -> Research Learning extracts and validates rules (unchanged) / Test learning (deterministic)
+  -> Strategy Lab discovery (Test-Robot, nightly, budget-capped) retrieves the relevant
+     knowledge for a research focus (S, B, T plus R K H P M L); unchanged knowledge = no AI call
+  -> DeepSeek writes a trading thesis per proposal, or abstains with a reason
+  -> strict validation: thesis, real references and quotes, contradictions named,
+     no invented figures; duplicate check (Python)
   -> proposal in Strategy Lab ("AI-förslag")
   -> operator: Approve & Build / Reject      (backend-checked operator allow-list)
+     or, with STRATEGY_LAB_AUTOPILOT_ENABLED, the research-only autopilot approves it
   -> automatic build: frozen research_rule_spec_v1 candidates (existing rule engine)
      or Capability Center + copyable Claude Code prompt when a capability is missing
-  -> Research Hub profile per timeframe, "Starta test" by the operator
+     (code work always waits for the operator)
+  -> Research Hub profile per timeframe; "Starta test" by the operator, or the
+     autopilot queues step 0 itself
   -> Test-Robot runs the step 5b chain (walk-forward, checkpoints, persist)
   -> research_experiments + Knowledge Bank projection + queue result
+  -> Test learning (strategy_lab_test_learnings): promising / falsified / insufficient
+  -> autopilot queues the next period only for a promising step (holdout once per idea)
   -> back into the next discovery's evidence pack and into Strategy Lab "Testresultat"
 ```
 
 Research only. No step grants PAPER, Risk Guard, Champion, promotion or
-LIVE authority. Approval never starts a test, a deploy, a merge or a code
-change. A built strategy is a research candidate (`research_only: true`;
-PAPER activation refuses research genomes).
+LIVE authority. An operator approval never starts a test, a deploy, a merge
+or a code change; the autopilot only queues research tests in the existing
+Test-Robot queue. A built strategy is a research candidate
+(`research_only: true`; PAPER activation refuses research genomes).
 
 ## What is reused
 
@@ -36,6 +49,9 @@ PAPER activation refuses research genomes).
 | AI and cost | `AIProviderClient`, `AIBudgetGuard`, `ai_usage` | New role `strategy_discovery`: DeepSeek Flash, JSON mode, low reasoning effort. Cost is recorded as `strategy_lab:discovery`. |
 | Missing indicators | Capability Center: `build_candidate_feature_resolution`, `research_feature_gaps`, the gap classifier and `research_capability_gap_events` | The existing capability scripts pick up the gap (decisions, approval requests, operator review). |
 | Knowledge | Knowledge Bank (`historical-validation` projection in `persist`, `STRATEGY_FAMILY_VERDICT`), `historical_research_hypotheses` | These feed results into discovery. No parallel memory. |
+| Research sources | Research Learning's extracted rules on `strategy_candidates` (`origin_type = 'research_source'`) with the document citations, critic review and concepts (`docs/research-document-books.md`) | Read as S items; nothing is re-read from the book, re-extracted or re-paid. |
+| Retrieval and ranking | `knowledge_retrieval` (new `rank_for_research_focus` next to the anchor retrieval; same state and quality tie-breakers) | No vector store, no new AI memory. |
+| Queue, run lock, next step | `research_hub_queue.add_profile_test` / `add_next_step`, the Test-Robot run lock | The autopilot appends entries exactly like the Research Hub buttons. |
 | AI parameter follow-up | `research_ai_proposals`, `research_parameter_overrides` | Works on Strategy Lab strategies: an approved change runs as a derived candidate on the next step. |
 | Names and numbers | `strategy_names`, migration 091 triggers | Every built candidate gets a human name and a `strategy_number`. |
 
@@ -52,6 +68,10 @@ PAPER activation refuses research genomes).
   - Status checks in the database, for example `ready_for_test` needs a build and `build_failed` needs an error.
 - `strategy_lab_proposal_events` is the append-only audit of every transition. A trigger refuses UPDATE and DELETE.
 - Migration 097 adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` (the AI cost reservation, "AI cost cap").
+- Migration 100 (`100_strategy_lab_research_chain.sql`, backward compatible, nothing rewritten):
+  - `strategy_lab_proposals.thesis` (the validated trading thesis), `knowledge_refs` (every cited item resolved against what discovery retrieved, with provenance and evidence type), `focus`, `autopilot_eligible` and `approval_mode` (`operator` or `autopilot`). A check refuses `autopilot_eligible` or `approval_mode = 'autopilot'` without a thesis. Older rows keep `thesis` null and `approval_mode = 'operator'`.
+  - `strategy_lab_discovery_runs.abstain_reason`: why a run created no strategy.
+  - `strategy_lab_test_learnings`: one append-only Research Learning record per queue entry, result fingerprint and learning version (a trigger refuses UPDATE and DELETE).
 
 Statuses: `proposed`, `approved`, `building`, `ready_for_test`, `rejected`,
 `duplicate`, `build_failed`, `needs_capability`, `awaiting_code_approval`,
@@ -61,8 +81,11 @@ Statuses: `proposed`, `approved`, `building`, `ready_for_test`, `rejected`,
 
 **Schedule.** Discovery runs at the start of the nightly Test-Robot run
 (`run`, not `run --requested` and not `--entry`), and by hand with
-`scripts/run_research_orchestrator.py discover [--force]`. It never blocks
-the tests: failures are recorded in the run row and logged.
+`scripts/run_research_orchestrator.py discover [--force]`. Both first record
+the missing test learnings and, after discovery, run the autopilot when it
+is enabled. It never blocks the tests: failures are recorded in the run row
+and logged. There is no new timer: new sources and finished tests change
+the knowledge fingerprint, and the next nightly run picks them up.
 
 **Gates.** These run first and cost no AI:
 
@@ -85,7 +108,7 @@ build stores as `missing_data_reasons` and the dashboard shows. Nothing
 assumes BTC, ETH or 5m.
 
 **Evidence pack.** It is deterministic and every item has an id the AI must
-cite:
+cite (S, B and T: see "Knowledge retrieval"):
 
 - R: completed research experiments with their rules and metrics.
 - K: Knowledge Bank `STRATEGY_FAMILY_VERDICT` items.
@@ -93,10 +116,16 @@ cite:
 - P: PAPER learning findings.
 - M: per-symbol market regimes per year: return, days above EMA200, volatility and drawdown.
 - L: Strategy Lab test results from the queue.
+- S: research sources (book, video, image and text rules and hypotheses).
+- B: Knowledge Bank historical-validation and per-regime results, and failure diagnoses.
+- T: Strategy Lab test learnings.
 
-It also lists earlier proposals. If the fingerprint of the pack, the
-universe and the earlier proposals equals that of the last completed run,
-the run is skipped, so the same analysis is never paid for twice.
+It also lists earlier proposals. If the fingerprint of the knowledge (every
+candidate item before ranking), the universe and the earlier proposals
+(without their status, which the autopilot changes) equals that of the last
+completed run, the run is skipped, so the same analysis is never paid for
+twice. A run without any research item (only market statistics) is skipped
+before the AI call with `abstain_reason = insufficient_research_evidence`.
 
 **Holdout.** Discovery only sees data up to the end of step 1:
 
@@ -131,7 +160,8 @@ is repaired:
 - Timeframes and symbols only from the testable universe. A rule's timeframe is `signal` (the strategy's own timeframe; a number equal to a one-timeframe strategy's timeframe means the same) or a confirmation timeframe above every strategy timeframe.
 - Long-only spot: any `direction` other than long, or a `short`, `leverage`, `margin`, `code`, `python` or `script` field, makes the proposal invalid.
 - Bounded risk.
-- At least one supporting evidence id that exists in the pack. Unknown ids are dropped.
+- At least one supporting evidence id that exists in the pack. Unknown ids are dropped for proposals without a thesis; with the thesis (every discovery since migration 100) one unknown id or a quote that is not in the cited item's stored citation rejects the proposal (`unknown_evidence_ref`, `fabricated_quote`).
+- The trading thesis ("Trading thesis").
 - Every percent figure in the prose must exist in the evidence, so an invented return makes the proposal invalid.
 - A new capability must be declared, named and used.
 
@@ -202,6 +232,100 @@ run simply stops). Concurrent reservations cannot oversubscribe.
 - The dashboard shows booked cost, the budget used including reservations (`budget_used_today_usd`) and a budget-stop notice (`budget_stopped`).
 - **Not an absolute economic cap.** DeepSeek does not guarantee a strict upper bound per request (list prices can change, and the provider bills what it reports). The reservation is a conservative estimate from the catalog prices and the output limit, not a provider-enforced cap.
 
+## Knowledge retrieval (`backend/app/services/strategy_lab_knowledge.py`)
+
+Discovery builds one row per candidate item of every kind (R K H P L from
+before, plus S, B and T), each with scope metadata: symbols, timeframes
+(minutes), strategy families, indicators, outcome (`supported`,
+`not_supported`, `falsified`, `insufficient`, `untested`), evidence state
+and quality, and the evidence source (`tested`, `book_quote`,
+`figure_analysis`, `user_note`, `ai_interpretation`, `market`).
+
+- **Strategy families** come from the indicator catalog (`FAMILY_FEATURES`: breakout, trend, mean_reversion, momentum, volatility, price_action) and from words in titles and lineages. Deterministic, never AI.
+- **S items** (`PostgresStrategyLabKnowledgeReader.research_source_knowledge`): `strategy_candidates` with `origin_type = 'research_source'` joined with `research_sources`, only when `research_sources.owner_user_id` is in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS` (empty: no query at all; research results and Knowledge Bank items of another owner's source are excluded too). Short and two-sided candidates (parked by `research_direction`, migration 099) are left out: Strategy Lab is long-only and must not read a short rule as long knowledge. Each item carries the source title, type and author, the rule text, up to three verified citations with section/page locator and quote (`book_quote`, `figure_analysis`, `user_note`, `ai_interpretation`), missing parameters, concepts, the critic's verdict and overclaim risks, and a `verification` label: `untested_source_claim` (a book recommending a method is a hypothesis), `unsourced_hypothesis` (no verified book or figure citation), `tested_supported`, `tested_not_supported` or `tested_inconclusive` from `research_experiments` of that candidate that end on or before the discovery cut-off. A video rule is an `ai_extracted_rule` (the AI's reading of a transcript). The key includes the candidate's `updated_at`, so a re-extracted source is new knowledge; an unchanged book is never read or paid for again.
+- **B items** (`knowledge_bank_results`): `STRATEGY_HISTORICAL_VALIDATION`, `STRATEGY_REGIME_HISTORICAL_VALIDATION` and `CANDIDATE_FAILURE_DIAGNOSIS`, not superseded, dated and ending on or before the cut-off. A regime item names the trend/volatility regime and its result.
+- **T items** (`test_learnings`): the latest learning per test entry, never from the holdout (the query and a Python filter).
+- **Research focus.** Up to `STRATEGY_LAB_FOCUS_COUNT` (default 2) combinations of family × symbol × timeframe from the testable universe, scored by the family-tagged knowledge that applies (book knowledge and knowledge that is new since the last completed run weigh more, a scoped match more than an unscoped one), one per family. Example: a breakout book rule and earlier breakout tests on BTC/USD 15m make "breakout on BTC/USD 15m" a focus; the retrieval then finds those tests, their failures, the regime results and the book rule for it.
+- **Ranking** (`knowledge_retrieval.rank_for_research_focus`, `knowledge-focus-retrieval-v1`): family match 40, symbol 15 (unscoped 5), timeframe 10 (unscoped 3), new since the last run 10, contradicting a matched family 5; ties by evidence state, quality and source. At least two relevant items per kind are kept, so a book rule is never crowded out by many test results; at most a third of the items per kind; at most `STRATEGY_LAB_KNOWLEDGE_MAX_ITEMS` (default 30) in total, plus the market statistics. References are numbered per kind in rank order (S1 is the most relevant source).
+- **Contradictions.** Per focus, every kept item with outcome `not_supported` or `falsified` of that family on that symbol and timeframe is listed (`[MOTSTRID]`). A proposal for the focus must name at least one of them.
+- **New knowledge.** Every run stores the keys of all candidate items (`evidence_summary.item_keys`); the next run marks the new ones (`[NYTT]`, `evidence_summary.new_since_last_run`).
+- The prompt gets `[FOKUS]`, `[MOTSTRID]`, `[NYTT]` and the evidence; the internal rows, provenance and keys are never sent.
+
+## Trading thesis (`backend/app/services/strategy_lab_thesis.py`, prompt v3)
+
+Every proposal must first state a testable thesis (`thesis` in the schema):
+
+| Step | Field | Check |
+| --- | --- | --- |
+| A | `market_problem` | text, at least 15 characters |
+| B | `edge_hypothesis`, `edge_basis` (`documented_source_claim`, `observed_test_result`, `market_statistic`, `mechanism_hypothesis`), `causality` (`observed_correlation` or `plausible_mechanism`; there is no "proven"), `causality_note` | the basis must match what is cited: a documented source claim needs a cited S item that is a sourced book or figure rule; an observed test result a cited test whose outcome supported the idea; a market statistic an M item |
+| C | `prior_research.supports`, `.contradicts`, `.missing` | every id must exist; at least one supporting item must be research (not only M: `insufficient_research_basis`) |
+| D | `rule_rationale` | text; position sizing is fixed for research (`RESEARCH_SIZING`) |
+| E | `do_not_use_when` | at least one condition |
+| F | `falsification`: `min_trades` (10–5000), `min_net_return_pct` after fees and slippage (0–500), `max_drawdown_pct` (1–60), `min_positive_window_share` (0.3–1), `must_beat_buy_and_hold`, `notes` | bounded numbers |
+
+Also refused: a claim of guaranteed, risk-free or proven profit
+(`profit_claim`), any percent figure in the thesis prose that is not in the
+evidence, a missing or wrong `focus` (`focus_missing`, `focus_mismatch`:
+the proposal's symbols, timeframes and rule families must contain the
+focus), and a focus with contradicting evidence the proposal does not name
+(`hidden_contradicting_evidence`). The AI may answer with `abstain` and no
+proposals; the run then records `abstain_reason` (`ai_abstained: …`,
+`no_valid_proposal: <codes>` or `only_duplicates`). A proposal that passes
+is stored with `thesis`, `focus`, `knowledge_refs` and
+`autopilot_eligible = true`. New capabilities may still be proposed through
+`new_capabilities`; they go to the Capability Center as before.
+
+## Test learning (`backend/app/services/strategy_lab_learning.py`)
+
+After every finished Strategy Lab test (queue entry `completed` or
+`rejected`) the Test-Robot stores one Research Learning record, without an
+AI call:
+
+- **Metrics after fees and slippage:** trades, net return, win rate, max drawdown, average R, share of positive walk-forward windows, mean window return against buy and hold on the same windows, gross result and costs, exit mix (stop, trailing, target, time, rule) and an evidence grade from the validation's trade floors.
+- **Problems:** entry rules that rarely all pass, stops or time exits dominating, negative average R, costs at or above the gross result, drawdown above the thesis limit, below buy and hold.
+- **Regimes** where it worked and failed: the report's per-regime window returns (now also kept in the queue result, `per_symbol.regimes`), else the Knowledge Bank `STRATEGY_REGIME_HISTORICAL_VALIDATION` items of the test's experiments.
+- **Comparisons** with other strategies on identical conditions (Strategy Comparison).
+- **Overfitting signals:** a positive earlier step that turned non-positive on the next period (`degraded_on_next_period`), several Strategy Lab strategies on the same data (`multiple_testing:<n>`), a large return on a thin sample, the evidence status and `independent: false`.
+- **Verdict** against criterion F (`evaluate_falsification`): `insufficient_evidence` when there are fewer trades than the thesis's `min_trades` or the system floor (`RESEARCH_CHALLENGER_MIN_TRADES`) – never "falsified" for that alone; `falsified` when a criterion fails on enough trades or the validation rejected it with evidence level `REJECTED`; `promising` when every criterion holds (still a historical result); `no_thesis` for proposals stored before the thesis.
+
+The record is keyed by queue entry, result fingerprint (result, status,
+period, falsification criterion) and learning version: an unchanged result
+is never analysed again, a changed one is a new record. It is written after
+each lab test in the run and as a catch-up at the start of every nightly
+run. The Knowledge Bank keeps receiving the existing `historical-validation`
+projection from `persist`; the learning is not a new Knowledge Bank item
+type because the Knowledge Bank maintenance normalizes every item and would
+fail on an unknown type.
+
+## Autonomous research (`backend/app/services/strategy_lab_autopilot.py`)
+
+With `STRATEGY_LAB_AUTOPILOT_ENABLED=true` the nightly Test-Robot run
+(`strategy_lab_maintenance`, after discovery) does the ordinary research
+steps without clicks. Setting it back to false pauses all of them at once;
+everything else keeps working manually.
+
+1. **Approve and build** up to `STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN` (default 2) `proposed` proposals with `autopilot_eligible` and a thesis: transition `proposed -> approved` with `approval_mode = 'autopilot'` and event `auto_approved` (actor `strategy-lab-autopilot`), then the unchanged `build_proposal`. A missing capability ends in `awaiting_code_approval` as before; code work stays the operator's decision and nothing writes code. A proposal the operator already decided is skipped.
+2. **Queue step 0** for every built timeframe and testable symbol of a thesis-bearing `ready_for_test` proposal (`add_profile_test`, `added_by = strategy-lab-autopilot`), at most `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` (default 4) autopilot tests waiting or running. The queue lock refuses duplicates; an `auto_test_queued` event per profile and symbol means a test the operator removed ("Ta bort") is not queued again.
+3. **Next period** only after a `promising` learning (`add_next_step`, `added_by = strategy-lab-autopilot-next-step`). Falsified or thin results stop. The holdout step is queued only when no test of the same idea (`research_evidence_status.lab_chains`) has touched the holdout, so it runs at most once per idea.
+4. **Recovery:** an autopilot test that `failed` (an interrupted run, a crashed step) goes back to pending at most `STRATEGY_LAB_AUTOPILOT_MAX_RETRIES` times (default 1); then it stays failed. Rejected and data-skipped tests are never retried.
+
+After every Strategy Lab test in a run the robot records the learning and
+runs steps 2–4 (never step 1), so a promising strategy continues the same
+night within the caps. Every step is wrapped: a problem with one proposal or
+entry is recorded and the rest goes on; a failed step makes the outcome
+`partial` or `failed`, never `completed`. The autopilot never changes a
+frozen spec or a parameter, never writes, merges or deploys code, and never
+touches PAPER, Risk Guard, Champion, promotion, agent genomes or LIVE.
+
+Buttons no longer needed for research when the autopilot is on:
+"Godkänn och bygg" for thesis-bearing proposals, "Kör test i Research Hub" /
+"Starta test", "Testa nästa period" after a promising step, and "Kör igen"
+for an interrupted autopilot test (once). Still needed: "Godkänn kodarbete"
+(and merging/deploying the code), the Knowledge Bank verdict
+(`apply_research_verdict.py --apply`), approving a Research Hub AI
+parameter proposal, and every PAPER/LIVE decision.
+
 ## Approval and build (`backend/app/services/strategy_lab_proposals.py`)
 
 - **Operator check.** The backend checks the operator before every write. `STRATEGY_LAB_APPROVER_EMAILS` (comma-separated Supabase login emails) is compared with the authenticated user's email. An empty list allows nobody (403). The dashboard only shows a button the API marks usable (`can_approve`, `can_reject`, ...).
@@ -227,7 +351,7 @@ run simply stops). Concurrent reservations cannot oversubscribe.
 ## Research Hub and Test-Robot
 
 - **Profiles.** Every built timeframe is a Research Hub profile with key `strategy-lab-<12 hex>-v<n>-<tf>`. `GET /v1/research/profiles` lists them after the fixed profiles (`source: strategy_lab`). The key encodes family, spec and timeframe, and the cadence follows from the timeframe: every closed candle up to 1h, at most hourly above, never below the 900 s runtime poll. So `research_queue.validate_entry` checks a lab entry without a database. The API checks the symbols against the stored build; the robot checks the proposal is still `ready_for_test` and the symbol belongs to it. No profile is written by hand per strategy.
-- **Run Test.** In Strategy Lab, "Kör test i Research Hub" opens the Research Hub with the strategy preselected (`#research-hub/profile/<key>`). The operator picks a symbol and clicks "Starta test" (`POST /v1/research/queue`), which appends step 0. The nightly robot or "Kör nu" runs it. Approval and build never start a test.
+- **Run Test.** In Strategy Lab, "Kör test i Research Hub" opens the Research Hub with the strategy preselected (`#research-hub/profile/<key>`). The operator picks a symbol and clicks "Starta test" (`POST /v1/research/queue`), which appends step 0. The nightly robot or "Kör nu" runs it. An operator approval and build never start a test; with the autopilot on, the robot queues step 0 itself ("Autonomous research").
 - **Runner.** `backend/scripts/run_strategy_lab_candidates.py --family … --spec v1-5m` loads the one built candidate from `strategy_candidates`. It fails closed for another origin, zero rows or several rows, and runs the step 5b commands unchanged. The orchestrator resolves it for `strategy-lab-*` families (`_resolve_lab_runner`).
 - **Next period.** "Testa nästa period (oförändrad strategi)", `POST /v1/research/queue/{id}/next-step`, appends the unchanged frozen spec on the next step once the current step is completed or rejected. It works once per entry and only for Strategy Lab tests; the fixed profiles still move on through an approved AI proposal. Step 2 is the holdout.
 
@@ -245,14 +369,14 @@ run simply stops). Concurrent reservations cannot oversubscribe.
 - `persist` writes `research_experiments` and the existing `historical-validation` Knowledge Bank projection.
 - A rejection gets the existing proposed `TESTED_NOT_SUPPORTED` verdict, which becomes Knowledge Bank state through `apply_research_verdict.py --apply`.
 - After a rejected or no-trade test, the Test-Robot's `research_proposal` AI explains it and may propose one allow-listed change.
-- The next discovery reads all of these as evidence: R, K and L items, with per-symbol metrics, exit reasons, rule pass counts and rejection reasons. It writes lessons per tested Strategy Lab strategy: what worked, what failed and the next step. Strategy Lab shows the latest lessons under "Testresultat".
+- The next discovery reads all of these as evidence: R, K and L items, with per-symbol metrics, exit reasons, rule pass counts and rejection reasons, plus the Knowledge Bank regime results (B) and the test learnings (T). It writes lessons per tested Strategy Lab strategy: what worked, what failed and the next step. Strategy Lab shows the latest lessons under "Testresultat".
 
 ## API
 
 All endpoints are behind Supabase auth. Writes also need a configured
 approver.
 
-- `GET /v1/strategy-lab/proposals`: every proposal with its view flags and its Research Hub tests (`tests`), plus the discovery state (flag, interval, limits, cost today, last runs, lessons), `can_decide` and `approvers_configured`.
+- `GET /v1/strategy-lab/proposals`: every proposal with its view flags, `thesis`, `focus`, `knowledge_refs` (resolved, with provenance), `approval_mode` and its Research Hub tests (`tests`, each with its latest `learning`), plus the discovery state (flag, interval, limits, cost today, last runs with `abstain_reason`, lessons, `knowledge_sources_allowed`), the `autopilot` state (flag and caps), `can_decide` and `approvers_configured`.
 - `GET /v1/strategy-lab/proposals/{id}`: one proposal with its audit events.
 - `POST /v1/strategy-lab/proposals/{id}/approve`: "Approve & Build". 403 without approver rights, 409 when the proposal is no longer `proposed`, 503 when the database is down.
 - `POST /v1/strategy-lab/proposals/{id}/reject` `{"reason"}`.
@@ -274,8 +398,10 @@ mapping in `strategy-lab-proposals-model.ts`, texts in
 
 Each card shows:
 
-- name, cryptocurrencies, timeframes, indicators;
-- a plain explanation, why it is proposed, risks and contradicting evidence;
+- name, cryptocurrencies, timeframes, indicators, and an "Autonom forskning" chip when the autopilot approved it;
+- a plain explanation, the market problem and the hypothesis (for proposals with a thesis; older ones show why it is proposed), risks and contradicting evidence;
+- per test the Research Learning verdict ("Lovande – testas vidare", "Motbevisad av testet", "För lite underlag");
+- under "Visa forskningsunderlag": the evidence basis and causality, the research sources with section, quote, evidence type and verification label, the earlier tests and Research Learning results used, the evidence against, what is missing, why these rules, when not to use it, what counts as promising, what each test taught (problems, regimes, overfitting) and, collapsed, the technical references (ids and provenance);
 - the status and the hypothesis badge;
 - rules, risk, evidence and similar strategies on demand;
 - only the buttons the backend allows.
@@ -296,6 +422,21 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | `STRATEGY_LAB_TIMEFRAMES` | `1,5,15,30,60,180,240,1440` | Candidate timeframes (minutes); 1m only on the bounded 1m profile and only where 1m candles exist |
 | `STRATEGY_LAB_EXTRA_SYMBOLS` | empty | Symbols beyond `MARKET_DATA_SYMBOLS` and the profile symbols |
 | `STRATEGY_LAB_APPROVER_EMAILS` | empty | Who may decide; empty means nobody |
+| `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS` | empty | Supabase user ids (UUIDs) whose research sources discovery may read; empty means none |
+| `STRATEGY_LAB_KNOWLEDGE_MAX_ITEMS` | 30 | Research items in the evidence pack (5 to 80; market statistics come on top) |
+| `STRATEGY_LAB_FOCUS_COUNT` | 2 | Research focuses per run (1 to 4) |
+| `STRATEGY_LAB_AUTOPILOT_ENABLED` | `false` | Research-only autopilot on or off (the pause switch) |
+| `STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN` | 2 | Proposals the autopilot approves and builds per run (1 to 10) |
+| `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` | 4 | Autopilot tests waiting or running at once (1 to 20) |
+| `STRATEGY_LAB_AUTOPILOT_MAX_RETRIES` | 1 | Automatic retries of a failed autopilot test (0 to 3) |
+
+## Operator procedure for the knowledge-driven chain (not done on the VPS)
+
+1. Migration 100 through the "Deploy VPS" `migrate` mode with `100_strategy_lab_research_chain.sql` (or `--apply-explicit 100_strategy_lab_research_chain.sql --acknowledge-legacy-ledger`). The API and the Test-Robot read and write the new columns and table, so apply it before moving either.
+2. API release (`deploy-api`) and the Test-Robot with `deploy/setup-research-orchestrator.sh <sha>`.
+3. `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS=<operator's Supabase user id>` in `/etc/tradingcenter/.env`, so the operator's uploaded books and videos reach discovery.
+4. Optionally `STRATEGY_LAB_AUTOPILOT_ENABLED=true` (and the caps). Without it, everything stays manual as before.
+5. Watch the first nights: discovery runs with `abstain_reason`, `auto_approved` events, autopilot entries in the queue (`added_by = strategy-lab-autopilot`) and `strategy_lab_test_learnings` rows.
 
 ## Operator procedure for the four-gap follow-up (done on the VPS on 2026-10-21, steps 1–3)
 
@@ -313,7 +454,9 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 
 ## Not implemented
 
-- **No automatic code agent.** Code work for a missing capability is only a recorded decision plus a copyable prompt. There is no flow that writes code, opens a PR or deploys on its own.
+- **No automatic code agent.** Code work for a missing capability is only a recorded decision plus a copyable prompt. There is no flow that writes code, opens a PR or deploys on its own; the autopilot stops at `awaiting_code_approval`.
+- **No semantic text search.** Knowledge is found by catalog-based families, scope and ranking, not by embeddings; a book idea whose rules use none of the catalog features or family words gets no family and only competes on scope.
+- **Regimes in the learning** are the trend/volatility labels the validation already computes; there is no new regime model.
 - **One Strategy Lab test is one symbol and one timeframe.** A proposal for several symbols and timeframes is several tests, so a result on BTC/USD 5m is never taken for ETH/USD.
 - **Short, leverage and margin** strategies are refused, because the research engine is long-only spot.
 - **CPCV and PBO** stay deferred, as in "Selection Bias Evidence v1".
@@ -327,5 +470,9 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 - `test_research_evidence_status.py`: development/validation, chain-unseen, exposed and unverified holdouts, chains across proposals and cited results.
 - `test_strategy_lab_proposals.py`: approval, rejection, idempotency, concurrency, build failure and retry, Capability Center, code approval.
 - `test_strategy_lab_research_hub.py`: profiles, queue validation, next step, lab runner, robot resolution, API with permission checks.
+- `test_strategy_lab_knowledge.py`: book, figure, video and hypothesis items with their evidence types and verification labels, families, focus selection (breakout on BTC/USD 15m finds earlier breakout tests, failures and the book rule), ranking, cap and per-kind reserve, new-knowledge marking, fingerprint stability, owner isolation, no holdout in the queries, cited book rules resolved to their section.
+- `test_strategy_lab_thesis.py`: thesis required (steps A–F), bounded criteria, invented ids and quotes refused, market statistics alone refused, edge basis vs citations, hidden contradictions, focus, no profit claims or invented figures, old proposals unchanged, falsification verdicts.
+- `test_strategy_lab_autopilot.py`: build and queue without clicks, disabled = nothing, only thesis proposals, caps, Capability Center stop, one bad proposal does not block, concurrent queueing creates each test once, a removed test is not re-queued, learnings and their verdicts, promising steps continue and falsified ones stop, the holdout once per idea, bounded retries, one strategy does not touch another, no PAPER/Risk Guard/LIVE code paths, missing or broken database reported as unavailable/failed.
+- `test_strategy_lab_research_chain_postgres.py`: the whole chain against PostgreSQL with a synthetic book and a mocked DeepSeek (book → discovery → thesis proposal with provenance → autopilot build and queue → robot outcome → learning once → next step → the next discovery reads T and B → unchanged knowledge costs nothing → a provider error is a failure), another user's book never in the prompt, PAPER/Risk Guard/execution tables unchanged; append-only learnings; the thesis check in the database. Needs `TEST_DATABASE_URL`.
 - `test_strategy_lab_postgres.py`: real repository, concurrent approvals, append-only audit, stale builds, single-flight discovery runs, cost per day, concurrent AI reservations, settlement and interrupted runs, Capability Center rows. Needs `TEST_DATABASE_URL`.
 - Frontend: `app/dashboard/strategy-lab-proposals-model.test.ts` and `research-hub-model.test.ts` (`npm test`).
