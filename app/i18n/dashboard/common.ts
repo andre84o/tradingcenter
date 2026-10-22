@@ -11,6 +11,27 @@ export const common = {
     expandTile: "Visa {title}",
     collapseTile: "Dölj {title}",
     ago: "{time} sedan",
+    // Operator deletions (app/dashboard/delete-control.tsx, docs/deletion.md).
+    delete: {
+      label: "Ta bort {what}",
+      question: "Ta bort {what}? Det går inte att ångra.",
+      cancel: "Avbryt",
+      confirm: "Ta bort",
+      deleting: "Tar bort…",
+      failed: "Kunde inte ta bort (HTTP {status}).",
+      network: "Kunde inte nå API:t. Försök igen.",
+      notAllowed: "Kan inte tas bort.",
+      what: { source: "källan", test: "testet", strategy: "strategin", proposal: "förslaget" },
+      reasons: {
+        running: "Körs eller väntar i kön.",
+        in_validation: "En strategi härifrån valideras just nu.",
+        validated: "En strategi härifrån är validerad.",
+        is_challenger: "Är, eller har gett, en Challenger.",
+        is_champion: "Är, eller har gett, en Champion eller en PAPER Shadow.",
+        has_dependent_tests: "Senare teststeg eller resultat bygger på den.",
+        not_owner: "Tillhör en annan användare.",
+      },
+    },
     enums: {
       lifecycle: {
         active: "aktiv",
@@ -51,6 +72,26 @@ export const common = {
     expandTile: "Show {title}",
     collapseTile: "Hide {title}",
     ago: "{time} ago",
+    delete: {
+      label: "Delete {what}",
+      question: "Delete {what}? This cannot be undone.",
+      cancel: "Cancel",
+      confirm: "Delete",
+      deleting: "Deleting…",
+      failed: "Could not delete (HTTP {status}).",
+      network: "Could not reach the API. Try again.",
+      notAllowed: "Cannot be deleted.",
+      what: { source: "the source", test: "the test", strategy: "the strategy", proposal: "the proposal" },
+      reasons: {
+        running: "It is running or queued.",
+        in_validation: "A strategy from it is being validated.",
+        validated: "A strategy from it is validated.",
+        is_challenger: "It is, or produced, a Challenger.",
+        is_champion: "It is, or produced, a Champion or a PAPER Shadow.",
+        has_dependent_tests: "Later test steps or results depend on it.",
+        not_owner: "It belongs to another user.",
+      },
+    },
     enums: {
       lifecycle: {
         active: "active",

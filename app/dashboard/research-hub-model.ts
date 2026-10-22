@@ -52,6 +52,8 @@ export type SymbolResult = {
 /** One queue entry as GET /v1/research/queue returns it. */
 export type HubJob = {
   id: string;
+  /** Operator delete decision (docs/deletion.md); absent on older APIs. */
+  deletion?: { allowed: boolean; reason: string | null };
   profile: string | null;
   profile_label: string;
   strategy_family: string;

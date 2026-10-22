@@ -175,4 +175,25 @@ ledgers that name a candidate id as text.
 - Clicks never bubble to a surrounding card/expandable.
 - All texts in `app/i18n/dashboard/common.ts` under `delete` (sv and en).
 
+Implementation notes (frontend):
+
+- `deletion` undefined (an older API payload) renders nothing.
+- The popover is portalled to `<body>` with `position: fixed`, so scrolling
+  tiles and `overflow-hidden` cards never clip it; `popoverPosition` in
+  `app/dashboard/delete-model.ts` keeps it inside the viewport (right-aligned
+  with the button near the right edge, upwards when there is no room below).
+  Focus moves to **Avbryt** on open and back to the button on Escape.
+- Inside another `<button>` (Expandable title, ingestion row) pass `nested`:
+  the trigger is then a `span role="button"`, so the HTML stays valid.
+- `deleteRequest(url, token, t.common.delete)` in `delete-model.ts` POSTs the
+  endpoint; a `409` becomes an Error with the translated reason (or the
+  backend `message` for an unknown code), any other failure a generic text.
+  Node tests: `app/dashboard/delete-model.test.ts` (`npm test`).
+- Placement: Research-inläsning rows use the job's `source_id` with the
+  endpoint for sources; a Research Hub card deletes its chain's latest step
+  (an earlier step answers `has_dependent_tests`), and the existing
+  "Ta bort" in the card popup (`DELETE /v1/research/queue/{id}` for pending
+  and failed jobs) is unchanged; Strategy Lab library cards and AI proposal
+  cards carry the control next to their status chip.
+
 New card types use the same component and the same `deletion` field.

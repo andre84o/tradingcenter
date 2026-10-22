@@ -16,6 +16,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
+import { DeleteControl } from "./delete-control";
+import { deleteRequest, proposalDeletePath } from "./delete-model";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
@@ -352,6 +354,18 @@ function ProposalCard({
           {p.approval_mode === "autopilot" && <Chip tone="accent">{w.research.autopilotBadge}</Chip>}
           {p.status !== "ready_for_test" && <Chip tone="warn">{w.hypothesis}</Chip>}
           <Chip tone={tone}>{w.status[p.status]}</Chip>
+          <DeleteControl
+            deletion={p.deletion}
+            what={t.common.delete.what.proposal}
+            onDelete={async () => {
+              await deleteRequest(
+                `${apiUrl}${proposalDeletePath(p.id)}`,
+                await requireAccessToken(supabase),
+                t.common.delete,
+              );
+              onChanged();
+            }}
+          />
         </span>
       </div>
 

@@ -196,6 +196,8 @@ export type LabTest = {
 
 export type LabProposal = {
   id: string;
+  /** Operator delete decision (docs/deletion.md); absent on older APIs. */
+  deletion?: { allowed: boolean; reason: string | null };
   status: ProposalStatus;
   name: string;
   summary: string;
