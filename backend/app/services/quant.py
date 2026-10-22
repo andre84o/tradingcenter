@@ -636,6 +636,14 @@ def _compute_quant_snapshot_from_frame(
         **values,
         # Research-only snapshot fields: these do not enter Quant score.
         "ema_20": float(ema_20_series.iloc[-1]) if len(frame) >= 20 else None,
+        # ATR units to nearest confirmed resistance; missing pivot fails closed.
+        "nearest_resistance_distance_atr": (
+            float(market_structure["nearest_resistance_distance_pct"])
+            * close_price / (100.0 * atr_14)
+            if atr_14 > 0 and close_price > 0
+            and market_structure.get("nearest_resistance_distance_pct") is not None
+            else None
+        ),
         "plus_di_14": (
             float(plus_di_series.iloc[-1])
             if len(frame) >= 15 and pd.notna(plus_di_series.iloc[-1]) else None
