@@ -90,6 +90,7 @@ NUMERIC_FEATURES: dict[str, tuple[float, float, str]] = {
     "nearest_support_distance_pct": (0, 50, "avstånd till närmaste stöd i procent"),
     "nearest_support_strength": (0, 100, "styrka på närmaste stöd, 0-100"),
     "nearest_resistance_distance_pct": (0, 50, "avstånd till närmaste motstånd i procent"),
+    "nearest_resistance_distance_atr": (0, 100, "avstånd till bekräftat motstånd i ATR-enheter"),
     "nearest_resistance_strength": (0, 100, "styrka på närmaste motstånd, 0-100"),
     "candle_body_pct": (0, 50, "ljusets kropp i procent av öppningspriset"),
     "candle_range_pct": (0, 50, "ljusets spann i procent av öppningspriset"),
