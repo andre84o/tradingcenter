@@ -4304,7 +4304,7 @@ The runner freezes the seed parent, rejects parent drift, builds children that e
 
 ## Agent #1 Autonomous Trader v1
 
-Status: implemented, not activated (all flags default `false`, migration 105 not applied in production). Contract: `docs/agent1-autonomous-trader.md`.
+Status: implemented, not activated (all flags default `false`; migration 105 applied and API on `dd6b6f1` in production 2026-10-22, workers not moved, no flag set). Contract: `docs/agent1-autonomous-trader.md`.
 
 One PAPER agent, identified by `agents.id` and `agent_number` (`AGENT1_AUTONOMOUS_TRADER_AGENT_ID`, `AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER=1`), never by lineage, decides with her own registered strategy `autonomous_trader_v1` (`backend/app/services/autonomous_trader.py`): indicator- and timeframe-weighted scores from stored closed-candle Quant fields, her own primary/confirmation and higher-timeframe filters, no News, Macro, Chief, Critic, required-component gate or shared AI budget pause. Her active genome lives in `autonomous_trader_genome_versions`/`_events` (migration 105, append-only; G0 bootstrapped by the colony from her seed genome); `agents.genome` is never written, so turning the flag off restores her previous behaviour. Risk Guard applies the fixed `agent1-autonomous-risk-policy-v1` (`autonomous_trader_risk_policy.py`) outside her genome; a genome above it is rejected. A deterministic risk adaptation scales her size from her own outcomes (down after losses, up only with evidence, capped by the policy).
 
