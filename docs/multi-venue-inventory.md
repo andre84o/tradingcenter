@@ -1,0 +1,335 @@
+# Multi-venue: verifierad nulägesrapport och integrationsordning (P0)
+
+Status: **P0, etapp 0 i `docs/multi-venue-masterplan.md`. Inventering och
+dokumentation; ingen handelslogik, inget databasschema, ingen PAPER/LIVE-,
+Risk Guard- eller VPS-ändring.** Underlaget är en genomgång av koden på `main`
+(`09741623`, efter Fas C-mergen `0f0ec8b7`) av åtta skrivskyddade
+analysagenter, GitHub Actions-loggar och ägarens beslut 2026-10-22. Siffror
+som `fil:rad` avser den committen och kan flytta sig.
+
+Märkningar (masterplanen avsnitt 16): **VERIFIED RUNNING** (bevisad i aktiv
+VPS-drift av en loggad körning), **IMPLEMENTED** (finns i kod på `main`),
+**IMPLEMENTED-NOT-WIRED** (koden finns men inget anropar den i drift),
+**PLANNED**, **BLOCKED**, **UNKNOWN**. En gissning blir aldrig ett verifierat
+faktum. Den här sessionen har ingen åtkomst till VPS:en; allt om driften kommer
+från Actions-loggar. Det som fortfarande är UNKNOWN verifieras med det nya
+skrivskyddade läget `inventory` i "Deploy VPS" (`docs/manual-vps-deploy.md`)
+när ägaren har installerat det.
+
+## Ägarens beslut 2026-10-22
+
+1. **Kraken och OKX ska kunna arbeta samtidigt** (Kraken Spot, OKX Spot,
+   senare OKX Futures LONG/SHORT). Ingen agent använder ett pris från en annan
+   börs, marknadstyp eller ett annat instrument än orderns. Samtidig handel
+   aktiveras först när det är tekniskt verifierat.
+2. **Valutaväxling separeras från orderpriser.** OKX-exekvering ska vara
+   oberoende av Krakens prisström. Växling får aldrig ersätta OKX:s egna
+   bid/ask, mark- eller kontraktspriser. Se "Valutaväxling (USDC/USD)".
+3. **Futures omfattas av samtliga befintliga riskskydd** (daglig förlust,
+   drawdown, cooldown, PROBATION, gemensam exponering) plus de
+   futures-specifika. Ingen gräns höjs; inget futures-, SHORT- eller LIVE-läge
+   aktiveras.
+4. **P0 är godkänd**; P1–P11 skapas inte samtidigt, och nästa steg godkänns
+   först när P0 är klar.
+5. **Beroendestyrt arbete** med en ägare per PR, enligt ägarmatrisen nedan.
+6. **Bevara det som fungerar**: Fas B och C byggs inte om; Kraken Spot,
+   historiska forskningsresultat, Agent #1:s lärande och riskgränserna
+   bevaras; ingen omkörning av flerårig historik utan separat beslut.
+7. **Före futures-aktivering** verifieras: skyddande stängning fungerar även
+   när behörigheter återkallats, migreringsordning, kapitalreservation,
+   likvidation, funding, stop-loss och take-profit. Migration 108 kräver
+   separat godkännande innan den körs på VPS:en.
+
+## 1. Nuläge
+
+| Funktion | Märkning | Belägg |
+| --- | --- | --- |
+| Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
+| API på release `dd6b6f13` | **VERIFIED RUNNING** (2026-10-22 10:14Z) | Deploy VPS run 39761493599 (`API_RELEASE_VERIFIED`, `DEPLOY_API_OK`); `systemd_manifest_ok count=25`, ingen drift i installerade enheter |
+| Migrationer 102, 103, 104, 105 | **VERIFIED RUNNING** | Migrate-körningar 39716850654, 39733834886, 39736006016, 39761418248 (`applied_rows=27`, 69 historiska poster oregistrerade enligt `docs/migration-ledger-legacy.md`) |
+| Migration 106 och 107 | **UNKNOWN** | Ingen Deploy VPS-körning på en SHA som innehåller dem; dokumentationen säger att 107 är körd (manuellt) |
+| Migration 108 | IMPLEMENTED, inte körd | Ingen körning; kräver ägarens separata godkännande |
+| Worker-tjänsternas releaser | **UNKNOWN** | Workers byts med manuella drop-ins som ingen workflow rapporterar; senaste dokumenterade flottan `d09157f` (2026-10-20) är inaktuell |
+| market-data, realtime-execution, okx-venue-observer, colony, quant, learning aktiva | **VERIFIED RUNNING per 2026-10-19**, därefter UNKNOWN | OKX-inventering run 39302927627 (kunde inte läsa git-version eller `.env`) |
+| Flaggor i `/etc/tradingcenter/.env` (`MARKET_DATA_PROVIDER`, `OKX_PAPER_CUTOVER_ENABLED`, futures-flaggor m.fl.) | **UNKNOWN** | Ingen körning har kunnat läsa dem |
+| Kraken Spot PAPER: REST/WebSocket → beslut → Risk Guard → fill | IMPLEMENTED | `workers/colony.py:1384`, `postgres_repositories.py:2684` (prisuppslag), `services/execution.py:110` |
+| OKX Spot via global omställning (bara BTC/USDC, ETH/USDC; USDC→USD via Kraken) | IMPLEMENTED; om aktiv: UNKNOWN | `config.py:904-946`, `market_data/paper_usdc_fx.py` |
+| OKX venue observer (BTC-USDT/ETH-USDT, bara beskrivande) | IMPLEMENTED; ingen körtidskod läser tabellen | `venue_market_observations` (067), läses bara av rapportskript |
+| Futures domänmodell, behörigheter, read-only adapter (Fas B) | IMPLEMENTED | `domain/trading.py`, `services/trading_permissions.py`, `market_data/okx_futures.py` |
+| Futures PAPER-motor: margin, PnL, funding, likvidation, futures Risk Guard, idempotens, avstämning (Fas C) | IMPLEMENTED; order-ingången IMPLEMENTED-NOT-WIRED | `futures_paper_engine.py:153` saknar anropare; skyddas av `tests/test_futures_paper_activation_guards.py` |
+| Futures-worker (snapshots, funding, likvidation) | IMPLEMENTED-NOT-WIRED | `workers/futures_paper.py`; ingen systemd-enhet i `deploy/` |
+| Forskning, backtest, walk-forward, promotion | IMPLEMENTED, bara Kraken Spot LONG | Börsen är global (`research_validation.py:1425`, `walk_forward_runner.py:116`); ingen OKX-historik |
+| SHORT-kandidater | Parkerade; körtiden svarar HOLD | migration 099; `strategy_registry.py:1410-1440` |
+| Agent #1: G0 aktiv, G1 ovaliderad, ingen automatisk aktivering | IMPLEMENTED | `autonomous_trader_repository.py:553-645` (aktivering bara via `scripts/autonomous_trader_generation.py`) |
+
+## 2. Vad som saknas
+
+**Börsidentitet och proveniens**
+
+- `agent_decisions`, `risk_evaluations` och `agent_cycles` saknar börs,
+  marknadstyp och instrument (`001_initial.sql:78`, `073`).
+- SPOT-order, fills och trades sparas med `exchange='paper'`
+  (`postgres_repositories.py:3581, 3639, 3719`) och migration 107:s
+  SPOT-CHECK kräver `venue IS NULL` och `instrument_id IS NULL`
+  (`107:50-66, 93-111, 205-215`). En OKX Spot-rad kan i dag inte bära sin börs.
+- Ingen kontroll att beslutets prisbörs är orderns börs; exekveringen får varken
+  börs eller prisreferens (`execution.py:118-131`).
+- Ingen exekveringsprotokollversion och ingen koppling från order till
+  riskutvärdering.
+- Futures-fills saknar koppling till den `futures_market_snapshots`-rad de
+  prissattes mot; underlaget finns bara som JSON i orderhändelsen
+  (`futures_paper_repository.py:492-500`).
+- Spärren vid byte av börs finns bara in till OKX
+  (`assert_okx_paper_cutover_ready`, `postgres_repositories.py:1576`) och
+  räknar felaktigt med futures-positioner.
+
+**Marknadsdata**
+
+- Kraken REST och Kraken WebSocket utan tidsstämpel märker lokal tid som
+  observationstid (`kraken.py:225,263`, `kraken_websocket.py:81-83`).
+- Ingen separat mottagningstid; `market_snapshots` saknar `source`.
+- När REST-raden vinner över WebSocket-raden blir `market_observation_id`
+  tom och spårbarheten försvinner (`postgres_repositories.py:2712`).
+- Ingen åldersspärr i `get_latest_market_reference` eller i SPOT-värderingen
+  som används i exponeringstaken (`get_agent_spot_exposure`, `:2463`).
+
+**Futures (beslut 3 och 7)**
+
+- Ingen stop-loss eller take-profit för futures; likvidation är den enda
+  automatiska stängningen. SPOT-skyddet hoppar uttryckligen över futures
+  (`paper_protective_execution.py:111-114`), och 108 tillåter bara
+  `origin` `agent_decision` och `liquidation` (`108:105-115`).
+- Risk Guard saknar tak för spread, slippage/djup och funding-ränta, och
+  minsta avstånd till likvidationspriset (`RejectCode.LIQUIDATION_PENDING`
+  används aldrig).
+- Kolonins dagliga förlust, drawdown, cooldown, PROBATION och Agent #1-policyn
+  gäller inte futures-ökningar (de finns bara i `risk.py:362-428`).
+- Den godkända riskbedömningen sparas inte, bara avslag.
+
+**Kapital**
+
+- Regeln för fritt kapital finns i tre kopior (`futures_paper_types.py:228`,
+  `colony.py:500`, `execution.py:139-158`).
+- Ett SPOT-köp ser inte orealiserad futures-förlust eller agentens gemensamma
+  SPOT+FUTURES-tak; `max_position_pct` gäller per instrument, inte per
+  underliggande tillgång.
+- `paper_accounts` är ett USD-konto per agent; det finns ingen kassa per börs
+  eller i USDC.
+
+**Research och lärande**
+
+- Ingen OKX-historik (spot, futures-candles, mark/index, funding).
+- Backtesten kan inte hantera SHORT och saknar funding, margin och likvidation;
+  avgiften är 40 bps för alla börser.
+- `strategy_versions`, challengers och Champion saknar börs och marknadstyp;
+  promotion-grinden kontrollerar inte börs.
+- **Blockerar Fas D:** `learning_repository.get_all_paper_trades` och övriga
+  konsumenter av `trades` filtrerar inte på marknadstyp och antar att köp
+  öppnar (`learning.py:386-414`). En SHORT som öppnas med sell skulle tolkas
+  fel så fort futures skriver `trades`.
+
+**Agentval av börs**: en global börs och symbollista för alla agenter
+(`colony.py:1384, 1693`); `agent_trading_permissions` har ingen börsdimension.
+
+**Gränssnitt och API**: inget futures-endpoint; gränssnittet visar varken börs,
+marknadstyp, LONG/SHORT, margin eller prisernas ålder; "Kraken" är hårdkodat i
+texter.
+
+**Drift**: futures-workern saknar enhet; inget verktyg byter eller rullar
+tillbaka worker-releaser (manuell `sed`); `okx-vps-readonly-inventory` kan inte
+läsa git eller `.env` (ersätts av `inventory`-läget);
+`capability-repair-agent.yml:267-270` har samma `apt-get update`-steg som
+fallerade i CI 2026-10-22 (förtroendegräns, kräver granskning).
+
+## 3. Kritiska risker: kan ett Kraken-pris påverka en OKX-order?
+
+**I dagens kod: nej.** Skyddet är implicit, inte en uttrycklig kontroll: en
+global börs per process (`MARKET_DATA_PROVIDER`), samma börsfilter i båda
+grenarna av prisuppslaget, och börsspecifika symbolsträngar (`BTC/USD` Kraken,
+`BTC/USDC` OKX Spot, `BTC/USD:XPERP` OKX Futures). Futures-motorn prissätter
+bara från OKX futures-data (`futures_paper_model.py:642-740`).
+
+Det som måste byggas innan Kraken och OKX körs samtidigt (beslut 1):
+
+1. **Byte av börs med öppna positioner**: SPOT-positioner saknar börs. Ett byte
+   tillbaka till Kraken har ingen spärr; positionerna skulle värderas och
+   stängas med den nya börsens priser (stoppas i dag bara av att symbolen
+   saknar pris).
+2. **Samma symbolsträng på två börser** krockar på `paper_positions`
+   primärnyckel `(agent_id, symbol)` (`001:140`) och på en öppen episod per
+   `(agent_id, symbol)` (`068:14`).
+3. **USDC/USD från Kraken ingår i varje OKX-pris** (`paper_usdc_fx.py:139-186`
+   multiplicerar OKX bid/ask med Krakens kurs). Det strider mot beslut 2.
+4. **SPOT-pris utan ålderskontroll** i futures-motorns gemensamma
+   exponeringstak (`futures_paper_engine.py:213-215`).
+5. **Venue-shadow** räknar OKX-avgifter på Kraken-priser
+   (`learning.py:603-664`). Märkt och aldrig ordergrund, men får aldrig räknas
+   som OKX-evidens.
+
+Övriga risker:
+
+- **Kontrollpunkter i research**: en villkorslös ändring av
+  fingeravtrycket i `research_validation_checkpoint.py:56-159`, eller byte av
+  leverantör på research-tjänsterna, gör att
+  `prune_validation_checkpoints` raderar alla befintliga walk-forward-fönster.
+  Nya nycklar läggs bara till villkorat, som ankarnyckeln (`:113-117`).
+- **Champion-raden skrivs automatiskt** (`promotion_gate.py:1728-1800`) och
+  ingen grind kontrollerar marknadstyp; futures-evidens från Fas D skulle
+  kunna flyta igenom spot-grindarna.
+- **Agent #1**: skyddet mot global Champion-uppgradering gäller bara när
+  `AGENT1_AUTONOMOUS_TRADER_ENABLED` är på (`paper_activation.py:69-79`).
+- **Behörighetsskrivaren** ligger på det delade colony-repositoryt; testet
+  förbjuder bara anrop från `main.py`.
+- **Driften är okänd**: worker-releaser, flaggor, 106/107.
+
+## 4. Valutaväxling (USDC/USD) — utredning för beslut 2
+
+Nuläge: `PaperUSDQuoteConverter.normalize_market_reference` multiplicerar
+OKX:s egna USDC-priser med Krakens USDC/USD-kurs innan beslut, Risk Guard och
+fill ser dem; samma Kraken-orakel används för futures-värdering
+(`usdc_fx_resolver`). Det fallerar säkert (band 0.985–1.015, spread ≤ 30 bps,
+ålder ≤ 15 s) men gör OKX-exekveringen beroende av Kraken och blandar in
+växlingen i orderpriset.
+
+Alternativ:
+
+| | Beskrivning | Bedömning |
+| --- | --- | --- |
+| A | **Exekvera i instrumentets egen valuta.** OKX Spot- och futures-order, fills, margin och PnL bokförs i USDC (OKX:s egna bid/ask/mark orörda). Växling sker bara vid aggregering till den gemensamma kapitalbasen (eget kapital, gemensamma tak, kolonins risk), med en sparad, tidsstämplad kurs. | **Rekommenderas.** Uppfyller beslut 2 fullt ut: orderpriset påverkas aldrig av växling. Kräver kassa per valuta eller per börs (schemabeslut, se P2/P11) och att alla tak räknar i den gemensamma basen via växlingen. |
+| B | **OKX:s egen USDC/USD-kurs** som källa, om OKX EEA har en likvid USDC-USD- (eller USD-USDC-) marknad. | Tar bort Kraken-beroendet för OKX. **UNKNOWN** tills `inventory`-läget har listat OKX:s USDC-instrument (proxyn blockerade OKX från den här sessionen). Bra som källa i A. |
+| C | Behåll Kraken-oraklet men flytta det till aggregeringen. | Godtagbart som reservkälla för kapitalbasen (inte för order) om B saknas; ägarens beslut, eftersom det är ett beroende mellan börserna. |
+| D | Behåll dagens normalisering i orderpriset. | Avvisas: strider mot beslut 2. |
+
+Krav oavsett källa: kursen sparas som en egen observation med källa,
+observations- och mottagningstid, bid/ask och kvalitet; koppling från varje
+beslut/fill som använt den; åldersspärr; fail-closed (saknad kurs blockerar
+riskökning, aldrig ett påhittat 1:1); USD och USDC är olika valutor.
+
+## 5. Ägarmatris
+
+Varje fil eller funktion har exakt en skrivande ägare; övriga läser. Ingen
+agent ändrar en annan agents filer utan samordnarens godkännande.
+
+| Agent | Äger (skriver) | Får inte röra |
+| --- | --- | --- |
+| **A** Arkitektur/inventering (skrivskyddad i kod) | den här rapporten, integrationsspecifikationen och kontrakten i `docs/` | all kod |
+| **B** Marknadsdata/börsintegritet | `services/market_data/*` utom `okx_futures.py`; prisuppslagen i `postgres_repositories.py` (`get_latest_market_reference`, `get_latest_market_price`, `normalize_paper_market_reference`, `upsert_realtime_price`); ny modul för `ExecutionContext`; spärren mellan beslut och exekvering; migration för börsidentitet och växlingsobservationer | kapital, Risk Guard, futures-motorn |
+| **C** Futures-exekvering | `futures_paper_engine/model/repository/types/market_data.py`, `workers/futures_paper.py`, `market_data/okx_futures.py`; migration för stop-loss/take-profit-origin och snapshot-koppling | `risk.py`, `futures_risk_guard.py`, SPOT-kod |
+| **D** Risk/kapital | `services/risk.py`, `futures_risk_guard.py`, en gemensam funktion för fritt kapital, `refresh_agent_equity`, exponeringsfrågorna i `postgres_repositories.py`, colonys `_risk_context` och `_free_cash_usd` | tröskelvärden (utan ägarens beslut), `autonomous_trader_risk_policy.py` |
+| **E** Research/lärande | backtest, walk-forward, `research_validation*` (bara villkorade nycklar), OKX-historikimport, `learning*.py` (marknadstypsfilter), börs i challenger/promotion | behörigheter, aktivering, `paper_activation.py` (utan beslut) |
+| **F** Gränssnitt/drift/CI | `app/` (frontend), läsande API-fält i `main.py`, `deploy/`, `.github/workflows/`, systemd-enhet för futures-workern | handelslogik; inga fält som inte finns i backend |
+
+Delade gränssnitt som fastställs (A) innan B–F implementerar:
+
+- **`ExecutionContext`** (ägare B): ett objekt som följer ett exekverbart
+  beslut från prisuppslag till fill: `venue`, `market_type`, `instrument_id`,
+  intern symbol, `position_side`, `position_effect`, prisobservationens
+  identitet (tabell + id), källa, observations- och mottagningstid, bid/ask,
+  ev. mark/index, växlingsobservation (om någon), protokollversion. Spärren:
+  börs, marknadstyp och instrument måste vara samma i beslut, Risk Guard och
+  order; annars `NO_EXECUTION` (futures-ökning: `NO_NEW_FUTURES_ENTRY`); ingen
+  reserv mellan börser.
+- **Fritt kapital och gemensam exponering** (ägare D): en funktion, använd av
+  SPOT och futures.
+- **Migreringsnummer** (ägare A): 109 börsidentitet/proveniens (B), 110
+  futures stop-loss/take-profit och snapshot-koppling (C), 111 research-börs
+  (E); en fil per PR, i manifestordning.
+
+## 6. Integrationsordning
+
+Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
+föregående steg (beslut 4 och 5). Varje PR har en ägare och gröna automatiska
+tester; inget mergas utan ägarens godkännande.
+
+| Steg | PR | Ägare | Innehåll | Beror på |
+| --- | --- | --- | --- | --- |
+| 0 | **P0** | A + F | Den här rapporten; rättade statusrader; skrivskyddat `inventory`-läge i "Deploy VPS". | — |
+| 0b | (ägaren) | — | Installera `inventory`-läget, köra det och lägga in resultatet här (106/107/108, worker-releaser, flaggor, OKX USDC-instrument). | P0 |
+| 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. | 0b |
+| 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. | P1 |
+| 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. | P1 |
+| 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. | P3 |
+| 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. | P2, P4 |
+| 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. | P1 |
+| 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. | P2, P6 |
+| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. | P7 |
+| 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
+| 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; verktyg för att byta och rulla tillbaka worker-releaser; apt-fixen i `capability-repair-agent.yml` (granskning). | P5 |
+| 11 | **P11** | B (+D) | Börs per agent via utökning av `agent_trading_permissions` (ingen ny tabell), per-agent-börs i colony, kassa per valuta (alternativ A). Möjliggör samtidig Kraken + OKX; aktiveras inte förrän verifierad. | P1–P3, ägarbeslut |
+
+**Kontrollista före futures-aktivering** (beslut 7; inget av detta är en
+aktivering):
+
+- skyddande stängning (stop-loss, take-profit, likvidation, manuell CLOSE)
+  fungerar när flaggan är av och behörigheten återkallad (test i P5);
+- migreringsordning 107 → 108 → 110 verifierad med `inventory`;
+- kapitalreservation, likvidation (inkl. tunn orderbok och insolvens) och
+  funding (inkl. efter stängning) verifierade mot PostgreSQL;
+- futures-workern körs under watchdog (P10) och avstämningen är ren;
+- migration 108 körs först efter ägarens separata godkännande.
+
+## 7. Databasplan
+
+1. Verifiera 106 och 107 med `inventory` (ledgerrader och schemafakta).
+2. 108 körs med `--apply-explicit 108_futures_paper_execution.sql
+   --acknowledge-legacy-ledger` först efter ägarens separata godkännande.
+3. 109, 110, 111 enligt integrationsordningen. Alla additiva, inga
+   uppdateringar av befintliga rader, en fil per PR, recovery-plan i PR:en,
+   kontroll av öppna positioner och ordrar före körning.
+
+## 8. Driftsättning
+
+Bara berörda tjänster uppdateras, från en egen release under
+`/opt/tradingcenter/releases/<sha>`, med kopia av drop-in-filen före bytet och
+health check efteråt. API via `deploy-api` (verifierad rollback). P1–P3 berör
+colony och realtime-execution (en i taget, efter kontroll av öppna ordrar);
+P7/P8 bara research-runner; P9 bara API och frontend. Futures-workern startas
+inte utan ägarbeslut. PAPER-exekveringen startas aldrig om för research eller
+gränssnitt.
+
+## 9. Acceptanskriterier
+
+1. Ett beslut prissatt på en börs, marknadstyp eller ett instrument och bokat
+   på ett annat avvisas med `NO_EXECUTION`; tester för varje kombination av
+   Kraken/OKX och spot/futures.
+2. Saknat eller gammalt OKX-pris ger avslag utan Kraken-reserv; saknat futures
+   mark ger `NO_NEW_FUTURES_ENTRY`; stängning följer reservpolicyn.
+3. Varje fill har börs, marknadstyp, instrument, prisobservationens id,
+   protokollversion och koppling till riskutvärderingen; ett skrivskyddat
+   kontrollskript hittar inga rader utan.
+4. Växling ändrar aldrig ett orderpris; varje växlad summa pekar på en sparad
+   kursobservation.
+5. Kraken Spot ger samma beslut, fills och kassa före och efter
+   (regressionstester mot fixturer).
+6. LONG och SHORT öppnas, stängs, stoppas (stop-loss/take-profit på mark) och
+   likvideras korrekt; alla befintliga skydd gäller futures-ökningar.
+7. Inga höjda gränser; inga futures-, SHORT- eller LIVE-aktiveringar
+   (aktiveringsskyddstesterna utökas, tas aldrig bort).
+8. Kraken-kontrollpunkterna i research är byte-identiska efter P7.
+
+## 10. Rör inte
+
+- **Alltid**: migrationerna 001–108 (bara nya migrationer);
+  `trading_permissions.py`, `scripts/agent_trading_permissions.py` och hårda
+  hävstångstaket 3; `autonomous_trader_risk_policy.py` och Agent #1:s
+  aktivering/rollback/bootstrap; grindarna i `paper_activation.py`;
+  `deploy/api_release_switch.py`, `apply-postgres-migrations.sh`,
+  `deploy-vps.yml` (utom P0:s `inventory`-läge); `/etc/tradingcenter/.env`,
+  drop-in-filerna, `/opt/tradingcenter/app`; `capability_repair_policy.py`;
+  andra projekt på VPS:en.
+- **Etapp 1–2**: research-filer, kontrollpunkter, frontend.
+- **Etapp 3**: `realtime_execution.py`, colonys exekvering, `risk.py`-trösklar,
+  kapitalfunktionerna.
+- **Etapp 4**: all handelslogik.
+
+## Öppet efter P0 (fylls i av `inventory`)
+
+- Migration 106 och 107 på VPS:en; ledgerns status för 108.
+- Release per worker och om någon tjänst kör ofäst från `/opt/tradingcenter/app`
+  (troligt för `okx-venue-observer`, `research-review`, `watchdog`,
+  `knowledge-*`).
+- Flaggor: `MARKET_DATA_PROVIDER`, `OKX_PAPER_CUTOVER_ENABLED`, futures-flaggor,
+  Agent #1-flaggor.
+- Öppna positioner per marknadstyp, ofärdiga ordrar, futures-behörigheter,
+  reserverad marginal, Agent #1:s aktiva generation.
+- OKX EEA:s USDC-instrument (underlag för alternativ B i växlingsfrågan).

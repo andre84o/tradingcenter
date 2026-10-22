@@ -570,6 +570,11 @@ i andra systemd-tjänster.
 
 ## 16. Första leverans: inventeringsrapport
 
+Levererad som P0 i `docs/multi-venue-inventory.md` (verifierat nuläge,
+ägarens beslut 2026-10-22, växlingsutredning, ägarmatris och
+integrationsordning). Den rapporten gäller före statusuppgifterna i det här
+dokumentet.
+
 Innan någon kod skrivs tar samordnaren fram en samlad rapport med:
 
 1. **Current State:** vad som faktiskt är byggt, mergat och driftsatt.
