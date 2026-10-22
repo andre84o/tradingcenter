@@ -1244,8 +1244,8 @@ or skipped for missing data); a failed block holds the rest, so the
 holdout always runs last. A block left `running` (orphaned) or interrupted
 by a stop goes back to `pending` at most `MAX_AUTO_RESUMES` (2) times and
 reuses its checkpoints; any other failure stays failed for "Kör igen".
-"Kör nu" marks every pending block of the batch; "Ta bort" removes a batch
-only while no block has a result; operator deletion (docs/deletion.md)
+"Kör nu" marks every pending block of the batch; "Ta bort" is shown only
+while no block has a result and uses the operator deletion below; operator deletion (docs/deletion.md)
 removes a finished batch as a whole when no later generation depends on it
 and none of its candidates is protected.
 
