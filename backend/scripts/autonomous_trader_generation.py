@@ -12,6 +12,11 @@ Generation changes need an explicit operator decision:
         --operator-approved --reason "..."
     $PY scripts/autonomous_trader_generation.py rollback \\
         --operator-approved --reason "..."
+    $PY scripts/autonomous_trader_generation.py requeue <validation_run_id> \\
+        --operator-approved --reason "..."
+
+``requeue`` puts one ``failed`` validation run back in the research-runner
+queue with the same parent and children (for example after a code fix).
 
 ``activate`` accepts only a version the research runner VALIDATED against
 exactly the currently active genome, and only while she is flat and not
@@ -51,7 +56,9 @@ async def main() -> int:
     memory.add_argument("--limit", type=int, default=20)
     activate = sub.add_parser("activate")
     activate.add_argument("version_id")
-    for command in (activate, sub.add_parser("rollback")):
+    requeue = sub.add_parser("requeue")
+    requeue.add_argument("run_id")
+    for command in (activate, sub.add_parser("rollback"), requeue):
         command.add_argument("--operator-approved", action="store_true")
         command.add_argument("--reason", required=True)
     args = parser.parse_args()
@@ -132,6 +139,15 @@ async def main() -> int:
     if not args.operator_approved:
         print("refused: --operator-approved is required")
         return 2
+    if args.command == "requeue":
+        row = await repository.requeue_failed_validation(
+            agent_id=agent_id, run_id=args.run_id
+        )
+        if row is None:
+            print("refused: no failed validation run with that id")
+            return 2
+        _print({**row, "reason": args.reason})
+        return 0
     try:
         if args.command == "activate":
             active = await repository.activate(

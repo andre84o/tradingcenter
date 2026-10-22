@@ -456,6 +456,31 @@ class PostgresAutonomousTraderRepository:
                 await conn.commit()
                 return int(cur.rowcount or 0)
 
+    async def requeue_failed_validation(
+        self, *, agent_id: UUID | str, run_id: UUID | str
+    ) -> dict[str, Any] | None:
+        """Put one failed run back in the queue (operator only).
+
+        Only a ``failed`` run of this agent; its parent and children are
+        unchanged, so the validation compares exactly the same genomes.
+        """
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.autonomous_trader_validation_runs
+                       set status = 'queued', error = null,
+                           completed_at = null, lease_owner = null,
+                           lease_expires_at = null
+                     where id = %s and agent_id = %s and status = 'failed'
+                    returning id, status, attempts
+                    """,
+                    (run_id, agent_id),
+                )
+                row = await cur.fetchone()
+                await conn.commit()
+                return dict(row) if row is not None else None
+
     async def get_versions_by_id(
         self, *, version_ids: list[UUID | str]
     ) -> dict[str, dict[str, Any]]:

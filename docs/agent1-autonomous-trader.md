@@ -212,7 +212,9 @@ evidence into seed research.
    `SUCCESS` and `EVIDENCE_SUPPORTED`; the others are `REJECTED`. The result
    is written to memory as an experiment and a lesson. A run interrupted on an
    in-progress experiment fails closed (status `failed`) instead of being
-   retried automatically.
+   retried automatically; the operator can put a failed run back in the
+   queue with `requeue <validation_run_id> --operator-approved --reason
+   "..."` (same parent and children, nothing else changes).
 3. **Activation — operator only**:
    `backend/scripts/autonomous_trader_generation.py activate <version_id>
    --operator-approved --reason "..."`. Requires `VALIDATED`, validated
@@ -223,6 +225,16 @@ evidence into seed research.
    the previously active genome (also with an open position: the position
    keeps the stop and target from its entry).
 5. `status`, `diff <version_id>` and `memory` are read-only.
+
+Fix 2026-10-22: the first production validation run
+(`522e4aec-…`, `knowledge_bank_exit_reference`, G1 candidate
+`take_profit_rr` 2.4 → 2.2) failed with `ValueError: Base timeframe must
+exist in the supplied candle sets`. Walk-forward steps on 1m base candles
+but loaded only her weighted timeframes (5/15/60m). `autonomous_trader_v1`
+now declares 1m as a required timeframe (`strategy_registry.py`), so replay
+always loads it; PAPER already has 1m. No genome, threshold or risk value
+changed. After the fix is released to the research-runner, the run is
+requeued with the command above.
 
 Versions and events are append-only; the active genome is the target of the
 latest `ACTIVATED`/`ROLLED_BACK` event. Identity, capital, account,

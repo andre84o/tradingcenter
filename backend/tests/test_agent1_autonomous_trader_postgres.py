@@ -98,7 +98,16 @@ def test_generations_activation_rollback_and_memory():
         assert claimed["id"] == run["id"]
         assert await repo.claim_next_validation(agent_id=agent_id, worker_id="w2", lease_minutes=5) is None
         assert await repo.release_worker_leases(worker_id="w1") == 1
+        # A failed run (e.g. a code bug) can be requeued by the operator only
+        # while it is failed, and only for this agent.
         claimed = await repo.claim_next_validation(agent_id=agent_id, worker_id="w1", lease_minutes=5)
+        assert await repo.requeue_failed_validation(agent_id=agent_id, run_id=claimed["id"]) is None
+        await repo.fail_validation(run_id=claimed["id"], worker_id="w1", error="ValueError: x")
+        assert await repo.requeue_failed_validation(agent_id=other_id, run_id=claimed["id"]) is None
+        requeued = await repo.requeue_failed_validation(agent_id=agent_id, run_id=claimed["id"])
+        assert requeued["status"] == "queued"
+        claimed = await repo.claim_next_validation(agent_id=agent_id, worker_id="w1", lease_minutes=5)
+        assert claimed["id"] == run["id"] and claimed["error"] is None
         await repo.complete_validation(
             run_id=claimed["id"], worker_id="w1", plan={"p": 1},
             result={"decision": "CHILD_CONFIRMED_ON_HOLDOUT_AGAINST_PARENT",

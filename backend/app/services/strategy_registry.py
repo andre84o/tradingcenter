@@ -78,7 +78,9 @@ AUTONOMOUS_TRADER_V1 = StrategyDefinition(
         "Agent #1 own closed-candle indicator strategy without News, Macro, "
         "Chief Trader, Critic or AI-confidence inputs."
     ),
-    required_timeframes=(),
+    # Walk-forward steps on 1m base candles (and PAPER always has 1m), so
+    # replay must load them even when no 1m weight is selected.
+    required_timeframes=(1,),
     research_only=False,
 )
 

@@ -1099,7 +1099,7 @@ def test_her_genome_runs_in_faithful_replay_with_the_fixed_policy():
     genome.pop("higher_timeframe_entry_filter", None)
     result = run_multitimeframe_backtest(
         candle_sets={
-            tf: _candles(260, interval_minutes=tf, end=end) for tf in (5, 15, 60)
+            tf: _candles(260, interval_minutes=tf, end=end) for tf in (1, 5, 15, 60)
         },
         genome=genome,
         symbol="BTC/USD",
@@ -1118,3 +1118,30 @@ def test_her_genome_runs_in_faithful_replay_with_the_fixed_policy():
         notional = Decimal(trade["quantity"]) * Decimal(trade["entry_fill_price_usd"])
         cash_bound = max(Decimal("1000"), Decimal(result["ending_net_equity_usd"]))
         assert notional <= cash_bound * Decimal("0.05") + Decimal("0.5")
+
+
+def test_walk_forward_loads_the_1m_base_for_her_genome():
+    """Production 2026-10-22: validation failed with 'Base timeframe must
+    exist in the supplied candle sets' because only her weighted (5/15/60m)
+    timeframes were loaded while walk-forward steps on 1m."""
+    from tests.test_backtest import _candles
+    from app.services.backtest import replay_strategy_timeframes, run_multitimeframe_backtest
+    from app.services.walk_forward_runner import build_walk_forward_execution_protocol
+
+    genome = g0()
+    assert "1" not in genome["timeframe_weights"]
+    base = int(build_walk_forward_execution_protocol(Settings(_env_file=None))["base_interval_minutes"])
+    loaded = set(replay_strategy_timeframes(genome, "replay-decision-semantics-v2"))
+    assert base in loaded
+    end = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    result = run_multitimeframe_backtest(
+        candle_sets={tf: _candles(300, interval_minutes=tf, end=end) for tf in sorted(loaded)},
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=base,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("10"),
+        slippage_bps=Decimal("5"),
+        assumed_ai_cost_per_15m_usd=Decimal("0"),
+    )
+    assert result["evaluated_steps"] > 0
