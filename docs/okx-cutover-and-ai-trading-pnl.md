@@ -87,8 +87,20 @@ USD risk/decision snapshot records its native prices, FX bid/ask, time,
 source and conversion version. No 1:1 stablecoin assumption is allowed.
 
 The colony worker and real-time PAPER execution block when *any* legacy
-or unknown open PAPER position or unfinished PAPER order remains. The
-read-only preflight can run while Kraken is still active:
+or unknown open SPOT PAPER position or unfinished SPOT PAPER order remains.
+Since P1 of the multi-venue plan (`docs/multi-venue-inventory.md`,
+"ExecutionContext (P1)", on branch, not merged) the guard counts only
+`market_type = 'SPOT'` rows: FUTURES positions and orders have their own
+engine and OKX futures prices and no longer block the spot cutover. The
+start-up check also runs in the other direction: with
+`MARKET_DATA_PROVIDER=kraken`, colony and realtime execution refuse to start
+while an open SPOT position is in a USDC symbol (an OKX instrument), so a
+switch back to Kraken cannot value or close OKX positions with Kraken prices
+(`assert_spot_venue_preflight`, `assert_spot_positions_venue_compatible`).
+Every SPOT PAPER fill additionally requires an execution context whose venue,
+symbol, price source and bid/ask match the active venue; an OKX USDC price
+must carry its USDC/USD FX record. The read-only preflight can run while
+Kraken is still active:
 
 ```bash
 cd /opt/tradingcenter/app/backend

@@ -606,6 +606,9 @@ class _ColonyRepository:
         self.evaluations = []
         self.claimed = set()
 
+    async def assert_spot_positions_venue_compatible(self, *, venue):
+        self.spot_preflight_venue = venue
+
     async def ensure_seed_agents(self, **kwargs):
         return list(self.agents)
 

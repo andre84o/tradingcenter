@@ -18,6 +18,9 @@ class FakeColonyRepository:
         self.failed_cycles: list[str] = []
         self.completed_cycles = 0
 
+    async def assert_spot_positions_venue_compatible(self, *, venue):
+        self.spot_preflight_venue = venue
+
     async def ensure_seed_agents(self, **kwargs):
         return [self.agent]
 

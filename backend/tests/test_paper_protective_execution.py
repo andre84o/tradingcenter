@@ -6,6 +6,7 @@ from uuid import uuid4
 from app.domain.models import ExecutionMode
 from app.services import paper_protective_execution as protective_module
 from app.services.execution import PaperExecutionVenue
+from app.services.execution_context import build_spot_execution_context
 from app.services.paper_protective_execution import (
     execute_paper_protective_exit,
     protective_exit_reason,
@@ -122,6 +123,7 @@ def test_protective_exit_routes_through_execution_venue_and_fill_path(
     settings = SimpleNamespace(
         execution_mode=ExecutionMode.PAPER,
         exchange_provider="paper",
+        market_data_provider="kraken",
         paper_fee_bps=Decimal("0"),
         paper_slippage_bps=Decimal("0"),
         critic_high_risk_size_multiplier=Decimal("0.50"),
@@ -154,6 +156,16 @@ def test_protective_exit_routes_through_execution_venue_and_fill_path(
                 "market_observation_id": 123,
                 "source": "kraken_ws_v2",
             },
+            execution_context=build_spot_execution_context(
+                venue="kraken",
+                symbol="BTC/USD",
+                reference={
+                    "last_price": Decimal("94"),
+                    "bid_price": Decimal("94"),
+                    "market_observation_id": 123,
+                    "source": "kraken_ws_v2",
+                },
+            ),
         )
     )
 
@@ -167,3 +179,6 @@ def test_protective_exit_routes_through_execution_venue_and_fill_path(
     assert fill.action.value == "close"
     assert fill.position_quantity_after == Decimal("0")
     assert repository.equity_refreshes == 1
+    stored = repository.saved_decisions[0]["market_snapshot"]
+    assert stored["execution_context"]["venue"] == "kraken"
+    assert stored["execution_context"]["market_observation_id"] == 123

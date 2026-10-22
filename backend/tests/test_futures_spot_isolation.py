@@ -56,8 +56,19 @@ def _settings(fee="40", slippage="5"):
     return SimpleNamespace(
         execution_mode="paper",
         exchange_provider="paper",
+        market_data_provider="kraken",
         paper_fee_bps=D(fee),
         paper_slippage_bps=D(slippage),
+    )
+
+
+def _kraken_context(price="100"):
+    from app.services.execution_context import build_spot_execution_context
+
+    return build_spot_execution_context(
+        venue="kraken",
+        symbol="BTC/USD",
+        reference={"last_price": D(price), "source": "kraken_ws_v2"},
     )
 
 
@@ -116,6 +127,7 @@ def _buy(account, notional="500", settings=None):
             decision_id=uuid4(),
             approval=_approval(TradeAction.BUY, notional),
             settings=settings or _settings(),
+            execution_context=_kraken_context(),
         )
     )
     return executed, repository.applied
@@ -184,6 +196,7 @@ def test_venue_sell_unaffected_by_reserved_margin():
                 decision_id=uuid4(),
                 approval=_approval(TradeAction.CLOSE, "500"),
                 settings=_settings(),
+                execution_context=_kraken_context(),
             )
         )
         assert executed is True
@@ -209,6 +222,7 @@ def test_protective_exit_never_acts_on_futures_rows():
             execution_price=D("1"),
             settings=_settings(),
             source="test",
+            execution_context=None,
         )
     ) is False
 

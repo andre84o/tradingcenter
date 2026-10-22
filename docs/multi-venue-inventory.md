@@ -16,6 +16,11 @@ från Actions-loggar. Det som fortfarande är UNKNOWN verifieras med det nya
 skrivskyddade läget `inventory` i "Deploy VPS" (`docs/manual-vps-deploy.md`)
 när ägaren har installerat det.
 
+**P1 (börsidentitet och spärr mellan beslut och order): IMPLEMENTED på branch
+`claude/p1-venue-identity`, inte mergad och inte driftsatt.** Kontraktet står
+i avsnittet "ExecutionContext (P1)" nedan. Raderna i avsnitt 1–3 beskriver
+`main` före P1; där P1 ändrar något står det i klartext.
+
 ## Ägarens beslut 2026-10-22
 
 1. **Kraken och OKX ska kunna arbeta samtidigt** (Kraken Spot, OKX Spot,
@@ -73,7 +78,8 @@ när ägaren har installerat det.
   SPOT-CHECK kräver `venue IS NULL` och `instrument_id IS NULL`
   (`107:50-66, 93-111, 205-215`). En OKX Spot-rad kan i dag inte bära sin börs.
 - Ingen kontroll att beslutets prisbörs är orderns börs; exekveringen får varken
-  börs eller prisreferens (`execution.py:118-131`).
+  börs eller prisreferens (`execution.py:118-131`). *P1: åtgärdat för SPOT
+  PAPER med `ExecutionContext` (branch, inte mergad).*
 - Ingen exekveringsprotokollversion och ingen koppling från order till
   riskutvärdering.
 - Futures-fills saknar koppling till den `futures_market_snapshots`-rad de
@@ -81,7 +87,8 @@ när ägaren har installerat det.
   (`futures_paper_repository.py:492-500`).
 - Spärren vid byte av börs finns bara in till OKX
   (`assert_okx_paper_cutover_ready`, `postgres_repositories.py:1576`) och
-  räknar felaktigt med futures-positioner.
+  räknar felaktigt med futures-positioner. *P1: spärr åt båda hållen och bara
+  SPOT-rader (branch, inte mergad).*
 
 **Marknadsdata**
 
@@ -154,7 +161,8 @@ Det som måste byggas innan Kraken och OKX körs samtidigt (beslut 1):
 1. **Byte av börs med öppna positioner**: SPOT-positioner saknar börs. Ett byte
    tillbaka till Kraken har ingen spärr; positionerna skulle värderas och
    stängas med den nya börsens priser (stoppas i dag bara av att symbolen
-   saknar pris).
+   saknar pris). *P1: colony och realtime-execution startar inte när en öppen
+   SPOT-position inte kan prissättas av den aktiva börsen, åt båda hållen.*
 2. **Samma symbolsträng på två börser** krockar på `paper_positions`
    primärnyckel `(agent_id, symbol)` (`001:140`) och på en öppen episod per
    `(agent_id, symbol)` (`068:14`).
@@ -235,6 +243,122 @@ Delade gränssnitt som fastställs (A) innan B–F implementerar:
   futures stop-loss/take-profit och snapshot-koppling (C), 111 research-börs
   (E); en fil per PR, i manifestordning.
 
+## ExecutionContext (P1)
+
+Status: **IMPLEMENTED på branch `claude/p1-venue-identity`, inte mergad, inte
+driftsatt.** Ingen migration, inga nya tabeller, ingen ändring av
+`apply_fill`-raderna (SPOT bokförs fortfarande med `exchange='paper'`), av
+riskgränser, LIVE, futures, behörigheter, Agent #1, research eller frontend.
+Samtidig Kraken + OKX-handel aktiveras inte; processen har fortfarande en
+global börs (`MARKET_DATA_PROVIDER`).
+
+Modul: `backend/app/services/execution_context.py`
+(`EXECUTION_CONTEXT_VERSION = "venue-execution-context-v1"`).
+
+**Objektet** (`ExecutionContext`, fryst dataklass, `to_snapshot()` /
+`from_snapshot()` JSON-säkert):
+
+| Fält | Innehåll |
+| --- | --- |
+| `venue` | `kraken` eller `okx` (gemener) |
+| `market_type` | `MarketType.SPOT` (P1 bygger bara SPOT-kontexter) |
+| `symbol` | intern symbol (`BTC/USD`, `BTC/USDC`) |
+| `price_source` | observationens exakta `source`, aldrig ersatt med ett standardvärde |
+| `market_observation_id` | `realtime_market_observations.id` eller `null` (REST-reserven) |
+| `observed_at` | observationstid |
+| `bid`, `ask`, `last` | referenspriserna som beslut, Risk Guard och fill använder (för OKX de USD-normaliserade) |
+| `quote_currency`, `account_currency` | `USD`/`USD` för Kraken, `USDC`/`USD` för OKX |
+| `fx` | bara OKX: `native_*_usdc`, `fx_usdcusd_bid/ask`, `fx_source`, `fx_observed_at`, `quote_conversion_version`; tom för Kraken |
+| `protocol_version` | `venue-execution-context-v1` |
+
+**Källor** (`PRICE_SOURCE_IDENTITY`, explicit tabell; okänd källa har ingen
+börs och nekas):
+
+| `source` | Börs, marknadstyp | Var den uppstår |
+| --- | --- | --- |
+| `kraken_ws_v2` | kraken, SPOT | Kraken WebSocket v2 (`kraken_websocket.py`) |
+| `kraken` | kraken, SPOT | REST-reserven: `market_snapshots` saknar `source`, börsnyckeln används |
+| `okx_ws_v5_tickers` | okx, SPOT | OKX spot-ticker (`okx_ticker_websocket.py`) |
+| `okx_ws_v5_bbo_books5` | okx, SPOT | OKX bbo/books5 (`okx_websocket.py`) |
+| `okx` | okx, SPOT | REST-reserven för OKX |
+| `okx_rest_public` | okx, FUTURES | OKX futures REST (`okx_futures.py`); kan aldrig prissätta SPOT |
+
+**SPOT-symboler per börs** (`spot_symbol_venue_compatible`): symboler med `:`
+är aldrig SPOT; OKX SPOT är exakt `market_data/okx.py` `INSTRUMENTS`
+(`BTC/USDC`, `ETH/USDC`); Kraken SPOT är `BAS/KVOT` utom USDC-noterade. Skäl:
+med en global leverantör betyder en USDC-symbol OKX (cutovern är definierad
+som exakt `BTC/USDC,ETH/USDC`), och `paper_positions` saknar börskolumn före
+P2, så en Kraken-USDC-bok med samma symbolsträng kunde inte skiljas från OKX:s.
+
+**Spärren** (`assert_execution_matches_context`), obligatorisk i
+`PaperExecutionVenue.execute_approved` (nytt obligatoriskt nyckelargument
+`execution_context`) före varje SPOT PAPER-fill. Venue-objektets börs är
+`settings.market_data_provider` (`create_execution_venue`). Felkoder
+(`VenueIntegrityError.code`, stabila):
+
+| Kod | När |
+| --- | --- |
+| `execution_context_missing` | ingen kontext (eller inget `ExecutionContext`-objekt) |
+| `execution_context_version_unknown` | annan `protocol_version` |
+| `venue_mismatch` | kontextens börs är inte den exekverande börsen (Kraken-pris på OKX och tvärtom) |
+| `market_type_mismatch` | kontextens eller källans marknadstyp är inte orderns |
+| `symbol_mismatch` | kontexten prissatte en annan symbol |
+| `price_source_venue_mismatch` | källan är okänd eller tillhör en annan börs |
+| `symbol_not_tradable_on_venue` | symbolen är inte SPOT på börsen (futures-symbol, USDC på Kraken) |
+| `fx_reference_missing` | USDC-pris utan sparad USDC/USD-kurs i USD-bokföringen |
+| `execution_price_mismatch` | orderpriset är inte kontextens ask (BUY) eller bid (SELL/CLOSE); `last` bara när den sidan saknas i samma observation |
+
+Avslag: `execute_approved` returnerar `False` (anroparens vanliga "inte
+exekverad"-väg, kolonins loop och realtime-strömmen fortsätter) och loggar
+`[execution] NO_EXECUTION venue_integrity code=<kod> ...`. Ingen fill, ingen
+reserv till en annan börs.
+
+**Anropare** (alla bygger kontexten ur samma referens som beslutet, ingen
+omläsning):
+
+- colony `_latest_market_reference` bygger kontexten och lägger den i
+  marknadsreferensen under `execution_context`; `_execute_approved` och
+  skyddsreserven `_process_protective_exits` läser den därifrån (saknas den:
+  `execution_context_missing`). Livscykelns stängning går via
+  `_execute_approved`.
+- `realtime_execution.handle_ticker` bygger den ur tickern (`venue =
+  ticker.exchange`, `source = ticker.source`, den normaliserade referensen och
+  observations-id:t) och skickar den via `execute_paper_protective_exit`
+  (nytt obligatoriskt nyckelargument `execution_context`). Den skyddande
+  stängningen gör samma kontroll redan innan stängningsbeslutet sparas, så en
+  felaktig börs inte skriver ett beslut per ticker; venue-objektet kontrollerar
+  igen före fill.
+- `POST /v1/paper/execute` är en tillståndslös kalkylator (`execute_paper_order`
+  utan repository, konto eller persistens) och går inte via venue-objektet; den
+  är oförändrad. Backtesten anropar också bara `execute_paper_order`.
+
+**Proveniens utan migration:** kontextens snapshot sparas i beslutets
+befintliga `agent_decisions.market_snapshot` under nyckeln `execution_context`
+(colonybeslut, livscykelstängning, skyddande stängningar). Den ingår inte i
+`decision_context_fingerprint` (byggs bara av Intelligence-körning och
+Quant-snapshot-referenser), och ingen unik index eller trigger läser
+`market_snapshot`; befintliga nycklar (`source`, `price_usd`, `bid_price_usd`,
+`ask_price_usd`, `market_observation_id` …) är oförändrade.
+
+**Byte av leverantör, båda hållen** (`assert_spot_venue_preflight`, vid start
+av colony och realtime-execution): `kraken` kräver att ingen öppen
+SPOT-position har en symbol som Kraken inte kan prissätta (USDC);
+`okx` kör den befintliga `assert_okx_paper_cutover_ready` (FX-konverterare,
+äldre positioner, ofärdiga ordrar) och samma symbolkontroll.
+`assert_okx_paper_cutover_ready` och `assert_spot_positions_venue_compatible`
+räknar bara `market_type = 'SPOT'` (positioner och ordrar); FUTURES-rader
+blockerar inte spot-bytet. PostgreSQL krävs i drift; Supabase-repositoryt har
+en dokumenterad no-op (bara utveckling, OKX kräver PostgreSQL).
+
+Tester: `backend/tests/test_execution_context.py` (kontrakt, varje felkod,
+Kraken WS- och REST-källa ger exakt samma `PaperFill` som före P1 genom
+colonyns väg, realtime-stängning, preflight åt båda hållen, PostgreSQL-test att
+OKX-spärren ignorerar FUTURES-rader).
+
+Kvar till P2: börskolumner och protokollversion i schemat, `risk_evaluation_id`
+på order, mottagningstid och åldersspärr i prisuppslaget, egna
+växlingsobservationer.
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -245,7 +369,7 @@ tester; inget mergas utan ägarens godkännande.
 | --- | --- | --- | --- | --- |
 | 0 | **P0** | A + F | Den här rapporten; rättade statusrader; skrivskyddat `inventory`-läge i "Deploy VPS". | — |
 | 0b | (ägaren) | — | Installera `inventory`-läget, köra det och lägga in resultatet här (106/107/108, worker-releaser, flaggor, OKX USDC-instrument). | P0 |
-| 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. | 0b |
+| 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. **IMPLEMENTED på branch, inte mergad** (se "ExecutionContext (P1)"). | 0b |
 | 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. | P1 |
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. | P3 |

@@ -10,6 +10,11 @@ from app.domain.models import (
     TradeAction,
 )
 from app.domain.trading import MarketType
+from app.services.execution_context import (
+    ExecutionContext,
+    VenueIntegrityError,
+    assert_execution_matches_context,
+)
 from app.services.paper import execute_paper_order
 
 
@@ -79,6 +84,7 @@ class ExecutionVenue(Protocol):
         decision_id: Any,
         approval: Any,
         settings: Any,
+        execution_context: ExecutionContext | None,
     ) -> bool:
         ...
 
@@ -108,6 +114,21 @@ class PaperExecutionVenue:
         supports_partial_fills=False,
     )
 
+    def __init__(self, *, market_venue: str | None = None) -> None:
+        # The market-data venue whose prices this PAPER venue may fill at.
+        # Spot PAPER bookkeeping still writes exchange='paper' (P1 changes no
+        # rows); the venue only gates which price identity is accepted.
+        self.market_venue = (
+            str(market_venue).strip().lower() if market_venue else None
+        )
+
+    def configured_market_venue(self, settings: Any) -> str:
+        if self.market_venue:
+            return self.market_venue
+        return str(
+            getattr(settings, "market_data_provider", "") or ""
+        ).strip().lower()
+
     async def execute_approved(
         self,
         *,
@@ -118,6 +139,7 @@ class PaperExecutionVenue:
         decision_id: Any,
         approval: Any,
         settings: Any,
+        execution_context: ExecutionContext | None,
     ) -> bool:
         if not approval.approved or not approval.approved_action:
             return False
@@ -126,6 +148,34 @@ class PaperExecutionVenue:
             action=approval.approved_action,
             order_type="market",
         )
+
+        # Mandatory venue integrity check before any SPOT PAPER fill
+        # (docs/multi-venue-masterplan.md section 2). A missing or
+        # inconsistent context is NO_EXECUTION, never a default and never a
+        # price from another exchange. Refusal returns False (the caller's
+        # "not executed" path) and is logged with a stable code.
+        venue = self.configured_market_venue(settings)
+        try:
+            assert_execution_matches_context(
+                execution_context,
+                venue=venue,
+                symbol=symbol,
+                market_type=MarketType.SPOT,
+                action=approval.approved_action,
+                execution_price=market_price_usd,
+            )
+        except VenueIntegrityError as exc:
+            print(
+                "[execution] NO_EXECUTION venue_integrity "
+                f"code={exc.code} agent={agent.get('id')} "
+                f"decision_id={decision_id} symbol={symbol} "
+                f"venue={venue or '<none>'} "
+                f"context_venue="
+                f"{getattr(execution_context, 'venue', None) or '<none>'} "
+                f"detail={exc.message}",
+                flush=True,
+            )
+            return False
 
         account = await repository.get_account(agent["id"])
         position = await repository.get_position(
@@ -203,7 +253,12 @@ def create_execution_venue(settings: Any) -> ExecutionVenue:
                 "PAPER execution provider is not implemented: "
                 f"{provider or '<empty>'}"
             )
-        return PaperExecutionVenue()
+        return PaperExecutionVenue(
+            market_venue=str(
+                getattr(settings, "market_data_provider", "") or ""
+            ).strip().lower()
+            or None
+        )
 
     raise ExecutionVenueError(
         f"{mode.value.upper()} execution provider is not implemented: "

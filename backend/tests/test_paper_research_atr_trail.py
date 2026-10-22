@@ -37,6 +37,21 @@ from tests.test_paper_research_max_hold import _trend_v3_genome
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
 
+def _kraken_market_reference(symbol, price):
+    """A Kraken REST-fallback reference with its venue execution context."""
+    from app.services.execution_context import build_spot_execution_context
+
+    return {
+        "price_usd": str(price),
+        "source": "kraken",
+        "execution_context": build_spot_execution_context(
+            venue="kraken",
+            symbol=symbol,
+            reference={"last_price": price, "source": "kraken"},
+        ).to_snapshot(),
+    }
+
+
 
 def _policy_genome(policy: dict) -> dict:
     return {**_trend_v3_genome(), "research_exit_policy": policy}
@@ -248,6 +263,7 @@ async def _exercise_ratchet() -> None:
         price=price,
         decision_id=decision_id,
         approval=approval,
+        market_reference=_kraken_market_reference("BTC/USD", price),
     ) is True
     try:
         position = await colony.get_position(

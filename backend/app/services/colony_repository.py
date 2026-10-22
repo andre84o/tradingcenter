@@ -61,6 +61,20 @@ class SupabaseColonyRepository:
             return None
         return response.json()
 
+    async def assert_spot_positions_venue_compatible(
+        self, *, venue: str,
+    ) -> None:
+        """No-op on the Supabase backend (development only).
+
+        Production runs DATABASE_BACKEND=postgres, whose repository enforces
+        the two-way SPOT venue preflight. The Supabase schema is not kept in
+        step with the PostgreSQL migrations (no ``market_type`` guarantee),
+        and OKX PAPER already requires PostgreSQL (``config.py``), so only
+        the Kraken direction can reach this method. Execution itself is still
+        guarded by the mandatory ``ExecutionContext`` check.
+        """
+        return None
+
     async def ensure_seed_agents(
         self,
         *,

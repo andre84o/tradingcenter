@@ -28,6 +28,12 @@ from app.services.lifecycle_v2 import (
     reproduction_eligible_v1,
 )
 from app.services.execution import create_execution_venue
+from app.services.execution_context import (
+    ExecutionContext,
+    VenueIntegrityError,
+    assert_spot_venue_preflight,
+    build_spot_execution_context,
+)
 from app.services.experience_recall import (
     DEFAULT_CANDIDATE_LIMIT,
     build_runtime_experience_recall,
@@ -285,16 +291,42 @@ async def _latest_market_reference(
             snapshot["market_observation_id"] = int(
                 reference["market_observation_id"]
             )
+        # The venue identity of this exact reference travels with the
+        # decision to the order (docs/multi-venue-masterplan.md section 2).
+        # The raw source is recorded, never defaulted: a reference without a
+        # known source is refused at execution, not here.
+        snapshot["execution_context"] = build_spot_execution_context(
+            venue=exchange,
+            symbol=symbol,
+            reference=reference,
+        ).to_snapshot()
         return price, snapshot
 
     price = await repository.get_latest_market_price(
         exchange=exchange,
         symbol=symbol,
     )
+    # This branch reads market_snapshots keyed by the exchange itself, so
+    # the exchange is the observation's source.
     return price, {
         "price_usd": str(price),
         "source": exchange,
+        "execution_context": build_spot_execution_context(
+            venue=exchange,
+            symbol=symbol,
+            reference={"last_price": price, "source": exchange},
+        ).to_snapshot(),
     }
+
+
+def _execution_context_from_reference(
+    market_reference: dict[str, Any] | None,
+) -> ExecutionContext | None:
+    """The context recorded with the decision's own market reference."""
+    snapshot = (market_reference or {}).get("execution_context")
+    if snapshot is None:
+        return None
+    return ExecutionContext.from_snapshot(snapshot)
 
 
 def _market_reference_age_seconds(
@@ -976,6 +1008,20 @@ async def _execute_approved(
     if not approval.approved or not approval.approved_action:
         return False
 
+    try:
+        execution_context = _execution_context_from_reference(
+            market_reference
+        )
+    except VenueIntegrityError as exc:
+        print(
+            "[colony] NO_EXECUTION venue_integrity "
+            f"code={exc.code} agent={agent.get('id')} "
+            f"decision_id={decision_id} symbol={symbol} "
+            f"detail={exc.message}",
+            flush=True,
+        )
+        return False
+
     execution_price = _execution_reference_price(
         action=approval.approved_action,
         fallback_price=price,
@@ -991,6 +1037,7 @@ async def _execute_approved(
         decision_id=decision_id,
         approval=approval,
         settings=settings,
+        execution_context=execution_context,
     )
 
 
@@ -1029,6 +1076,19 @@ async def _process_protective_exits(
                 fallback_price=price,
                 market_reference=market_reference,
             )
+            try:
+                execution_context = _execution_context_from_reference(
+                    market_reference
+                )
+            except VenueIntegrityError as exc:
+                print(
+                    "[colony] NO_EXECUTION venue_integrity "
+                    f"code={exc.code} agent={agent.get('id')} "
+                    f"symbol={symbol} path=colony_fallback "
+                    f"detail={exc.message}",
+                    flush=True,
+                )
+                continue
             if await execute_paper_protective_exit(
                 repository=repository,
                 agent=agent,
@@ -1040,6 +1100,7 @@ async def _process_protective_exits(
                 now=now,
                 source="colony_fallback",
                 market_reference=market_reference,
+                execution_context=execution_context,
             ):
                 closed += 1
     return closed
@@ -1382,9 +1443,10 @@ async def run_once() -> None:
         swing_max_hold_minutes=settings.swing_max_hold_minutes,
     )
     exchange = settings.market_data_provider.lower()
-    if exchange == "okx":
-        # Before any protective-exit processing or new agent decision.
-        await colony.assert_okx_paper_cutover_ready()
+    # Before any protective-exit processing or new agent decision: refuse
+    # to start when an open SPOT position cannot be priced by the active
+    # venue (both directions; the OKX direction keeps its cutover guard).
+    await assert_spot_venue_preflight(colony, exchange)
 
     protective_closed = await _process_protective_exits(
         repository=colony,

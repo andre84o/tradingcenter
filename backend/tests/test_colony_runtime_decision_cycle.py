@@ -21,6 +21,9 @@ class FakeColonyRepository:
         self.completed_contexts: list[str] = []
         self.failed_contexts: list[str] = []
 
+    async def assert_spot_positions_venue_compatible(self, *, venue):
+        self.spot_preflight_venue = venue
+
     async def ensure_seed_agents(self, **kwargs):
         return [self.agent]
 

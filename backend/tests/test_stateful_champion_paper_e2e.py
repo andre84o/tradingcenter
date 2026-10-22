@@ -49,6 +49,21 @@ from app.workers.colony import (
     _risk_context,
 )
 
+def _kraken_market_reference(symbol, price):
+    """A Kraken REST-fallback reference with its venue execution context."""
+    from app.services.execution_context import build_spot_execution_context
+
+    return {
+        "price_usd": str(price),
+        "source": "kraken",
+        "execution_context": build_spot_execution_context(
+            venue="kraken",
+            symbol=symbol,
+            reference={"last_price": price, "source": "kraken"},
+        ).to_snapshot(),
+    }
+
+
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
@@ -701,6 +716,9 @@ async def _exercise_stateful_champion_e2e() -> None:
         ),
         decision_id=decision_id,
         approval=approval,
+        market_reference=_kraken_market_reference(
+            symbol, Decimal(candles[6]["close"])
+        ),
     ) is True
 
     persisted_audit = (
