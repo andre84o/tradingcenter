@@ -18,6 +18,7 @@ from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
 from app.services.historical_data import HistoricalDataRepositoryError, _utc
 from app.services.intelligence_repository import IntelligenceRepositoryError
+from app.services.futures_paper_repository import PostgresFuturesPaperMixin
 from app.services.execution_order_state import (
     validate_execution_order_status_transition,
 )
@@ -1542,7 +1543,7 @@ def _normalize_baseline_rows(rows: Any) -> list[dict[str, Any]]:
     return baselines
 
 
-class PostgresColonyRepository(_PostgresBase):
+class PostgresColonyRepository(PostgresFuturesPaperMixin, _PostgresBase):
     def __init__(
         self, *, database_url: str, paper_fx_converter: Any | None = None,
     ) -> None:
