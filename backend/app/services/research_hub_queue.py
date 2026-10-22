@@ -445,11 +445,14 @@ def add_profile_test(
             symbol=symbol,
             existing_ids={e["id"] for e in payload["entries"]},
             lab_profiles=lab_profiles,
-            include_holdout=not chain_saw_holdout(
-                payload,
-                strategy_family=resolved["strategy_family"],
-                proposal_id=resolved.get("strategy_lab_proposal_id"),
-                chains=chains,
+            include_holdout=not (
+                resolved.get("development_only")
+                or chain_saw_holdout(
+                    payload,
+                    strategy_family=resolved["strategy_family"],
+                    proposal_id=resolved.get("strategy_lab_proposal_id"),
+                    chains=chains,
+                )
             ),
         )
         added = now_iso()
