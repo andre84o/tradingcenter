@@ -1458,17 +1458,20 @@ async def run_once() -> None:
         )
         if shared_inputs_ready else {}
     )
-    await _update_research_trailing_stops(
-        repository=colony,
-        agents=agents,
-        quant_context=runtime_quant_context,
-        exchange=exchange,
-        now=cycle_now,
-        agent_quant_contexts={
-            agent_id: run["quant_context"]
-            for agent_id, run in agent_intelligence_runs.items()
-        },
-    )
+    if shared_inputs_ready:
+        # The legacy agents retain their existing shared-data precondition.
+        # Without it, do not update their research trailing stops.
+        await _update_research_trailing_stops(
+            repository=colony,
+            agents=agents,
+            quant_context=runtime_quant_context,
+            exchange=exchange,
+            now=cycle_now,
+            agent_quant_contexts={
+                agent_id: run["quant_context"]
+                for agent_id, run in agent_intelligence_runs.items()
+            },
+        )
     cycle_intelligence_run = intelligence_run
     runtime_decision_context = _runtime_decision_context(
         intelligence_run_id=run_id,

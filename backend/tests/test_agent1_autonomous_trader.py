@@ -1083,7 +1083,7 @@ def test_her_genome_runs_in_faithful_replay_with_the_fixed_policy():
         "min_confidence": 0.2,
         "cooldown_minutes": 5,
     }
-    genome.pop("higher_timeframe_entry_filter")
+    genome.pop("higher_timeframe_entry_filter", None)
     result = run_multitimeframe_backtest(
         candle_sets={
             tf: _candles(260, interval_minutes=tf, end=end) for tf in (5, 15, 60)

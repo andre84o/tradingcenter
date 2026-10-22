@@ -231,16 +231,16 @@ written.
    nullable while preserving the foreign key for other agents.
 3. Release colony, learning, research-runner and API from a pinned release
    (`docs/staged-backend-release.md`).
-3. Look up her id: `select id, agent_number, lineage, generation from
+4. Look up her id: `select id, agent_number, lineage, generation from
    public.agents where agent_number = 1;` and confirm it is
    `conservative-day` G0.
-4. In `/etc/tradingcenter/.env`: `AGENT1_AUTONOMOUS_TRADER_ENABLED=true`,
+5. In `/etc/tradingcenter/.env`: `AGENT1_AUTONOMOUS_TRADER_ENABLED=true`,
    `AGENT1_AUTONOMOUS_TRADER_AGENT_ID=<uuid>`, optionally
    `AGENT1_AUTONOMOUS_LEARNING_ENABLED=true` and
    `AGENT1_AUTONOMOUS_VALIDATION_ENABLED=true`; restart the services that
    read them (colony, learning, research-runner). The Champion activation
    script reads the same env file, so the guard applies to it as well.
-5. Verify: `strategy_snapshot->'autonomous_trader'` on her decisions,
+6. Verify: `strategy_snapshot->'autonomous_trader'` on her decisions,
    `audit_snapshot->'autonomous_risk_policy'` on her risk evaluations, and
    `scripts/autonomous_trader_generation.py status`.
 
