@@ -46,6 +46,19 @@ them executes a backtest in the learning worker, mutates Risk Guard/PAPER
 behavior, promotes a Champion or grants LIVE authority. Do not relax the
 admission budgets or evidence floors to make a track produce output.
 
+## Agent #1 autonomous trader ownership
+
+The Agent #1 Autonomous Trader v1 (`docs/agent1-autonomous-trader.md`,
+default off) is split the same way: the colony owns her decisions and the
+G0 bootstrap, `tradingcenter-learning.service` owns her learning step
+(`AGENT1_AUTONOMOUS_LEARNING_ENABLED`), `tradingcenter-research-runner.service`
+owns validation of her children (`AGENT1_AUTONOMOUS_VALIDATION_ENABLED`,
+after candidate validation and closed-learning evolution). She is identified
+by `agents.id` and `agent_number`, never by lineage. Do not grant her
+rights to other agents, do not move her capital limits into her genome or
+relax `autonomous_trader_risk_policy.py`, and do not add automatic
+generation activation without a per-agent PAPER Shadow and rollback.
+
 ## Walk-forward execution
 
 - `RESEARCH_WALK_FORWARD_WORKERS` is hard-capped at 3.
@@ -154,6 +167,7 @@ documents that describe the affected area say what is now true. Concretely:
 | Research documents (whole PDF/EPUB books: section extraction, citations, cost caps) | `docs/research-document-books.md` (contract), then `docs/architecture.md`, "Document rule extraction". Sections are checkpointed in `research_document_section_analyses`; every call reserves its maximum cost first; document hypotheses and rules with missing parameters never reach candidate validation. |
 | Volatility Intelligence and Monte Carlo stress reports (research robustness) | `docs/research-robustness.md` (migration 104). Reports of **stored** experiments only, computed offline by the Test-Robot (`RESEARCH_ROBUSTNESS_REPORTS_ENABLED`, off by default) or `backend/scripts/run_research_robustness.py`, never in an API request; the API endpoint is read-only. Volatility values come from Quant's indicator code (`quant_volatility_series`) on closed candles, percentiles from earlier candles only; the states are labels, not strategy features. A Monte Carlo path is never a trade, evidence, an OOS window, a learning verdict or a promotion input; insufficient or unreconciled samples give `INSUFFICIENT_DATA`. Keep each walk-forward window's capital and period, and keep the fixed seed and resource limits. Discovery reads a profile only as `derived_analysis` attached to its experiment's existing evidence item (`attach_volatility_profiles`), never as a separate proof, never from the holdout or with unverified provenance, and never a Monte Carlo report. |
 | Deleting items from the dashboard | `docs/deletion.md`. One `deletion` field per list item, `POST …/delete` endpoints that re-check in the deleting transaction (409 with a reason code) and one `operator_deletions` row per deletion (migration 102); `backend/app/services/operator_deletion.py`. Research sources, Research Hub tests and Strategy Lab library strategies only; AI proposals are not deletable yet. Never anything protected or on the PAPER/LIVE side. |
+| Agent #1 Autonomous Trader (own strategy, fixed risk policy, memory, generations) | `docs/agent1-autonomous-trader.md` (migration 105). One agent by id + `agent_number`; no News/Macro/Chief/Critic dependency for her only; the fixed policy in `autonomous_trader_risk_policy.py` is outside her genome and applies also in replay; activation/rollback only via `backend/scripts/autonomous_trader_generation.py --operator-approved`; the global Champion upgrade refuses her as target. |
 | Running backend tests | From `backend/`: `pytest -q`. Integration tests need `TEST_DATABASE_URL`; CI applies all migrations to a fresh PostgreSQL first. |
 
 <!-- BEGIN:nextjs-agent-rules -->

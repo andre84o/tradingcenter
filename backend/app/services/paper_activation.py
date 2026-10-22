@@ -66,6 +66,19 @@ class ActivationAuthority:
     execution_authority: bool
 
 
+def autonomous_trader_protected(agent_id: Any) -> bool:
+    """Whether the global Champion flow must leave this agent alone."""
+    from app.config import get_settings
+
+    settings = get_settings()
+    if not getattr(settings, "agent1_autonomous_trader_enabled", False):
+        return False
+    configured = str(
+        getattr(settings, "agent1_autonomous_trader_agent_id", "") or ""
+    ).strip().lower()
+    return bool(configured) and str(agent_id).strip().lower() == configured
+
+
 def normalize_activation_status(value: Any) -> str:
     return str(value or "").strip().upper()
 
@@ -1032,6 +1045,14 @@ class PostgresPaperActivationRepository:
                                 raise PaperActivationError(
                                     "Champion upgrade cannot resolve the "
                                     "existing PAPER agent"
+                                )
+                            if autonomous_trader_protected(target_agent_id):
+                                # Agent #1 changes strategy only through her
+                                # own validated generations
+                                # (docs/agent1-autonomous-trader.md).
+                                raise PaperActivationError(
+                                    "Champion upgrade target is the Agent #1 "
+                                    "autonomous trader"
                                 )
 
                             await cur.execute(

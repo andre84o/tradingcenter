@@ -249,6 +249,15 @@ class Settings(BaseSettings):
     colony_max_daily_loss_pct: Decimal = Decimal("0")
     colony_max_total_exposure_pct: Decimal = Decimal("0")
 
+    # Agent #1 Autonomous Trader v1 (docs/agent1-autonomous-trader.md).
+    # One agent, identified by its persistent id AND agent_number; every
+    # other agent, LIVE and Research Replay are unaffected. All default off.
+    agent1_autonomous_trader_enabled: bool = False
+    agent1_autonomous_trader_agent_id: str = ""
+    agent1_autonomous_trader_agent_number: int = 1
+    agent1_autonomous_learning_enabled: bool = False
+    agent1_autonomous_validation_enabled: bool = False
+
     learning_enabled: bool = False
     learning_auto_paper_analysis_enabled: bool = False
     learning_auto_strategy_evolution_enabled: bool = False
@@ -1165,6 +1174,45 @@ class Settings(BaseSettings):
         if not 0 <= self.advisor_issue_ai_max_calls_per_issue_per_day <= 10:
             raise ValueError(
                 "ADVISOR_ISSUE_AI_MAX_CALLS_PER_ISSUE_PER_DAY must be between 0 and 10"
+            )
+        if self.agent1_autonomous_trader_enabled:
+            try:
+                UUID(str(self.agent1_autonomous_trader_agent_id).strip())
+            except ValueError as exc:
+                raise ValueError(
+                    "AGENT1_AUTONOMOUS_TRADER_ENABLED requires "
+                    "AGENT1_AUTONOMOUS_TRADER_AGENT_ID to be the agent UUID"
+                ) from exc
+            if self.agent1_autonomous_trader_agent_number < 1:
+                raise ValueError(
+                    "AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER must be positive"
+                )
+            if self.execution_mode != ExecutionMode.PAPER:
+                raise ValueError(
+                    "AGENT1_AUTONOMOUS_TRADER_ENABLED is PAPER-only"
+                )
+        if (
+            self.agent1_autonomous_learning_enabled
+            and not (
+                self.agent1_autonomous_trader_enabled
+                and self.learning_enabled
+            )
+        ):
+            raise ValueError(
+                "AGENT1_AUTONOMOUS_LEARNING_ENABLED requires "
+                "AGENT1_AUTONOMOUS_TRADER_ENABLED=true and LEARNING_ENABLED=true"
+            )
+        if (
+            self.agent1_autonomous_validation_enabled
+            and not (
+                self.agent1_autonomous_trader_enabled
+                and self.research_isolated_runner_enabled
+            )
+        ):
+            raise ValueError(
+                "AGENT1_AUTONOMOUS_VALIDATION_ENABLED requires "
+                "AGENT1_AUTONOMOUS_TRADER_ENABLED=true and "
+                "RESEARCH_ISOLATED_RUNNER_ENABLED=true"
             )
         if (
             self.research_auto_parameter_evolution_enabled

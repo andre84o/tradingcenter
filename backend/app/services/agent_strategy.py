@@ -869,8 +869,13 @@ def evaluate_agent_signal(
         list[dict[str, Any]],
     ] | None = None,
     runtime_score_normalization: str | None = None,
+    autonomous_trader_authorized: bool = False,
 ) -> AgentSignal:
     """Decide one symbol for one agent.
+
+    ``autonomous_trader_authorized`` is set by the colony only for the
+    verified Agent #1 identity; any other agent carrying an
+    ``autonomous_trader_v1`` genome holds (docs/agent1-autonomous-trader.md).
 
     ``runtime_score_normalization`` is passed by the PAPER colony and PAPER
     Shadow only. ``paper-nonzero-contributors-v3`` applies to a
@@ -889,6 +894,28 @@ def evaluate_agent_signal(
 
     definition = get_strategy_definition(genome)
     if definition.strategy_type != WEIGHTED_SIGNAL_V1.strategy_type:
+
+        if (
+            definition.strategy_type == "autonomous_trader_v1"
+            and not autonomous_trader_authorized
+        ):
+            return AgentSignal(
+                action=TradeAction.HOLD,
+                confidence=ZERO,
+                score=ZERO,
+                rationale=(
+                    "strategy_type=autonomous_trader_v1 requires the "
+                    "verified Agent #1 identity"
+                ),
+                snapshot={
+                    "strategy_type": definition.strategy_type,
+                    "autonomous_trader_authorized": False,
+                    "paper_entry_allowed": False,
+                    "deterministic_market_regime": (
+                        deterministic_regime
+                    ),
+                },
+            )
 
         if definition.research_only and not paper_execution_authorized:
             return AgentSignal(
