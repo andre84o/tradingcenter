@@ -95,6 +95,14 @@ candidates have identical 1h ATR stops and trails. Their tests are
 [`docs/multi-factor-trend-research.md`](docs/multi-factor-trend-research.md)
 for exact rules, warmup, limitations and the manual test workflow.
 
+The frozen 4h A v2 port and seven *isolated*, BTC/USD-only v3 experiments
+(ADX rising >25, 50% scale-out at +1.5R, 1.9 ATR trail, 96h max hold,
+3 ATR resistance room, 2.2 ATR fixed stop, two-closes-below-EMA20 exit)
+are separately selectable in Research Hub **after deployment**. None
+runs the previously exposed 2025–2026 holdout or queues itself on
+installation. Original v1/v2 candidates remain unchanged. Research only;
+see the multi-factor document for the per-variant contract and limits.
+
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 
 The existing Quant Engine exposes two research-only numeric snapshot
