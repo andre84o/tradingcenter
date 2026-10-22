@@ -13,6 +13,9 @@ const en = {
   waiting: "Shown when all {total} planned test windows are finished ({done}/{total}).",
   unavailable: "Not available for this test (it was run before the analysis existed, or a block has no analysis).",
   missingBlocks: "Blocks without analysis: {blocks}. The result is incomplete.",
+  dataGaps:
+    "Data gaps (reported, not filled): {candles} missing candles, {marks} position days marked without their own candle, {fills} fills without candle volume.",
+  dataGapsUnknown: "Data gaps not recorded for blocks {blocks} (analysed before gap reporting).",
   insufficientEvidence: "Insufficient Evidence",
   historical: "Historical evidence",
   simulated: "Stressed simulation",
@@ -109,6 +112,7 @@ const en = {
     active_days_below_60: "fewer than 60 days in the market",
     effective_observations_below_200: "fewer than 200 effective observations (dependent days)",
     tail_mostly_flat_days: "the tail is mostly days without a position",
+    mark_to_market_data_gaps: "too many position days without their own candle (data gaps)",
     blocks_missing: "a block has no analysis",
     trades_below_10: "fewer than 10 trades",
     trades_below_20: "fewer than 20 trades",
