@@ -25,6 +25,13 @@ import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live
 import { hubHash, jobState, jobTone, notifyStrategyLabBuilt, openInResearchHub } from "./research-hub-model";
 import { StrategyComparison } from "./strategy-comparison";
 import {
+  AiAnalysisBasisView,
+  AnalysisComparisonView,
+  AnalysisWaiting,
+  ResearchAnalysisPanel,
+} from "./research-analysis";
+import { analysisState, fmtPct } from "./research-analysis-model";
+import {
   STRATEGY_LAB_PROPOSALS_PATH,
   WORKFLOW_TABS,
   actionPath,
@@ -48,6 +55,9 @@ import {
   testFigures,
   type KnowledgeRef,
   type LabProposal,
+  type LabValidationAnalysis,
+  type TestLearning,
+  validationAnalyses,
   type ProposalAction,
   type ProposalsResponse,
   type WorkflowSection,
@@ -543,6 +553,8 @@ function ProposalCard({
         </div>
       )}
 
+      <LabValidationAnalyses p={p} />
+
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -678,6 +690,65 @@ function ProposalCard({
   );
 }
 
+// The combined validation analysis of each tested version (CVaR, liquidity
+// stress, regime performance), shown only once every planned test window of
+// that version finished; an improved version is compared with its original.
+function LabValidationAnalyses({ p }: { p: LabProposal }) {
+  const t = useT();
+  const ta = t.researchAnalysis;
+  const items = validationAnalyses(p);
+  if (items.length === 0) return null;
+  return (
+    <details data-testid="strategy-lab-validation-analyses" className="mt-2 text-xs text-slate-600">
+      <summary className="cursor-pointer font-medium" style={{ color: SAGE.ACCENT }}>
+        {ta.title} ({items.length})
+      </summary>
+      <div className="mt-1 space-y-2">
+        {items.map((item) => (
+          <LabValidationAnalysisItem key={item.batch_id} item={item} />
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function LabValidationAnalysisItem({ item }: { item: LabValidationAnalysis }) {
+  const t = useT();
+  const ta = t.researchAnalysis;
+  const tr = t.researchHub;
+  const view = analysisState(item);
+  return (
+    <div className="rounded-lg border p-2" style={{ borderColor: SAGE.BORDER }}>
+      <p className="flex flex-wrap items-center gap-1.5 text-slate-700">
+        <span className="font-medium">
+          {item.symbol} · {item.generation === 0 ? tr.batch.original : fill(tr.batch.generation, { n: item.generation })}
+        </span>
+        <Chip tone={view.state === "ready" ? "accent" : "neutral"}>
+          {(tr.batch.state as Record<string, string>)[item.state] ?? item.state}
+        </Chip>
+        <span className="text-slate-400">{fill(tr.batch.progress, item.progress)}</span>
+      </p>
+      <div className="mt-1">
+        {view.state === "waiting" ? (
+          <AnalysisWaiting done={view.done} total={view.total} />
+        ) : view.state === "unavailable" ? (
+          <p className="text-slate-500">{ta.unavailable}</p>
+        ) : (
+          <>
+            <ResearchAnalysisPanel analysis={item.analysis!} />
+            {item.generation > 0 && item.parent_comparison && (
+              <div className="mt-2">
+                <AnalysisComparisonView comparison={item.parent_comparison} />
+              </div>
+            )}
+            {item.ai && <AiAnalysisBasisView basis={item.ai.analysis_basis} risks={item.ai.risks} />}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function InProgress({ p, copied, onCopy }: { p: LabProposal; copied: boolean; onCopy: () => void }) {
   const t = useT();
   const w = t.lab.workflow;
@@ -762,6 +833,29 @@ function RefGroup({ title, refs }: { title: string; refs: KnowledgeRef[] }) {
   );
 }
 
+// What Research Learning recorded from the validation analysis.
+function LearningAnalysisLine({ a }: { a: TestLearning["research_analyses"] }) {
+  const ta = useT().researchAnalysis;
+  if (!a) return null;
+  const names = (list: string[] | undefined) =>
+    list && list.length ? list.map((n) => ta.regime.names[n] ?? n).join(", ") : ta.regime.none;
+  const risk = a.risk;
+  const stress = a.liquidity_stress;
+  return (
+    <p data-testid="strategy-lab-learning-analysis">
+      {ta.regime.best}: {names(a.regimes?.positive)} · {ta.regime.worst}: {names(a.regimes?.negative)} · {ta.risk.cvar}:{" "}
+      {risk?.status === "ok" ? fmtPct(risk.cvar_95_pct) : ta.insufficientEvidence} · {ta.stress.title}:{" "}
+      {stress?.status !== "ok"
+        ? ta.insufficientEvidence
+        : stress.edge_survives_all === null
+          ? ta.stress.noEdge
+          : stress.edge_survives_all
+            ? ta.stress.survives
+            : ta.stress.breaks}
+    </p>
+  );
+}
+
 // The research basis of one proposal: why it was created, what it used,
 // what speaks against it and what it must show to count as promising.
 function ResearchBasis({ p }: { p: LabProposal }) {
@@ -822,6 +916,9 @@ function ResearchBasis({ p }: { p: LabProposal }) {
             <p>
               {w.regimesFailed}: {t.learning!.regimes_failed.join(", ")}
             </p>
+          )}
+          {t.learning!.research_analyses && t.learning!.research_analyses.status !== "unavailable" && (
+            <LearningAnalysisLine a={t.learning!.research_analyses} />
           )}
           {(t.learning!.volatility_states_worked ?? []).length > 0 && (
             <p>

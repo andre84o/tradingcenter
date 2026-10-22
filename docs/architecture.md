@@ -1333,6 +1333,195 @@ this code (`--apply-explicit 103_research_validation_batches.sql
 --acknowledge-legacy-ledger`): the proposal queries use its columns and the
 new unique key.
 
+### Research risk analysis: CVaR, liquidity stress and regime performance
+
+**Status:** implemented 2026-10-22 in the repository (branch
+`claude/fervent-tesla-epnazq`); verified by unit, API-shape and frontend
+model tests and a rendered preview with synthetic data only. Not deployed,
+and no batch on production data has an analysis yet: a block gets one only
+when the Test-Robot's `diagnose` step runs this code, so tests that finished
+earlier show "unavailable". No migration. Research only; no PAPER, Risk
+Guard, Champion, promotion or LIVE authority, and no extra AI call.
+
+Three deterministic analyses of a finished test
+(`backend/app/services/research_risk_analysis.py`,
+`research-risk-analysis-v1`). They reuse what already exists and never run
+a backtest: the full walk-forward window results in
+`research_validation_checkpoints` (every trade with fills, fees, slippage
+and its decision-time regime) and the historical candles the `diagnose`
+step already loads.
+
+**Relation to the robustness reports** (`docs/research-robustness.md`,
+Volatility Intelligence and Monte Carlo Stress Testing v1). They are
+separate and complementary: Monte Carlo re-orders and re-sizes the stored
+trade outcomes (path risk, cost and degraded-market multipliers) per
+experiment; this analysis gives the time-based daily CVaR, the execution
+side of costs (spread, slippage, fees, partial and skipped fills on candle
+volume) and the per-batch, development-only regime evidence the batch AI
+and the Strategy Advisor read. Volatility Intelligence groups trades by
+realized-volatility state; Regime Performance by the decision-time
+six-state `primary_regime`. Both learnings are recorded side by side.
+
+**Where it runs.** `_trade_diagnosis_for` (step 5b runner, shared by all
+five runners and the v2 runner's own `diagnose`) calls `analyze_block`
+with the checkpointed windows and the candles of the backtest's base
+interval (`validation_summary.per_symbol[symbol].base_interval_minutes`,
+loaded with `load_research_timeframe_candles` when it differs from the
+signal timeframe, so synthesized timeframes use the shared synthesis). The
+result is the `research_analysis` key of the diagnose row (so `persist`
+stores it in the experiment's `summary.diagnosis`); the robot copies it per
+symbol into the queue result (`result.research_analysis`, current run only).
+A failure is stored as `{"status": "unavailable", "reason"}` and never
+changes the test outcome. Per block it stores the daily returns (integers in
+parts per million, about 2.5 KB a block), the stress sums per scenario and
+the per-regime sums, so blocks add up exactly.
+
+**Combined per batch** (`research_validation_batches.development_analysis`
+→ `research_risk_analysis.combine_blocks`): the development blocks only
+(1–4; 1m: its development and validation blocks). `combine_blocks` raises on
+a holdout block, so the holdout cannot reach an AI, a learning, a comparison
+or a ranking through it. A finished block without an analysis is reported
+in `missing_blocks` and makes the result `insufficient_evidence`, never a
+guess. `batch_summary` shows it as `development.analysis` only once
+`analysis_ready` (generation 0: all five blocks; generation 1+: its four
+development blocks) — the same moment the batch AI may analyse.
+
+**CVaR / Expected Shortfall.** Observation: the daily mark-to-market
+return of the window equity after fees and slippage (each window starts
+with its fresh capital, an open position is marked at the last closed
+candle of the UTC day minus its entry fee, a closed trade counts with its
+recorded net P&L). Trade results are a different distribution and are not
+mixed in. Historical simulation at 95 %: the tail is the worst
+`ceil(0.05 n)` days, VaR the best of them, CVaR their mean, both as
+positive daily loss percentages. `insufficient_evidence` (figures `null`,
+reasons listed) below 250 days, 10 tail days, 60 days with a position, 200
+effective observations (`n (1-ρ1)/(1+ρ1)` with the lag-1 autocorrelation,
+because multi-day holds make days dependent) or when the tail is mostly flat
+days. With sufficient evidence a 90 % moving-block bootstrap interval
+(500 resamples, fixed seed, block length max(n^(1/3), mean holding days))
+is added. `is_safety_rating` is always false: a favourable CVaR never
+classifies a strategy as safe, and no UI text calls one safe.
+
+**Liquidity stress.** Each trade is re-priced with its own recorded costs
+(slippage per side from its fills, the fee rate from its fees) plus the
+scenario's simulated assumptions; the quantity is kept (first-order stress)
+and the recorded net P&L stays the exact baseline (only the delta is
+simulated). Thinner liquidity uses the backtest's own model
+(`historical_liquidity.limit_fill_to_candle_liquidity`, the window's
+`max_volume_participation_pct`) on a reduced candle volume: an entry is
+filled in part, or not taken below `min_fill_fraction`; a non-protective
+exit remainder pays `unfilled_exit_penalty_bps` (protective exits are not
+volume-capped, as in the backtest). There is no historical order book, so
+"order book" degradation is simulated on candle volume. Defaults
+(`DEFAULT_STRESS_SCENARIOS`): `wider_spread` (+10 bps), `higher_slippage`
+(×3), `higher_fees` (×2), `thin_order_book` (volume ×0.25, +25 bps exit
+remainder), `partial_fills` (volume ×0.05, min fill 0.25, +50 bps),
+`combined_severe` (+20 bps, slippage ×2, fees ×1.5, volume ×0.25, +50 bps).
+`RESEARCH_LIQUIDITY_STRESS_SCENARIOS` (JSON list, validated at startup:
+known fields, bounds, unique names) replaces them. Per scenario: executable,
+partial and skipped trades, net P&L and its change against the normal
+backtest, execution costs, mean window return and the daily mark-to-market
+drawdown; `edge_survives` only when the normal result is positive. Fewer
+than 10 trades is `insufficient_evidence`. The stress never changes a
+strategy.
+
+**Regime performance.** Each trade belongs to the regime of its entry
+decision (`entry_market_regime.primary_regime` from
+`market_regime.classify_point_in_time_regime`, which reads snapshots built
+from candles closed before the decision; a test changes every later candle
+and checks the label is unchanged). A label without `point_in_time_only` is
+`unverified` and never evidence; the retrospective window labels
+(`classify_test_window_regime`) are not used here. Per regime: trades, net
+P&L after costs, costs, mean trade return with its t-statistic, win rate,
+windows with trades and the share of them positive, the worst within-window
+drawdown, and the net result of the earlier (development) and later
+(validation) blocks. `positive_evidence` needs ≥ 20 trades in ≥ 2 windows,
+t ≥ 1.645, a positive net result, ≥ half of the windows positive and both
+block halves positive with ≥ 5 trades each; `negative_evidence` needs
+t ≤ −1.645 and a negative net result; otherwise `no_clear_edge` or
+`insufficient_evidence` with the reasons. Only positive evidence lists a
+regime under `best`; insufficient evidence never becomes a recommendation.
+Blocks 1–4 were seen by the strategy chain, so every result carries
+`independent_validation: false`; final verification still needs unseen
+data or forward PAPER Shadow.
+
+**Comparison of generations.** `compare_generations` adds `analyses`
+(`compare_analyses`): CVaR (only when both are sufficient), the stress net
+P&L per scenario and the regime evidence of child and parent on the same
+blocks, `needs_verification: true`.
+
+**Batch AI analysis** (`research-batch-proposal-v2`). `analysis_payload`
+adds `analyses` (`ai_summary`: statuses, figures and evidence classes, no
+raw observations, about 2.5 KB). The prompt asks the AI to list the risks it
+sees (`risker`) and, per change, which analyses it rests on (`analyser`:
+risk, likviditet, regim, resultat). `ground_citations` keeps only citations
+of analyses with sufficient evidence (`usable_analyses`); the others are
+stored as `unsupported_analyses`. The stored `batch_analysis` gets
+`analysis_basis` (status of each analysis when the AI read it), `risks` and
+per proposal `analyses_used`. Still one call per batch, the same budget and
+flag; the order (no proposal before every planned block finished, the next
+generation tested through its whole planned flow before it is analysed, no
+limit on generations) is unchanged.
+
+**Research Learning.** `development_entry` carries the combined analysis;
+`strategy_lab_learning.analyze_entry` records `analysis.research_analyses`
+(risk, worst stress scenario, regimes with positive/negative/insufficient
+evidence) and the problems `edge_disappears_under_liquidity_stress` and
+`loses_in_regime:<regime>`; discovery's T items carry
+`regimes_positive_evidence`, `regimes_negative_evidence`, `cvar_95_pct`
+(only when sufficient) and `edge_survives_liquidity_stress`.
+
+**Strategy Advisor.** `agent_advisor_repository` reads the Test-Robot queue
+(`RESEARCH_ORCHESTRATOR_QUEUE_PATH`) into
+`evidence.research_strategy_analyses`
+(`research_validation_batches.research_strategy_profiles`: per lineage its
+latest batch with a finished analysis, plus per-regime rankings that only
+compare batches with identical symbol, timeframe, development period and
+costs). It is not a report section: an unreadable queue gives
+`available: false` and never makes the PAPER diagnosis `INCOMPLETE`. The
+report returns it as `research_strategy_analyses` and adds one INFO
+finding `research_regime_profile` per strategy (at most six; category
+research), which the AI synthesis sees like any finding (no extra call). The
+code is in `EXCLUDED_CODES`, so it never becomes an advisor issue.
+
+**API (backward-compatible additions).** `GET /v1/research/queue`:
+`batches[].development.analysis`, `batches[].parent_comparison.analyses`,
+`batches[].analysis.{analysis_basis, risks, proposals[].analyses_used}`.
+`GET /v1/strategy-lab/proposals`: `proposals[].tests.validation_analyses`
+(per batch: generation, progress, `analysis_ready`, the analysis, the parent
+comparison and what the AI cited) and `tests[].learning.research_analyses`.
+`GET /v1/advisor/report`: `research_strategy_analyses`.
+
+**Dashboard.** `app/dashboard/research-analysis.tsx` (panels) and
+`research-analysis-model.ts` (pure mapping, `npm test`): the Research Hub
+popup shows "Validation analysis" (Risk Analysis with VaR/CVaR 95 %, the
+interval and the daily return histogram with its 5 % tail; Liquidity Stress
+Testing as a table of normal against stressed results; Regime Performance
+with net P&L, drawdown, trades, stability and the reasons), the
+original-vs-improved comparison under the parent comparison, and "Risks
+identified by AI" and "Based on: …" under the AI analysis. Strategy Lab
+shows the same per tested version ("Validation analysis (n)") once every
+planned test window finished, otherwise "Shown when all N planned test
+windows are finished". The Strategy Advisor shows "Research strategies by
+market regime" (best and worst regimes with why, tail risk, liquidity, the
+AI's risks and proposal basis, comparable strategies per regime). Historical
+evidence, stressed simulations and Insufficient Evidence are labelled apart;
+insufficient evidence shows no figure. Texts are English in both languages
+(`t.researchAnalysis`, docs/dashboard-i18n.md).
+
+**Tests.** `backend/tests/test_research_risk_analysis.py` (CVaR figures,
+small, dependent and flat samples, daily observations, stress baseline,
+partial and skipped fills, protective exits, scenario validation, regime
+evidence and its floors, block-half consistency, unverified labels, the
+lookahead check, holdout exclusion, readiness, AI payload and citations,
+generations, rankings, learning, advisor, unchanged inputs, no authority);
+`app/dashboard/research-analysis-model.test.ts`.
+
+**Deploy order.** No migration. Deploy the robot (its `diagnose` computes
+the analyses) and the API together; the learning worker reads the queue for
+the advisor only if it can read `RESEARCH_ORCHESTRATOR_QUEUE_PATH`
+(otherwise the advisor shows the analyses as unavailable).
+
 ### Capability Center (dashboard)
 
 **Status:** implemented 2026-10-21 in the repository; not yet deployed or
@@ -4014,6 +4203,8 @@ A separate default-off `champion-health-halt-v1` consumer may set the exact ACTI
 **AI synthesis (`agent_advisor_ai.py`).** Default off (`ADVISOR_AI_ENABLED=false`). `POST /v1/advisor/ai-synthesis` asks the `advisor` AI role (Claude Opus 5.5 through the shared provider client, budget guard and `ai_usage` with purpose `agent_advisor:synthesis`) to explain the findings and rank the recommendation ids in Swedish and English. The answer is validated against the report: unknown agent or recommendation ids are dropped and recorded; since `agent-advisor-ai-synthesis-v4` (2026-10-22) every agent explanation also lists the `finding_ids` it rests on, citations of unknown findings or of another agent's findings are dropped (`dropped_finding_citations`), an explanation without a valid citation is marked `grounded=false`, and "proven/verified" wording without a deterministic or statistically supported cited finding is marked `unsupported_certainty` (the dashboard shows both warnings). The result is cached in `agent_advisor_ai_syntheses` by a semantic fingerprint of findings, root causes and recommendation states, so one unchanged situation costs one call. The deterministic report remains the source of truth; the synthesis has no authority of any kind.
 
 **Automatic daily synthesis (`agent_advisor_auto_synthesis.py`).** Default off (`ADVISOR_AI_AUTO_SYNTHESIS_ENABLED=false`, requires `ADVISOR_AI_ENABLED` and `LEARNING_ENABLED`). `tradingcenter-learning.service` builds the report once per `ADVISOR_AI_AUTO_SYNTHESIS_INTERVAL_HOURS` (24), computes the semantic fingerprint and, when no synthesis exists for it, makes one `advisor`-role call through the same `synthesize_advisor_report` path as the dashboard button, into the same cache table. Bounds: no call on an unchanged fingerprint, none while the report is `INCOMPLETE`, at most one call per interval measured from the newest stored synthesis (so the cap survives restarts), and the provider budget guard. The dashboard shows the stored synthesis automatically because `GET /v1/advisor/report` attaches it. Each non-idle cycle logs `[learning] advisor_auto_synthesis status=… calls=… cost_usd=…`. `GET /v1/advisor/report` also returns the report's own `semantic_fingerprint`, so the dashboard can compare it with the attached synthesis: the Strategy Advisor header shows "Explained HH:MM" (not clickable) while they match, and only turns into a clickable "New diagnosis, explain" control (one Opus call) when the diagnosis has changed since the stored synthesis or no synthesis exists yet. The report's own refresh control is an "Updated HH:MM" indicator; the report polls itself every two minutes. `ai_synthesis` is only ever the synthesis of the current fingerprint. When none matches, the newest stored one is returned separately as `ai_synthesis_previous` (with `ai_synthesis_stale=true` for compatibility) and the dashboard shows it collapsed as "Earlier AI explanation (for a previous diagnosis, not current)"; its agent explanations and priorities are never shown on the agent cards. A result the dashboard keeps in local state from the button counts only while its fingerprint equals the report's (`currentSynthesis` in `app/dashboard/advisor-issues-model.ts`), and the report is re-read after the click (fixed 2026-10-22: before, the newest synthesis of an earlier diagnosis and an old local result were shown as current). The fingerprint (`agent-advisor-ai-synthesis-v4`) buckets the rolling-window numbers it includes (BUY request and approved-entry counts by order of magnitude, P&L and friction to whole dollars, win rate to 5 points, max score to 0.1) because in production on 2026-10-20 the exact values changed the key three times in a few hours without a single closed trade; classification, blockers, gate state, evidence tiers, recommendation ids and their validation state remain exact.
+
+**Research strategies by regime.** Since 2026-10-22 the report also carries `research_strategy_analyses` and one INFO `research_regime_profile` finding per research strategy (decision-time regime evidence, CVaR and liquidity stress of the development blocks, never the holdout; never an advisor issue). See "Research risk analysis: CVaR, liquidity stress and regime performance".
 
 **Database.** Migration 077 widens `agents_execution_halt_reason_check` to the exact `CHAMPION_HEALTH_DEGRADED_V1:<sha256>` shape that `champion-health-halt-v1` writes, which the original constraint rejected. Migration 078 adds the synthesis cache table.
 

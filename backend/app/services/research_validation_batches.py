@@ -260,6 +260,38 @@ def block_metrics(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def block_analysis(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The block's stored research risk analysis (CVaR, liquidity stress,
+    decision-time regimes), None when the result has none."""
+    result = entry.get("result") if isinstance(entry.get("result"), dict) else {}
+    value = (result.get("research_analysis") or {}).get(_symbol(entry) or "")
+    return value if isinstance(value, dict) else None
+
+
+def development_analysis(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The research risk analyses of the development blocks together
+    (``research_risk_analysis.combine_blocks``). The holdout block is left
+    out here and refused by ``combine_blocks``; a block skipped for missing
+    data or without a stored analysis is reported as missing, never guessed.
+    None until the development blocks are finished."""
+    from app.services.research_risk_analysis import combine_blocks
+
+    if not development_complete(entries):
+        return None
+    dev, _ = _by_kind(entries)
+    kinds = {int(b["block"]): b["kind"] for b in blocks_for(entry_timeframe(entries[0]))}
+    try:
+        return combine_blocks([
+            (int(e["block"]), kinds.get(int(e["block"]), "development"),
+             block_analysis(e) if e.get("status") in FINISHED else None)
+            for e in dev
+        ])
+    except (TypeError, ValueError, KeyError, ZeroDivisionError, AttributeError) as exc:
+        # A malformed stored analysis never hides the batch or its verdict.
+        return {"status": "unavailable", "reasons": [f"{type(exc).__name__}: {exc}"[:200]],
+                "blocks": [int(e["block"]) for e in dev], "missing_blocks": []}
+
+
 def _sharpe(returns: list[Decimal], test_days: int | None) -> Decimal | None:
     if len(returns) < 2 or not test_days:
         return None
@@ -538,6 +570,10 @@ def batch_summary(entries: list[dict[str, Any]], *, settings: Any = None) -> dic
             "aggregate": aggregate,
             "gate": gate,
             "evidence": evidence,
+            # CVaR, liquidity stress and regime performance of the
+            # development blocks together; shown and used only once the
+            # whole planned run finished (``analysis_ready``).
+            "analysis": development_analysis(entries) if analysis_ready(entries) else None,
         },
         "holdout": holdout,
         "holdout_skipped": first.get("holdout_skipped"),
@@ -634,6 +670,7 @@ def development_entry(entries: list[dict[str, Any]], *, settings: Any = None) ->
                 }
             },
             "experiments": [x for e in dev for x in (e.get("result") or {}).get("experiments") or []],
+            "research_analysis": development_analysis(entries),
         },
     }
 
@@ -765,6 +802,8 @@ def compare_generations(
             verdict = "worse"
         else:
             verdict = "mixed"
+    from app.services.research_risk_analysis import compare_analyses
+
     return {
         "child_batch_id": child_entries[0]["batch_id"] if child_entries else None,
         "parent_batch_id": parent_entries[0]["batch_id"] if parent_entries else None,
@@ -773,6 +812,11 @@ def compare_generations(
         "per_block": per_block,
         "development": deltas,
         "verdict": verdict,
+        # CVaR, stress and regime evidence of child and parent on the same
+        # development blocks.
+        "analyses": compare_analyses(
+            development_analysis(child_entries), development_analysis(parent_entries)
+        ),
         # The development blocks were used to choose this change: a
         # historical improvement is hypothesis evidence only.
         "needs_verification": True,
@@ -809,9 +853,15 @@ def analysis_payload(
         for b in summary["blocks"]
         if b["block"] in dev_numbers and not b["holdout"]
     ]
+    from app.services.research_risk_analysis import ai_summary
+
     first = entries[0]
     result = next((e.get("result") for e in entries if isinstance(e.get("result"), dict)), {}) or {}
     return {
+        # CVaR, liquidity stress and decision-time regimes of the
+        # development blocks (holdout excluded), compact: statuses, figures
+        # and evidence classes only.
+        "analyses": ai_summary(development_analysis(entries)),
         "strategy": first.get("profile_label") or first.get("strategy_family"),
         "strategy_family": first.get("strategy_family"),
         "spec": first.get("spec_version"),
@@ -826,7 +876,7 @@ def analysis_payload(
         "gate": summary["development"]["gate"],
         "evidence": summary["development"]["evidence"],
         "parent_comparison": (
-            {k: parent_comparison.get(k) for k in ("verdict", "development", "blockers")}
+            {k: parent_comparison.get(k) for k in ("verdict", "development", "blockers", "analyses")}
             if parent_comparison else None
         ),
         "variants_tested_on_these_blocks": variants,
@@ -870,6 +920,10 @@ def validate_proposals(
         row = {
             "parameter": parameter if isinstance(parameter, str) else None,
             "explanation": str(raw.get("rationale") or "").strip(),
+            # Which research analyses the AI cited (grounded against their
+            # evidence status before validation).
+            "analyses_used": list(raw.get("analyses_used") or []),
+            "unsupported_analyses": list(raw.get("unsupported_analyses") or []),
             "current_value": None,
             "proposed_value": None,
             "resulting_overrides": None,
@@ -900,6 +954,158 @@ def validate_proposals(
     return out
 
 
+# --- research risk analyses for Strategy Lab and the Strategy Advisor --------
+
+
+def batch_analysis_views(
+    payload: dict[str, Any],
+    *,
+    settings: Any = None,
+    lab_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Every batch with its research risk analysis once the whole planned
+    run finished (``analysis_ready``), the parent comparison of the
+    analyses, and what the batch AI cited and named as risks. Development
+    blocks only; the holdout never appears."""
+    from app.services.research_test_profiles import is_lab_profile
+
+    groups = batch_entries(payload)
+    out = []
+    for batch_id, entries in groups.items():
+        first = entries[0]
+        if lab_only and not is_lab_profile(first.get("profile")):
+            continue
+        ready = analysis_ready(entries)
+        combined = development_analysis(entries) if ready else None
+        parent_id = first.get("parent_batch_id")
+        comparison = None
+        if ready and parent_id in groups and analysis_ready(groups[parent_id]):
+            from app.services.research_risk_analysis import compare_analyses
+
+            comparison = compare_analyses(combined, development_analysis(groups[parent_id]))
+        stored = analysis_of(entries) or {}
+        result = next((e.get("result") for e in entries if isinstance(e.get("result"), dict)), {}) or {}
+        periods = [b for b in development_blocks(entry_timeframe(first))]
+        out.append({
+            "batch_id": batch_id,
+            "generation": int(first.get("generation") or 0),
+            "lineage_root": first.get("lineage_root"),
+            "parent_batch_id": parent_id,
+            "strategy_lab_proposal_id": first.get("strategy_lab_proposal_id"),
+            "profile": first.get("profile"),
+            "profile_label": first.get("profile_label"),
+            "strategy_family": first.get("strategy_family"),
+            "symbol": _symbol(first),
+            "timeframe_minutes": entry_timeframe(first),
+            "parameter_overrides": first.get("parameter_overrides") or {},
+            "costs": result.get("costs"),
+            "development_period": (
+                {"start": periods[0]["start"], "end": periods[-1]["end"]} if periods else None
+            ),
+            "state": batch_state(entries),
+            "progress": {
+                "done": sum(1 for e in entries if e.get("status") in TERMINAL),
+                "total": len(expected_blocks(first)),
+            },
+            "analysis_ready": ready,
+            "analysis": combined,
+            "parent_comparison": comparison,
+            "ai": {
+                "status": stored.get("status"),
+                "analysis_basis": stored.get("analysis_basis"),
+                "risks": stored.get("risks") or [],
+                "proposals": [
+                    {k: p.get(k) for k in ("index", "parameter", "proposed_value", "status",
+                                           "analyses_used", "unsupported_analyses")}
+                    for p in stored.get("proposals") or []
+                ],
+            } if stored else None,
+            "added_order": next(
+                (i for i, e in enumerate(payload.get("entries") or []) if e.get("batch_id") == batch_id), 0
+            ),
+        })
+    return out
+
+
+def regime_rankings(views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strategies compared per market regime, only within groups of
+    identical conditions (symbol, timeframe, development period and costs)
+    and only on development blocks. A strategy is listed as fitting a regime
+    only with positive evidence; insufficient evidence is never ranked."""
+    from app.services.research_risk_analysis import NEGATIVE_EVIDENCE, POSITIVE_EVIDENCE
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for v in views:
+        analysis = v.get("analysis") or {}
+        if not v.get("analysis_ready") or analysis.get("status") == "unavailable":
+            continue
+        costs = v.get("costs") or {}
+        key = "|".join([
+            str(v.get("symbol")), str(v.get("timeframe_minutes")),
+            str((v.get("development_period") or {}).get("start")),
+            str((v.get("development_period") or {}).get("end")),
+            f"fee={costs.get('fee_bps_per_side')}", f"slip={costs.get('slippage_bps_per_side')}",
+        ])
+        groups.setdefault(key, []).append(v)
+    out = []
+    for key, members in sorted(groups.items()):
+        regimes: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        for v in members:
+            for name, row in (((v.get("analysis") or {}).get("regimes") or {}).get("by_regime") or {}).items():
+                bucket = regimes.setdefault(name, {"fits": [], "does_not_fit": [], "insufficient": []})
+                item = {
+                    "batch_id": v["batch_id"], "strategy": v.get("profile_label") or v.get("strategy_family"),
+                    "generation": v["generation"], "t_stat": row.get("t_stat"), "trades": row.get("trades"),
+                    "net_pnl_usd": row.get("net_pnl_usd"),
+                }
+                evidence = row.get("evidence")
+                if evidence == POSITIVE_EVIDENCE:
+                    bucket["fits"].append(item)
+                elif evidence == NEGATIVE_EVIDENCE:
+                    bucket["does_not_fit"].append(item)
+                elif evidence == "insufficient_evidence":
+                    bucket["insufficient"].append(item)
+        for bucket in regimes.values():
+            bucket["fits"].sort(key=lambda i: -(i["t_stat"] or 0))
+            bucket["does_not_fit"].sort(key=lambda i: (i["t_stat"] or 0))
+        first = members[0]
+        out.append({
+            "comparison_key": key,
+            "symbol": first.get("symbol"),
+            "timeframe_minutes": first.get("timeframe_minutes"),
+            "development_period": first.get("development_period"),
+            "costs": first.get("costs"),
+            "strategies": len(members),
+            "regimes": dict(sorted(regimes.items())),
+            "data": "development_blocks_only",
+        })
+    return out
+
+
+def research_strategy_profiles(
+    payload: dict[str, Any],
+    *,
+    settings: Any = None,
+    limit: int = 8,
+) -> dict[str, Any]:
+    """For the Strategy Advisor: per lineage its latest batch with a
+    finished analysis (best and worst regimes with the reasons, CVaR,
+    liquidity stress, the AI's risks and what its proposals were based on)
+    and the per-regime rankings across comparable strategies."""
+    views = [v for v in batch_analysis_views(payload, settings=settings) if v["analysis_ready"]]
+    latest: dict[str, dict[str, Any]] = {}
+    for v in sorted(views, key=lambda x: (x["generation"], x["added_order"])):
+        latest[str(v.get("lineage_root") or v["batch_id"])] = v
+    profiles = sorted(latest.values(), key=lambda v: -v["added_order"])[: max(0, limit)]
+    return {
+        "version": "research-strategy-profiles-v1",
+        "profiles": profiles,
+        "rankings": regime_rankings(views),
+        "data": "development_blocks_only",
+        "holdout_included": False,
+    }
+
+
 def analyses_in_last_day(payload: dict[str, Any], *, now: datetime | None = None) -> int:
     """Batch analyses that called the AI in the last 24 hours (budget)."""
     now = now or datetime.now(timezone.utc)
@@ -926,19 +1132,24 @@ __all__ = [
     "analyses_in_last_day",
     "analysis_payload",
     "analysis_ready",
+    "batch_analysis_views",
     "batch_complete",
     "batch_entries",
     "batch_summary",
+    "block_analysis",
     "block_is_runnable",
     "block_metrics",
     "classify_development",
     "combined_gate",
     "compare_generations",
+    "development_analysis",
     "development_complete",
     "development_entry",
     "generation_history",
     "holdout_exposure",
     "lineage",
+    "regime_rankings",
+    "research_strategy_profiles",
     "validate_proposals",
     "variants_tested",
     "version_key",

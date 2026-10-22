@@ -123,6 +123,7 @@ from app.services.research_hub_queue import (
     request_run_now,
     reset_job,
 )
+from app.services.research_validation_batches import batch_analysis_views
 from app.services.operator_deletion import (
     HAS_DEPENDENT_TESTS,
     RESOURCE_RESEARCH_HUB_TEST,
@@ -3313,11 +3314,20 @@ async def strategy_lab_proposals(
         raise HTTPException(status_code=503, detail="Strategy Lab unavailable") from exc
     provenance, chains = await _lab_evidence_context(settings, rows)
     try:
-        jobs = queue_jobs(
-            _research_queue(settings).load(), provenance=provenance, chains=chains
-        )
+        queue_payload = _research_queue(settings).load()
+        jobs = queue_jobs(queue_payload, provenance=provenance, chains=chains)
     except Exception:
-        jobs = None
+        queue_payload, jobs = None, None
+    # CVaR, liquidity stress and regime analysis per validation batch, shown
+    # once the batch's planned blocks are finished (development blocks only).
+    lab_analyses: dict = {}
+    if queue_payload is not None:
+        try:
+            for item in batch_analysis_views(queue_payload, settings=settings, lab_only=True):
+                item.pop("added_order", None)
+                lab_analyses.setdefault(str(item.get("strategy_lab_proposal_id")), []).append(item)
+        except Exception:
+            lab_analyses = {}
     try:
         learned = await repository.learnings(limit=2000)
     except Exception:
@@ -3336,6 +3346,10 @@ async def strategy_lab_proposals(
     for row in rows:
         view = strategy_lab_proposal_view(row, can_decide=can_decide)
         view["tests"] = tests.get(view["id"], {"tests": [], "finished": 0, "positive": 0})
+        view["tests"]["validation_analyses"] = sorted(
+            lab_analyses.get(view["id"], []),
+            key=lambda item: (item["generation"], item["batch_id"]),
+        )
         proposals.append(view)
     completed = next((r for r in runs if r["status"] == "completed"), None)
     return {

@@ -304,6 +304,18 @@ projection from `persist`; the learning is not a new Knowledge Bank item
 type because the Knowledge Bank maintenance normalizes every item and would
 fail on an unknown type.
 
+Since 2026-10-22 a batch learning also records the research risk analysis of
+its development blocks (`analysis.research_analyses`: CVaR 95 % status and
+figure, worst liquidity stress scenario and whether the edge survived, and
+the regimes with positive, negative or insufficient decision-time evidence)
+and the problems `edge_disappears_under_liquidity_stress` and
+`loses_in_regime:<regime>`. Discovery's T items carry
+`regimes_positive_evidence`, `regimes_negative_evidence`, `cvar_95_pct` (only
+with sufficient evidence) and `edge_survives_liquidity_stress`. Strategy Lab
+shows each tested version's combined analysis ("Validation analysis") only
+once all its planned test windows finished. See `docs/architecture.md`,
+"Research risk analysis: CVaR, liquidity stress and regime performance".
+
 ## Autonomous research (`backend/app/services/strategy_lab_autopilot.py`)
 
 With `STRATEGY_LAB_AUTOPILOT_ENABLED=true` the nightly Test-Robot run

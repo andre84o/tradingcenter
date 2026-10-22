@@ -457,9 +457,34 @@ class PostgresAgentAdvisorRepository:
                 ),
             )
         evidence["freshness"] = freshness
+        # Research strategies' CVaR, liquidity stress and decision-time
+        # regime evidence (development blocks only). Read from the
+        # Test-Robot queue; not a report section, so an unreadable queue
+        # never makes the PAPER diagnosis incomplete.
+        evidence["research_strategy_analyses"] = self._research_strategy_analyses()
         return evidence
 
     # -- non-database sources ------------------------------------------------
+
+    def _research_strategy_analyses(self) -> dict[str, Any]:
+        from app.services.research_queue import Queue
+        from app.services.research_validation_batches import (
+            research_strategy_profiles,
+        )
+
+        try:
+            payload = Queue(self.settings.research_orchestrator_queue_path).load()
+            return {
+                "available": True,
+                **research_strategy_profiles(payload, settings=self.settings),
+            }
+        except Exception as exc:  # noqa: BLE001 - advisory context only
+            return {
+                "available": False,
+                "reason": f"{type(exc).__name__}: {str(exc)[:200]}",
+                "profiles": [],
+                "rankings": [],
+            }
 
     async def _workers(self) -> list[dict[str, Any]]:
         units = configured_worker_units(self.settings)

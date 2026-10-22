@@ -418,6 +418,18 @@ def _verdict_code(entry: dict[str, Any]) -> str:
     return re.sub(r"[^A-Z0-9]+", "_", raw.upper()).strip("_") + "_NO_EDGE"
 
 
+def research_analyses(diagnosis: dict[str, Any], symbols: list[str]) -> dict[str, Any]:
+    """Per symbol: the research risk analysis of the current run's diagnose
+    row (a ``run: previous`` comparison row is left out)."""
+    return {
+        str(item["symbol"]): item["research_analysis"]
+        for item in diagnosis.get("trade_diagnosis") or []
+        if isinstance(item, dict) and item.get("symbol") in symbols
+        and item.get("run", "current") == "current"
+        and isinstance(item.get("research_analysis"), dict)
+    }
+
+
 def outcome_from_outputs(
     entry: dict[str, Any],
     runner: dict[str, Any],
@@ -481,6 +493,11 @@ def outcome_from_outputs(
         },
         "experiments": experiments,
         "run_dir": str(run_dir),
+        # CVaR, liquidity stress and decision-time regimes of this test
+        # (research_risk_analysis, computed by diagnose from the stored
+        # windows). A batch combines its development blocks; the holdout
+        # block's analysis is stored but never combined or sent to an AI.
+        "research_analysis": research_analyses(diagnosis, entry["symbols"]),
     }
     if is_batch_entry(entry):
         # A block is one part of a validation batch: its own challenger gate
@@ -768,7 +785,9 @@ def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[st
         PostgresResearchProposalRepository,
         analyze_batch,
         batch_prompt_parameters,
+        ground_citations,
     )
+    from app.services.research_risk_analysis import analysis_basis, usable_analyses
     from app.services.research_validation_batches import (
         analyses_in_last_day,
         analysis_anchor,
@@ -840,6 +859,8 @@ def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[st
             database_url=settings.database_url if postgres else None,
             max_count=max_count,
         ))
+        # A cited analysis without sufficient evidence never backs a change.
+        answer = ground_citations(answer, usable_analyses(evidence["analyses"]))
         proposals = validate_proposals(
             answer["proposals"],
             base_genome=base_genome,
@@ -879,9 +900,13 @@ def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[st
             "variants_tested": variants,
             "development_blocks": evidence_blocks(evidence),
             "holdout_used": False,
+            # The research analyses the AI read and the risks it named.
+            "analysis_basis": analysis_basis(evidence["analyses"]),
+            "risks": answer.get("risks") or [],
             "proposals": [
                 {**{k: p.get(k) for k in ("status", "parameter", "current_value", "proposed_value",
-                                         "invalid_reason", "explanation", "resulting_overrides")},
+                                         "invalid_reason", "explanation", "resulting_overrides",
+                                         "analyses_used", "unsupported_analyses")},
                  "index": i, "proposal_id": ids.get(i)}
                 for i, p in enumerate(proposals)
             ],

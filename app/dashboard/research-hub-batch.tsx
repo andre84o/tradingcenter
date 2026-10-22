@@ -5,7 +5,8 @@
 // generation's block progress; the popup shows every block, the blocks
 // together, generation 0's locked holdout, the comparison with the parent
 // generation, the generation history and, only after the run finished, the
-// AI analysis with its proposals. Every figure comes from the backend
+// AI analysis with its proposals, and the validation analysis (CVaR,
+// liquidity stress, regime performance). Every figure comes from the backend
 // (GET /v1/research/queue "batches"); buttons only append to or change the
 // queue, the Test-Robot runs the tests.
 
@@ -18,6 +19,14 @@ import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, Label } from "./sage-live-tiles";
 import { DeleteControl } from "./delete-control";
+import {
+  AiAnalysisBasisView,
+  AnalysisComparisonView,
+  AnalysisWaiting,
+  ProposalBasisLine,
+  ResearchAnalysisPanel,
+} from "./research-analysis";
+import { analysisState } from "./research-analysis-model";
 import {
   approvePath,
   approveRequest,
@@ -179,6 +188,31 @@ function Figures({ m }: { m: BatchBlockMetrics | null }) {
   );
 }
 
+/** CVaR, liquidity stress and regime performance of a batch's development
+ *  blocks (computed by the backend), or why they are not shown yet. */
+function ValidationAnalysis({ batch }: { batch: HubBatch }) {
+  const ta = useT().researchAnalysis;
+  const view = analysisState({
+    analysis_ready: batch.analysis_ready,
+    progress: batch.progress,
+    analysis: batch.development.analysis,
+  });
+  return (
+    <div data-testid="research-hub-risk-analysis" className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER }}>
+      <Label>{ta.title}</Label>
+      <div className="mt-1">
+        {view.state === "waiting" ? (
+          <AnalysisWaiting done={view.done} total={view.total} />
+        ) : view.state === "unavailable" ? (
+          <p className="text-xs text-slate-500">{ta.unavailable}</p>
+        ) : (
+          <ResearchAnalysisPanel analysis={batch.development.analysis!} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The popup of one lineage: generation tabs and the selected batch. */
 export function BatchDetail({
   apiUrl,
@@ -323,6 +357,10 @@ export function BatchDetail({
           <p className="mt-1 text-xs text-slate-500">{fill(tr.batch.variants, { n: b.lineage.variants_tested })}</p>
         </div>
 
+        {/* CVaR, liquidity stress and regime performance of the
+            development blocks: only once the whole planned run finished. */}
+        <ValidationAnalysis batch={b} />
+
         {/* Generation 0's holdout: shown, never used. */}
         {b.generation === 0 && (b.holdout || b.holdout_skipped) && (
           <div data-testid="research-hub-holdout" className="rounded-xl border p-3" style={{ borderColor: SAGE.AMBER }}>
@@ -380,6 +418,11 @@ export function BatchDetail({
               </p>
             )}
             <p className="mt-1 text-xs text-slate-500">{tr.batch.comparisonNote}</p>
+            {b.parent_comparison.analyses && (
+              <div className="mt-2">
+                <AnalysisComparisonView comparison={b.parent_comparison.analyses} />
+              </div>
+            )}
           </div>
         )}
 
@@ -393,6 +436,7 @@ export function BatchDetail({
               {b.analysis?.explanation && (
                 <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{b.analysis.explanation}</p>
               )}
+              <AiAnalysisBasisView basis={b.analysis?.analysis_basis} risks={b.analysis?.risks} />
               <p className="mt-2 text-xs font-medium text-slate-600">{fill(tr.batch.proposalsTitle, { n: b.proposals.length })}</p>
               {b.proposals.length === 0 && <p className="mt-1 text-xs text-slate-500">{tr.batch.noProposals}</p>}
               <ul className="mt-1 space-y-2">
@@ -409,6 +453,7 @@ export function BatchDetail({
                       </Chip>
                     </span>
                     {p.explanation && <p className="mt-1 whitespace-pre-wrap">{p.explanation}</p>}
+                    <ProposalBasisLine index={p.index} stored={b.analysis} />
                     {p.status === "invalid" && p.invalid_reason && (
                       <p className="mt-1" style={{ color: SAGE.AMBER }}>{fill(tr.batch.invalid, { reason: p.invalid_reason })}</p>
                     )}
