@@ -210,6 +210,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
         "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
     },
     "multi-factor-trend-a-4h-adx": {
         "label": "Multi-factor A 4h · ADX rising > 25 [isolated]",
@@ -663,7 +664,7 @@ def validation_batch_entries(
     if generation and (parent_batch is None or not parameter_overrides):
         raise ResearchProfileError("a later generation needs its parent batch and overrides")
     timeframe = profile.get("timeframe_minutes")
-    full = generation == 0 and include_holdout
+    full = generation == 0 and include_holdout and not profile.get("development_only")
     blocks = blocks_for(timeframe) if full else development_blocks(timeframe)
     ids = set(existing_ids)
     base = f"{key}-{_slug(symbol)}-g{generation}"[:66]
