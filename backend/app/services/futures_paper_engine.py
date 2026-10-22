@@ -172,18 +172,6 @@ class FuturesPaperExecutionEngine:
             now=now,
             max_market_age_seconds=self.params.max_market_age_seconds,
         )
-        valuations = []
-        spot = SpotExposure(gross_notional_usd=ZERO)
-        if adds and pre.approved:
-            valuations = await (
-                self.colony_repository.get_futures_position_valuations(
-                    request.agent_id, now=now
-                )
-            )
-            spot = await self.colony_repository.get_agent_spot_exposure(
-                request.agent_id, exchange=self.spot_exchange
-            )
-
         async with self.repository.lock_agent(request.agent_id) as state:
             existing = await state.find_order(request.client_order_id)
             if existing is not None:
@@ -198,6 +186,23 @@ class FuturesPaperExecutionEngine:
                 return existing
 
             position = state.position(request.symbol)
+
+            # Valued only once the agent is locked: a position another
+            # request opened while this one waited for the lock must be
+            # valued too (a pre-lock read would miss it and refuse a valid
+            # add as market_data_missing). The reads use their own
+            # connection and never wait on the locked rows.
+            valuations = []
+            spot = SpotExposure(gross_notional_usd=ZERO)
+            if adds and pre.approved:
+                valuations = await (
+                    self.colony_repository.get_futures_position_valuations(
+                        request.agent_id, now=now
+                    )
+                )
+                spot = await self.colony_repository.get_agent_spot_exposure(
+                    request.agent_id, exchange=self.spot_exchange
+                )
 
             async def reject(
                 code: str, snapshot: Mapping[str, Any] | None = None
