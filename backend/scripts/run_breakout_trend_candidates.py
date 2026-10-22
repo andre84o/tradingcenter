@@ -626,6 +626,10 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
             "reused_windows": checkpointing.get("reused_windows"),
             "saved_windows": checkpointing.get("saved_windows"),
             "checkpoint_fingerprint": checkpointing.get("fingerprint"),
+            # Minimal per-window rows of this run's symbols (Research
+            # Validation v2 groups windows of several block runs into one
+            # challenger gate; carried-over symbols are left out).
+            "windows": gate_windows(summary, settings.market_data_symbol_list),
         }
         outcomes.append(outcome)
         print(
@@ -634,6 +638,46 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
             flush=True,
         )
     return {"validated": outcomes}
+
+
+def gate_windows(
+    summary: dict[str, Any],
+    symbols: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Per symbol: each walk-forward window as the challenger gate reads it
+    (window bounds, strategy return/trades/drawdown, benchmark returns and
+    regime), small enough to keep in the Test-Robot queue."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for symbol in symbols:
+        value = (summary.get("per_symbol") or {}).get(symbol) or {}
+        if value.get("carried_over"):
+            continue
+        rows = []
+        for item in ((value.get("walk_forward") or {}).get("windows") or []):
+            window = item.get("window") or {}
+            strategy = item.get("strategy") or {}
+            benchmarks = item.get("benchmarks") or {}
+            regime = item.get("regime") or {}
+            rows.append({
+                "window": {
+                    key: window.get(key)
+                    for key in ("index", "test_start", "test_end")
+                },
+                "strategy": {
+                    key: strategy.get(key)
+                    for key in ("return_pct", "trade_count", "wins", "losses", "max_drawdown_pct")
+                },
+                "benchmarks": {
+                    name: {"return_pct": (benchmarks.get(name) or {}).get("return_pct")}
+                    for name in ("buy_and_hold", "sma_trend")
+                },
+                "regime": {
+                    key: regime.get(key)
+                    for key in ("trend_regime", "realized_bar_volatility_pct")
+                },
+            })
+        out[symbol] = rows
+    return out
 
 
 async def _checkpoint_windows(

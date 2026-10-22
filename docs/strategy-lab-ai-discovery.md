@@ -44,7 +44,7 @@ Test-Robot queue. A built strategy is a research candidate
 | Executable strategies without generated code | `research_rule_spec_v1` (`strategy_registry._research_rule_spec_signal`) | Entry rules ALL and exit rules ANY over Quant snapshot features on closed candles. Comparisons between two indicators become verified `derived_expression` feature adapters (`research_feature_builder`), an allow-listed expression tree that runs no code. |
 | Stops, targets, trailing | `research_entry_risk` (`atr-entry-risk-v1`), `research_exit_policy` (`research-exit-policy-v2`), `research_max_hold_minutes` | Compiled from the spec's risk block. |
 | Testing | Research Test-Robot (`run_research_orchestrator.py`) and the step 5b chain (`run_breakout_trend_candidates.py`: create, validate with PostgreSQL checkpoints, report, diagnose, persist) | The new `run_strategy_lab_candidates.py` loads the built candidate from the database and reuses every step 5b command unchanged. |
-| Test periods and holdout | `research_test_profiles.TEST_STEPS` (1m: `TEST_STEPS_1M`) | Step 0 in-sample 2020–2021, step 1 out-of-sample 2022–2023, step 2 2024-01-01 – 2026-06-30 = holdout for Strategy Lab. 1m: 2023-09-01 – 2023-10-31, 2023-11-01 – 2023-12-31, 2024-01-01 – 2024-02-29. |
+| Test periods and holdout | `research_test_profiles.VALIDATION_BLOCKS` (1m: `VALIDATION_BLOCKS_1M`); legacy entries `TEST_STEPS` | Research Validation v2 (docs/architecture.md): a test is a batch of blocks run in order — blocks 1–2 development 2020-01-01 – 2022-06-30, blocks 3–4 validation 2022-07-01 – 2024-12-31, block 5 holdout 2025-01-01 – 2026-06-30. 1m: 2023-09-01 – 2023-10-31, 2023-11-01 – 2023-12-31, holdout 2024-01-01 – 2024-02-29. Legacy step entries keep step 0 2020–2021, step 1 2022–2023, step 2 2024-01-01 – 2026-06-30. |
 | Data quality | `research_data_check` (`data-check-v1`) | Decides which symbol and timeframe combinations are testable, before discovery and at build time. |
 | AI and cost | `AIProviderClient`, `AIBudgetGuard`, `ai_usage` | New role `strategy_discovery`: DeepSeek Flash, JSON mode, low reasoning effort. Cost is recorded as `strategy_lab:discovery`. |
 | Missing indicators | Capability Center: `build_candidate_feature_resolution`, `research_feature_gaps`, the gap classifier and `research_capability_gap_events` | The existing capability scripts pick up the gap (decisions, approval requests, operator review). |
@@ -127,14 +127,19 @@ completed run, the run is skipped, so the same analysis is never paid for
 twice. A run without any research item (only market statistics) is skipped
 before the AI call with `abstain_reason = insufficient_research_evidence`.
 
-**Holdout.** Discovery only sees data up to the end of step 1:
+**Holdout.** Discovery only sees data up to the end of validation block 4
+(Research Validation v2):
 
-- research results with `evaluation_end` on or before 2023-12-31;
+- research results with `evaluation_end` on or before 2024-12-31;
 - regime statistics up to that day;
-- Strategy Lab results of steps 0 and 1;
+- Strategy Lab results of legacy steps 0 and 1 and of development and
+  validation blocks, never a holdout look of the result's own timeframe
+  (`entry_is_holdout`: block 5, the legacy step 2, the 1m holdout);
 - PAPER findings only when they start after the holdout (2026-06-30).
 
-Since holdout filter v2 (`holdout-filter-v2`, recorded in the run's
+Since holdout filter v2 (`holdout-filter-v2`; v3 since Validation v2 moved
+the holdout to block 5, and a v2 run, which stopped at 2023-12-31, stays
+verified; recorded in the run's
 `evidence_summary.holdout_filter_version`) a Strategy Lab result whose
 period touches the holdout, an unknown period, and a Knowledge Bank verdict
 without `evidence_period_end` are also left out. The last test step is
@@ -306,8 +311,8 @@ steps without clicks. Setting it back to false pauses all of them at once;
 everything else keeps working manually.
 
 1. **Approve and build** up to `STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN` (default 2) `proposed` proposals with `autopilot_eligible` and a thesis: transition `proposed -> approved` with `approval_mode = 'autopilot'` and event `auto_approved` (actor `strategy-lab-autopilot`), then the unchanged `build_proposal`. A missing capability ends in `awaiting_code_approval` as before; code work stays the operator's decision and nothing writes code. A proposal the operator already decided is skipped.
-2. **Queue step 0** for every built timeframe and testable symbol of a thesis-bearing `ready_for_test` proposal (`add_profile_test`, `added_by = strategy-lab-autopilot`), at most `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` (default 4) autopilot tests waiting or running. The queue lock refuses duplicates; an `auto_test_queued` event per profile and symbol means a test the operator removed ("Ta bort") is not queued again.
-3. **Next period** only after a `promising` learning (`add_next_step`, `added_by = strategy-lab-autopilot-next-step`). Falsified or thin results stop. The holdout step is queued only when no test of the same idea (`research_evidence_status.lab_chains`) has touched the holdout, so it runs at most once per idea.
+2. **Queue a validation batch** (Research Validation v2: every block in order, the holdout last, or no holdout when the idea's chain already has a holdout look) for every built timeframe and testable symbol of a thesis-bearing `ready_for_test` proposal (`add_profile_test`, `added_by = strategy-lab-autopilot`), at most `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` (default 4) autopilot tests (a batch counts as one) waiting or running. The queue lock refuses duplicates; an `auto_test_queued` event per profile and symbol means a test the operator removed ("Ta bort") is not queued again.
+3. **Next period** (legacy step entries only; a batch runs all its blocks by itself) only after a `promising` learning (`add_next_step`, `added_by = strategy-lab-autopilot-next-step`). Falsified or thin results stop. The holdout step is queued only when no test of the same idea (`research_evidence_status.lab_chains`) has touched the holdout, so it runs at most once per idea.
 4. **Recovery:** an autopilot test that `failed` (an interrupted run, a crashed step) goes back to pending at most `STRATEGY_LAB_AUTOPILOT_MAX_RETRIES` times (default 1); then it stays failed. Rejected and data-skipped tests are never retried.
 
 After every Strategy Lab test in a run the robot records the learning and
@@ -353,13 +358,13 @@ parameter proposal, and every PAPER/LIVE decision.
 - **Profiles.** Every built timeframe is a Research Hub profile with key `strategy-lab-<12 hex>-v<n>-<tf>`. `GET /v1/research/profiles` lists them after the fixed profiles (`source: strategy_lab`). The key encodes family, spec and timeframe, and the cadence follows from the timeframe: every closed candle up to 1h, at most hourly above, never below the 900 s runtime poll. So `research_queue.validate_entry` checks a lab entry without a database. The API checks the symbols against the stored build; the robot checks the proposal is still `ready_for_test` and the symbol belongs to it. No profile is written by hand per strategy.
 - **Run Test.** In Strategy Lab, "Kör test i Research Hub" opens the Research Hub with the strategy preselected (`#research-hub/profile/<key>`). The operator picks a symbol and clicks "Starta test" (`POST /v1/research/queue`), which appends step 0. The nightly robot or "Kör nu" runs it. An operator approval and build never start a test; with the autopilot on, the robot queues step 0 itself ("Autonomous research"). The link is shown only while at least one testable symbol has no step 0 that is pending, running, completed or rejected (the same rule as `add_profile_test` in the queue, mirrored by `startableSymbols()`); otherwise the card says step 0 is already tested. The Research Hub opens if collapsed, highlights the start form and confirms the preselection, or says the strategy is not a Research Hub profile.
 - **Runner.** `backend/scripts/run_strategy_lab_candidates.py --family … --spec v1-5m` loads the one built candidate from `strategy_candidates`. It fails closed for another origin, zero rows or several rows, and runs the step 5b commands unchanged. The orchestrator resolves it for `strategy-lab-*` families (`_resolve_lab_runner`).
-- **Next period.** "Testa nästa period (oförändrad strategi)", `POST /v1/research/queue/{id}/next-step`, appends the unchanged frozen spec on the next step once the current step is completed or rejected. It works once per entry and only for Strategy Lab tests; the fixed profiles still move on through an approved AI proposal. Step 2 is the holdout.
+- **Next period.** "Testa nästa period (oförändrad strategi)", `POST /v1/research/queue/{id}/next-step`, appends the unchanged frozen spec on the next step once the current step is completed or rejected. It works once per entry and only for legacy Strategy Lab step entries (a validation batch runs every block itself; 409 for a block entry); the fixed profiles still move on through an approved AI proposal. Step 2 is the holdout.
 
 ## Overfitting and misleading results
 
 - **Same data for comparison.** Each queue result now stores its cost assumptions (`costs`: fee and slippage bps per side). Strategy Lab results are only marked comparable within the same symbol, timeframe, period and costs (`comparison_key`). A result without costs is shown as not comparable. The full comparison is "Strategy Comparison".
 - **Walk-forward.** Every test is the existing purged walk-forward with checkpoints. The steps are sequential, non-overlapping periods.
-- **Holdout.** Step 2 is never in the discovery evidence. The operator decides whether a holdout run is worth it, and it can run only once per entry. Its result is labelled by the evidence status and is never called independent.
+- **Holdout.** The holdout (block 5; legacy step 2) is never in the discovery evidence. A generation-0 batch runs it once and only when its chain has no holdout look yet; later generations never run it. Its result is labelled by the evidence status and is never called independent.
 - **Multiple testing.** `tested_on_same_data` counts the Strategy Lab strategies with a result on the same data. With more than one, the card warns that a good result may be chance. The validation's existing selection-bias evidence (PSR, deflated-Sharpe trial proxy), minimum trades, drawdown limit, benchmarks (buy and hold, SMA trend) and regime labels apply unchanged.
 - **No invented numbers.** AI prose with a percentage that is not in the evidence is refused. Every card says "Hypotes – ej testad" until it is built and tested, and results are shown positive and negative alike.
 - **Look-ahead.** Features come from closed candles only, and adapters are verified expression trees. A test shows that adding later candles does not change earlier trades. The known simplification is unchanged: fills are at the decision candle's close plus slippage.

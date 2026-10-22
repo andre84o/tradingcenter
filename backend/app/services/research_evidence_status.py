@@ -25,6 +25,16 @@ Statuses per finished test:
   chain never saw the period is missing (fixed profiles built by people,
   discovery runs from before the holdout filter v2, a missing run row).
 
+Research Validation v2: the holdout is the last validation block of the
+entry's timeframe (``research_test_profiles.VALIDATION_BLOCKS`` block 5,
+2025-01-01 .. 2026-06-30; for 1m the short 1m holdout period). A block entry
+is a holdout test when it is that block; any other entry when its period
+overlaps the holdout of its timeframe (``entry_is_holdout``), so the legacy
+step 2 (2024-01-01 .. 2026-06-30) still counts as a holdout look. Blocks 1-2
+are ``DEVELOPMENT``, blocks 3-4 ``VALIDATION``: both were used for
+selection once an AI analysed them. Whether discovery excluded the holdout
+is checked against the holdout start of each test's own timeframe.
+
 A chain is one Strategy Lab idea across its proposals (same
 ``logic_fingerprint``, ``duplicate_of``, or a cited Strategy Lab test result
 of another proposal) or one strategy
@@ -37,12 +47,23 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
-from app.services.research_test_profiles import TEST_STEPS, is_lab_profile
+from app.services.research_test_profiles import (
+    HOLDOUT_KIND,
+    blocks_for,
+    entry_timeframe,
+    holdout_block,
+    is_batch_entry,
+    is_lab_profile,
+)
 
-EVIDENCE_STATUS_VERSION = "evidence-status-v1"
+EVIDENCE_STATUS_VERSION = "evidence-status-v2"
 # Discovery runs that record this filter version excluded every item whose
 # period may reach the holdout (including undated Knowledge Bank verdicts).
-HOLDOUT_FILTER_VERSION = "holdout-filter-v2"
+# v3: the holdout is validation block 5; v2 (holdout from 2024-01-01) was
+# stricter and still counts. Whether a run's data stopped before a test's
+# holdout is checked per test (its timeframe's holdout start).
+HOLDOUT_FILTER_VERSION = "holdout-filter-v3"
+ACCEPTED_HOLDOUT_FILTER_VERSIONS = frozenset({"holdout-filter-v2", HOLDOUT_FILTER_VERSION})
 
 DEVELOPMENT = "DEVELOPMENT"
 VALIDATION = "VALIDATION"
@@ -50,9 +71,14 @@ HOLDOUT_CHAIN_UNSEEN = "HOLDOUT_CHAIN_UNSEEN"
 HOLDOUT_EXPOSED = "HOLDOUT_EXPOSED"
 HOLDOUT_INDEPENDENCE_UNVERIFIED = "HOLDOUT_INDEPENDENCE_UNVERIFIED"
 
-HOLDOUT_START = date.fromisoformat(TEST_STEPS[-1]["start"])
-HOLDOUT_END = date.fromisoformat(TEST_STEPS[-1]["end"])
+HOLDOUT_START = date.fromisoformat(holdout_block()["start"])
+HOLDOUT_END = date.fromisoformat(holdout_block()["end"])
 _FINISHED = {"completed", "rejected"}
+
+
+def holdout_bounds(timeframe_minutes: Any = None) -> tuple[date, date]:
+    block = holdout_block(timeframe_minutes)
+    return date.fromisoformat(block["start"]), date.fromisoformat(block["end"])
 
 
 def _day(value: Any) -> date | None:
@@ -72,23 +98,47 @@ def _when(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def touches_holdout(period: dict[str, Any] | None) -> bool:
-    """True when a test period overlaps the holdout period."""
+def touches_holdout(period: dict[str, Any] | None, timeframe_minutes: Any = None) -> bool:
+    """True when a test period overlaps the holdout period (of a timeframe;
+    default: validation block 5)."""
     start, end = _day((period or {}).get("start")), _day((period or {}).get("end"))
     if start is None or end is None:
         return True  # unknown period: assume the worst
-    return start <= HOLDOUT_END and end >= HOLDOUT_START
+    hold_start, hold_end = holdout_bounds(timeframe_minutes)
+    return start <= hold_end and end >= hold_start
+
+
+def entry_is_holdout(entry: dict[str, Any] | None) -> bool:
+    """A queue entry, job or learning row that looked at the holdout: the
+    holdout block of a validation batch, or any period that overlaps the
+    holdout of its timeframe."""
+    entry = entry or {}
+    timeframe = entry_timeframe(entry) if entry.get("profile") else entry.get("timeframe_minutes")
+    if is_batch_entry(entry):
+        blocks = blocks_for(timeframe)
+        block = entry.get("block")
+        return not (isinstance(block, int) and 1 <= block <= len(blocks)) or blocks[block - 1]["kind"] == HOLDOUT_KIND
+    return touches_holdout(entry.get("test_period"), timeframe)
+
+
+def _block_kind(job: dict[str, Any]) -> str | None:
+    if not is_batch_entry(job):
+        return None
+    blocks = blocks_for(entry_timeframe(job))
+    block = job.get("block")
+    return blocks[block - 1]["kind"] if isinstance(block, int) and 1 <= block <= len(blocks) else None
 
 
 def lab_provenance(proposal: dict[str, Any], run: dict[str, Any] | None) -> dict[str, Any]:
     """Whether a Strategy Lab proposal's discovery provably excluded the
     holdout, and the chain and time it belongs to."""
     summary = (run or {}).get("evidence_summary") or {}
+    data_until = _day(summary.get("data_until"))
     if run is None:
         reason = "discovery_run_missing"
-    elif summary.get("holdout_filter_version") != HOLDOUT_FILTER_VERSION:
+    elif summary.get("holdout_filter_version") not in ACCEPTED_HOLDOUT_FILTER_VERSIONS:
         reason = "discovery_before_holdout_filter_v2"
-    elif _day(summary.get("data_until")) is None or _day(summary.get("data_until")) >= HOLDOUT_START:
+    elif data_until is None or data_until >= HOLDOUT_START:
         reason = "discovery_data_reaches_holdout"
     else:
         reason = None
@@ -96,6 +146,8 @@ def lab_provenance(proposal: dict[str, Any], run: dict[str, Any] | None) -> dict
         "verified": reason is None,
         "reason": reason,
         "created_at": proposal.get("created_at"),
+        # Checked again per test against its own timeframe's holdout.
+        "data_until": data_until.isoformat() if data_until else None,
     }
 
 
@@ -161,7 +213,7 @@ def classify_jobs(
     # Earlier holdout looks per chain: (time the result existed, job id).
     looks: dict[str, list[tuple[datetime, str]]] = {}
     for job in jobs:
-        if job.get("status") in _FINISHED and touches_holdout(job.get("test_period")):
+        if job.get("status") in _FINISHED and entry_is_holdout(job):
             seen = _when(job.get("finished_at")) or _when(job.get("added_at"))
             if seen is not None:
                 looks.setdefault(chain_of(job), []).append((seen, job["id"]))
@@ -171,11 +223,13 @@ def classify_jobs(
         step = job.get("step")
         period = job.get("test_period")
         base = {"version": EVIDENCE_STATUS_VERSION, "chain": chain_of(job)}
-        if not touches_holdout(period):
+        if not entry_is_holdout(job):
+            kind = _block_kind(job)
+            validation = kind == "validation" if kind else step == 1
             out[job["id"]] = {
                 **base,
-                "status": VALIDATION if step == 1 else DEVELOPMENT,
-                "reasons": ["used_for_development" if step != 1 else "used_for_validation"],
+                "status": VALIDATION if validation else DEVELOPMENT,
+                "reasons": ["used_for_validation" if validation else "used_for_development"],
             }
             continue
         reasons: list[str] = []
@@ -203,6 +257,11 @@ def classify_jobs(
             status, reasons = HOLDOUT_INDEPENDENCE_UNVERIFIED, ["proposal_provenance_missing"]
         elif not info.get("verified"):
             status, reasons = HOLDOUT_INDEPENDENCE_UNVERIFIED, [str(info.get("reason") or "unverified")]
+        elif _day(info.get("data_until")) is not None and _day(info.get("data_until")) >= holdout_bounds(
+            entry_timeframe(job)
+        )[0]:
+            # e.g. a 1m holdout (2024-01/02) that discovery data reached.
+            status, reasons = HOLDOUT_INDEPENDENCE_UNVERIFIED, ["discovery_data_reaches_holdout"]
         elif started is None:
             status, reasons = HOLDOUT_INDEPENDENCE_UNVERIFIED, ["test_time_unknown"]
         else:

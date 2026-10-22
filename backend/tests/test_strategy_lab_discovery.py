@@ -252,7 +252,7 @@ def test_evidence_pack_cites_ids_and_excludes_the_holdout():
         verdicts=[], hypotheses=[], paper=[], regimes={}, lab=[], previous=[],
     )
     assert set(pack["evidence"]) == {"R1"}
-    assert pack["holdout_excluded"] == HOLDOUT and pack["data_until"] == "2023-12-31"
+    assert pack["holdout_excluded"] == HOLDOUT and pack["data_until"] == "2024-12-31"
 
 
 def test_reader_queries_stop_before_the_holdout(monkeypatch):
@@ -280,7 +280,7 @@ def test_testable_universe_needs_in_sample_and_out_of_sample_data(monkeypatch):
         def ok(symbol, interval):
             if symbol == "DOGE/USD" and start == "2020-01-01":
                 return False  # no early DOGE history
-            return not (symbol == "ETH/USD" and interval == 5 and start == "2024-01-01")
+            return not (symbol == "ETH/USD" and interval == 5 and start == "2025-01-01")
         return {"per_symbol": {s: {str(i): {"ok": ok(s, i)} for i in (5, 15, 60)} for s in symbols}}
 
     monkeypatch.setattr(research_data_check, "check_entry_data", check)

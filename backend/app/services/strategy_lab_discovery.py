@@ -38,11 +38,14 @@ is true. One run:
    validated thesis, as ``autopilot_eligible``: the research-only autopilot
    (``strategy_lab_autopilot``) may build and test them when it is on.
 
-Holdout. The last test step (``TEST_STEPS[2]``, 2024-01-01 .. 2026-06-30) is
-kept out of discovery: no research result, regime statistic or Strategy Lab
-result from that period is in the pack, so a Strategy Lab strategy's step-2
-test stays data the proposing AI never saw. PAPER learning findings are only
-used when they start after that period.
+Holdout. The holdout validation block (Research Validation v2: block 5,
+2025-01-01 .. 2026-06-30) is kept out of discovery: no research result,
+regime statistic or Strategy Lab result from that period is in the pack
+(data ends with block 4, 2024-12-31), so a Strategy Lab strategy's holdout
+block stays data the proposing AI never saw. A test is left out when it is
+a holdout look for its own timeframe (``entry_is_holdout``: also the legacy
+step 2 and the 1m holdout). PAPER learning findings are only used when they
+start after that period.
 """
 
 from __future__ import annotations
@@ -54,8 +57,14 @@ from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
-from app.services.research_evidence_status import HOLDOUT_FILTER_VERSION, touches_holdout
-from app.services.research_test_profiles import PROFILES, TEST_STEPS, steps_for
+from app.services.research_evidence_status import HOLDOUT_FILTER_VERSION, entry_is_holdout
+from app.services.research_test_profiles import (
+    PROFILES,
+    VALIDATION_BLOCKS,
+    blocks_for,
+    development_blocks,
+    holdout_block,
+)
 from app.services.strategy_lab_knowledge import (
     KNOWLEDGE_VERSION,
     PostgresStrategyLabKnowledgeReader,
@@ -86,10 +95,10 @@ PROMPT_VERSION = "strategy-lab-discovery-prompt-v3"
 MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
-# Discovery sees data up to the end of the out-of-sample step; the last step
-# is the holdout.
-DISCOVERY_DATA_END = TEST_STEPS[1]["end"]
-HOLDOUT = {"start": TEST_STEPS[2]["start"], "end": TEST_STEPS[2]["end"]}
+# Discovery sees data up to the end of the last development/validation
+# block; the holdout block is never in its evidence.
+DISCOVERY_DATA_END = development_blocks()[-1]["end"]
+HOLDOUT = {"start": holdout_block()["start"], "end": holdout_block()["end"]}
 
 SYSTEM_PROMPT = (
     "Du är forskningsanalytiker i TradingCenter, ett system som testar "
@@ -211,12 +220,12 @@ async def testable_universe(
     from app.services.research_timeframe_synthesis import SYNTHETIC_TIMEFRAME_SOURCES
 
     # Each timeframe is checked on its own test steps (1m: the short 1m
-    # periods, research_test_profiles.TEST_STEPS_1M). Candles are never
+    # periods, research_test_profiles.VALIDATION_BLOCKS_1M). Candles are never
     # invented: a combination without stored coverage is listed with the
     # reason, and the proposal may not use it.
     by_steps: dict[tuple, list[int]] = {}
     for tf in timeframes:
-        by_steps.setdefault(tuple((s["start"], s["end"]) for s in steps_for(tf)), []).append(tf)
+        by_steps.setdefault(tuple((s["start"], s["end"]) for s in blocks_for(tf)), []).append(tf)
     checks: dict[int, list[dict[str, Any]]] = {}
     for periods, tfs in by_steps.items():
         results = [
@@ -237,17 +246,19 @@ async def testable_universe(
         for tf in timeframes:
             stored = str(SYNTHETIC_TIMEFRAME_SOURCES.get(tf, tf))
             rows = [c["per_symbol"].get(symbol, {}).get(stored) or {} for c in checks[tf]]
-            if all(r.get("ok") for r in rows[:2]):
+            # Every development block must be covered; the holdout block
+            # (last) is reported separately.
+            if all(r.get("ok") for r in rows[:-1]):
                 ok_tf.append(tf)
-                if rows[2].get("ok"):
+                if rows[-1].get("ok"):
                     hold_tf.append(tf)
             else:
                 label = f"{symbol} {timeframe_label(tf)}"
                 missing.append(label)
-                step = next(i for i, r in enumerate(rows[:2]) if not r.get("ok"))
-                period = steps_for(tf)[step]
+                step = next(i for i, r in enumerate(rows[:-1]) if not r.get("ok"))
+                period = blocks_for(tf)[step]
                 missing_reasons[label] = (
-                    f"step {step} {period['start']}..{period['end']}: "
+                    f"block {step + 1} {period['start']}..{period['end']}: "
                     f"{rows[step].get('reason') or 'no_candles'} "
                     f"({rows[step].get('count', 0)}/{rows[step].get('expected', '?')} candles)"
                 )
@@ -260,9 +271,10 @@ async def testable_universe(
         "not_testable": missing,
         "not_testable_reasons": missing_reasons,
         "stored_timeframes": check_timeframes(timeframes),
-        "periods": [dict(s) for s in TEST_STEPS],
+        "periods": [dict(s) for s in VALIDATION_BLOCKS],
         "periods_by_timeframe": {
-            str(tf): [dict(s) for s in steps_for(tf)] for tf in timeframes if steps_for(tf) is not TEST_STEPS
+            str(tf): [dict(s) for s in blocks_for(tf)] for tf in timeframes
+            if blocks_for(tf) is not VALIDATION_BLOCKS
         },
     }
 
@@ -378,7 +390,7 @@ class PostgresDiscoveryEvidenceReader(PostgresStrategyLabKnowledgeReader):
                and open_time < %s::date + interval '1 day'
              order by open_time
             """,
-            (self.exchange, symbol, TEST_STEPS[0]["start"], DISCOVERY_DATA_END),
+            (self.exchange, symbol, VALIDATION_BLOCKS[0]["start"], DISCOVERY_DATA_END),
         )
 
 
@@ -395,7 +407,7 @@ def market_regimes(candles: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for index, (when, close) in enumerate(closes):
         ema = close if ema is None else alpha * close + (1 - alpha) * ema
         day = when.date() if isinstance(when, datetime) else date.fromisoformat(str(when)[:10])
-        if day < date.fromisoformat(TEST_STEPS[0]["start"]) or day > date.fromisoformat(DISCOVERY_DATA_END):
+        if day < date.fromisoformat(VALIDATION_BLOCKS[0]["start"]) or day > date.fromisoformat(DISCOVERY_DATA_END):
             previous = close
             continue
         year = rows.setdefault(day.year, {"first": close, "last": close, "above": 0, "days": 0,
@@ -466,7 +478,7 @@ def lab_results(queue_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
 
     # Comparisons only among results that never reach the holdout.
     try:
-        jobs = [j for j in queue_jobs(queue_payload or {}) if not touches_holdout(j.get("test_period"))]
+        jobs = [j for j in queue_jobs(queue_payload or {}) if not entry_is_holdout(j)]
     except Exception:  # noqa: BLE001 - a malformed entry only drops comparisons
         jobs = []
     by_id = {j["id"]: j for j in jobs}
@@ -474,11 +486,14 @@ def lab_results(queue_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     for entry in (queue_payload or {}).get("entries") or []:
         if not str(entry.get("profile") or "").startswith("strategy-lab-"):
             continue
-        if entry.get("step") not in (0, 1) or not isinstance(entry.get("result"), dict):
+        if not isinstance(entry.get("result"), dict):
             continue
-        # Defence in depth: whatever its step, a period that reaches the
-        # holdout never enters the evidence.
-        if touches_holdout(entry.get("test_period")):
+        # Legacy steps 0 and 1, or a development/validation block. Defence
+        # in depth: whatever its step or block, a holdout look never enters
+        # the evidence.
+        if entry.get("validation_model") is None and entry.get("step") not in (0, 1):
+            continue
+        if entry_is_holdout(entry):
             continue
         result = entry["result"]
         per_symbol = {}

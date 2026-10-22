@@ -32,6 +32,11 @@ ONE_HUNDRED = Decimal("100")
 BPS_DENOMINATOR = Decimal("10000")
 
 
+WINDOW_ANCHOR_TRAIN = "train"
+WINDOW_ANCHOR_TEST_START = "test_start"
+WINDOW_ANCHORS = frozenset({WINDOW_ANCHOR_TRAIN, WINDOW_ANCHOR_TEST_START})
+
+
 @dataclass(frozen=True)
 class WalkForwardWindow:
     index: int
@@ -95,8 +100,18 @@ def build_walk_forward_windows(
     test_days: int,
     purge_minutes: int = 0,
     embargo_minutes: int = 0,
+    anchor: str = "train",
 ) -> list[WalkForwardWindow]:
-    """Build chronological rolling train/test windows without test overlap."""
+    """Build chronological rolling train/test windows without test overlap.
+
+    ``anchor="train"`` (default): the first train span starts at
+    ``evaluation_start``, so test windows begin ``train_days`` later.
+    ``anchor="test_start"`` (Research Validation v2 blocks): the first train
+    span ends at ``evaluation_start``, so the test windows tile the range
+    itself. The train span is reserved and never evaluated (the frozen
+    strategy is tested on test windows only); each window's indicator
+    warmup is loaded from the real history before its test start.
+    """
 
     start = _utc(evaluation_start)
     end = _utc(evaluation_end)
@@ -112,6 +127,8 @@ def build_walk_forward_windows(
         raise ValueError("purge_minutes cannot be negative")
     if embargo_minutes < 0:
         raise ValueError("embargo_minutes cannot be negative")
+    if anchor not in WINDOW_ANCHORS:
+        raise ValueError(f"unknown walk-forward anchor {anchor!r}")
 
     train_span = timedelta(days=train_days)
     test_span = timedelta(days=test_days)
@@ -119,7 +136,7 @@ def build_walk_forward_windows(
     embargo_span = timedelta(minutes=embargo_minutes)
 
     windows: list[WalkForwardWindow] = []
-    train_end = start + train_span
+    train_end = start if anchor == "test_start" else start + train_span
 
     while True:
         train_start = train_end - train_span

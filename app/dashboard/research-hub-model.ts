@@ -20,6 +20,8 @@ export type HubProfile = {
   timeframe_minutes: number;
   symbols: string[];
   steps: { step: number; kind: StepKind; start: string; end: string; holdout?: boolean }[];
+  /** Research Validation v2: the blocks a new test runs (the last is the holdout). */
+  blocks?: { block: number; kind: BlockKind; start: string; end: string }[];
 };
 
 export type StepKind = "in_sample" | "out_of_sample" | "out_of_sample_2";
@@ -59,7 +61,7 @@ export type HubJob = {
   strategy_family: string;
   spec_version: string;
   step: number | null;
-  step_kind: StepKind | null;
+  step_kind: StepKind | BlockKind | null;
   test_period: { start: string; end: string };
   symbols: string[];
   status: string;
@@ -108,6 +110,10 @@ export type HubJob = {
   evidence_status?: { version: string; status: string; reasons: string[]; chain?: string } | null;
   /** "Testa nästa period": a finished Strategy Lab test's next step. */
   can_run_next_step?: boolean;
+  /** Research Validation v2: the block of a validation batch. */
+  batch_id?: string | null;
+  block?: number | null;
+  generation?: number | null;
 };
 
 /** One card: a test and the approved reruns that followed it, oldest first. */
@@ -360,4 +366,194 @@ export function parseHubHash(hash: string): HubTarget | null {
   }
   if (!value) return null;
   return m[1] === "job" ? { job: value } : { profile: value };
+}
+
+/* Research Validation v2: validation batches (GET /v1/research/queue
+   "batches"). A batch is one frozen strategy version run block by block;
+   generation 0 runs every block (the last one is the locked holdout),
+   generation 1+ the development blocks only. The backend computes every
+   figure; these helpers only group and format. */
+
+export type BlockKind = "development" | "validation" | "holdout";
+
+export type BatchBlockMetrics = {
+  trade_count?: number | null;
+  net_pnl_usd?: number | string | null;
+  fees_and_slippage_usd?: number | string | null;
+  return_pct?: number | string | null;
+  win_rate_pct?: number | string | null;
+  max_drawdown_pct?: number | string | null;
+  window_sharpe?: number | string | null;
+  window_count?: number | null;
+  positive_windows?: number | null;
+  tested_share?: number | null;
+};
+
+export type BatchBlock = {
+  block: number;
+  kind: BlockKind;
+  period: { start: string; end: string };
+  entry_id: string | null;
+  status: string;
+  current_step?: string | null;
+  holdout: boolean;
+  metrics: BatchBlockMetrics | null;
+};
+
+export type BatchAggregate = BatchBlockMetrics & {
+  blocks_finished?: number;
+  mean_window_return_pct?: string | null;
+  buy_hold_mean_return_pct?: string | null;
+};
+
+export type BatchProposal = {
+  id: string;
+  index: number;
+  status: "proposed" | "approved" | "queued" | "declined" | "invalid" | string;
+  explanation: string | null;
+  parameter: string | null;
+  current_value: string | null;
+  proposed_value: string | null;
+  invalid_reason: string | null;
+  rerun_entry_id: string | null;
+  can_approve: boolean;
+  can_decline: boolean;
+  blocked_reason: string | null;
+};
+
+export type BatchComparison = {
+  valid: boolean;
+  blockers: string[];
+  verdict: "improved" | "worse" | "mixed" | "insufficient_evidence" | "not_comparable" | string;
+  development: Record<string, { child: string | number | null; parent: string | number | null; delta: string | null }>;
+  needs_verification: boolean;
+};
+
+export type BatchGeneration = {
+  batch_id: string;
+  generation: number;
+  change: Record<string, { from: string | null; to: string }>;
+  state: string;
+  classification: string;
+  net_pnl_usd: string | null;
+  trade_count: number | null;
+};
+
+export type HubBatch = {
+  batch_id: string;
+  generation: number;
+  lineage_root: string;
+  parent_batch_id: string | null;
+  profile: string;
+  profile_label?: string | null;
+  strategy_full_name?: string | null;
+  strategy_number?: number | null;
+  symbol: string | null;
+  timeframe_minutes: number | null;
+  parameter_overrides: Record<string, string>;
+  state: string;
+  progress: { done: number; total: number };
+  blocks: BatchBlock[];
+  development: {
+    blocks: number[];
+    aggregate: BatchAggregate;
+    gate: { available: boolean; eligible?: boolean; reason?: string; window_count?: number } | null;
+    evidence: { classification: string; reasons: string[] };
+  };
+  holdout: { entry_id: string; status: string; metrics: BatchBlockMetrics | null; used_for_ai: false } | null;
+  holdout_skipped?: string | null;
+  analysis_ready: boolean;
+  analysis: { status: string; explanation?: string; reason?: string } | null;
+  proposals: BatchProposal[];
+  parent_comparison: BatchComparison | null;
+  lineage: {
+    root: string;
+    generations: BatchGeneration[];
+    variants_tested: number;
+    holdout: { holdout_runs: number };
+  };
+};
+
+/** One card per original strategy (lineage): its batches by generation. */
+export type LineageCard = { root: string; batches: HubBatch[]; latest: HubBatch };
+
+/** Cards for the batches, newest activity first (the API order). */
+export function lineageCards(batches: HubBatch[]): LineageCard[] {
+  const groups = new Map<string, HubBatch[]>();
+  for (const b of batches) groups.set(b.lineage_root, [...(groups.get(b.lineage_root) ?? []), b]);
+  return [...groups.entries()].map(([root, members]) => {
+    const sorted = [...members].sort((a, b) => a.generation - b.generation || a.batch_id.localeCompare(b.batch_id));
+    return { root, batches: sorted, latest: sorted[sorted.length - 1] };
+  });
+}
+
+/** Block jobs belong to a batch card; only legacy jobs keep job cards. */
+export function legacyJobs<T extends { batch_id?: string | null }>(jobs: T[]): T[] {
+  return jobs.filter((j) => !j.batch_id);
+}
+
+export function batchTone(state: string): JobTone {
+  if (state === "completed" || state === "development_completed") return "pos";
+  if (state === "failed") return "neg";
+  if (state === "pending" || state === "running" || state === "in_progress") return "warn";
+  return "neutral";
+}
+
+export function blockTone(status: string): JobTone {
+  if (status === "completed" || status === "rejected") return "pos";
+  if (status === "failed") return "neg";
+  if (status === "skipped_insufficient_data" || status === "missing") return "neutral";
+  return "warn";
+}
+
+/** Insufficient evidence is never shown as a loss. */
+export function classificationTone(classification: string): JobTone {
+  if (classification === "passed") return "pos";
+  if (classification === "failed" || classification === "blocked") return "neg";
+  if (classification === "incomplete") return "warn";
+  return "neutral";
+}
+
+export function blockFigures(m: BatchBlockMetrics | null | undefined) {
+  return {
+    trades: m ? toNumber(m.trade_count ?? null) : null,
+    netPnlUsd: m ? toNumber(m.net_pnl_usd ?? null) : null,
+    returnPct: m ? toNumber(m.return_pct ?? null) : null,
+    maxDrawdownPct: m ? toNumber(m.max_drawdown_pct ?? null) : null,
+    feesUsd: m ? toNumber(m.fees_and_slippage_usd ?? null) : null,
+    sharpe: m ? toNumber(m.window_sharpe ?? null) : null,
+    windows: m ? toNumber(m.window_count ?? null) : null,
+    testedShare: m ? toNumber(m.tested_share ?? null) : null,
+  };
+}
+
+/** "a = 1, b = 2" for an override set (empty: the original strategy). */
+export function changesText(overrides: Record<string, string> | null | undefined): string {
+  return Object.entries(overrides ?? {})
+    .map(([k, v]) => `${k} = ${v}`)
+    .join(", ");
+}
+
+/** The first pending block of a batch ("Kör nu" marks the whole batch). */
+export function runnableEntry(batch: HubBatch): string | null {
+  return batch.blocks.find((b) => b.status === "pending" && b.entry_id)?.entry_id ?? null;
+}
+
+/** A failed or skipped block "Kör igen" can put back in the queue. */
+export function resettableBlocks(batch: HubBatch): BatchBlock[] {
+  return batch.blocks.filter((b) => b.entry_id && (b.status === "failed" || b.status === "skipped_insufficient_data"));
+}
+
+/** "Ta bort": only a batch without any result. */
+export function canRemoveBatch(batch: HubBatch): boolean {
+  return batch.blocks.every((b) => ["pending", "failed", "skipped_insufficient_data", "missing"].includes(b.status));
+}
+
+/** "Avböj": POST /v1/research/proposals/{id}/decline. */
+export function declinePath(proposalId: string): string {
+  return `/v1/research/proposals/${encodeURIComponent(proposalId)}/decline`;
+}
+
+export function declineRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
 }

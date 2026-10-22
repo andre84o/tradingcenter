@@ -1,4 +1,20 @@
-"""AI proposals for rejected research tests (Test-Robot, Research Hub).
+"""AI proposals for research tests (Test-Robot, Research Hub).
+
+Research Validation v2 (validation batches): after a whole batch finished
+(generation 0: every block; generation 1+: the development blocks) the
+robot makes ONE ``research_proposal`` call with the development blocks'
+results only (``research_validation_batches.analysis_payload``: per block
+and together, trades, net result, fees and slippage, drawdown, window
+Sharpe, regimes, the parent comparison and the versions already tested).
+The answer explains why the strategy works or fails and may contain
+several separate changes; each is validated
+(``research_validation_batches.validate_proposals``) and stored as its own
+row (``batch_id``, ``proposal_index``, migration 103). An approved change
+becomes a new generation batch; a declined one is kept as declined. No
+proposal counts as an improvement before its generation was compared with
+the parent on the same blocks.
+
+Legacy step entries (below): one proposal after a rejected or no-trade test.
 
 When a queued research test is rejected or makes no trades, the research
 orchestrator asks the ``research_proposal`` AI role (DeepSeek Flash) to
@@ -63,6 +79,90 @@ PROMPT_TEMPLATE = (
 
 class ResearchProposalError(RuntimeError):
     pass
+
+
+BATCH_PROPOSAL_VERSION = "research-batch-proposal-v1"
+BATCH_SYSTEM_PROMPT = (
+    "Du analyserar en avslutad historisk valideringskörning av en "
+    "tradingstrategi för en utvecklare. Svara på svenska, kort och konkret. "
+    "Använd bara siffror som finns i datan. För få affärer eller saknad data "
+    "är otillräcklig evidens, inte bevis för att strategin är olönsam. Svara "
+    "som ett JSON-objekt: "
+    '{"forklaring": "<varför strategin fungerar eller misslyckas>", '
+    '"forslag": [{"parameter": "<ett namn ur listan>", "nytt_varde": <tal>, '
+    '"motivering": "<varför, med stöd i datan>"}]}. '
+    "Listan får vara tom om underlaget inte stöder någon ändring."
+)
+BATCH_PROMPT_TEMPLATE = (
+    "Här är resultatet av utvecklings- och valideringsblocken (holdout-"
+    "perioden är låst och ingår inte): {data}. Förklara varför strategin "
+    "fungerar eller misslyckas, per block och sammantaget: affärer, "
+    "nettoresultat, avgifter och slippage, drawdown, riskjusterad avkastning "
+    "och marknadsregimer. Föreslå högst {max_count} separata, motiverade "
+    "ändringar, var och en EN parameter ur \"allowed_parameters\" med ett "
+    "nytt värde inom dess gränser. Upprepa inte en version ur "
+    "\"already_tested_or_proposed\" och föreslå inget som inte ändrar något."
+)
+
+
+def batch_prompt_parameters(genome: dict[str, Any]) -> dict[str, Any]:
+    """The allow-listed parameters of the tested version, with bounds."""
+    from app.services.research_parameter_overrides import current_values
+
+    return {
+        name: {
+            "description": ALLOWED_PARAMETERS[name][0],
+            "current": format(value.normalize(), "f"),
+            "min": format(ALLOWED_PARAMETERS[name][1], "f"),
+            "max": format(ALLOWED_PARAMETERS[name][2], "f"),
+        }
+        for name, value in sorted(current_values(genome).items())
+    }
+
+
+def parse_batch_answer(raw: Any) -> dict[str, Any]:
+    """The explanation and the raw changes of a batch analysis answer."""
+    payload = answer_json(raw) or {}
+    explanation = str(payload.get("forklaring") or "").strip() or str(raw or "").strip()
+    if not explanation:
+        raise ResearchProposalError("AI returned an empty analysis")
+    changes = payload.get("forslag")
+    proposals = []
+    for item in changes if isinstance(changes, list) else []:
+        if isinstance(item, dict):
+            proposals.append({
+                "parameter": item.get("parameter"),
+                "value": item.get("nytt_varde"),
+                "rationale": str(item.get("motivering") or "").strip(),
+            })
+    return {"explanation": explanation[:4000], "proposals": proposals}
+
+
+async def analyze_batch(
+    *,
+    payload: dict[str, Any],
+    providers: Any,
+    database_url: str | None,
+    max_count: int,
+) -> dict[str, Any]:
+    """One research_proposal call for a finished batch; cost in ai_usage."""
+    data = json.dumps(payload, ensure_ascii=False, default=str, sort_keys=True)[: MAX_DATA_CHARS * 2]
+    answer = await providers.call(
+        role=PROPOSAL_ROLE,
+        system=BATCH_SYSTEM_PROMPT,
+        prompt=BATCH_PROMPT_TEMPLATE.format(data=data, max_count=max_count),
+    )
+    if database_url:
+        await _record_usage(database_url, answer, AI_USAGE_PURPOSE)
+    return {
+        "version": BATCH_PROPOSAL_VERSION,
+        **parse_batch_answer(answer.text),
+        "provider": answer.provider,
+        "model": answer.model,
+        "input_tokens": int(answer.input_tokens),
+        "output_tokens": int(answer.output_tokens),
+        "estimated_cost_usd": str(answer.estimated_cost_usd),
+    }
 
 
 def needs_proposal(status: str, result: dict[str, Any]) -> bool:
@@ -230,7 +330,7 @@ class PostgresResearchProposalRepository:
                     )
                     values (%s, %s, %s, %s, %s, %s, %s, %s::uuid[], %s, %s,
                             %s, %s, %s, %s, %s, %s, %s, %s)
-                    on conflict (queue_entry_id) do update set
+                    on conflict (queue_entry_id, proposal_index) do update set
                       experiment_ids = excluded.experiment_ids
                     returning *
                     """,
@@ -258,6 +358,127 @@ class PostgresResearchProposalRepository:
                 row = await cur.fetchone()
             await conn.commit()
             return dict(row)
+
+    async def save_batch(
+        self,
+        *,
+        anchor: dict[str, Any],
+        batch: dict[str, Any],
+        analysis: dict[str, Any],
+        proposals: list[dict[str, Any]],
+        experiment_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """One row per validated change of a batch analysis (idempotent per
+        anchor entry and index). The call's cost is on the first row."""
+        rows = []
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                for index, proposal in enumerate(proposals):
+                    await cur.execute(
+                        """
+                        insert into public.research_ai_proposals (
+                          queue_entry_id, proposal_index, batch_id, generation,
+                          lineage_root, strategy_family, spec_version, symbols,
+                          test_period_start, test_period_end,
+                          base_parameter_overrides, resulting_overrides,
+                          experiment_ids, status, explanation, parameter,
+                          current_value, proposed_value, invalid_reason,
+                          variants_tested, provider, model, input_tokens,
+                          output_tokens, estimated_cost_usd
+                        )
+                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                %s, %s::uuid[], %s, %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s)
+                        on conflict (queue_entry_id, proposal_index) do update set
+                          experiment_ids = excluded.experiment_ids
+                        returning *
+                        """,
+                        (
+                            anchor["id"],
+                            index,
+                            batch["batch_id"],
+                            batch["generation"],
+                            batch["lineage_root"],
+                            anchor["strategy_family"],
+                            anchor["spec_version"],
+                            list(anchor["symbols"]),
+                            batch["period"]["start"],
+                            batch["period"]["end"],
+                            Jsonb(anchor.get("parameter_overrides") or {}),
+                            Jsonb(proposal.get("resulting_overrides")) if proposal.get("resulting_overrides") else None,
+                            experiment_ids,
+                            proposal["status"],
+                            proposal.get("explanation") or analysis["explanation"],
+                            proposal.get("parameter") if proposal["status"] == "proposed" else proposal.get("parameter"),
+                            proposal.get("current_value"),
+                            proposal.get("proposed_value") if proposal["status"] == "proposed" else None,
+                            proposal.get("invalid_reason"),
+                            batch.get("variants_tested"),
+                            analysis["provider"],
+                            analysis["model"],
+                            analysis["input_tokens"] if index == 0 else 0,
+                            analysis["output_tokens"] if index == 0 else 0,
+                            Decimal(analysis["estimated_cost_usd"]) if index == 0 else Decimal(0),
+                        ),
+                    )
+                    rows.append(dict(await cur.fetchone()))
+            await conn.commit()
+        return rows
+
+    async def for_batches(self, *, batch_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """batch id -> its proposal rows in index order."""
+        if not batch_ids:
+            return {}
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select * from public.research_ai_proposals
+                     where batch_id = any(%s)
+                     order by batch_id, proposal_index
+                    """,
+                    (list(batch_ids),),
+                )
+                out: dict[str, list[dict[str, Any]]] = {}
+                for row in await cur.fetchall():
+                    out.setdefault(row["batch_id"], []).append(dict(row))
+                return out
+
+    async def lineage_versions(self, *, lineage_root: str) -> list[dict[str, Any]]:
+        """Resulting overrides the lineage was already offered (any status
+        but invalid), so the AI never gets the same version twice."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select resulting_overrides from public.research_ai_proposals
+                     where lineage_root = %s
+                       and status <> 'invalid'
+                       and resulting_overrides is not null
+                    """,
+                    (lineage_root,),
+                )
+                return [dict(row["resulting_overrides"]) for row in await cur.fetchall()]
+
+    async def decline(self, *, proposal_id: UUID, declined_by: str | None) -> dict[str, Any] | None:
+        """proposed -> declined; None when the proposal is not proposed."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update public.research_ai_proposals
+                       set status = 'declined',
+                           declined_at = now(),
+                           declined_by = %s
+                     where id = %s
+                       and status = 'proposed'
+                    returning *
+                    """,
+                    (declined_by, proposal_id),
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+            return dict(row) if row else None
 
     async def approve(self, *, proposal_id: UUID, approved_by: str | None) -> dict[str, Any] | None:
         """proposed -> approved; None when the proposal is not approvable."""
@@ -299,6 +520,7 @@ class PostgresResearchProposalRepository:
                     """
                     select * from public.research_ai_proposals
                      where queue_entry_id = any(%s)
+                       and batch_id is null
                     """,
                     (list(entry_ids),),
                 )

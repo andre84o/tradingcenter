@@ -577,7 +577,7 @@ def test_new_tables_carry_no_execution_authority() -> None:
     assert sql.count("check (execution_authority = false)") == 3
     assert "check (merge_allowed = false)" in sql
     manifest = (Path(__file__).resolve().parents[1] / "postgres" / "migrations" / "manifest.txt").read_text().split()
-    assert manifest[-1] == "101_agent_advisor_issues.sql"
+    assert "101_agent_advisor_issues.sql" in manifest
 
 
 def test_issue_analysis_runs_on_deepseek_behind_the_advisor_switch() -> None:

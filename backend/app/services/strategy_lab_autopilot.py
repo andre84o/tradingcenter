@@ -14,13 +14,17 @@ research steps itself:
    ("Godkänn kodarbete" only records a decision; nothing writes code). At
    most ``STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN`` per run.
 2. **Queue the first test.** Every built timeframe and testable symbol of a
-   thesis-bearing ``ready_for_test`` proposal gets step 0 in the Test-Robot
+   thesis-bearing ``ready_for_test`` proposal gets a validation batch
+   (Research Validation v2: every block in order, the holdout last, or no
+   holdout when the idea's chain already looked at it) in the Test-Robot
    queue (``research_hub_queue.add_profile_test``, ``added_by =
    strategy-lab-autopilot``), once: the queue lock refuses duplicates, and
    an ``auto_test_queued`` event per profile and symbol means a test the
    operator removed is not queued again. At most
-   ``STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS`` autopilot tests wait at once.
-3. **Continue a promising strategy.** When Research Learning
+   ``STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS`` autopilot tests (a batch
+   counts as one) wait at once.
+3. **Continue a promising strategy** (legacy step entries only; a batch
+   runs all its blocks by itself). When Research Learning
    (``strategy_lab_learning``) judged a finished step ``promising`` against
    the thesis's falsification criterion, the unchanged frozen spec is
    queued on the next step (``add_next_step``). A falsified or
@@ -43,10 +47,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from app.services.research_evidence_status import lab_chains, touches_holdout
+from app.services.research_evidence_status import entry_is_holdout, lab_chains
 from app.services.research_hub_queue import HubQueueConflict, add_next_step, add_profile_test
 from app.services.research_queue import Queue, QueueError, now_iso
-from app.services.research_test_profiles import ResearchProfileError, is_lab_profile
+from app.services.research_test_profiles import ResearchProfileError, is_batch_entry, is_lab_profile
 from app.services.strategy_lab_spec import SPEC_VERSION
 
 AUTOPILOT_VERSION = "strategy-lab-autopilot-v1"
@@ -59,6 +63,16 @@ _SEEN = {"pending", "running", "completed", "rejected"}
 
 def is_autopilot_entry(entry: dict[str, Any]) -> bool:
     return str(entry.get("added_by") or "").startswith(ACTOR)
+
+
+def active_tests(payload: dict[str, Any]) -> int:
+    """Autopilot tests waiting or running: one per validation batch (its
+    blocks are one test) or per legacy step entry."""
+    return len({
+        e.get("batch_id") if is_batch_entry(e) else e["id"]
+        for e in payload["entries"]
+        if is_autopilot_entry(e) and e["status"] in _ACTIVE
+    })
 
 
 def eligible(row: dict[str, Any]) -> tuple[bool, str]:
@@ -148,13 +162,14 @@ async def queue_first_tests(
 
     candidates = _thesis_rows(rows)
     profiles = lab_profiles_from(candidates)
+    chains = lab_chains(rows)
     done = {
         (str(e["proposal_id"]), (e.get("detail") or {}).get("profile"), (e.get("detail") or {}).get("symbol"))
         for e in await repository.events_of_type(event_type=QUEUED_EVENT)
         if (e.get("detail") or {}).get("step") == 0
     }
     payload = queue.load()
-    pending = sum(1 for e in payload["entries"] if is_autopilot_entry(e) and e["status"] in _ACTIVE)
+    pending = active_tests(payload)
     # Any step-0 entry, whatever its status, means this test exists (a
     # failed one is recovered by retry_failed, never duplicated).
     done |= {
@@ -172,7 +187,8 @@ async def queue_first_tests(
                 out.append({"profile": key, "symbol": symbol, "status": "deferred", "reason": "pending_test_cap"})
                 continue
             try:
-                entry = add_profile_test(queue, profile=key, symbol=symbol, lab_profiles=profiles, added_by=ACTOR)
+                entry = add_profile_test(queue, profile=key, symbol=symbol, lab_profiles=profiles,
+                                         added_by=ACTOR, chains=chains)
             except HubQueueConflict:
                 continue  # already queued or tested
             except (ResearchProfileError, QueueError, OSError) as exc:
@@ -191,7 +207,7 @@ async def queue_first_tests(
 def _chain_saw_holdout(payload: dict[str, Any], chain: str | None, chains: dict[str, str]) -> bool:
     for entry in payload.get("entries") or []:
         pid = str(entry.get("strategy_lab_proposal_id") or "")
-        if chain and chains.get(pid) == chain and entry.get("status") in _SEEN and touches_holdout(entry.get("test_period")):
+        if chain and chains.get(pid) == chain and entry.get("status") in _SEEN and entry_is_holdout(entry):
             return True
     return False
 
@@ -212,12 +228,14 @@ async def queue_next_steps(
         if current is None or learning["created_at"] > current["created_at"]:
             latest[learning["queue_entry_id"]] = learning
     payload = queue.load()
-    pending = sum(1 for e in payload["entries"] if is_autopilot_entry(e) and e["status"] in _ACTIVE)
+    pending = active_tests(payload)
     out = []
     for entry in list(payload["entries"]):
         pid = str(entry.get("strategy_lab_proposal_id") or "")
         if not is_lab_profile(entry.get("profile")) or pid not in thesis_ids:
             continue
+        if is_batch_entry(entry):
+            continue  # every block of a validation batch runs automatically
         if entry.get("status") not in ("completed", "rejected") or entry.get("parameter_overrides"):
             continue
         learning = latest.get(entry["id"])

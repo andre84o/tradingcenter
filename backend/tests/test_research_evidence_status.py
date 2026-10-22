@@ -42,7 +42,11 @@ def proposal(pid, **extra):
 def test_holdout_overlap_is_period_based_and_unknown_is_assumed_to_overlap() -> None:
     assert not touches_holdout(STEP1)
     assert touches_holdout(HOLD)
-    assert touches_holdout({"start": "2023-12-01", "end": "2024-01-15"})
+    # Research Validation v2: the holdout is block 5 (from 2025-01-01).
+    assert touches_holdout({"start": "2024-12-01", "end": "2025-01-15"})
+    assert not touches_holdout({"start": "2023-12-01", "end": "2024-01-15"})
+    # ... and for 1m its own short holdout period.
+    assert touches_holdout({"start": "2023-12-01", "end": "2024-01-15"}, 1)
     assert touches_holdout(None)
 
 
@@ -67,7 +71,7 @@ def test_missing_or_old_provenance_is_unverified() -> None:
     assert out["status"] == HOLDOUT_INDEPENDENCE_UNVERIFIED
     assert out["reasons"] == ["discovery_before_holdout_filter_v2"]
     assert lab_provenance(proposal("p1"), None)["reason"] == "discovery_run_missing"
-    leaked = {"evidence_summary": {"holdout_filter_version": HOLDOUT_FILTER_VERSION, "data_until": "2024-03-01"}}
+    leaked = {"evidence_summary": {"holdout_filter_version": HOLDOUT_FILTER_VERSION, "data_until": "2025-03-01"}}
     assert lab_provenance(proposal("p1"), leaked)["reason"] == "discovery_data_reaches_holdout"
 
 

@@ -13,6 +13,9 @@ from app.config import Settings
 from app.services import research_data_check
 from app.services.research_evidence_status import touches_holdout
 from app.services.research_test_profiles import (
+    VALIDATION_BLOCKS,
+    VALIDATION_BLOCKS_1M,
+    blocks_for,
     MAX_ONE_MINUTE_STEP_DAYS,
     ONE_MINUTE_WALK_FORWARD,
     TEST_STEPS,
@@ -52,10 +55,16 @@ def test_one_minute_steps_are_short_separate_and_inside_the_same_boundaries():
     assert all(_days(s) <= MAX_ONE_MINUTE_STEP_DAYS for s in TEST_STEPS_1M)
     # Development and validation end before the holdout; discovery may read
     # them. The 1m holdout step lies inside the holdout.
-    assert all(not touches_holdout(s) for s in TEST_STEPS_1M[:2])
+    assert all(not touches_holdout(s, 1) for s in TEST_STEPS_1M[:2])
     assert TEST_STEPS_1M[1]["end"] <= DISCOVERY_DATA_END
-    assert touches_holdout(TEST_STEPS_1M[2])
+    assert touches_holdout(TEST_STEPS_1M[2], 1)
     assert steps_for(5) is TEST_STEPS and steps_for(1) is TEST_STEPS_1M
+    # Research Validation v2: the same verified 1m periods are its blocks
+    # (no 1m range is added); the last one is the 1m holdout.
+    assert [(b["start"], b["end"]) for b in VALIDATION_BLOCKS_1M] == [
+        (s["start"], s["end"]) for s in TEST_STEPS_1M
+    ]
+    assert blocks_for(1) is VALIDATION_BLOCKS_1M and blocks_for(5) is VALIDATION_BLOCKS
 
 
 def test_one_minute_walk_forward_reaches_the_minimum_window_count_and_is_valid():
@@ -156,12 +165,12 @@ def test_missing_one_minute_history_blocks_1m_with_a_reason(monkeypatch):
         database_url="x", exchange="kraken", symbols=["BTC/USD", "ETH/USD"], timeframes=[1, 5]))
     assert result["1"]["testable"] == ["BTC/USD"]
     assert result["1"]["missing"] == ["ETH/USD 1m"]
-    assert result["1"]["reasons"]["ETH/USD 1m"] == "step 0 2023-09-01..2023-10-31: no_candles (0/87840 candles)"
+    assert result["1"]["reasons"]["ETH/USD 1m"] == "block 1 2023-09-01..2023-10-31: no_candles (0/87840 candles)"
     # The 5m list does not inherit the 1m gap.
     assert result["5"] == {"testable": ["BTC/USD", "ETH/USD"], "missing": [], "reasons": {}}
     # 1m is checked on its own short periods only, never on the two-year steps.
     assert {(c[1], c[2]) for c in calls if c[0] == (1,)} == {(s["start"], s["end"]) for s in TEST_STEPS_1M}
-    assert {(c[1], c[2]) for c in calls if c[0] == (5,)} == {(s["start"], s["end"]) for s in TEST_STEPS}
+    assert {(c[1], c[2]) for c in calls if c[0] == (5,)} == {(b["start"], b["end"]) for b in VALIDATION_BLOCKS}
 
 
 def test_compile_genome_never_reads_an_unclosed_candle_setting():

@@ -111,6 +111,11 @@ def validation_checkpoint_fingerprint(
             "quant_min_candles": settings.quant_min_candles,
         },
     }
+    anchor = getattr(settings, "research_walk_forward_anchor", "train")
+    if anchor != "train":
+        # Different window placement: checkpoints of the default placement
+        # never match (the default payload stays unchanged).
+        payload["validation"]["walk_forward_anchor"] = anchor
     genome = candidate.get("genome") or {}
     if isinstance(genome, dict):
         required_timeframes = required_timeframes_for_genome(
