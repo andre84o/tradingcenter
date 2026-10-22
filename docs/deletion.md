@@ -131,7 +131,9 @@ deleted; `research_ai_proposals` and `strategy_lab_test_learnings` rows of
 the entry stay as the record. The queue file is written just before the
 commit: a failed commit at that moment is the only case of an entry gone
 without its audit row. The existing `DELETE /v1/research/queue/{id}` is
-unchanged (no audit row).
+unchanged (no audit row) but no longer called by the dashboard: the API's
+CORS allows only GET and POST, so the browser blocked it ("Failed to
+fetch").
 
 A block of a Research Validation v2 batch (docs/architecture.md) is deleted
 with its whole batch: `running` while any block runs, `has_dependent_tests`
@@ -200,6 +202,8 @@ Implementation notes (frontend):
   `app/dashboard/delete-model.ts` keeps it inside the viewport (right-aligned
   with the button near the right edge, upwards when there is no room below).
   Focus moves to **Avbryt** on open and back to the button on Escape.
+- `label` renders a text button instead of the trash icon (`className` then
+  styles the whole button); deletions never use `window.confirm`.
 - Inside another `<button>` (Expandable title, ingestion row) pass `nested`:
   the trigger is then a `span role="button"`, so the HTML stays valid.
 - `deleteRequest(url, token, t.common.delete)` in `delete-model.ts` POSTs the
@@ -209,8 +213,10 @@ Implementation notes (frontend):
 - Placement: Research-inläsning rows use the job's `source_id` with the
   endpoint for sources; a Research Hub card deletes its chain's latest step
   (an earlier step answers `has_dependent_tests`), and the existing
-  "Ta bort" in the card popup (`DELETE /v1/research/queue/{id}` for pending
-  and failed jobs) is unchanged; Strategy Lab library cards and AI proposal
+  "Ta bort" in the card popup (pending, failed and skipped jobs) calls the
+  same `POST /v1/research/queue/{id}/delete` with `deleteRequest` and asks
+  through the same popover
+  (`DeleteControl` with `label`, a text button instead of the trash icon); Strategy Lab library cards and AI proposal
   cards carry the control next to their status chip.
 
 New card types use the same component and the same `deletion` field.

@@ -307,21 +307,12 @@ export function profileOptionLabel(profile: Pick<HubProfile, "label" | "source">
   return profile.source === "strategy_lab" ? labTemplate.replace("{label}", profile.label) : profile.label;
 }
 
-/** "Ta bort": DELETE /v1/research/queue/{id}. */
-export function removePath(entryId: string): string {
-  return `${HUB_QUEUE_PATH}/${encodeURIComponent(entryId)}`;
-}
-
 export function resetRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
 
 export function runNowRequest(token: string): RequestInit {
   return jsonInit("POST", token);
-}
-
-export function removeRequest(token: string): RequestInit {
-  return jsonInit("DELETE", token);
 }
 
 export function approveRequest(token: string): RequestInit {

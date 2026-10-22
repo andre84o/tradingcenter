@@ -1140,7 +1140,9 @@ the "Kör nu" service runs every test):
 - `DELETE /v1/research/queue/{id}` ("Ta bort"): removes a `pending`, `failed`
   or `skipped_insufficient_data` job. Running, completed and rejected jobs
   cannot be removed; they are the record of what was tested. The robot skips
-  an entry removed before or while it ran and continues.
+  an entry removed before or while it ran and continues. The dashboard no
+  longer calls it (the API's CORS allows only GET and POST); its "Ta bort"
+  uses the audited `POST …/delete` below.
 - `POST /v1/research/queue/{id}/delete` (operator deletion, docs/deletion.md):
   every job carries `deletion` (`{allowed, reason}`); besides pending,
   failed and skipped jobs it also deletes a `completed` or `rejected` test
