@@ -820,6 +820,9 @@ def test_agent1_decides_without_shared_intelligence(monkeypatch):
     executed = []
 
     fixed_snapshot_time = datetime.now(timezone.utc)
+    # Agent #1 must still trade BTC if a different symbol lacks Quant.
+    partial_settings = _colony_settings()
+    partial_settings.market_data_symbol_list = ["BTC/USD", "ETH/USD"]
 
     class MissingSharedIntelligence(_Intelligence):
         async def get_latest_completed_run(self):
@@ -850,7 +853,7 @@ def test_agent1_decides_without_shared_intelligence(monkeypatch):
     async def no_knowledge(settings):
         return None, "test"
 
-    monkeypatch.setattr(colony_worker, "get_settings", _colony_settings)
+    monkeypatch.setattr(colony_worker, "get_settings", lambda: partial_settings)
     monkeypatch.setattr(colony_worker, "create_colony_repository", lambda s: repository)
     monkeypatch.setattr(
         colony_worker, "create_intelligence_repository",
@@ -865,15 +868,20 @@ def test_agent1_decides_without_shared_intelligence(monkeypatch):
     )
 
     asyncio.run(colony_worker.run_once())
-    assert [str(row["agent_id"]) for row in repository.decisions] == [str(AGENT_ID)]
-    assert repository.decisions[0]["action"] == TradeAction.BUY
-    assert repository.decisions[0]["intelligence_run_id"] is None
+    assert [str(row["agent_id"]) for row in repository.decisions] == [
+        str(AGENT_ID), str(AGENT_ID),
+    ]
+    assert [(row["symbol"], row["action"]) for row in repository.decisions] == [
+        ("BTC/USD", TradeAction.BUY),
+        ("ETH/USD", TradeAction.HOLD),
+    ]
+    assert all(row["intelligence_run_id"] is None for row in repository.decisions)
     assert len(executed) == 1
     assert repository.decisions[0]["strategy_snapshot"][
         "runtime_decision_context"
     ]["source_intelligence_run_id"] is None
     asyncio.run(colony_worker.run_once())
-    assert len(repository.decisions) == 1
+    assert len(repository.decisions) == 2
 
 
 def _wrap_state(autonomous):
