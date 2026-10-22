@@ -404,9 +404,27 @@ class Settings(BaseSettings):
     okx_readonly_api_key: SecretStr = SecretStr("")
     okx_readonly_api_secret: SecretStr = SecretStr("")
     okx_readonly_api_passphrase: SecretStr = SecretStr("")
-    # Futures PAPER execution is phase C; the flag exists so it can be
-    # refused explicitly until then.
+    # Futures PAPER execution (phase C, docs/okx-futures-long-short.md).
+    # The flag gates only risk-increasing operations (OPEN/INCREASE);
+    # REDUCE/CLOSE and liquidation of existing positions stay possible so a
+    # position is never trapped. Requires simulated PAPER, the paper
+    # exchange provider, LIVE off and OKX futures market data on.
     paper_futures_execution_enabled: bool = False
+    # Operator-verified OKX fee rates (fractions of notional). None means
+    # unverified and blocks futures adds (fee_schedule_unverified). A
+    # negative maker rate is a rebate.
+    paper_futures_maker_fee_rate: Decimal | None = None
+    paper_futures_taker_fee_rate: Decimal | None = None
+    paper_futures_slippage_bps: Decimal = Decimal("5")
+    paper_futures_reduce_fallback_slippage_bps: Decimal = Decimal("25")
+    paper_futures_reduce_fallback_max_age_seconds: Decimal = Decimal("120")
+    paper_futures_fx_max_age_seconds: Decimal = Decimal("30")
+    paper_futures_funding_mark_max_gap_seconds: Decimal = Decimal("300")
+    paper_futures_liquidation_fee_rate: Decimal = Decimal("0")
+    paper_futures_allow_top_of_book_fill: bool = True
+    # Gross SPOT + FUTURES notional (at mark) <= net equity x this. It can
+    # only tighten today's 100 %; leverage never enlarges exposure.
+    paper_futures_max_combined_exposure_pct: Decimal = Decimal("1.0")
 
     def ai_provider_budget_limits(
         self,
@@ -1569,11 +1587,7 @@ class Settings(BaseSettings):
 
         if not self.okx_http_user_agent.strip():
             raise ValueError("OKX_HTTP_USER_AGENT cannot be empty")
-        if self.paper_futures_execution_enabled:
-            raise ValueError(
-                "PAPER_FUTURES_EXECUTION_ENABLED is not implemented in this "
-                "release (futures PAPER execution is phase C)"
-            )
+        self._validate_paper_futures_execution()
         funding_model = self.okx_futures_funding_model.strip().lower()
         if funding_model not in {"unverified", "none", "periodic"}:
             raise ValueError(
@@ -1633,6 +1647,79 @@ class Settings(BaseSettings):
                     "OKX_FUTURES_ACCOUNT_READ_ENABLED requires "
                     "OKX_READONLY_API_KEY, OKX_READONLY_API_SECRET and "
                     "OKX_READONLY_API_PASSPHRASE"
+                )
+
+    def _validate_paper_futures_execution(self) -> None:
+        maker = self.paper_futures_maker_fee_rate
+        taker = self.paper_futures_taker_fee_rate
+        if maker is not None and not (
+            Decimal("-0.001") <= maker <= Decimal("0.01")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MAKER_FEE_RATE must be between -0.001 and 0.01"
+            )
+        if taker is not None and not (
+            Decimal("0") <= taker <= Decimal("0.01")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_TAKER_FEE_RATE must be between 0 and 0.01"
+            )
+        for name, value in (
+            ("PAPER_FUTURES_SLIPPAGE_BPS", self.paper_futures_slippage_bps),
+            (
+                "PAPER_FUTURES_REDUCE_FALLBACK_SLIPPAGE_BPS",
+                self.paper_futures_reduce_fallback_slippage_bps,
+            ),
+        ):
+            if not Decimal("0") <= value <= Decimal("500"):
+                raise ValueError(f"{name} must be between 0 and 500")
+        for name, value in (
+            (
+                "PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS",
+                self.paper_futures_reduce_fallback_max_age_seconds,
+            ),
+            (
+                "PAPER_FUTURES_FX_MAX_AGE_SECONDS",
+                self.paper_futures_fx_max_age_seconds,
+            ),
+            (
+                "PAPER_FUTURES_FUNDING_MARK_MAX_GAP_SECONDS",
+                self.paper_futures_funding_mark_max_gap_seconds,
+            ),
+        ):
+            if not Decimal("0") < value <= Decimal("86400"):
+                raise ValueError(f"{name} must be > 0 and <= 86400")
+        if not (
+            Decimal("0")
+            <= self.paper_futures_liquidation_fee_rate
+            <= Decimal("0.05")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_LIQUIDATION_FEE_RATE must be between 0 and 0.05"
+            )
+        if not (
+            Decimal("0")
+            < self.paper_futures_max_combined_exposure_pct
+            <= Decimal("1")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT must be > 0 and <= 1"
+            )
+        if self.paper_futures_execution_enabled:
+            if (
+                self.execution_mode != ExecutionMode.PAPER
+                or self.exchange_provider.strip().lower() != "paper"
+                or self.live_trading_enabled
+            ):
+                raise ValueError(
+                    "PAPER_FUTURES_EXECUTION_ENABLED requires "
+                    "EXECUTION_MODE=paper, EXCHANGE_PROVIDER=paper and "
+                    "LIVE_TRADING_ENABLED=false"
+                )
+            if not self.okx_futures_market_data_enabled:
+                raise ValueError(
+                    "PAPER_FUTURES_EXECUTION_ENABLED requires "
+                    "OKX_FUTURES_MARKET_DATA_ENABLED=true"
                 )
 
 

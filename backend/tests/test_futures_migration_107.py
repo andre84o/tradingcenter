@@ -203,9 +203,13 @@ def test_futures_positions_need_their_own_symbol_venue_and_contract_fields():
                       agent_id, symbol, quantity, average_entry_price_usd, max_exit_at,
                       position_episode_id, market_type, position_side, venue, instrument_id,
                       contract_quantity, contract_size, leverage, initial_margin_usd,
-                      maintenance_margin_usd, liquidation_price_usd, instrument_metadata_fingerprint
+                      maintenance_margin_usd, liquidation_price_usd, instrument_metadata_fingerprint,
+                      -- Required for FUTURES rows since migration 108.
+                      price_currency, settle_currency, average_entry_price_native,
+                      liquidation_price_native
                     ) values (%s, 'BTC/USD:XPERP', 0.01, 100000, %s, %s, 'FUTURES', 'SHORT',
-                              'okx', 'BTC-USD_UM_XPERP-310404', %s, 0.001, 1, 1000, 4, 198000, %s)
+                              'okx', 'BTC-USD_UM_XPERP-310404', %s, 0.001, 1, 1000, 4, 198000, %s,
+                              'USD', 'USD', 100000, 198000)
                 """
                 fingerprint = "a" * 64
                 await _expect_error(conn, futures_insert, (agent_id, exit_at, episode, 0, fingerprint))

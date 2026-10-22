@@ -1,11 +1,13 @@
 # OKX EEA X-Perps: FUTURES LONG/SHORT
 
-Status: **phase B implemented on branch `claude/adoring-pascal-q3ukwk`, not
-merged and not deployed.** Migration
-`107_futures_market_type_and_trading_permissions.sql` has not been applied on
-the VPS. Nothing in this document enables futures trading: futures PAPER
-execution does not exist yet (phase C), LIVE stays locked, every futures flag
-is off by default, and no agent has a futures permission.
+Status: **phase B is merged to `main` (PR #421) and deployed; migration
+`107_futures_market_type_and_trading_permissions.sql` is applied on the VPS.
+Phase C (futures PAPER execution engine) is implemented on branch
+`claude/brave-ritchie-gheoyr`, in review and not merged; migration
+`108_futures_paper_execution.sql` has not been applied on the VPS.** Nothing in
+this document enables futures trading: every futures flag is off by default,
+no agent has a futures permission, agent decisions cannot produce a futures
+order, no systemd unit runs the futures worker, and LIVE stays locked.
 
 This document is the contract for extending TradingCenter from long-only spot
 to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps. It is an
@@ -17,8 +19,8 @@ not a separate trading system.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
-| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Implemented, in review |
-| C | Futures PAPER execution, margin/PnL, futures Risk Guard, portfolio risk, futures market-data worker | Not started; needs the VPS verification report |
+| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421) and deployed; migration 107 applied |
+| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Implemented on branch `claude/brave-ritchie-gheoyr`, in review, not merged; migration 108 not applied on the VPS |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
 | E | UI, regression tests, deployment plan | Not started |
 
@@ -91,11 +93,11 @@ NULL for legacy orders, fills and trades instead of being inferred.
 | `futures_instrument_snapshots` | New, OKX instrument metadata per metadata fingerprint (idempotent). |
 | `futures_market_snapshots` | New, mark/index/bid/ask/funding observations in the instrument's own price currency. |
 
-Capital: futures margin will be reserved from the agent's existing PAPER cash
+Capital: futures margin is reserved from the agent's existing PAPER cash
 (decision 3). The DB constraint makes reserved margin a part of cash, never an
 addition to it, so the same dollar cannot back a spot buy and a futures
-margin. Phase C makes the spot entry sizing subtract reserved margin; until
-then it is always 0.
+margin. Phase C makes SPOT entry sizing, protective exits and reproduction use
+free cash (cash minus reserved margin); see "Capital model".
 
 ## Agent trading permissions
 
@@ -197,12 +199,14 @@ integration (`market_data/okx.py` keeps its spot USDC identities unchanged).
   fail-closed USDC/USD path in phase C; no 1:1 assumption is made.
 - **Persistence**: `PostgresFuturesMarketRepository` writes
   `futures_instrument_snapshots` (idempotent per fingerprint) and
-  `futures_market_snapshots`. No worker writes them yet (phase C).
+  `futures_market_snapshots`. Phase C's maintenance worker
+  (`app.workers.futures_paper`) writes them each cycle; see "Worker".
 
-The PAPER venue (`PaperExecutionVenue`) declares `supported_market_types =
-{SPOT}`, so a FUTURES order fails with `ExecutionVenueCapabilityError` until
-phase C adds futures execution. `create_execution_venue` still has no LIVE
-venue.
+The SPOT PAPER venue (`PaperExecutionVenue`) still declares
+`supported_market_types = {SPOT}` and refuses a FUTURES order with
+`ExecutionVenueCapabilityError`. Futures PAPER orders go through the separate
+futures PAPER engine (phase C, below), not through `ExecutionVenue`.
+`create_execution_venue` still has no LIVE venue.
 
 ## Flags and settings
 
@@ -220,7 +224,7 @@ All default off or to the fail-closed value. None is set in
 | `OKX_FUTURES_FUNDING_MODEL` | `unverified` | `unverified`, `none` or `periodic`, set only after the contract terms are verified. |
 | `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES` | empty | Settlement currencies verified for valuation in the USD ledger. Empty blocks every instrument. |
 | `OKX_READONLY_API_KEY`, `OKX_READONLY_API_SECRET`, `OKX_READONLY_API_PASSPHRASE` | empty | Read-only credentials (`SecretStr`, never rendered). |
-| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Refused at startup when true: futures PAPER execution is phase C. |
+| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Phase C: allowed, see "Futures PAPER settings". Gates OPEN/INCREASE only. |
 
 ## VPS verification
 
@@ -267,6 +271,9 @@ funding; that must be confirmed against OKX's contract terms.
 
 ## What phase B does not do
 
+(Phase B scope as merged; phase C adds the items marked "phase C" below, see
+"Futures PAPER execution (phase C)".)
+
 - No futures PAPER execution, margin accounting, liquidation simulation,
   funding accrual or futures Risk Guard (phase C).
 - No worker polls OKX futures data yet (phase C).
@@ -276,6 +283,481 @@ funding; that must be confirmed against OKX's contract terms.
   (phase D).
 - No UI (phase E).
 - No LIVE venue, no order endpoint, no private write endpoint.
+
+## Futures PAPER execution (phase C)
+
+Phase C adds a futures PAPER execution engine. It is a simulation in the
+existing USD PAPER ledger: no OKX order, no private or write endpoint, no
+LIVE venue. Nothing in the colony calls it.
+
+| Module | Role |
+| --- | --- |
+| `app/services/futures_paper_types.py` | Shared types: requests, plans, results, ledger entry types, stable reject codes (`RejectCode`). |
+| `app/services/futures_paper_model.py` | Pure, deterministic model (`futures-paper-model-v1`): FX, fill simulation, fees, PnL, margin, maintenance, liquidation price, health, funding amount, the execution plan. No I/O, no clock. |
+| `app/services/futures_risk_guard.py` | Pure futures Risk Guard (`futures-risk-guard-v1`) and the valuation of open futures positions for equity and exposure. |
+| `app/services/futures_paper_repository.py` | `PostgresFuturesPaperRepository`: row locks, atomic apply, funding, liquidation events, reconciliation. |
+| `app/services/futures_paper_engine.py` | `FuturesPaperExecutionEngine`: `execute`, `accrue_funding`, `run_liquidations`. |
+| `app/services/futures_paper_market_data.py` | Market inputs: `OKXFuturesMarketDataProvider` (public OKX endpoints through the phase B client, plus the USDC/USD oracle) and `FixtureFuturesMarketDataProvider` (tests). A missing input stays missing; no default is substituted. |
+| `app/workers/futures_paper.py` | Maintenance worker (see "Worker"). |
+| `scripts/futures_paper_reconcile.py` | Read-only reconciliation (see "Reconciliation"). |
+
+Futures require `DATABASE_BACKEND=postgres`. The Supabase repositories are
+unchanged and have no futures path.
+
+### What phase C does not do
+
+- No colony or agent integration: agent decisions cannot produce a futures
+  order, and no API route or worker other than the maintenance worker calls
+  the engine. The maintenance worker only liquidates existing positions; it
+  never opens or increases one.
+- No agent gets a futures permission; no automatic activation of anything.
+- No LIVE venue, no OKX order endpoint, no private write call.
+- No systemd unit for the worker (installing one is phase E).
+- No UI (phase E). No research, backtest, walk-forward or learning for
+  LONG/SHORT (phase D).
+- No `trades` rows and no `agent_decisions` rows for futures (see "Migration
+  108"); SPOT learning, replay and the Strategy Advisor do not see futures.
+
+### Capital model
+
+- `paper_accounts.cash_balance_usd` is one cash pool for SPOT and FUTURES.
+- Margin is **isolated per position**. OPEN/INCREASE reserves initial margin
+  (notional at the fill prices / leverage) into
+  `paper_accounts.reserved_margin_usd`; cash itself does not move.
+  `free cash = max(0, cash_balance_usd - reserved_margin_usd -
+  insolvency_deficit_usd)`: after an insolvency, later cash (for example a
+  SPOT sale) repays the deficit before it can back any SPOT buy, futures
+  margin or reproduction.
+- An add needs `initial margin + taker fee <= free cash + min(0, summed
+  futures unrealized PnL)`. Unrealized losses reduce what is available;
+  unrealized gains are never usable. A maker rebate is never counted in
+  advance.
+- Fees, realized PnL, funding and the liquidation fee change
+  `cash_balance_usd` directly, each as a ledger entry.
+- A REDUCE of `f = closed / position contracts` releases
+  `f x position initial margin` (rounded down); a CLOSE releases exactly the
+  rest. Never more than the position owns.
+- USD amounts are rounded to 8 decimals against the trader: cash effects
+  down, reserved margin up, released margin down. The repository quantizes
+  each ledger amount once, and the account and position deltas are the sums
+  of the quantized entries.
+- Futures trading fees are added to `cumulative_exchange_fee_usd` (a maker
+  rebate adds 0) and slippage to `cumulative_slippage_cost_usd`, both
+  informational and already inside cash. Funding goes to
+  `paper_accounts.futures_funding_usd` (signed, informational), **not** to
+  `cumulative_funding_fee_usd`, which equity refresh subtracts again as an
+  external cost. AI costs are untouched.
+
+SPOT uses free cash (identical to today while nothing is reserved):
+
+- the colony Risk Guard context (`colony._risk_context`), the protective-exit
+  Risk Guard context (`paper_protective_execution._risk_context`) and
+  reproduction (legacy and lifecycle v1: `reproduction_waiting_for_cash`)
+  read `cash - reserved` as cash;
+- `PaperExecutionVenue` refuses a SPOT BUY whose notional plus PAPER fee
+  exceeds free cash; with `reserved_margin_usd = 0` the check is skipped;
+- the DB CHECK `reserved_margin_usd <= cash_balance_usd` (migration 107) is
+  the backstop;
+- `apply_fill` (SPOT) applies the fill's cash change to the **locked** cash
+  value when it differs from the value the fill was computed from, so a
+  concurrent futures fee, PnL or funding entry is not overwritten. Without
+  futures the locked value always equals it and the fill's cash is written
+  unchanged.
+
+### Insolvency
+
+A reduce, close, liquidation or funding payment can lose more than the
+agent's free cash. Other positions' reserved margin is never consumed:
+
+- `realized_pnl_usd` (and the cash ledger entries) record the **full** loss;
+- the part not covered is booked as an `insolvency_deficit` ledger entry and
+  added to `paper_accounts.insolvency_deficit_usd`;
+- cash ends exactly at the reserved margin that remains.
+
+An add that would end with cash below reserved margin is refused
+(`insufficient_available_margin`).
+
+### Futures in equity and exposure
+
+`PostgresColonyRepository.get_futures_position_valuations` values each open
+futures row at the latest `futures_market_snapshots` mark (LONG
+`q x (mark - entry)`, SHORT `q x (entry - mark)`, price -> settle -> USD).
+The mark and every FX quote must be no older than
+`PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS`.
+
+- `refresh_agent_equity`: `gross = cash + SPOT value + futures unrealized PnL
+  - insolvency_deficit_usd`; `net = max(0, gross - external costs)` as
+  before. When any open futures position of the agent has no usable mark or
+  FX, the refresh is **skipped** and the previous equity stays (logged); a
+  position is never valued at its entry price to hide a loss.
+- `get_colony_total_exposure_usd` adds every open futures position's
+  `conservative_notional_usd`: the fresh |notional at mark|, or when that is
+  unavailable the largest of entry notional, margin x leverage and the last
+  known (stale) mark notional. Never 0.
+- Lifecycle: an agent with an open futures position is not flat; the colony
+  does not close futures, so death waits until the position is closed or
+  liquidated (`_close_all_positions_for_lifecycle`).
+- Protective exits (`execute_paper_protective_exit`) ignore any row whose
+  `market_type` is not SPOT.
+
+FX limit: the valuation uses only quotes from
+`PostgresColonyRepository.futures_fx_resolver`. `create_colony_repository`
+and the futures worker set it (`usdc_fx_resolver`, the independent Kraken
+USDC/USD oracle) only when `OKX_FUTURES_MARKET_DATA_ENABLED=true`; it knows
+only USDC/USD and USD/USDC. Without it, or for any other currency, only
+instruments priced and settled in USD can be valued; anything else fails
+closed (equity refresh skipped, conservative notional, and the engine
+refuses an add on another symbol while such a position is open,
+`market_data_missing`). Marks are matched by symbol **and** instrument id.
+For a risk-increasing add the other positions are valued no staler than
+`PAPER_FUTURES_FX_MAX_AGE_SECONDS`; equity and exposure use the 120 s
+reduce-fallback age.
+
+### SPOT readers of `paper_positions`
+
+Every `paper_positions` query was reviewed. These filter
+`market_type = 'SPOT'` (they assume SPOT semantics: quantity x spot price,
+long only):
+
+| Reader | Where |
+| --- | --- |
+| `get_colony_total_exposure_usd` (SPOT part; futures added separately), `get_colony_exposure_by_symbol_usd` (correlation context), `get_position`, `get_open_positions`, `raise_research_atr_trailing_stop` (select and update), `get_realtime_open_positions`, `apply_fill` position lock | `PostgresColonyRepository` |
+| `get_overview` open positions | `PostgresDashboardRepository` |
+| `_open_positions` | `PostgresAgentAdvisorRepository` |
+| `get_timeline_decisions`, `get_open_positions` | `PostgresAgentReplayRepository` |
+| `get_paper_parent_epoch_targets` | `PostgresLearningAnalysisRepository` |
+
+These intentionally still count futures rows:
+
+| Reader | Why |
+| --- | --- |
+| `autonomous_trader_repository._require_flat_and_running` | An open futures position means the agent is not flat. |
+| `paper_activation` open-position counts (activation and revocation) | Same: any open position blocks. |
+| `assert_okx_paper_cutover_ready` | A futures symbol is not `BTC/USDC`/`ETH/USDC` and blocks the cutover. |
+| `apply_fill` SPOT close (`delete ... where agent_id and symbol`) | Unfiltered but cannot match: futures symbols contain `:`. |
+
+### Currency
+
+- Prices stay in the instrument's `price_currency`; PnL, fees, funding and
+  margin are computed in its `settle_currency` and converted to USD with an
+  explicit, timestamped `FxQuote`. Different price and settle currencies need
+  an explicit quote (`fx_rate_missing` otherwise).
+- Identity conversion only for the same currency code. USD is not USDC.
+- Conversion is sign-aware and conservative: direct pair, a gain at the bid
+  and a cost at the ask; reverse pair, a gain divided by the ask and a cost
+  by the bid. Margin requirements are costs.
+- USDC/USD (and its inverse) comes only from the existing independent oracle
+  (`paper_usdc_fx.USDCUSDOracle`, Kraken). An unavailable rate, or any
+  currency other than USD and USDC, leaves the quote missing.
+- FX age: `PAPER_FUTURES_FX_MAX_AGE_SECONDS` for adds and funding;
+  `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS` for reduces, closes,
+  liquidation and health. Older -> `fx_rate_stale`.
+- Every ledger entry stores the FX it used (pair, direction, rate, bid, ask,
+  observed_at, source) in `fx`.
+- `liquidation_price_usd` and `average_entry_price_usd` are filled from USD
+  values only; a non-USD price is never relabelled as USD (CHECK).
+
+### Execution model
+
+- **Market orders walk the book**: asks for a BUY, bids for a SELL, level by
+  level up to the requested contracts. Each level is one fill. Liquidity
+  beyond the book depth is not assumed.
+- **Slippage**: each level price is moved against the trader by
+  `PAPER_FUTURES_SLIPPAGE_BPS` and rounded to the tick against the trader.
+  `slippage_cost_usd` is informational (already in the price).
+- **Lot sizes**: the request must be a positive multiple of `lotSz`; an add
+  must be at least `minSz`; a reduce may leave any lot multiple; CLOSE is the
+  full position. Each fill is floored to a lot multiple.
+- **IOC partial fills**: what the book cannot fill is cancelled, never left
+  resting. The order goes `submitted -> partially_filled -> cancelled`
+  (`ioc_remainder_not_filled`); a full fill goes `submitted -> filled`.
+- **Top-of-book fallback**: with no order book, one fill at the fresh ask/bid
+  with slippage, for the full size, when `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL`
+  is true; otherwise `no_liquidity`.
+- **`LIMIT_IOC`**: fills only at levels at or better than the limit (on the
+  tick), never worse than the limit; a non-marketable limit is refused
+  (`resting_limit_orders_not_simulated`).
+- **Reduce fallback** (REDUCE, CLOSE, liquidation): fresh book, else fresh
+  top of book, else the mark price if not older than
+  `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS` (120 s) with
+  `PAPER_FUTURES_REDUCE_FALLBACK_SLIPPAGE_BPS` (25 bps), else
+  `reduce_price_unavailable`. A price is never invented.
+- **Adds** need a usable market (`assess_market_quality`) and a fresh book
+  or, when allowed, the fresh top of book.
+- **Fees**: every simulated fill is a taker fill. The fee math supports maker
+  fills and a negative maker rate (rebate), but the simulator never produces
+  one (no resting orders). Fees are required for **every** fill, reduces
+  included: unverified fees (`fee_schedule_unverified`) also block a reduce
+  and make liquidation health unknown.
+- **PnL**: average entry (native) is the contract-weighted average on an add
+  and unchanged by a reduce. Realized PnL per closing fill: LONG
+  `q x (price - entry)`, SHORT `q x (entry - price)`; `q` = contracts x
+  `ctVal` x `ctMult`.
+- An add on an existing position must use the same instrument, currencies,
+  contract size and metadata fingerprint as the position
+  (`contract_model_blocked`); a reduce only needs the same instrument,
+  currencies and contract size. INCREASE keeps the position's leverage.
+
+### Futures Risk Guard
+
+Two stages. Risk-reducing operations (REDUCE, CLOSE, liquidation) pass both
+whatever the flag, permission, agent status, halt or pause: a position is
+never trapped. They still need valid lot sizes, verified fees and a
+non-invented price.
+
+Pre-trade (`evaluate_futures_pre_trade`, before the lock), for OPEN/INCREASE
+in this order:
+
+1. no LIVE request (`live_futures_not_supported`), FUTURES market type,
+   positive contracts, a liquidation only reduces;
+2. `PAPER_FUTURES_EXECUTION_ENABLED` (`paper_futures_execution_disabled`);
+3. agent `active`, `paper` mode, lifecycle not RETIRED/DEAD
+   (`agent_not_active`), not halted (`execution_halted`), PAPER entries not
+   paused (`paper_entries_paused`, from `paper_entry_control`; a missing row
+   counts as paused);
+4. net equity > 0;
+5. OPEN has a leverage; the operator permission allows FUTURES, the
+   direction (LONG and SHORT separately), the symbol and the leverage;
+6. instrument metadata, no contract blockers, published position tiers,
+   verified fees, known funding model, a market snapshot;
+7. OPEN leverage <= the effective cap;
+8. market quality usable.
+
+Plan stage (`evaluate_futures_plan`, inside the agent lock, on the locked
+account and positions), in this order:
+
+1. agent gate again, net equity > 0;
+2. leverage between 1 and the effective cap;
+3. the plan and the locked positions agree (`stale_position_state`); every
+   open futures position has a mark (`market_data_missing`);
+4. operator permission with the resulting position notional
+   (`position_notional_cap`);
+5. genome `max_position_pct` (same key and default `0.20` as the SPOT Risk
+   Guard) x net equity >= the resulting position **notional**;
+6. initial margin + fee <= free cash + min(0, futures unrealized PnL), and
+   reserved after <= cash (`insufficient_available_margin`);
+7. margin utilization after (`reserved after / net equity`) <= the
+   permission's `max_margin_utilization_pct` (`margin_utilization_cap`);
+8. combined gross exposure: SPOT notional + |other futures notional at mark|
+   + resulting position notional <= net equity x
+   `PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT` (`combined_exposure_cap`).
+
+The combined cap is checked on futures adds. A SPOT buy is bounded by the
+existing colony total-exposure cap, whose `colony_total_exposure_usd` now
+includes the futures notional (see "Futures in equity and exposure"); the
+per-agent combined cap is not re-checked on SPOT buys in phase C.
+
+Every cap applies to **notional, never to margin**: leverage never enlarges
+an exposure limit, it only reduces the capital tied up. The effective
+leverage cap is `min(3, permission max_leverage, instrument max leverage,
+tier max leverage when published)`; 3 is `FUTURES_LEVERAGE_HARD_CAP`.
+
+The model adds its own checks inside the lock (identity, linear contract,
+lot sizes, fees, funding model, tiers, FX, liquidity, margin). Every refusal
+has a stable code from `RejectCode`.
+
+### Idempotency, transactions and restart
+
+- `lock_agent` opens one connection and one transaction and locks the
+  agent's `paper_accounts` row, then every FUTURES `paper_positions` row of
+  the agent, `FOR UPDATE`. The SPOT `apply_fill` also locks the account row
+  first, so the two paths serialize and never deadlock.
+- The plan is computed **inside** the lock from the locked state, then the
+  plan-level Risk Guard, then `apply`. `apply` re-checks that the locked
+  position (side, contracts, episode, margin) equals the plan's
+  `position_before` (`stale_position_state`) and that the ledger sums match
+  the plan.
+- One request has one `idempotency_key`; `client_order_id =
+  paper-futures:<key>`, unique per `exchange = 'paper_futures'`. The same key
+  replays the stored result without writing; the same key with a different
+  request (`request_fingerprint`, sha256 of the canonical request; the free
+  text `reason` is excluded) is `idempotency_key_reused_with_different_request`.
+- An exception rolls back everything. A crash before commit leaves nothing;
+  a retry executes cleanly. A crash after commit replays.
+- Order events (`execution_order_events`, source `paper_futures_execution`,
+  `source_event_id = <client_order_id>:<status>`) pass
+  `validate_execution_order_status_transition`.
+- A refused request is stored as a `rejected` execution order with a
+  `rejected` event (`details.code`) only when it has a decision identity (or
+  is a liquidation) and its instrument, leverage and contract size are known;
+  otherwise nothing is written and the result has an empty `order_id`. A
+  stored rejection is replayed for the same key, also when its cause (for
+  example stale data) has passed: a new attempt needs a new key.
+- DB backstops map to codes: the `PAPER_ENTRY_PAUSED` trigger to
+  `paper_entries_paused`, the cash/reserved CHECKs to
+  `insufficient_available_margin`.
+
+### Funding
+
+- Accrues only when `OKX_FUTURES_FUNDING_MODEL=periodic` and the resolved
+  model is `periodic_verified`. `none` accrues nothing; `unknown` blocks adds
+  (`funding_model_unknown`) but not reduces.
+- Per futures position episode (open, or closed within the last 7 days,
+  `list_funding_targets`), every funding time OKX announced
+  (`next_funding_at` of a `rate_published` snapshot) after the latest
+  settled funding time of the episode (or its open time) and not after its
+  close (or now), in order. A position closed after a funding time but
+  before the worker settled it still pays or receives that funding.
+- Amount: `-sign x q(T) x mark(T) x rate`, sign +1 LONG, -1 SHORT (a positive
+  rate makes LONG pay and SHORT receive). `q(T)` is rebuilt from the
+  episode's fills with `filled_at <= T`; `mark(T)` is the latest stored mark
+  in `[T - PAPER_FUTURES_FUNDING_MARK_MAX_GAP_SECONDS, T]`; the rate is from
+  the latest snapshot observed no later than `T` that announced `T`. A
+  missing mark or rate is reported and retried later; the remaining times of
+  that position wait (funding stays in order).
+- Idempotency: ledger `event_key = funding:<episode>:<T in UTC>` (unique, insert on
+  conflict do nothing) and `unique (position_episode_id, funding_time)` in
+  `futures_paper_funding_events`. Applying twice is a no-op.
+- A payment beyond free cash follows "Insolvency" (entry
+  `<event_key>:insolvency`).
+- Funding does not depend on `PAPER_FUTURES_EXECUTION_ENABLED`.
+
+### Liquidation
+
+- Health (`position_health`): `position equity = initial margin + unrealized
+  PnL at mark`; maintenance margin = notional at mark x the tier's
+  maintenance-margin rate. Liquidatable when `equity <= maintenance + the
+  estimated taker fee to close`. The mark must be within
+  `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS`; a missing mark, metadata,
+  tiers, fees or FX makes health `unknown`, reported and never treated as
+  healthy or liquidated.
+- **Full** liquidation by default. **Partial** only when the position is
+  above the lowest tier and cutting it (lot-floored) into a lower tier leaves
+  a remainder whose proportional equity exceeds its maintenance margin plus
+  close fee at that tier. When the book fills less than the whole position,
+  the event is recorded as `partial` (what happened) and the rest is
+  liquidated in a later cycle with the next sequence.
+- A failure on one position (rolled back) is reported as `failed` and never
+  stops the check of the other positions.
+- Executed as CLOSE/REDUCE with `origin = 'liquidation'`, no decision, the
+  idempotency key `liquidation:<episode>:<n>` (`n` = earlier liquidations of
+  the episode), through the same apply path, in the same transaction as its
+  `futures_paper_liquidations` row (`unique (position_episode_id,
+  sequence)`). The decision is re-made inside the lock from the locked
+  position. A restart cannot liquidate twice.
+- `PAPER_FUTURES_LIQUIDATION_FEE_RATE` (default 0) adds a `liquidation_fee`
+  entry.
+- The stored `liquidation_price_native` (LONG `(qE - M) / (q(1 - mmr))`,
+  SHORT `(M + qE) / (q(1 + mmr))`, `M` = margin in the price currency) is
+  informational; the monitor decides on health, not on that price.
+- Liquidation does not depend on the flag or on a permission.
+
+### Worker
+
+`python -m app.workers.futures_paper` (from `backend/`). Requires
+`DATABASE_BACKEND=postgres` and `OKX_FUTURES_MARKET_DATA_ENABLED=true` (which
+itself requires PAPER, `EXCHANGE_PROVIDER=paper` and LIVE off). Each cycle
+(15 s pause between cycles) it records an OKX public instrument and market snapshot per
+`OKX_FUTURES_SYMBOLS` symbol (funding and equity valuation read those rows);
+it then runs funding accrual (also for episodes closed within the funding
+look-back, so it runs even when nothing is open) and, when futures positions
+are open, the liquidation monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
+says, so an open position is never left unmonitored. The two steps are
+isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. **No systemd unit
+is installed in phase C** (phase E); an open position is monitored only while
+someone runs this worker.
+
+### Reconciliation
+
+```bash
+$PY scripts/futures_paper_reconcile.py [--agent-id <agent_id>]
+```
+
+Read-only; prints `{"discrepancies": [...], "ok": ...}` as JSON and exits 1
+when there are discrepancies. It never writes, repairs or resets. Kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `reserved_margin_mismatch` | `reserved_margin_usd` != sum of the agent's open futures `initial_margin_usd`. |
+| `position_fills_mismatch` | An open position's contracts or base quantity != the signed sum of its episode's fills. |
+| `position_margin_ledger_mismatch` | An open position's `initial_margin_usd` != its margin ledger sum. |
+| `position_on_closed_episode` | An open position row points at a closed episode. |
+| `closed_episode_residual_margin` | A closed futures episode's margin ledger does not sum to 0. |
+| `open_episode_without_position` | An open futures episode has no position row. |
+
+### Migration 108
+
+`backend/postgres/migrations/108_futures_paper_execution.sql`, additive; every
+existing row satisfies every new CHECK as it is. Not applied on the VPS.
+
+| Table | Change |
+| --- | --- |
+| `paper_accounts` | `insolvency_deficit_usd` (>= 0), `futures_funding_usd` (signed, informational). |
+| `paper_positions` | `price_currency`, `settle_currency`, `average_entry_price_native`, `liquidation_price_native`, `last_funding_at`. SPOT rows keep them NULL; FUTURES rows need the currencies and a positive native entry price. `liquidation_price_usd` only when the price currency is USD and equal to the native price. For FUTURES rows `quantity` is the base quantity. |
+| `execution_orders` | `origin` (`agent_decision` or `liquidation`; a liquidation is FUTURES and reduce-only), `request_fingerprint` (64 hex for FUTURES, NULL for SPOT). `decision_id` nullable **only** for FUTURES liquidation orders (CHECK). |
+| `execution_fills` | `origin`, `liquidity_role`, `price_currency`, `settle_currency`, `fill_price_native`, `fee_native`; NULL for SPOT, required for FUTURES. `decision_id` nullable only for FUTURES liquidations. A trigger requires a futures fill to carry its order's identity. |
+| `futures_paper_ledger_entries` | New, append-only. `trading_fee`, `realized_pnl`, `funding`, `liquidation_fee` (cash), `margin_reserve` (> 0), `margin_release` (< 0), `insolvency_deficit` (> 0). Unique `event_key`; `fx` and `details` jsonb. |
+| `futures_paper_funding_events` | New, append-only; `unique (position_episode_id, funding_time)`, one ledger entry each. |
+| `futures_paper_liquidations` | New, append-only; `unique (position_episode_id, sequence)`; `full` liquidates all contracts. |
+
+Decisions:
+
+- A maker rebate is stored as `execution_fills.exchange_fee_usd = 0` (its
+  `>= 0` CHECK is kept); the signed fee lives in `fee_native` and in a
+  `trading_fee` ledger entry, which may be positive only for a maker fill.
+- No `trades` rows for futures in phase C: `trades` feed SPOT learning;
+  futures learning is phase D. No `agent_decisions` rows either.
+- Position episodes for futures are `FUTURES`, venue `okx`, with the
+  instrument id; futures orders and fills use `exchange = 'paper_futures'`.
+
+Apply on the VPS only with the ledger-safe command (`docs/migration-ledger-legacy.md`):
+
+```bash
+--apply-explicit 108_futures_paper_execution.sql --acknowledge-legacy-ledger
+```
+
+### Futures PAPER settings
+
+All off or fail-closed by default; none is set in `/etc/tradingcenter/.env`
+by this change. Validated at startup (`Settings._validate_paper_futures_execution`).
+
+| Setting | Default | Bounds / meaning |
+| --- | --- | --- |
+| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Allowed only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false` and `OKX_FUTURES_MARKET_DATA_ENABLED=true`. Gates OPEN/INCREASE only; reduces, closes, funding and liquidation never depend on it. |
+| `PAPER_FUTURES_MAKER_FEE_RATE` | unset | -0.001..0.01, fraction of notional; negative = rebate. Unset = unverified. |
+| `PAPER_FUTURES_TAKER_FEE_RATE` | unset | 0..0.01. Unset (or maker unset) = `fee_schedule_unverified`, which blocks every futures fill. |
+| `PAPER_FUTURES_SLIPPAGE_BPS` | `5` | 0..500. |
+| `PAPER_FUTURES_REDUCE_FALLBACK_SLIPPAGE_BPS` | `25` | 0..500. |
+| `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS` | `120` | > 0, <= 86400. Mark/FX age for reduces, liquidation health and equity valuation. |
+| `PAPER_FUTURES_FX_MAX_AGE_SECONDS` | `30` | > 0, <= 86400. FX age for adds and funding. |
+| `PAPER_FUTURES_FUNDING_MARK_MAX_GAP_SECONDS` | `300` | > 0, <= 86400. |
+| `PAPER_FUTURES_LIQUIDATION_FEE_RATE` | `0` | 0..0.05. |
+| `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL` | `true` | Top-of-book fill when no order book is available. |
+| `PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT` | `1.0` | > 0, <= 1. Can only tighten; leverage never enlarges exposure. |
+
+Enabling the flag does not let any agent trade futures: that also needs an
+operator permission (`--operator-approved`), verified fees, a verified
+funding model and settle currency, and a caller, which phase C does not have.
+
+### Limitations vs real OKX
+
+- No insurance fund and no auto-deleveraging (ADL); a loss beyond the
+  position's margin becomes an insolvency deficit instead.
+- Isolated margin per position only; no cross margin, no margin transfer
+  between positions, no margin add/remove.
+- One position per agent and instrument (net mode at agent level); no
+  hedge mode.
+- The stored liquidation price is informational; the simulated liquidation
+  fills at the book/quote/mark fallback price with slippage, which is not
+  guaranteed to equal OKX's liquidation or bankruptcy price.
+- Liquidation runs only when the worker runs (15 s pause between cycles) and with fresh
+  data; between cycles, or while health is unknown, a position can fall
+  further than OKX would allow.
+- Funding is converted with the FX available at accrual time, not at the
+  funding time. Funding that fell due before a close is settled after the
+  close only within 7 days of it (`FUNDING_SETTLEMENT_LOOKBACK_DAYS`).
+- No resting orders: every simulated fill is taker; `LIMIT_IOC` only.
+- Book depth is the 5-level snapshot the worker/provider reads; size beyond
+  it is not filled. The top-of-book fallback fills the full size at one
+  price.
+- Fee rates are operator settings, not read per order from OKX; no VIP
+  tiers.
+- Maintenance-margin tiers, contract terms and leverage limits come from the
+  latest OKX read, not from the time the position was opened.
+- Valuation without a FX resolver covers only USD-priced, USD-settled
+  instruments (see "Futures in equity and exposure").
+- Risk caps use `agents.net_equity_usd`, which stays at its previous value
+  while an equity refresh is skipped.
 
 ## Future LIVE design (documented, not activated)
 

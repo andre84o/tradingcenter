@@ -56,10 +56,24 @@ def create_colony_repository(settings: Settings):
             fx_converter = PaperUSDQuoteConverter(
                 USDCUSDOracle(api_url=settings.kraken_api_url)
             )
-        return PostgresColonyRepository(
+        repository = PostgresColonyRepository(
             database_url=settings.database_url,
             paper_fx_converter=fx_converter,
         )
+        if settings.okx_futures_market_data_enabled:
+            # Futures equity/exposure valuation of USDC-settled positions
+            # (docs/okx-futures-long-short.md, "Futures in equity and
+            # exposure"). Off by default; without it only USD/USD futures
+            # can be valued and everything else fails closed.
+            from app.services.futures_paper_market_data import (
+                usdc_fx_resolver,
+            )
+            from app.services.market_data.paper_usdc_fx import USDCUSDOracle
+
+            repository.futures_fx_resolver = usdc_fx_resolver(
+                USDCUSDOracle(api_url=settings.kraken_api_url)
+            )
+        return repository
     return SupabaseColonyRepository(
         supabase_url=settings.supabase_url,
         secret_key=settings.supabase_secret_key,

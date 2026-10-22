@@ -10,7 +10,7 @@ TradingCenter is intentionally split into three concerns:
 2. **Deterministic trading code** combines configured evidence into BUY/SELL/HOLD, calculates position sizing/accounting and applies risk limits.
 3. **Execution** is isolated behind an exchange adapter and can never bypass the deterministic Risk Guard.
 
-The runtime boundary is implemented as `ExecutionVenue` in `app/services/execution.py`. PAPER is the only registered execution venue and reuses the existing deterministic PAPER fill/accounting path. A future private exchange adapter must implement this boundary rather than adding venue-specific branching to Colony or Risk Guard. Unimplemented providers fail closed; LIVE remains unavailable.
+The runtime boundary is implemented as `ExecutionVenue` in `app/services/execution.py`. PAPER is the only registered execution venue and reuses the existing deterministic PAPER fill/accounting path. It supports SPOT only; futures PAPER orders (phase C, branch in review, `docs/okx-futures-long-short.md`) use a separate PAPER-only engine (`app/services/futures_paper_engine.py`) with its own futures Risk Guard, and no LIVE path. While futures margin is reserved, `PaperExecutionVenue` refuses a SPOT BUY that would spend it. A future private exchange adapter must implement this boundary rather than adding venue-specific branching to Colony or Risk Guard. Unimplemented providers fail closed; LIVE remains unavailable.
 
 ## Runtime architecture
 
@@ -4672,7 +4672,7 @@ Periods are capped at 366 days, dates are UTC, and the endpoint is read-only wit
 
 ## Correlated Exposure Context v1
 
-The existing Colony Risk snapshot now adds observational cross-symbol concentration context from current PAPER exposure by symbol plus recent 60m market candles. Pairwise return correlation, highly correlated clusters and correlation-weighted overlap are stored in the existing Risk evaluation audit snapshot. Raw `colony_total_exposure_usd` remains the only exposure value used by the current Risk Guard; correlated exposure has `risk_guard_effect=false` and is deliberately not a second risk gate.
+The existing Colony Risk snapshot now adds observational cross-symbol concentration context from current PAPER exposure by symbol plus recent 60m market candles. Pairwise return correlation, highly correlated clusters and correlation-weighted overlap are stored in the existing Risk evaluation audit snapshot. Raw `colony_total_exposure_usd` (which, with futures phase C, also includes open futures notional, see `docs/okx-futures-long-short.md`) remains the only exposure value used by the current Risk Guard; correlated exposure has `risk_guard_effect=false` and is deliberately not a second risk gate.
 
 ## Decision provenance read model
 
@@ -4702,7 +4702,7 @@ The deterministic Risk Guard verifies:
 - drawdown;
 - cooldown;
 - risk budget;
-- available cash;
+- available cash (free cash: `cash_balance_usd - reserved_margin_usd`, identical while no futures margin is reserved);
 - current position;
 - maximum position size;
 - deterministic event-risk threshold;
@@ -4776,7 +4776,9 @@ The current PAPER broker models long spot positions only:
 
 Short selling, leverage, futures and derivatives must be implemented as explicit exchange capabilities rather than being faked into the current spot model.
 
-That work is under way for OKX EEA X-Perps (`docs/okx-futures-long-short.md`). Phase B (branch, not deployed) adds the separate `MarketType`/`PositionSide`/`PositionEffect` model with a derived order side, migration 107 (legacy rows stay SPOT/LONG, futures symbols carry a `:XPERP` suffix and never share a row with spot), operator-owned `agent_trading_permissions` outside the genome, and a read-only OKX futures adapter. The PAPER venue still declares SPOT only and refuses FUTURES orders, so the broker behaviour listed above is unchanged.
+That work is under way for OKX EEA X-Perps (`docs/okx-futures-long-short.md`). Phase B (merged as PR #421, migration 107 applied) adds the separate `MarketType`/`PositionSide`/`PositionEffect` model with a derived order side, migration 107 (legacy rows stay SPOT/LONG, futures symbols carry a `:XPERP` suffix and never share a row with spot), operator-owned `agent_trading_permissions` outside the genome, and a read-only OKX futures adapter. The PAPER venue still declares SPOT only and refuses FUTURES orders, so the broker behaviour listed above is unchanged.
+
+Phase C (branch `claude/brave-ritchie-gheoyr`, in review, not merged; migration 108 not applied) adds a separate futures PAPER engine with isolated margin, funding, liquidation and a futures Risk Guard; the colony does not call it. Its effect on the SPOT path, when an agent has futures positions: futures margin is reserved from the same `paper_accounts.cash_balance_usd`, so the Risk Guard context, protective exits and reproduction see free cash (cash − `reserved_margin_usd`) as available cash; `refresh_agent_equity` adds futures unrealized PnL at mark, subtracts `insolvency_deficit_usd`, and is skipped (previous equity kept) when a futures mark or FX is missing or stale; `colony_total_exposure_usd` includes each futures position's notional (conservative, never 0, when the mark is unusable); SPOT readers of `paper_positions` filter `market_type = 'SPOT'`. With no futures position and nothing reserved, every SPOT number is unchanged. Contract and the full reader list: `docs/okx-futures-long-short.md`, "Futures PAPER execution (phase C)".
 
 ## PAPER cost control
 

@@ -42,6 +42,17 @@ UPDATE public.paper_entry_control
 COMMIT;
 ```
 
+## Futures PAPER positions (phase C)
+
+The pause covers futures PAPER adds the same way (futures engine, branch in
+review, `docs/okx-futures-long-short.md`): an OPEN inserts and an INCREASE
+raises `paper_positions.quantity` on a FUTURES row, so the
+`enforce_paper_entry_pause_trigger` refuses it (the engine maps
+`PAPER_ENTRY_PAUSED` to `paper_entries_paused`). The futures Risk Guard also
+reads `paper_entry_control` before planning an add and treats a missing row
+as paused. REDUCE, CLOSE, funding and liquidation of existing futures
+positions continue during a pause.
+
 ## Rollout prerequisites
 
 1. Review code paths and make sure all production PAPER entry writes reach

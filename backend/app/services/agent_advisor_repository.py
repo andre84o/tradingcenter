@@ -815,6 +815,7 @@ class PostgresAgentAdvisorRepository:
             from public.paper_positions
             where agent_id = any(%s::uuid[])
               and quantity > 0
+              and market_type = 'SPOT'
             """,
             (agent_ids,),
         )
@@ -1803,6 +1804,8 @@ class PostgresAgentAdvisorRepository:
             left join public.trade_learning_outcomes tlo
               on tlo.position_episode_id = pe.id
             where pe.closed_at is not null
+              -- Futures episodes get no SPOT learning outcome (phase D).
+              and pe.market_type = 'SPOT'
               and pe.closed_at >= %s
               and pe.closed_at < %s
               and tlo.id is null
