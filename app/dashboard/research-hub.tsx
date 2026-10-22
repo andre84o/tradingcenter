@@ -39,6 +39,7 @@ import {
   symbolRows,
   jobName,
   jobState,
+  newLabStrategies,
   jobTone,
   nextStepPath,
   nextStepRequest,
@@ -248,6 +249,18 @@ export function ResearchHub({
     setLinkedProfile(null);
   }, [linkedProfile, profiles.data, tr.link.selected, tr.link.missing]);
   const symbol = selectedSymbol(profile, symbolChoice);
+  // Header notification: built Strategy Lab strategies with no started test.
+  const newToTest = useMemo(
+    () => newLabStrategies(profiles.data ?? [], jobs.data ?? []),
+    [profiles.data, jobs.data],
+  );
+  const selectFirstNew = () => {
+    if (!hubOpen) toggleHub();
+    setProfileKey(newToTest[0]);
+    setSymbolChoice("");
+    setFormFlash(true);
+    window.setTimeout(() => setFormFlash(false), 1800);
+  };
   const firstStep = profile?.steps[0] ?? null;
   const chains = useMemo(() => jobChains(jobs.data ?? []), [jobs.data]);
   // openId is a job: a card opens its latest step, a Strategy Lab link the
@@ -293,7 +306,28 @@ export function ResearchHub({
       maxH={hubOpen ? maxH : undefined}
     >
       <div className={hubOpen ? "mb-3" : ""}>
-        <CollapsibleHeader open={hubOpen} onToggle={toggleHub} title={tr.title} />
+        <CollapsibleHeader
+          open={hubOpen}
+          onToggle={toggleHub}
+          title={tr.title}
+          titleExtra={
+            newToTest.length > 0 ? (
+              <button
+                type="button"
+                onClick={selectFirstNew}
+                title={fill(tr.newToTestHint, {
+                  names: newToTest
+                    .map((key) => profileOptionLabel((profiles.data ?? []).find((p) => p.key === key) ?? { label: key }, tr.form.labPrefix))
+                    .join(", "),
+                })}
+                className="rounded-full px-2 py-0.5 text-xs font-medium tabular-nums text-white"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {fill(tr.newToTest, { n: newToTest.length })}
+              </button>
+            ) : undefined
+          }
+        />
         {hubOpen && <p className="mt-0.5 text-xs text-slate-500">{tr.subtitle}</p>}
       </div>
       {hubOpen && (

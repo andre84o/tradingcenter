@@ -271,6 +271,19 @@ export function nextStepRequest(token: string): RequestInit {
 }
 
 /** The start form's label: Strategy Lab strategies are marked as such. */
+/** Built Strategy Lab strategies no test has started for yet: the Research
+ *  Hub header's notification. A strategy counts while it has no job, or
+ *  only pending jobs (an autopilot test waiting for tonight's run); it
+ *  leaves the count as soon as a test runs or has finished, failed or been
+ *  skipped. Fixed research profiles are never counted. */
+export function newLabStrategies(
+  profiles: Pick<HubProfile, "key" | "source">[],
+  jobs: Pick<HubJob, "profile" | "status">[],
+): string[] {
+  const started = new Set(jobs.filter((j) => j.status !== "pending" && j.profile).map((j) => j.profile as string));
+  return profiles.filter((p) => p.source === "strategy_lab" && !started.has(p.key)).map((p) => p.key);
+}
+
 export function profileOptionLabel(profile: Pick<HubProfile, "label" | "source">, labTemplate: string): string {
   return profile.source === "strategy_lab" ? labTemplate.replace("{label}", profile.label) : profile.label;
 }

@@ -4,6 +4,8 @@
 export const research = {
   sv: {
     title: "Research Hub",
+    newToTest: "{n} nya att testa",
+    newToTestHint: "Byggda Strategy Lab-strategier som inget test har startat för än: {names}. Klicka för att välja den första i formuläret.",
     subtitle: "Test-Robotens kö: ett kort per test, och ett godkänt förslag körs vidare på samma kort. Backend bestämmer tidsram och testperioder; testen körs i natt kl. 02:00, eller direkt med \"Kör nu\".",
     form: {
       strategy: "Strategi",
@@ -97,6 +99,8 @@ export const research = {
   },
   en: {
     title: "Research Hub",
+    newToTest: "{n} new to test",
+    newToTestHint: "Built Strategy Lab strategies no test has started for yet: {names}. Click to select the first one in the form.",
     subtitle: "The Test-Robot queue: one card per test, and an approved proposal continues on the same card. The backend sets timeframe and test periods; tests run tonight at 02:00, or at once with \"Run now\".",
     form: {
       strategy: "Strategy",
