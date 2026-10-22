@@ -82,6 +82,7 @@ SUPPORTED_FEATURES = {
     "nearest_resistance",
     "nearest_resistance_strength",
     "nearest_resistance_distance_pct",
+    "nearest_resistance_distance_atr",
     "candle_open",
     "candle_high",
     "candle_low",
