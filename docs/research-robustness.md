@@ -4,9 +4,15 @@
 2026-10-22:** migration 104 applied through Deploy VPS `migrate`
 (`MIGRATE_OK 128d1da…`, only that file); the API runs release `128d1da`
 (`DEPLOY_API_OK`, rollback `447c5db`) and serves
-`GET /v1/research/experiments/{id}/robustness`. The Test-Robot is not moved to
-this release and `RESEARCH_ROBUSTNESS_REPORTS_ENABLED` is not set, so no
-report has been computed yet. Verified with
+`GET /v1/research/experiments/{id}/robustness`. The Test-Robot, "Kör nu" and
+discovery run release `128d1da` (`setup-research-orchestrator.sh`) and
+`RESEARCH_ROBUSTNESS_REPORTS_ENABLED=true` is set in
+`/etc/tradingcenter/.env`. **First reports on the VPS 2026-10-22**
+(`run_research_robustness.py pending --limit 2 --apply` from the release):
+`breakout-trend-v2-btc-usd-s0` (29 trades) and
+`breakout-trend-v2-btc-usd-s1-ai` (15 trades) got a `READY` volatility
+profile (s0 failed in `normal`) and a Monte Carlo report
+`INSUFFICIENT_DATA` / `too_few_trades` (floor 30), as designed. Verified with
 unit tests and with walk-forward windows produced by the real backtest engine
 (fees 40 bps, slippage 5 bps, 100 USD per window) on synthetic candles; no
 report has been computed from production data yet.
