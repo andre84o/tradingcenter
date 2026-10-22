@@ -19,7 +19,7 @@ given, and check the listed signal before the next step.
 | PAPER Shadow → Promotion Gate → PENDING activation | `workers/paper_shadow.py` | `tradingcenter-paper-shadow` | `PAPER_SHADOW_ENABLED`, `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED` |
 | Follow-up ledger (both tracks) | `agent_advisor_followup.py` | `tradingcenter-learning` | `ADVISOR_FOLLOWUP_ENABLED` |
 | Daily AI explanation of the report (one Opus call per day at most, only when the diagnosis changed) | `agent_advisor_auto_synthesis.py` | `tradingcenter-learning` | `ADVISOR_AI_AUTO_SYNTHESIS_ENABLED` (+ `ADVISOR_AI_ENABLED`) |
-| Persistent issue ledger: observe issues, verify resolutions, follow linked fix PRs (no AI call, no execution) | `agent_advisor_issue_sync.py` | API (every fresh default-window report) and `tradingcenter-learning` | `ADVISOR_ISSUE_SYNC_ENABLED` (learning worker only; API observation needs migration 101) |
+| Persistent issue ledger: observe issues, verify resolutions, follow linked fix PRs (no AI call, no execution) | `agent_advisor_issue_sync.py` | API (every fresh default-window report) and `tradingcenter-learning` | `ADVISOR_ISSUE_SYNC_ENABLED` (learning worker only; API observation needs migration 101). Enabled on the VPS on 2026-10-22, learning worker on `824d55a` |
 
 All services read `/etc/tradingcenter/.env`, so one file controls every flag.
 
