@@ -1335,12 +1335,15 @@ new unique key.
 
 ### Research risk analysis: CVaR, liquidity stress and regime performance
 
-**Status:** implemented 2026-10-22 in the repository (branch
-`claude/fervent-tesla-epnazq`); verified by unit, API-shape and frontend
-model tests and a rendered preview with synthetic data only. Not deployed,
-and no batch on production data has an analysis yet: a block gets one only
-when the Test-Robot's `diagnose` step runs this code, so tests that finished
-earlier show "unavailable". No migration. Research only; no PAPER, Risk
+**Status:** implemented 2026-10-22 (#408, merged as `def9e8e`); verified
+by unit, API-shape and frontend model tests and a rendered preview with
+synthetic data only. **API deployed on the VPS on 2026-10-22** through Deploy
+VPS `deploy-api` run 70 (`API_RELEASE_VERIFIED`/`DEPLOY_API_OK def9e8e…`,
+rollback `1a1c17d`, workers unchanged). The Test-Robot is **not** yet moved
+to `def9e8e` (`setup-research-orchestrator.sh def9e8e…` on the VPS), so no
+batch on production data has an analysis yet: a block gets one only when
+the robot's `diagnose` step runs this code, and tests that finished earlier
+show "unavailable". No migration. Research only; no PAPER, Risk
 Guard, Champion, promotion or LIVE authority, and no extra AI call.
 
 Three deterministic analyses of a finished test
