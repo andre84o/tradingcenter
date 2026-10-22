@@ -362,6 +362,32 @@ operator action.
 | `RESEARCH_DOCUMENT_MAX_CANDIDATES` | 24 | merged candidates per book |
 | `RESEARCH_VISION_PROVIDER` | `deepseek` | `deepseek` or `gemini`; no automatic fallback |
 
+### Upload size: API and nginx
+
+The API's `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES` is only reached when the
+reverse proxy lets the request through. nginx's default
+`client_max_body_size` is 1 MB; a larger upload is answered with 413 by
+nginx itself, without CORS headers, so the browser reports
+"Failed to fetch" / a CORS error and the API log shows only the `OPTIONS`
+preflight. The nginx limit must therefore be at least the API limit.
+
+On the VPS (2026-10-22): a 37 MB EPUB failed this way
+(`/var/log/nginx/error.log`: "client intended to send too large body:
+37410030 bytes"). Fixed by hand:
+
+- `/etc/nginx/sites-available/tradingcenter-api` (linked from
+  `sites-enabled`): `client_max_body_size 64m;` in both
+  `server_name api.tradingcenter.intenzze.com` blocks; backup
+  `tradingcenter-api.bak-<timestamp>`; `nginx -t` ok, reloaded.
+- `/etc/tradingcenter/.env`: `RESEARCH_MAX_DOCUMENT_UPLOAD_BYTES=67108864`
+  (64 MiB, also the EPUB uncompressed budget), then
+  `systemctl restart tradingcenter-api.service` (`/health` ok).
+
+The nginx config is not in this repository; keep both values in step when
+either changes. Video uploads have their own API limit
+(`RESEARCH_MAX_UPLOAD_BYTES`, 8 GiB) but go through the same 64 MB nginx
+limit.
+
 ## Not in this version
 
 OCR of scanned pages, DRM removal, LIVE/PAPER effects of any kind.
