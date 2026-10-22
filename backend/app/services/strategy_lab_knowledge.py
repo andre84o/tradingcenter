@@ -24,6 +24,16 @@ stored but never reached it, and ranks everything for a research focus:
 - **T** (test learnings): the deterministic Research Learning record of
   every finished Strategy Lab test (``strategy_lab_learning``): falsified,
   promising or insufficient evidence, with the problems found.
+- **Volatility profiles** (``research_robustness_reports``, Volatility
+  Intelligence v1) of every completed experiment, ordinary Research Hub
+  tests and Strategy Lab tests alike, also when the report was computed
+  after the test. A profile is a ``derived_analysis`` of the experiment's
+  own trades, never independent evidence: it is attached to the evidence
+  item that already stands for that experiment (the Knowledge Bank
+  historical test, else the research result), and only becomes its own
+  ``V`` reference when no such item exists. Learnings that cite the same
+  report keep only the report id, so the same trades are never presented
+  twice (``attach_volatility_profiles``).
 
 Every item gets scope metadata (symbols, timeframes, strategy families,
 indicators, outcome, evidence state/quality, source kind) and is ranked
@@ -42,7 +52,9 @@ import json
 import math
 from typing import Any
 
-from app.services.research_evidence_status import entry_is_holdout
+from datetime import timedelta
+
+from app.services.research_evidence_status import entry_is_holdout, touches_holdout
 from app.services.research_test_profiles import development_blocks
 
 KNOWLEDGE_VERSION = "strategy-lab-knowledge-v1"
@@ -434,13 +446,18 @@ def learning_item(row: dict[str, Any]) -> dict[str, Any]:
         "evidence_grade": metrics.get("evidence_grade"),
     }
     outcome = {"falsified": "falsified", "promising": "supported"}.get(str(row.get("verdict")), "insufficient")
+    report_ids = sorted({
+        str(p.get("report_id")) for p in _list(analysis.get("volatility_profiles"))
+        if isinstance(p, dict) and p.get("report_id")
+    })
     return {
         "key": f"T:{row.get('id')}",
         "kind": "T",
         "item": {k: v for k, v in item.items() if v not in (None, [], "")},
         "provenance": {"type": "strategy_lab_test_learning", "learning_id": str(row.get("id")),
                        "queue_entry_id": row.get("queue_entry_id"),
-                       "proposal_id": item.get("proposal_id")},
+                       "proposal_id": item.get("proposal_id"),
+                       **({"volatility_report_ids": report_ids} if report_ids else {})},
         "meta": {
             "symbols": list(row.get("symbols") or []),
             "timeframes": [int(row["timeframe_minutes"])] if row.get("timeframe_minutes") else [],
@@ -452,6 +469,230 @@ def learning_item(row: dict[str, Any]) -> dict[str, Any]:
             "source": "tested",
         },
     }
+
+
+# ---- volatility profiles (derived analysis) ----------------------------
+
+VOLATILITY_EVIDENCE_ROLE = "derived_analysis"
+# Every exclusion has a reason code, so a run's diagnostics say why a report
+# did not reach the AI. Provenance that is missing or contradicts the stored
+# experiment is excluded, never repaired.
+VOLATILITY_EXCLUSIONS = (
+    "not_volatility_profile", "wrong_version", "status_not_usable", "experiment_not_completed",
+    "provenance_mismatch", "missing_partition", "holdout", "partition_mismatch", "after_data_end",
+)
+_USABLE_STATUSES = ("READY", "INSUFFICIENT_DATA")
+_STATE_ORDER = ("compressed", "normal", "expanded", "unknown")
+
+
+def _when(value: Any):
+    from app.services.research_trade_sample import parse_time
+
+    return parse_time(value) if value is not None else None
+
+
+def _experiment_period(row: dict[str, Any]) -> dict[str, str | None]:
+    """The experiment's period as days; the stored end is exclusive."""
+    start, end = _when(row.get("evaluation_start")), _when(row.get("evaluation_end"))
+    last = end - timedelta(microseconds=1) if end else None
+    return {"start": start.date().isoformat() if start else None,
+            "end": last.date().isoformat() if last else None}
+
+
+def volatility_exclusion(row: dict[str, Any], *, version: str) -> str | None:
+    """Why a stored report may not reach discovery (None: it may).
+
+    ``row`` is a ``research_robustness_reports`` row joined with its
+    experiment (``experiment_symbol``, ``evaluation_start``,
+    ``evaluation_end``, ``experiment_status``). Both the report's own
+    ``evidence_partition`` and the experiment's period (holdout of the
+    report's timeframe) must say "not holdout", and they must agree."""
+    report = _dict(row.get("report"))
+    if row.get("report_kind") != "volatility_profile":
+        return "not_volatility_profile"
+    if row.get("report_version") != version or report.get("version") != version:
+        return "wrong_version"
+    if row.get("status") not in _USABLE_STATUSES or report.get("status") != row.get("status"):
+        return "status_not_usable"
+    if row.get("experiment_status") != "completed":
+        return "experiment_not_completed"
+    experiment_id = str(row.get("experiment_id") or "")
+    fingerprint = str(row.get("input_fingerprint") or "")
+    timeframe = row.get("timeframe_minutes")
+    if (
+        not experiment_id
+        or [str(i) for i in _list(row.get("experiment_ids"))] != [experiment_id]
+        or str(report.get("experiment_id") or "") != experiment_id
+        or len(fingerprint) != 64
+        or report.get("input_fingerprint") != fingerprint
+        or not row.get("symbol")
+        or row.get("symbol") != row.get("experiment_symbol")
+        or report.get("symbol") != row.get("symbol")
+        or not isinstance(timeframe, int) or timeframe <= 0
+        or report.get("timeframe_minutes") != timeframe
+    ):
+        return "provenance_mismatch"
+    partition = _dict(report.get("evidence_partition"))
+    if "holdout" not in partition or not isinstance(partition.get("holdout"), bool):
+        return "missing_partition"
+    period = _experiment_period(row)
+    if period["start"] is None or period["end"] is None:
+        return "provenance_mismatch"
+    if partition["holdout"] or touches_holdout(period, timeframe):
+        return "holdout"
+    if _dict(partition.get("period")).get("end") != period["end"]:
+        return "partition_mismatch"
+    if period["end"] > DATA_END:
+        return "after_data_end"
+    return None
+
+
+def select_volatility_profiles(
+    rows: list[dict[str, Any]],
+    *,
+    version: str,
+) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
+    """The latest valid profile per experiment (newest ``created_at``, then
+    id) and the count of excluded reports per reason."""
+    excluded: dict[str, int] = {}
+    chosen: dict[str, dict[str, Any]] = {}
+    ordered = sorted(rows, key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")), reverse=True)
+    for row in ordered:
+        reason = volatility_exclusion(row, version=version)
+        if reason is not None:
+            excluded[reason] = excluded.get(reason, 0) + 1
+            continue
+        chosen.setdefault(str(row["experiment_id"]), row)
+    return chosen, dict(sorted(excluded.items()))
+
+
+def volatility_evidence(row: dict[str, Any]) -> dict[str, Any]:
+    """What the AI sees of one profile: per state the real trades and, only
+    for a state with enough trades, its results; never a Monte Carlo figure.
+    A state below the trade floor is listed as insufficient, never as worked
+    or failed."""
+    report = _dict(row.get("report"))
+    states: dict[str, Any] = {}
+    insufficient: list[str] = []
+    groups = _dict(report.get("by_state"))
+    for name in [s for s in _STATE_ORDER if s in groups] + sorted(set(groups) - set(_STATE_ORDER)):
+        group = _dict(groups[name])
+        if group.get("status") != "READY":
+            insufficient.append(name)
+            states[name] = {"trades": group.get("trades"), "status": "insufficient"}
+            continue
+        states[name] = {
+            "trades": group.get("trades"),
+            "net_pnl_usd": _r(group.get("net_pnl_usd")),
+            "win_rate_pct": _r(group.get("win_rate_pct"), 1),
+            "profit_factor": _r(group.get("profit_factor")),
+            "positive_windows": f"{group.get('positive_windows')}/{group.get('windows_with_trades')}",
+        }
+    ready = row.get("status") == "READY"
+    return {
+        "evidence_role": VOLATILITY_EVIDENCE_ROLE,
+        "same_trades_as_test": True,
+        "interpretation": "hypothesis_only",
+        "status": row.get("status"),
+        "timeframe_minutes": row.get("timeframe_minutes"),
+        "period": [_day(report.get("evaluation_start")), _day(report.get("evaluation_end"))],
+        "trades": _dict(report.get("overall")).get("trades"),
+        "labelled_trades": report.get("labelled_trades"),
+        "walk_forward_windows": report.get("window_count"),
+        "states": states if ready else {},
+        "worked": list(report.get("states_worked") or []) if ready else [],
+        "failed": list(report.get("states_failed") or []) if ready else [],
+        "insufficient_states": insufficient if ready else [],
+        "reasons": [] if ready else list(report.get("reasons") or []),
+        "report_id": str(row.get("id")),
+    }
+
+
+def _volatility_provenance(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "evidence_role": VOLATILITY_EVIDENCE_ROLE,
+        "report_id": str(row.get("id")),
+        "report_kind": row.get("report_kind"),
+        "report_version": row.get("report_version"),
+        "input_fingerprint": row.get("input_fingerprint"),
+        "status": row.get("status"),
+        "research_experiment_id": str(row.get("experiment_id")),
+        "queue_entry_id": row.get("queue_entry_id"),
+        "symbol": row.get("symbol"),
+        "timeframe_minutes": row.get("timeframe_minutes"),
+        "period": _experiment_period(row),
+    }
+
+
+def attach_volatility_profiles(
+    rows: list[dict[str, Any]],
+    profiles: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Attach every selected profile to the one evidence item that already
+    stands for its experiment, in place: the Knowledge Bank historical test
+    (B, ``historical_test``), else the research result (R). Without either a
+    ``V`` item (``derived_analysis``) carries it. The carrier keeps its own
+    outcome and evidence quality (``weak`` stays ``weak``); its key gains
+    the report's input fingerprint, so a new or changed report is new
+    knowledge and an unchanged one is not. A learning (T) citing the same
+    report keeps only the report id. Returns the diagnostics."""
+    by_experiment: dict[str, dict[str, Any]] = {}
+    for kind, check in (
+        ("B", lambda r: r["item"].get("kind") == "historical_test"),
+        ("R", lambda r: True),
+    ):
+        for row in sorted((r for r in rows if r.get("kind") == kind), key=lambda r: r["key"]):
+            experiment_id = str((row.get("provenance") or {}).get("research_experiment_id") or "")
+            if experiment_id in profiles and experiment_id not in by_experiment and check(row):
+                by_experiment[experiment_id] = row
+    carriers: dict[str, int] = {}
+    attached: set[str] = set()
+    for experiment_id, profile in sorted(profiles.items()):
+        evidence = volatility_evidence(profile)
+        suffix = f"|V:{profile['input_fingerprint'][:16]}"
+        carrier = by_experiment.get(experiment_id)
+        if carrier is None:
+            carrier = {
+                "key": f"V:{experiment_id}",
+                "kind": "V",
+                "item": {"strategy": profile.get("lineage"), "symbols": [profile.get("symbol")]},
+                "provenance": {"type": "research_robustness_report"},
+                "meta": {
+                    "symbols": [profile.get("symbol")],
+                    "timeframes": [profile["timeframe_minutes"]],
+                    "families": families_of(set(), profile.get("lineage")),
+                    "outcome": "insufficient",
+                    "state": "OBSERVED",
+                    "quality": "unknown",
+                    "source": "derived_analysis",
+                },
+            }
+            rows.append(carrier)
+        carrier["key"] += suffix
+        carrier["item"] = {**carrier["item"], "volatility": evidence}
+        carrier["provenance"] = {**(carrier.get("provenance") or {}),
+                                 "volatility_profile": _volatility_provenance(profile)}
+        meta = carrier.setdefault("meta", {})
+        if evidence["worked"] or evidence["failed"]:
+            # A state-specific result motivates volatility research; it
+            # never changes the test's own outcome or quality.
+            meta["families"] = sorted(set(meta.get("families") or []) | {"volatility"})
+        carriers[carrier["kind"]] = carriers.get(carrier["kind"], 0) + 1
+        attached.add(evidence["report_id"])
+    deduplicated = 0
+    for row in rows:
+        if row.get("kind") != "T":
+            continue
+        cited = set((row.get("provenance") or {}).get("volatility_report_ids") or [])
+        if cited & attached:
+            # Same report, same trades: the learning points at it instead
+            # of repeating its states.
+            row["item"] = {k: v for k, v in row["item"].items()
+                           if k not in ("volatility_states_worked", "volatility_states_failed")}
+            row["item"]["volatility_report_ids"] = sorted(cited)
+            deduplicated += 1
+    return {"attached": len(profiles), "carriers": dict(sorted(carriers.items())),
+            "learnings_deduplicated": deduplicated}
 
 
 # ---- tagging of the existing evidence kinds ----------------------------
@@ -703,6 +944,36 @@ class PostgresStrategyLabKnowledgeReader:
             (DATA_END, list(owner_ids), limit),
         )
 
+    async def volatility_profiles(self, *, owner_ids: list[str], limit: int = 500) -> list[dict[str, Any]]:
+        """Stored Volatility Intelligence profiles of completed experiments
+        that end on or before the discovery cut-off (not of another user's
+        research source), with the experiment they describe. The holdout
+        and provenance checks run in Python (``select_volatility_profiles``);
+        Monte Carlo reports are never read."""
+        from app.services.volatility_intelligence import VOLATILITY_INTELLIGENCE_VERSION
+
+        return await self._rows(
+            """
+            select r.id, r.report_kind, r.report_version, r.input_fingerprint,
+                   r.experiment_id, r.experiment_ids, r.queue_entry_id, r.symbol,
+                   r.timeframe_minutes, r.status, r.sample_size, r.report, r.created_at,
+                   e.symbol as experiment_symbol, e.status as experiment_status,
+                   e.evaluation_start, e.evaluation_end, e.lineage
+              from public.research_robustness_reports r
+              join public.research_experiments e on e.id = r.experiment_id
+              left join public.strategy_candidates c on c.id = e.candidate_id
+              left join public.research_sources s on s.id = c.research_source_id
+             where r.report_kind = 'volatility_profile'
+               and r.report_version = %s
+               and e.status = 'completed'
+               and e.evaluation_end < %s::date + interval '1 day'
+               and (s.id is null or s.owner_user_id = any(%s::uuid[]))
+             order by r.created_at desc, r.id desc
+             limit %s
+            """,
+            (VOLATILITY_INTELLIGENCE_VERSION, DATA_END, list(owner_ids), limit),
+        )
+
     async def test_learnings(self, *, limit: int = 40) -> list[dict[str, Any]]:
         """Latest learning per test entry, never from the holdout."""
         rows = await self._rows(
@@ -729,6 +1000,8 @@ __all__ = [
     "FAMILIES",
     "KNOWLEDGE_VERSION",
     "PostgresStrategyLabKnowledgeReader",
+    "VOLATILITY_EVIDENCE_ROLE",
+    "attach_volatility_profiles",
     "bank_item",
     "contradictions_for",
     "families_of",
@@ -736,6 +1009,9 @@ __all__ = [
     "research_focuses",
     "rule_features",
     "select_knowledge",
+    "select_volatility_profiles",
     "source_item",
     "tag_existing",
+    "volatility_evidence",
+    "volatility_exclusion",
 ]

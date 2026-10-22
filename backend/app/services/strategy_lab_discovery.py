@@ -18,7 +18,10 @@ is true. One run:
    and (``strategy_lab_knowledge``) the rules and hypotheses Research
    Learning extracted from books, videos, images and text (S), the
    Knowledge Bank historical-validation and regime results (B) and the
-   Research Learning record of every finished Strategy Lab test (T). The
+   Research Learning record of every finished Strategy Lab test (T), with
+   the stored Volatility Intelligence profile of each experiment attached
+   to the item that already stands for it as ``derived_analysis`` (only a
+   ``V`` item when none does; never a Monte Carlo result). The
    items are ranked for at most ``STRATEGY_LAB_FOCUS_COUNT`` research
    focuses (a strategy family on a symbol and timeframe) and capped at
    ``STRATEGY_LAB_KNOWLEDGE_MAX_ITEMS``. Every item gets a reference (R1,
@@ -68,9 +71,11 @@ from app.services.research_test_profiles import (
 from app.services.strategy_lab_knowledge import (
     KNOWLEDGE_VERSION,
     PostgresStrategyLabKnowledgeReader,
+    attach_volatility_profiles,
     bank_item,
     learning_item,
     select_knowledge,
+    select_volatility_profiles,
     source_item,
     tag_existing,
 )
@@ -91,7 +96,7 @@ AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
 # A skip for budget reasons starts with this, so the dashboard can say so.
 BUDGET_SKIP_PREFIX = "strategy_lab_budget"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v3"
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v4"
 MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
@@ -579,6 +584,7 @@ def build_evidence_pack(
     previous_keys: set[str] | None = None,
     focus_count: int = 2,
     max_items: int = 40,
+    volatility: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Every item with a citable id; deterministic for the fingerprint.
 
@@ -622,6 +628,13 @@ def build_evidence_pack(
             row["meta"]["families"] = lab_families[str(r["lineage"])]
         rows.append(row)
     rows += [learning_item(r) for r in learnings or []]
+    # Volatility profiles enrich the item of their experiment before
+    # ranking, so they count in the fingerprint and in "new since last run".
+    from app.services.volatility_intelligence import VOLATILITY_INTELLIGENCE_VERSION
+
+    profiles, excluded = select_volatility_profiles(volatility or [], version=VOLATILITY_INTELLIGENCE_VERSION)
+    volatility_summary = {"read": len(volatility or []), "excluded": excluded,
+                          **attach_volatility_profiles(rows, profiles)}
     universe_minutes = universe["symbols"]
     selected = select_knowledge(
         rows, universe=universe_minutes, previous_keys=previous_keys,
@@ -656,6 +669,9 @@ def build_evidence_pack(
         "_focuses": selected["focuses"],
         "_keys": selected["keys"],
         "_dropped": selected["dropped"],
+        "_volatility": {**volatility_summary,
+                        "in_evidence": sorted(ref for ref, row in refs.items()
+                                              if isinstance(row.get("item"), dict) and "volatility" in row["item"])},
         # The knowledge itself (every candidate item before ranking): the
         # fingerprint basis, so the "new since last run" ranking bonus can
         # never make unchanged knowledge look changed.
@@ -737,7 +753,12 @@ def build_prompt(pack: dict[str, Any], *, max_proposals: int) -> str:
         "T-id. Föreslå hellre färre och bättre förslag; inga förslag (med "
         "abstain) är ett giltigt svar om evidensen inte motiverar något. "
         "S = forskningskällor (böcker, video, bilder, text), B = Knowledge "
-        "Bank-resultat per regim, T = lärdomar från avslutade tester.\n"
+        "Bank-resultat per regim, T = lärdomar från avslutade tester. Ett "
+        "fält volatility (och ett V-id) är en härledd volatilitetsanalys "
+        "(derived_analysis) av samma affärer som testet: räkna det aldrig som "
+        "ett eget bevis, ett tillstånd med status insufficient säger ingenting, "
+        "och ett samband med ett volatilitetstillstånd är en hypotes att testa, "
+        "inte en verifierad fördel.\n"
         f"[KATALOG]{canonical_json(catalog())}\n"
         f"[UNIVERSUM]{canonical_json(pack['universe'])}\n"
         f"[FOKUS]{canonical_json(pack.get('focus') or [])}\n"
@@ -898,6 +919,13 @@ async def run_discovery(
             if last is not None and (last.get("evidence_summary") or {}).get("item_keys") is not None
             else None
         )
+        # Volatility profiles are optional evidence: an unreadable report
+        # table (migration 104 missing) leaves them out and says so.
+        volatility_error = None
+        try:
+            volatility_rows = await _optional(reader, "volatility_profiles", owner_ids=owners)
+        except Exception as exc:  # noqa: BLE001
+            volatility_rows, volatility_error = [], f"{type(exc).__name__}: {exc}"[:200]
         pack = build_evidence_pack(
             universe=universe,
             research=await reader.research_results(owner_ids=owners),
@@ -910,6 +938,7 @@ async def run_discovery(
             sources=await _optional(reader, "research_source_knowledge", owner_ids=owners),
             bank=await _optional(reader, "knowledge_bank_results", owner_ids=owners),
             learnings=await _optional(reader, "test_learnings"),
+            volatility=volatility_rows,
             lab_families=lab_families(proposals),
             previous_keys=previous_keys,
             focus_count=int(getattr(settings, "strategy_lab_focus_count", 2)),
@@ -917,7 +946,10 @@ async def run_discovery(
         )
         fingerprint = evidence_fingerprint(pack)
         summary = {
-            "items": {p: sum(1 for k in pack["evidence"] if k.startswith(p)) for p in "RKHPMLSBT"},
+            "items": {p: sum(1 for k in pack["evidence"] if k.startswith(p)) for p in "RKHPMLSBTV"},
+            # Which volatility profiles were read, excluded (with reasons),
+            # attached to which kind of item and kept after ranking.
+            "volatility_profiles": {**pack["_volatility"], **({"error": volatility_error} if volatility_error else {})},
             "data_until": DISCOVERY_DATA_END,
             "holdout_excluded": HOLDOUT,
             "holdout_filter_version": HOLDOUT_FILTER_VERSION,

@@ -14,6 +14,7 @@ import {
   falsificationValues,
   groupProposals,
   knowledgeGroups,
+  volatilityFacts,
   learningTone,
   latestRun,
   multipleTestingWarning,
@@ -223,4 +224,37 @@ test("a strategy that becomes ready for test is announced once, manual or autopi
   assert.deepEqual(newlyReadyIds(before, [item("old", "ready_for_test"), item("b", "building"), item("c", "build_failed")]), []);
   // Already known: no repeat.
   assert.deepEqual(newlyReadyIds(new Set(["old", "a"]), [item("old", "ready_for_test"), item("a", "ready_for_test")]), []);
+});
+
+test("a reference's volatility analysis names only backed results, its experiment and quality", () => {
+  const t = {
+    worked: "worked in {states}",
+    failed: "failed in {states}",
+    insufficient: "too few trades in {states}",
+    notReady: "insufficient data",
+    experiment: "experiment {id}",
+    quality: "evidence quality {quality}",
+  };
+  const v = {
+    evidence_role: "derived_analysis",
+    status: "READY",
+    worked: [],
+    failed: ["normal"],
+    insufficient_states: ["compressed", "expanded"],
+    trades: 29,
+    experiment_id: "837f8914-2604-4fb3-888b-6ef03c5fdb9b",
+    report_version: "volatility-intelligence-v1",
+    input_fingerprint: "a".repeat(64),
+  };
+  assert.deepEqual(volatilityFacts(v, t, "weak"), [
+    "failed in normal",
+    "too few trades in compressed, expanded",
+    "experiment 837f8914",
+    "evidence quality weak",
+  ]);
+  assert.deepEqual(volatilityFacts({ ...v, status: "INSUFFICIENT_DATA", failed: [], insufficient_states: [] }, t, null), [
+    "insufficient data",
+    "experiment 837f8914",
+  ]);
+  assert.deepEqual(volatilityFacts(null, t, "weak"), []);
 });

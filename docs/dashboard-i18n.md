@@ -63,7 +63,8 @@ on the dashboard; the choice is stored per browser in `localStorage`
 - The Research Hub "Volatility & stress (research only)" section
   (`t.researchHub.robustness`, `docs/research-robustness.md`) and the two
   Strategy Lab learning lines "Volatility: worked in" / "Volatility: failed
-  in" (`t.lab.workflow.research.volatilityWorked`, `volatilityFailed`) are
+  in" (`t.lab.workflow.research.volatilityWorked`, `volatilityFailed`) and
+  the volatility line of a cited reference (`t.lab.workflow.research.volatilityRef`) are
   English in both languages by the operator's decision (2026-10-22). They
   still go through `app/i18n` with the same keys in `sv` and `en`, so a
   Swedish text can replace them later without touching a component.

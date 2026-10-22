@@ -1068,7 +1068,29 @@ def _knowledge_view(ref: dict[str, Any]) -> dict[str, Any]:
         "return_pct": item.get("return_pct"),
         "trades": item.get("trades"),
         "regime": item.get("regime"),
+        # The evidence quality of the cited item as stored (weak stays weak).
+        "quality": item.get("quality"),
+        # A Volatility Intelligence profile behind the reference: derived
+        # analysis of the same trades, with its experiment and report.
+        "volatility": _volatility_view(item.get("volatility"), provenance.get("volatility_profile")),
         "provenance": provenance,
+    }
+
+
+def _volatility_view(evidence: Any, provenance: Any) -> dict[str, Any] | None:
+    if not isinstance(evidence, dict):
+        return None
+    provenance = provenance if isinstance(provenance, dict) else {}
+    return {
+        "evidence_role": evidence.get("evidence_role"),
+        "status": evidence.get("status"),
+        "worked": list(evidence.get("worked") or []),
+        "failed": list(evidence.get("failed") or []),
+        "insufficient_states": list(evidence.get("insufficient_states") or []),
+        "trades": evidence.get("trades"),
+        "experiment_id": provenance.get("research_experiment_id"),
+        "report_version": provenance.get("report_version"),
+        "input_fingerprint": provenance.get("input_fingerprint"),
     }
 
 

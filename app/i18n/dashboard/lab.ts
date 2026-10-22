@@ -274,6 +274,16 @@ export const lab = {
         // English in both languages (operator decision 2026-10-22).
         volatilityWorked: "Volatility: worked in",
         volatilityFailed: "Volatility: failed in",
+        // The volatility analysis behind a cited reference (English in both).
+        volatilityRef: {
+          label: "Volatility analysis (derived from the same trades, not new evidence)",
+          worked: "worked in {states}",
+          failed: "failed in {states}",
+          insufficient: "too few trades in {states}",
+          notReady: "insufficient data",
+          experiment: "experiment {id}",
+          quality: "evidence quality {quality}",
+        },
         overfitting: "Varning för överanpassning",
         technical: "Tekniska referenser",
       },
@@ -816,6 +826,16 @@ export const lab = {
         // English in both languages (operator decision 2026-10-22).
         volatilityWorked: "Volatility: worked in",
         volatilityFailed: "Volatility: failed in",
+        // The volatility analysis behind a cited reference (English in both).
+        volatilityRef: {
+          label: "Volatility analysis (derived from the same trades, not new evidence)",
+          worked: "worked in {states}",
+          failed: "failed in {states}",
+          insufficient: "too few trades in {states}",
+          notReady: "insufficient data",
+          experiment: "experiment {id}",
+          quality: "evidence quality {quality}",
+        },
         overfitting: "Overfitting warning",
         technical: "Technical references",
       },
