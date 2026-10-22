@@ -993,6 +993,57 @@ def test_validation_plan_compares_children_with_her_active_genome():
         build_validation_plan(run=run, parent=parent, children=[bad], settings=base)
 
 
+
+def test_preflight_retry_policy_only_allows_transient_errors():
+    from app.services.autonomous_trader_validation import (
+        _is_retryable_preflight_error,
+    )
+
+    assert _is_retryable_preflight_error(ConnectionError("network reset"))
+    assert _is_retryable_preflight_error(TimeoutError("timed out"))
+    assert not _is_retryable_preflight_error(
+        ValueError("Base timeframe must exist in the supplied candle sets")
+    )
+    assert not _is_retryable_preflight_error(RuntimeError("bad evidence"))
+
+
+def test_preflight_fault_is_marked_for_one_delayed_retry(monkeypatch):
+    from app.services import autonomous_trader_validation as module
+
+    failures = []
+
+    class Repo:
+        async def claim_next_validation(self, **kwargs):
+            return {
+                "id": uuid4(), "agent_id": AGENT_ID,
+                "parent_version_id": "p", "candidate_version_ids": ["c"],
+                "hypothesis_fingerprint": "h" * 64,
+            }
+
+        async def get_versions_by_id(self, **kwargs):
+            raise TimeoutError("transient preflight outage")
+
+        async def fail_validation(self, **kwargs):
+            failures.append(kwargs["error"])
+
+    config = SimpleNamespace(
+        agent1_autonomous_validation_enabled=True,
+        research_isolated_runner_enabled=True,
+        database_url="postgresql://unused",
+        agent1_autonomous_trader_agent_id=str(AGENT_ID),
+        research_worker_lease_minutes=10,
+    )
+    processed = asyncio.run(
+        module.process_autonomous_trader_validation_once(
+            settings=config, worker_id="w", repository=Repo()
+        )
+    )
+    assert processed == 1
+    assert len(failures) == 1
+    assert failures[0].startswith("[retryable-preflight] TimeoutError:")
+
+
+
 def test_research_validation_never_activates(monkeypatch):
     from app.services import autonomous_trader_validation as module
 
