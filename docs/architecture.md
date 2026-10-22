@@ -1183,6 +1183,17 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
 Since 2026-10-21 (research test profiles, above) the hub is the front of
 the semi-automatic test loop:
 
+- **Header notification (2026-10-22):** next to the title a chip "{n} nya
+  att testa" counts the built Strategy Lab strategies (profiles with
+  `source = strategy_lab`) for which no test has started: no queue job, or
+  only `pending` ones such as an autopilot test waiting for the nightly run
+  (`newLabStrategies` in `research-hub-model.ts`). A strategy leaves the
+  count once a job of its profile runs, finishes, fails or is skipped; fixed
+  research profiles never count. The chip is shown only above zero, lists
+  the strategies in its tooltip, and a click opens the hub and preselects
+  the first one in the start form; it queues nothing. It is derived from
+  the profiles and the queue the hub already loads (the queue every 30 s,
+  the profiles again on `strategy-lab:built`), with no new endpoint.
 - **Start form:** only *Strategi* (the profiles from
   `GET /v1/research/profiles`) and *Symbol* (that profile's symbols). The
   timeframe and the step-0 period are shown as text, never chosen.

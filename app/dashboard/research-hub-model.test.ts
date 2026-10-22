@@ -6,6 +6,7 @@ import {
   HUB_PROFILES_PATH,
   HUB_QUEUE_PATH,
   STRATEGY_LAB_BUILT_EVENT,
+  newLabStrategies,
   notifyStrategyLabBuilt,
   approvePath,
   approveRequest,
@@ -260,4 +261,25 @@ test("a Strategy Lab build tells the Research Hub to re-read its strategy list",
   } finally {
     (globalThis as { window?: unknown }).window = previous;
   }
+});
+
+test("the header counts built Strategy Lab strategies until a test starts", () => {
+  const profiles = [
+    { key: "strategy-lab-a-v1-4h", source: "strategy_lab" as const },
+    { key: "strategy-lab-b-v1-1h", source: "strategy_lab" as const },
+    { key: "strategy-lab-c-v1-15m", source: "strategy_lab" as const },
+    { key: "breakout-trend-60m", source: "profile" as const },
+  ];
+  // a: never tested; b: an autopilot test waits for tonight (pending);
+  // c: its test ran; the fixed profile never counts.
+  const jobs = [
+    { profile: "strategy-lab-b-v1-1h", status: "pending" },
+    { profile: "strategy-lab-c-v1-15m", status: "completed" },
+    { profile: "breakout-trend-60m", status: "pending" },
+  ];
+  assert.deepEqual(newLabStrategies(profiles, jobs), ["strategy-lab-a-v1-4h", "strategy-lab-b-v1-1h"]);
+  // As soon as b's test runs, or fails, it leaves the count.
+  assert.deepEqual(newLabStrategies(profiles, [...jobs, { profile: "strategy-lab-b-v1-1h", status: "running" }]), ["strategy-lab-a-v1-4h"]);
+  assert.deepEqual(newLabStrategies(profiles, [...jobs, { profile: "strategy-lab-a-v1-4h", status: "failed" }, { profile: "strategy-lab-b-v1-1h", status: "completed" }]), []);
+  assert.deepEqual(newLabStrategies([], []), []);
 });
