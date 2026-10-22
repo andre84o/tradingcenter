@@ -101,7 +101,12 @@ export type AdvisorIssue = {
   title: LocalText;
   finding: { code: string; detail: LocalText; action: LocalText; evidence: Record<string, unknown>; evidence_tier: string | null };
   linked: {
-    recommendation?: { id: string; validation_status: string | null; evolution_run_id: string | null } | null;
+    recommendation?: {
+      id: string;
+      validation_status: string | null;
+      evolution_run_id: string | null;
+      proposed_change?: { parameter?: string | null; direction?: string | null } | null;
+    } | null;
     inactivity_hand_off?: { status: string | null; reason: string | null } | null;
     duplicate_of_key?: string | null;
   };
@@ -247,6 +252,37 @@ export function issueScopeLabel(issue: AdvisorIssue): string {
     return `${scope.agent_number !== null ? `#${scope.agent_number} ` : ""}${scope.lineage ?? "agent"}${scope.symbol ? ` · ${scope.symbol}` : ""}`;
   }
   return scope.component ?? "system";
+}
+
+/**
+ * The steps of the proposed action in the dashboard language. The backend's
+ * steps are English; the route's templates are filled with the same values
+ * ({id}, {parameter}, {direction} from the linked recommendation, {action}
+ * from the finding's own, already translated, action text). A route without
+ * templates keeps the backend steps.
+ */
+export function localizedSteps(
+  issue: AdvisorIssue,
+  templates: Record<string, readonly string[]>,
+  findingAction: string,
+): string[] {
+  const route = issue.proposed_action.route;
+  const own = templates[route];
+  if (issue.proposed_action.steps.length === 0) return [];
+  if (!own) return issue.proposed_action.steps;
+  const rec = issue.linked?.recommendation;
+  const values: Record<string, string> = {
+    id: rec?.id ?? "",
+    parameter: rec?.proposed_change?.parameter ?? "",
+    direction: (rec?.proposed_change?.direction ?? "").replace(/_/g, " "),
+    action: findingAction,
+  };
+  return own.map((template) => template.replace(/\{(\w+)\}/g, (_match, key: string) => values[key] ?? ""));
+}
+
+/** The route's own "what approval does" text, or the backend's as fallback. */
+export function localizedExecutes(issue: AdvisorIssue, texts: Record<string, string>): string | null {
+  return texts[issue.proposed_action.route] ?? issue.proposed_action.executes;
 }
 
 /** A dropped-claim count for the AI analysis warning. */

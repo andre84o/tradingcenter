@@ -372,7 +372,7 @@ def test_ai_analysis_is_cached_per_evidence_and_failures_restore_the_status(monk
     assert first["cached"] is False and first["analysis"]["analysis"]["cause"]["certainty"] == "verified"
     second = client.post(f"/v1/advisor/issues/{row['id']}/analyze").json()
     assert second["cached"] is True
-    assert calls == ["advisor", "advisor", "usage"]
+    assert calls == ["advisor_issue", "advisor_issue", "usage"]
     view = _issue(client, row["id"])
     assert view["analysis"]["current"]["id"] == first["analysis"]["id"]
     prompt = client.get(f"/v1/advisor/issues/{row['id']}/prompt").json()

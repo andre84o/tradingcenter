@@ -159,7 +159,8 @@ class Settings(BaseSettings):
     # Who may approve, reject, link or reopen an advisor issue action.
     # Comma-separated e-mails; empty allows no one (fail closed).
     advisor_issue_approver_emails: str = ""
-    # "Analyze with AI" per issue (advisor role, ADVISOR_AI_ENABLED):
+    # "Analyze with AI" per issue (advisor_issue role, DeepSeek Flash,
+    # ADVISOR_AI_ENABLED):
     # calls per issue per 24 h, invalid answers included.
     advisor_issue_ai_max_calls_per_issue_per_day: int = 3
 
@@ -400,7 +401,7 @@ class Settings(BaseSettings):
             return self.claude_critic_enabled
         if normalized == "synthesis":
             return self.openai_synthesis_enabled
-        if normalized == "advisor":
+        if normalized in {"advisor", "advisor_issue"}:
             return self.advisor_ai_enabled
         if normalized == "research_explain":
             return self.research_explain_ai_enabled
