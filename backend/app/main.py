@@ -65,6 +65,34 @@ from app.services.agent_advisor_queue import (
     AdvisorQueueBlocked,
     queue_recommendation_validation,
 )
+from app.domain.advisor_issues import (
+    AdvisorIssueDecisionRequest,
+    AdvisorIssueLinkPullRequest,
+    AdvisorIssueReopenRequest,
+)
+from app.services.agent_advisor_issues import (
+    ROUTE_CODE as ADVISOR_ROUTE_CODE,
+    ROUTE_RESEARCH as ADVISOR_ROUTE_RESEARCH,
+    AdvisorIssueError,
+    action_for_issue as advisor_action_for_issue,
+    build_issue_view as build_advisor_issue_view,
+    issue_summary as advisor_issue_summary,
+    split_analyses as advisor_split_analyses,
+)
+from app.services.agent_advisor_issue_ai import (
+    AI_USAGE_PURPOSE as ADVISOR_ISSUE_AI_PURPOSE,
+    ANALYSIS_PROMPT_VERSION as ADVISOR_ISSUE_ANALYSIS_VERSION,
+    run_issue_analysis as run_advisor_issue_analysis,
+)
+from app.services.agent_advisor_issue_prompt import (
+    ISSUE_PROMPT_VERSION as ADVISOR_ISSUE_PROMPT_VERSION,
+    build_issue_prompt as build_advisor_issue_prompt,
+    prompt_sha256 as advisor_prompt_sha256,
+)
+from app.services.agent_advisor_issue_repository import (
+    PostgresAgentAdvisorIssueRepository,
+)
+from app.services.agent_advisor_issue_sync import sync_report_issues
 from app.services.agent_advisor_repository import (
     AgentAdvisorRepositoryError,
     PostgresAgentAdvisorRepository,
@@ -1332,7 +1360,21 @@ async def _build_advisor_report(
             status_code=503,
             detail="Agent advisor unavailable",
         ) from exc
-    return build_agent_advisor_report(evidence)
+    report = build_agent_advisor_report(evidence)
+    # Every fresh default-window build observes the issue ledger (best
+    # effort: a missing migration or database error never fails the report).
+    try:
+        issue_repository = _advisor_issue_repository(get_settings())
+    except Exception:
+        report["issue_ledger"] = {"available": False, "synced": False, "error": "unavailable"}
+    else:
+        report["issue_ledger"] = await sync_report_issues(
+            issue_repository=issue_repository,
+            report=report,
+            evidence=evidence,
+            actor="api-report",
+        )
+    return report
 
 
 _ADVISOR_REPORT_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
@@ -1396,28 +1438,33 @@ async def _cached_advisor_report(
 
 
 async def _attach_cached_synthesis(repository, report: dict) -> dict:
-    """Attach an existing AI synthesis when one matches this report."""
+    """Attach the AI synthesis of this exact diagnosis, if one exists.
+
+    ``ai_synthesis`` is only ever the synthesis whose semantic fingerprint
+    equals this report's. The newest synthesis of an earlier diagnosis is
+    returned separately as ``ai_synthesis_previous`` so it can never be
+    shown as a current conclusion; ``ai_synthesis_stale`` stays for
+    compatibility and is true when only such a previous one exists.
+    """
 
     fingerprint = advisor_semantic_fingerprint(report)
-    cached = None
-    stale = False
+    current = None
+    previous = None
     try:
-        cached = await repository.get_ai_synthesis(
+        current = await repository.get_ai_synthesis(
             semantic_fingerprint=fingerprint
         )
-        if cached is None and hasattr(repository, "get_latest_ai_synthesis"):
-            # No synthesis for this exact diagnosis: show the newest one and
-            # let the dashboard mark it stale rather than hide it.
-            cached = await repository.get_latest_ai_synthesis()
-            stale = cached is not None
+        if current is None and hasattr(repository, "get_latest_ai_synthesis"):
+            latest = await repository.get_latest_ai_synthesis()
+            if latest is not None and latest.get("semantic_fingerprint") != fingerprint:
+                previous = latest
     except Exception:
-        cached = None
-        stale = False
-    # Exposed so the dashboard can tell whether the attached synthesis still
-    # describes this diagnosis or a previous one.
+        current = None
+        previous = None
     report["semantic_fingerprint"] = fingerprint
-    report["ai_synthesis"] = cached
-    report["ai_synthesis_stale"] = stale
+    report["ai_synthesis"] = current
+    report["ai_synthesis_previous"] = previous
+    report["ai_synthesis_stale"] = previous is not None
     return report
 
 
@@ -1593,6 +1640,505 @@ async def agent_advisor_hypotheses():
             "advisor_inactivity_window_days": int(settings.advisor_inactivity_window_days),
         },
     }
+
+
+def _advisor_issue_repository(settings):
+    return PostgresAgentAdvisorIssueRepository(database_url=settings.database_url)
+
+
+def _advisor_issue_decider(settings, user: dict) -> bool:
+    """Only ADVISOR_ISSUE_APPROVER_EMAILS may decide; empty allows no one."""
+    return strategy_lab_approver_allowed(user, settings.advisor_issue_approver_email_list)
+
+
+def _require_advisor_issue_decider(settings, user: dict) -> None:
+    if not settings.advisor_issue_approver_email_list:
+        raise HTTPException(
+            status_code=403,
+            detail="No advisor approver is configured (ADVISOR_ISSUE_APPROVER_EMAILS)",
+        )
+    if not _advisor_issue_decider(settings, user):
+        raise HTTPException(status_code=403, detail="Not allowed to decide advisor issues")
+
+
+def _require_advisor_issue_store(settings):
+    if (
+        settings.database_backend.strip().lower() != "postgres"
+        or not settings.database_url
+    ):
+        raise HTTPException(status_code=409, detail="Agent advisor requires PostgreSQL")
+    return _advisor_issue_repository(settings)
+
+
+def _valid_issue_id(issue_id: str) -> str:
+    try:
+        return str(UUID(issue_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid issue id") from exc
+
+
+async def _load_advisor_issue(store, issue_id: str) -> dict:
+    try:
+        issue = await store.get_issue(issue_id=issue_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Advisor issue ledger unavailable (migration 100)",
+        ) from exc
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Advisor issue not found")
+    return issue
+
+
+async def _advisor_issue_views(store, settings, user, issues: list[dict]) -> list[dict]:
+    ids = [str(issue["id"]) for issue in issues]
+    analyses = await store.latest_analyses(issue_ids=ids)
+    actions = await store.open_actions(issue_ids=ids)
+    rejected = await store.rejected_fingerprints(issue_ids=ids)
+    can_decide = _advisor_issue_decider(settings, user)
+    return [
+        build_advisor_issue_view(
+            issue,
+            analyses=analyses.get(str(issue["id"]), []),
+            open_action=actions.get(str(issue["id"])),
+            rejected_fingerprints=rejected.get(str(issue["id"]), set()),
+            prompt_version=ADVISOR_ISSUE_ANALYSIS_VERSION,
+            can_decide=can_decide,
+            ai_enabled=bool(settings.advisor_ai_enabled),
+        )
+        for issue in issues
+    ]
+
+
+@protected_api.get("/advisor/issues")
+async def agent_advisor_issues(
+    bucket: str = "active",
+    limit: int = 200,
+    user=Depends(require_authenticated_user),
+):
+    """Persistent advisor issues (migration 100); read-only, no AI call.
+
+    ``bucket`` is ``active`` (default), ``resolved``, ``superseded`` or
+    ``all``. The ledger is observed whenever the API builds a fresh
+    default-window report and, with ADVISOR_ISSUE_SYNC_ENABLED, by the
+    learning worker.
+    """
+    if bucket not in {"active", "resolved", "superseded", "all"}:
+        raise HTTPException(status_code=400, detail="bucket must be active, resolved, superseded or all")
+    if not 1 <= limit <= 500:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 500")
+    settings = get_settings()
+    store = _require_advisor_issue_store(settings)
+    try:
+        rows = await store.list_issues(limit=500)
+        views = await _advisor_issue_views(store, settings, user, rows)
+    except Exception:
+        return {
+            "available": False,
+            "reason": "issue_ledger_unavailable",
+            "issues": [],
+            "summary": advisor_issue_summary([]),
+        }
+    selected = [view for view in views if bucket == "all" or view["bucket"] == bucket][:limit]
+    return {
+        "available": True,
+        "issues": selected,
+        "summary": advisor_issue_summary(views),
+        "permissions": {
+            "can_decide": _advisor_issue_decider(settings, user),
+            "approvers_configured": bool(settings.advisor_issue_approver_email_list),
+            "ai_enabled": bool(settings.advisor_ai_enabled),
+            "validation_queue_enabled": bool(settings.advisor_validation_queue_enabled),
+            "issue_sync_enabled": bool(settings.advisor_issue_sync_enabled),
+            "pull_request_tracking": bool(str(settings.capability_repair_github_token or "").strip()),
+        },
+    }
+
+
+@protected_api.get("/advisor/issues/{issue_id}")
+async def agent_advisor_issue(issue_id: str, user=Depends(require_authenticated_user)):
+    """One issue with its full history: events, analyses and actions."""
+    settings = get_settings()
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    issue = await _load_advisor_issue(store, issue_id)
+    details = await store.issue_details(issue_id=issue_id)
+    view = (await _advisor_issue_views(store, settings, user, [issue]))[0]
+
+    def _iso(value):
+        return value.isoformat() if hasattr(value, "isoformat") else value
+
+    return {
+        "issue": view,
+        "events": [
+            {
+                "id": event["id"],
+                "event_type": event["event_type"],
+                "actor": event["actor"],
+                "from_status": event.get("from_status"),
+                "to_status": event.get("to_status"),
+                "action_id": str(event["action_id"]) if event.get("action_id") else None,
+                "payload": event.get("payload") or {},
+                "created_at": _iso(event.get("created_at")),
+            }
+            for event in details["events"]
+        ],
+        "analyses": [
+            {
+                "id": str(row["id"]),
+                "status": row["status"],
+                "evidence_fingerprint": row["evidence_fingerprint"],
+                "current": row["evidence_fingerprint"] == issue["evidence_fingerprint"]
+                and row["prompt_version"] == ADVISOR_ISSUE_ANALYSIS_VERSION,
+                "validation": row.get("validation") or {},
+                "model": row.get("model"),
+                "estimated_cost_usd": row.get("estimated_cost_usd"),
+                "created_at": _iso(row.get("created_at")),
+            }
+            for row in details["analyses"]
+        ],
+        "actions": [
+            {
+                "id": str(row["id"]),
+                "route": row["route"],
+                "status": row["status"],
+                "status_reason": row.get("status_reason"),
+                "decided_by_email": row.get("decided_by_email"),
+                "decided_at": _iso(row.get("decided_at")),
+                "pr_number": row.get("pr_number"),
+                "pr_url": row.get("pr_url"),
+                "evolution_run_id": row.get("evolution_run_id"),
+                "result": row.get("result") or {},
+            }
+            for row in details["actions"]
+        ],
+    }
+
+
+@protected_api.get("/advisor/issues/{issue_id}/prompt")
+async def agent_advisor_issue_prompt(issue_id: str, user=Depends(require_authenticated_user)):
+    """"Generate Prompt": a copyable Claude Code task prompt built
+    deterministically from the issue's stored evidence (no AI call)."""
+    settings = get_settings()
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    issue = await _load_advisor_issue(store, issue_id)
+    details = await store.issue_details(issue_id=issue_id)
+    current, _previous = advisor_split_analyses(
+        details["analyses"],
+        evidence_fingerprint=issue["evidence_fingerprint"],
+        prompt_version=ADVISOR_ISSUE_ANALYSIS_VERSION,
+    )
+    prompt = build_advisor_issue_prompt(
+        issue,
+        action=advisor_action_for_issue(issue),
+        analysis=current,
+        actions_history=details["actions"],
+    )
+    return {
+        "issue_id": issue_id,
+        "prompt_version": ADVISOR_ISSUE_PROMPT_VERSION,
+        "prompt_sha256": advisor_prompt_sha256(prompt),
+        "evidence_fingerprint": issue["evidence_fingerprint"],
+        "includes_current_ai_analysis": current is not None,
+        "prompt": prompt,
+    }
+
+
+@protected_api.post("/advisor/issues/{issue_id}/analyze")
+async def agent_advisor_issue_analyze(issue_id: str, user=Depends(require_authenticated_user)):
+    """"Analyze with AI": one advisor-role call for one issue.
+
+    Budget guarded and recorded in ai_usage (purpose
+    agent_advisor:issue_analysis). A stored valid analysis of the same
+    evidence is returned instead of a new call; at most
+    ADVISOR_ISSUE_AI_MAX_CALLS_PER_ISSUE_PER_DAY calls per issue.
+    """
+    settings = get_settings()
+    if not settings.advisor_ai_enabled:
+        raise HTTPException(status_code=409, detail="ADVISOR_AI_ENABLED is false")
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    issue = await _load_advisor_issue(store, issue_id)
+    details = await store.issue_details(issue_id=issue_id)
+    current, _previous = advisor_split_analyses(
+        details["analyses"],
+        evidence_fingerprint=issue["evidence_fingerprint"],
+        prompt_version=ADVISOR_ISSUE_ANALYSIS_VERSION,
+    )
+    if current is not None:
+        view = (await _advisor_issue_views(store, settings, user, [issue]))[0]
+        return {"issue_id": issue_id, "cached": True, "analysis": view["analysis"]["current"]}
+    calls = await store.count_recent_analyses(issue_id=issue_id)
+    if calls >= settings.advisor_issue_ai_max_calls_per_issue_per_day:
+        raise HTTPException(status_code=429, detail="Daily AI analysis limit for this issue reached")
+    actor = f"operator:{user['id']}"
+    try:
+        await store.begin_analysis(issue_id=issue_id, actor=actor)
+    except AdvisorIssueError as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
+    action = advisor_action_for_issue(issue)
+    try:
+        validated, result = await run_advisor_issue_analysis(
+            issue=issue, action=action, providers=_advisor_ai_client(settings)
+        )
+    except AIBudgetBlockedError as exc:
+        await store.finish_analysis(issue_id=issue_id, actor=actor, analysis=None, error="ai_budget_blocked")
+        raise HTTPException(status_code=429, detail=f"AI budget blocked: {exc}") from exc
+    except Exception as exc:
+        await store.finish_analysis(issue_id=issue_id, actor=actor, analysis=None, error=type(exc).__name__)
+        raise HTTPException(status_code=502, detail=f"AI analysis failed: {type(exc).__name__}") from exc
+    try:
+        await _require_agent_advisor_repository().record_ai_usage(
+            result=result, purpose=ADVISOR_ISSUE_AI_PURPOSE
+        )
+    except Exception:
+        pass
+    saved = await store.finish_analysis(
+        issue_id=issue_id,
+        actor=actor,
+        analysis={
+            **validated,
+            "evidence_fingerprint": issue["evidence_fingerprint"],
+            "prompt_version": ADVISOR_ISSUE_ANALYSIS_VERSION,
+            "requested_by": str(user["id"]),
+            "provider": result.provider,
+            "model": result.model,
+            "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens,
+            "estimated_cost_usd": result.estimated_cost_usd,
+        },
+        error=(validated.get("validation") or {}).get("error"),
+    )
+    if validated["status"] != "valid":
+        raise HTTPException(
+            status_code=502,
+            detail="AI analysis did not pass validation and was not used",
+        )
+    issue = await _load_advisor_issue(store, issue_id)
+    view = (await _advisor_issue_views(store, settings, user, [issue]))[0]
+    return {"issue_id": issue_id, "cached": False, "analysis": view["analysis"]["current"],
+            "analysis_id": str(saved["id"]) if saved else None}
+
+
+def _checked_advisor_action(issue: dict, request: AdvisorIssueDecisionRequest) -> dict:
+    action = advisor_action_for_issue(issue)
+    if request.evidence_fingerprint != issue["evidence_fingerprint"]:
+        raise HTTPException(status_code=409, detail="stale_evidence")
+    if request.action_fingerprint != action["action_fingerprint"]:
+        raise HTTPException(status_code=409, detail="stale_action")
+    if not action["requires_approval"]:
+        raise HTTPException(status_code=409, detail="route_has_no_approvable_action")
+    return action
+
+
+@protected_api.post("/advisor/issues/{issue_id}/approve")
+async def agent_advisor_issue_approve(
+    issue_id: str,
+    request: AdvisorIssueDecisionRequest,
+    user=Depends(require_authenticated_user),
+):
+    """"Approve Fix": approve exactly the shown action of one issue.
+
+    Authorized on the backend (ADVISOR_ISSUE_APPROVER_EMAILS). Idempotent: a
+    second click returns the same action. A research action is queued
+    through the existing advisor validation queue; a code action records the
+    plan and prompt hash and waits for a linked pull request; a service plan
+    is recorded for the operator. Nothing here changes PAPER, LIVE, Risk
+    Guard, a genome or a Champion, and nothing merges or deploys.
+    """
+    settings = get_settings()
+    _require_advisor_issue_decider(settings, user)
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    issue = await _load_advisor_issue(store, issue_id)
+    action = _checked_advisor_action(issue, request)
+    if not action["approvable"]:
+        raise HTTPException(status_code=409, detail="action_blocked:" + ",".join(action["blockers"]))
+    if issue.get("presence") != "observed":
+        raise HTTPException(status_code=409, detail="issue_not_currently_observed")
+    recommendation = None
+    if action["route"] == ADVISOR_ROUTE_RESEARCH:
+        if not settings.advisor_validation_queue_enabled:
+            raise HTTPException(status_code=409, detail="ADVISOR_VALIDATION_QUEUE_ENABLED is false")
+        report = await _cached_advisor_report(
+            _require_agent_advisor_repository(), decision_hours=24, outcome_days=30
+        )
+        recommendation = next(
+            (
+                item for item in report.get("recommendations") or []
+                if str(item.get("id")) == str(action["plan"].get("recommendation_id"))
+            ),
+            None,
+        )
+        if recommendation is None:
+            raise HTTPException(status_code=409, detail="recommendation_not_in_current_report")
+    prompt_hash = None
+    if action["route"] == ADVISOR_ROUTE_CODE:
+        details = await store.issue_details(issue_id=issue_id)
+        current, _previous = advisor_split_analyses(
+            details["analyses"],
+            evidence_fingerprint=issue["evidence_fingerprint"],
+            prompt_version=ADVISOR_ISSUE_ANALYSIS_VERSION,
+        )
+        prompt_hash = advisor_prompt_sha256(
+            build_advisor_issue_prompt(issue, action=action, analysis=current, actions_history=details["actions"])
+        )
+    try:
+        row, created = await store.approve_action(
+            issue_id=issue_id,
+            evidence_fingerprint=request.evidence_fingerprint,
+            action=action,
+            prompt_sha256=prompt_hash,
+            operator_id=str(user["id"]),
+            operator_email=str(user.get("email") or "") or None,
+        )
+    except AdvisorIssueError as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
+    actor = f"operator:{user['id']}"
+    if created and recommendation is not None:
+        candidate_repository, evolution_repository = _advisor_queue_repositories(settings)
+        try:
+            queued = await queue_recommendation_validation(
+                recommendation=recommendation,
+                queue_enabled=settings.advisor_validation_queue_enabled,
+                candidate_repository=candidate_repository,
+                evolution_repository=evolution_repository,
+            )
+        except AdvisorQueueBlocked as exc:
+            await store.update_action(
+                action_id=row["id"], actor=actor,
+                fields={"status": "failed", "status_reason": "queue_blocked", "result": {"error": str(exc)}},
+                event_type="action_failed", issue_status="OPEN",
+            )
+            raise HTTPException(status_code=409, detail=f"queue_blocked: {exc}") from exc
+        except Exception as exc:
+            await store.update_action(
+                action_id=row["id"], actor=actor,
+                fields={"status": "failed", "status_reason": "queue_unavailable",
+                        "result": {"error": type(exc).__name__}},
+                event_type="action_failed", issue_status="OPEN",
+            )
+            raise HTTPException(status_code=503, detail="Validation queue unavailable") from exc
+        row = await store.update_action(
+            action_id=row["id"], actor=actor,
+            fields={
+                "evolution_run_id": queued.get("evolution_run_id"),
+                "candidate_id": queued.get("candidate_id"),
+                "status_reason": f"research_{queued.get('status')}",
+                "result": {"queue": queued},
+            },
+            event_type="action_progress",
+            issue_status="FIX_PENDING",
+        ) or row
+        _invalidate_advisor_report_cache()
+    view = (await _advisor_issue_views(store, settings, user, [await _load_advisor_issue(store, issue_id)]))[0]
+    return {"created": created, "issue": view}
+
+
+@protected_api.post("/advisor/issues/{issue_id}/reject")
+async def agent_advisor_issue_reject(
+    issue_id: str,
+    request: AdvisorIssueDecisionRequest,
+    user=Depends(require_authenticated_user),
+):
+    """Reject the shown action; the same plan is not offered again."""
+    settings = get_settings()
+    _require_advisor_issue_decider(settings, user)
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    issue = await _load_advisor_issue(store, issue_id)
+    action = _checked_advisor_action(issue, request)
+    try:
+        await store.reject_action(
+            issue_id=issue_id,
+            evidence_fingerprint=request.evidence_fingerprint,
+            action=action,
+            operator_id=str(user["id"]),
+            operator_email=str(user.get("email") or "") or None,
+            reason=request.reason.strip()[:500] or "operator_rejected",
+        )
+    except AdvisorIssueError as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
+    view = (await _advisor_issue_views(store, settings, user, [await _load_advisor_issue(store, issue_id)]))[0]
+    return {"issue": view}
+
+
+@protected_api.post("/advisor/issues/{issue_id}/link-pr")
+async def agent_advisor_issue_link_pr(
+    issue_id: str,
+    request: AdvisorIssueLinkPullRequest,
+    user=Depends(require_authenticated_user),
+):
+    """Link the pull request of an approved code action. Read-only towards
+    GitHub: with the Capability Center token the PR is checked to exist and
+    target main; it is never merged or approved from here."""
+    settings = get_settings()
+    _require_advisor_issue_decider(settings, user)
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    await _load_advisor_issue(store, issue_id)
+    action = (await store.open_actions(issue_ids=[issue_id])).get(issue_id)
+    if action is None or action.get("route") != ADVISOR_ROUTE_CODE:
+        raise HTTPException(status_code=409, detail="no_approved_code_action")
+    if action.get("pr_number"):
+        raise HTTPException(status_code=409, detail="pull_request_already_linked")
+    repo = settings.capability_repair_github_repo
+    fields = {
+        "pr_number": request.pr_number,
+        "pr_url": f"https://github.com/{repo}/pull/{request.pr_number}",
+        "pr_state": "unverified",
+        "status": "executing",
+        "status_reason": "pull_request_open",
+    }
+    if str(settings.capability_repair_github_token or "").strip():
+        from app.services.capability_repair_github import CapabilityRepairGithub
+
+        try:
+            pull = await CapabilityRepairGithub(
+                token=settings.capability_repair_github_token,
+                repo=repo,
+                workflow=settings.capability_repair_workflow,
+            ).get_pull(number=request.pr_number)
+        except Exception as exc:
+            raise HTTPException(status_code=409, detail="pull_request_not_readable") from exc
+        if pull is None or pull.get("base") != "main":
+            raise HTTPException(status_code=409, detail="pull_request_must_target_main")
+        fields.update({"pr_url": pull.get("html_url"), "pr_state": pull.get("state")})
+    await store.update_action(
+        action_id=action["id"],
+        actor=f"operator:{user['id']}",
+        fields=fields,
+        event_type="pr_linked",
+        issue_status="FIX_IN_PROGRESS",
+        payload={"pr_number": request.pr_number, "pr_url": fields["pr_url"], "pr_state": fields["pr_state"]},
+    )
+    view = (await _advisor_issue_views(store, settings, user, [await _load_advisor_issue(store, issue_id)]))[0]
+    return {"issue": view}
+
+
+@protected_api.post("/advisor/issues/{issue_id}/reopen")
+async def agent_advisor_issue_reopen(
+    issue_id: str,
+    request: AdvisorIssueReopenRequest,
+    user=Depends(require_authenticated_user),
+):
+    """Reopen a resolved or superseded issue by hand; history is kept."""
+    settings = get_settings()
+    _require_advisor_issue_decider(settings, user)
+    issue_id = _valid_issue_id(issue_id)
+    store = _require_advisor_issue_store(settings)
+    await _load_advisor_issue(store, issue_id)
+    try:
+        await store.reopen(
+            issue_id=issue_id,
+            operator_id=str(user["id"]),
+            reason=request.reason.strip()[:500] or "operator_reopened",
+        )
+    except AdvisorIssueError as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
+    view = (await _advisor_issue_views(store, settings, user, [await _load_advisor_issue(store, issue_id)]))[0]
+    return {"issue": view}
 
 
 @protected_api.get("/champion-health/current")

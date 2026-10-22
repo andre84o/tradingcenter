@@ -23,6 +23,7 @@ on the dashboard; the choice is stored per browser in `localStorage`
   | `t.dashboard` | `dashboard.ts` | section nav, Portfolio header, Open positions, Market intelligence, Edge & calibration, Utilization and roster, AI agents (a line in the Portfolio tile; data freshness is shown only in the system panel), Strategy Advisor leftovers |
   | `t.researchHub` | `research.ts` | Research Hub: start form (disabled), add-card list, research test cards, detail popup, stored AI explanation, Test-Robot AI proposal and its approval |
   | `t.portfolio` | `portfolio.ts` | period pills and calendar, P&L stat and period boxes, AI budgets (the AI box in Portfolio opens them in a popup), Market & executed trades chart |
+  | `t.advisorIssues` | `advisor-issues.ts` | Strategy Advisor issue cards: statuses, evidence labels, routes, "Analyze with AI", "Generate Prompt", "Copy Prompt", "Approve Fix", history, earlier AI explanation. English in both languages (operator decision 2026-10-22); `sv` holds the same English values |
   | `t.system` | `system.ts` | system panel indicators, module names, language switch label, sign-in page (`t.system.login`) |
 
 - `app/i18n/labels.ts` — helpers:
@@ -57,6 +58,10 @@ on the dashboard; the choice is stored per browser in `localStorage`
   component.
 
 ## Not translated
+
+- The Strategy Advisor issue cards (`t.advisorIssues`) are English in both
+  languages by the operator's decision (2026-10-22). The keys exist in `sv`
+  and `en`, so a Swedish translation is a values-only change.
 
 - Dead code: `OverviewContent` in `app/dashboard/overview-content.tsx`,
   `PaperMonitoringSection` and `MarketIntelligenceCard` are not rendered and

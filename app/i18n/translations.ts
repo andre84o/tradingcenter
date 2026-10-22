@@ -1,3 +1,4 @@
+import { advisorIssues } from "./dashboard/advisor-issues";
 import { colony } from "./dashboard/colony";
 import { common } from "./dashboard/common";
 import { dashboard } from "./dashboard/dashboard";
@@ -11,6 +12,7 @@ export type Lang = "sv" | "en";
 
 export const translations = {
   sv: {
+    advisorIssues: advisorIssues.sv,
     colony: colony.sv,
     common: common.sv,
     dashboard: dashboard.sv,
@@ -1064,6 +1066,7 @@ export const translations = {
   },
 
   en: {
+    advisorIssues: advisorIssues.en,
     colony: colony.en,
     common: common.en,
     dashboard: dashboard.en,
