@@ -1,9 +1,17 @@
 # Deleting items from the dashboard
 
-Status: backend implemented for research sources, Research Hub tests and
-Strategy Lab library strategies (`backend/app/services/operator_deletion.py`,
-not yet deployed; apply migration `102_operator_deletions.sql` before moving
-the API). **Strategy Lab AI proposal deletion is not implemented**: the
+Status: deployed 2026-10-22 on `e07dfbd` for research sources, Research Hub
+tests and Strategy Lab library strategies
+(`backend/app/services/operator_deletion.py`). Migration
+`102_operator_deletions.sql` applied through Deploy VPS `migrate`; API
+switched with `deploy-api` (`DEPLOY_API_OK e07dfbd…`, rollback `824d55a`).
+Verified: deleting the failed research source `Ondrej_Bucek_Bc_thesis.pdf`
+(`c0b3cfae-218c-448b-9a9e-4eee282fcb1a`) from the dashboard wrote its
+`operator_deletions` row (05:34:42 CEST). Research Hub test and library
+strategy deletion are deployed but not yet exercised. The Postgres
+integration tests (`TEST_DATABASE_URL`) run in CI only. Note: until the API
+serves the `deletion` field (new release), the dashboard shows no delete
+buttons by design. **Strategy Lab AI proposal deletion is not implemented**: the
 schema does not allow it (see "Strategy Lab AI proposals" below). The
 dashboard control (`DeleteControl`) is on the Research-inläsning rows, Research Hub test cards and Strategy Lab library cards; AI proposal cards show no button (no `deletion` field).
 
