@@ -10,6 +10,8 @@ import {
   filterIssues,
   issuePath,
   issueScopeLabel,
+  localizedExecutes,
+  localizedSteps,
   parsePullRequestNumber,
   previousSynthesis,
   type AdvisorIssue,
@@ -120,4 +122,21 @@ test("an AI synthesis is current only for the diagnosis it explains", () => {
   assert.equal(previousSynthesis("new", old, null, null), old);
   assert.equal(previousSynthesis("new", null, now, old), old);
   assert.equal(previousSynthesis("new", null, now, null), null);
+});
+
+test("steps and approval text follow the dashboard language", () => {
+  const research = issue({
+    proposed_action: { ...issue().proposed_action, route: "research_validation", steps: ["Queue recommendation r1 (take_profit_rr decrease)"] },
+    linked: { recommendation: { id: "r1", validation_status: "not_queued", evolution_run_id: null, proposed_change: { parameter: "take_profit_rr", direction: "decrease" } } },
+  });
+  const templates = { research_validation: ["Köa rekommendation {id} ({parameter} {direction})"], service_repair_plan: ["{action}", "Vänta"] };
+  assert.deepEqual(localizedSteps(research, templates, "x"), ["Köa rekommendation r1 (take_profit_rr decrease)"]);
+  const service = issue({ proposed_action: { ...issue().proposed_action, steps: ["Restart the unit"] } });
+  assert.deepEqual(localizedSteps(service, templates, "Starta om tjänsten"), ["Starta om tjänsten", "Vänta"]);
+  // A route without templates keeps the backend steps; no steps stay none.
+  const other = issue({ proposed_action: { ...issue().proposed_action, route: "unknown_route", steps: ["s"] } });
+  assert.deepEqual(localizedSteps(other, templates, ""), ["s"]);
+  assert.deepEqual(localizedSteps(issue({ proposed_action: { ...issue().proposed_action, steps: [] } }), templates, ""), []);
+  assert.equal(localizedExecutes(service, { service_repair_plan: "Registrerar planen" }), "Registrerar planen");
+  assert.equal(localizedExecutes(other, {}), "Record your approval");
 });

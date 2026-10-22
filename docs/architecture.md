@@ -3978,19 +3978,25 @@ and e-mail. Authorization is on the backend: `ADVISOR_ISSUE_APPROVER_EMAILS`
 (empty allows no one). No table can carry execution authority
 (`execution_authority = false`, `merge_allowed = false` check constraints).
 
-**AI analysis (`agent_advisor_issue_ai.py`).** "Analyze with AI" reuses the
-existing `advisor` role (same provider, model, kill switch
-`ADVISOR_AI_ENABLED`, budget guard; `ai_usage` purpose
-`agent_advisor:issue_analysis`); no model or price was changed. The cheaper
-DeepSeek Flash `capability_diagnosis` role was considered but not adopted
-without a comparison (`backend/scripts/compare_macro_models.py` style); the
-per-issue payload is small (bounded to 12 000 characters). Input is the
+**AI analysis (`agent_advisor_issue_ai.py`).** "Analysera med AI" / "Analyze
+with AI" uses its own role `advisor_issue`: DeepSeek Flash with thinking
+disabled, 2500 output tokens (`app/ai/catalog.py`), behind the advisor's kill
+switch `ADVISOR_AI_ENABLED`, the provider budget guard and `ai_usage` purpose
+`agent_advisor:issue_analysis`. It ran on the Opus `advisor` role at first
+(about 0.06 USD per analysis on 2026-10-22) and was moved by operator decision
+the same day to cut cost, without a model comparison; the deterministic
+validation below applies unchanged, so a weaker answer loses claims rather
+than gaining authority. The report synthesis stays on the `advisor` role
+(Opus). Prompt version `advisor-issue-analysis-v2` asks for Swedish free text
+(JSON keys, fact codes, references, paths and trading terms unchanged); v1
+analyses are shown as earlier analyses. The per-issue payload is bounded to
+12 000 characters. Input is the
 issue's facts (observed values with codes), linked references, the planned
 route and the files. The answer is validated: cited facts, "already handled
 in" references and files must be supplied ones; the certainty is capped by
 the evidence label (`VERIFIED` → verified, `OBSERVED`/`HYPOTHESIS` →
 probable, otherwise unknown) and is unknown without a supported fact;
-certainty wording on an unverified cause and a "handled" claim without a
+certainty wording (English or Swedish) on an unverified cause and a "handled" claim without a
 reference are flagged. Invalid or truncated answers are stored as `invalid`
 and never shown. A valid analysis is reused for the same evidence
 fingerprint; at most `ADVISOR_ISSUE_AI_MAX_CALLS_PER_ISSUE_PER_DAY` (3,

@@ -129,6 +129,19 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         None,
         deepseek_thinking="disabled",
     ),
+    # Strategy Advisor issue cards: "Analyze with AI" for one issue, a
+    # structured cause/handled-elsewhere/proposal answer from the issue's
+    # deterministic evidence only, validated against it and stored per
+    # evidence fingerprint. Moved from the Opus `advisor` role by operator
+    # decision (2026-10-22) to cut cost; same kill switch ADVISOR_AI_ENABLED.
+    "advisor_issue": ModelSpec(
+        "advisor_issue",
+        "deepseek",
+        "deepseek-flash",
+        2500,
+        None,
+        deepseek_thinking="disabled",
+    ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
     # Output tokens include adaptive thinking. The bilingual answer for five

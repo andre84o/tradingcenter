@@ -25,6 +25,8 @@ import {
   filterIssues,
   issuePath,
   issueScopeLabel,
+  localizedExecutes,
+  localizedSteps,
   parsePullRequestNumber,
   type AdvisorIssue,
   type IssueAnalysis,
@@ -127,6 +129,9 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
   const [history, setHistory] = useState<IssueEvent[] | null>(null);
   const action = issue.proposed_action;
   const open = issue.open_action;
+  const findingAction = issue.finding.action?.[lang] || issue.finding.action?.en || "";
+  const executes = localizedExecutes(issue, t.executes as Record<string, string>);
+  const steps = localizedSteps(issue, t.steps as Record<string, readonly string[]>, findingAction);
 
   const run = async (name: string, work: () => Promise<unknown>, refresh = true) => {
     setBusy(name);
@@ -158,7 +163,7 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
   };
   const effect = label(t.approval.effects, action.approval_effect ?? "nothing_to_approve");
   const approve = () => {
-    if (!window.confirm(fill(t.approval.confirm, { effect, executes: action.executes ?? "" }))) return;
+    if (!window.confirm(fill(t.approval.confirm, { effect, executes: executes ?? "" }))) return;
     void run("approve", () => api.post(issuePath(issue.id, "approve"), decisionBody(issue)));
   };
   const reject = () => {
@@ -245,14 +250,14 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
 
         <Box title={t.fields.recommendation}>
           <p>{issue.finding.action?.[lang] || issue.finding.action?.en}</p>
-          {action.executes && (
+          {executes && (
             <p>
-              <span className="font-medium">{action.requires_approval ? t.fields.willDo : t.fields.route}:</span> {action.executes}
+              <span className="font-medium">{action.requires_approval ? t.fields.willDo : t.fields.route}:</span> {executes}
             </p>
           )}
-          {action.steps.length > 0 && (
+          {steps.length > 0 && (
             <ol className="list-decimal pl-4">
-              {action.steps.map((step) => <li key={step}>{step}</li>)}
+              {steps.map((step) => <li key={step}>{step}</li>)}
             </ol>
           )}
           {action.blockers.length > 0 && <p style={{ color: SAGE.NEG }}>{t.fields.blockers}: {action.blockers.map(humanize).join("; ")}</p>}
