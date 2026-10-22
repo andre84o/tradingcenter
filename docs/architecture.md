@@ -1161,11 +1161,17 @@ approve).
 
 ### Research Validation v2: validation batches and generations
 
-**Status:** implemented 2026-10-22 in the repository (branch
-`claude/lucid-keller-wumjxj`); verified by unit and API tests only. Not
-deployed: migration 103 is not applied on the VPS, and no batch has run
-against production data yet. Research only; no PAPER, Risk Guard,
-Champion, promotion or LIVE authority.
+**Status:** implemented 2026-10-22 (#401, CI fix #402). **Deployed on the
+VPS on 2026-10-22:** migration 103 through Deploy VPS `migrate`
+(`MIGRATE_OK 447c5db…`), API on `447c5db` through `deploy-api`
+(`API_RELEASE_VERIFIED 447c5db…`, rollback `ce10b2c`); the Test-Robot,
+"Kör nu" and the Strategy Lab discovery services pinned to the same release
+with `deploy/setup-research-orchestrator.sh 447c5db…` (all three
+`WorkingDirectory` and `PYTHONPATH` on
+`/opt/tradingcenter/releases/447c5db…/backend`; timers active, next test run
+09:00, next discovery 12:00). No batch has run against production data
+yet. Research only; no PAPER, Risk Guard, Champion, promotion or LIVE
+authority.
 
 A new research test is no longer one step but a **validation batch**: one
 frozen strategy version run on chronological **evaluation blocks**, all
@@ -1370,8 +1376,8 @@ separate view, not part of Strategy Lab and not the Strategy Advisor:
 Since 2026-10-21 (research test profiles, above) the hub is the front of
 the semi-automatic test loop:
 
-- **Validation batches (Research Validation v2, 2026-10-22, not yet
-  deployed):** a batch card per original strategy and symbol
+- **Validation batches (Research Validation v2, 2026-10-22; API on
+  `447c5db` on the VPS):** a batch card per original strategy and symbol
   (`research-hub-batch.tsx`, `lineageCards`) shows the latest generation's
   block progress (one segment per block, the holdout outlined), status,
   development trades and net PnL, open proposals and "Kör nu". Its popup
