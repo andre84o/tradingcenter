@@ -1236,6 +1236,7 @@ def build_execution_plan(
         )
         detail = {
             "slice": index,
+            "slice_index": index,
             "contracts": str(raw.contracts),
             "price_native": str(raw.price_native),
             "reference_price_native": str(raw.reference_price_native),

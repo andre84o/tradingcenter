@@ -26,6 +26,7 @@ from app.config import get_settings
 from app.services.futures_paper_engine import FuturesPaperExecutionEngine
 from app.services.futures_paper_market_data import (
     OKXFuturesMarketDataProvider,
+    usdc_fx_resolver,
 )
 from app.services.futures_paper_repository import (
     PostgresFuturesPaperRepository,
@@ -78,22 +79,25 @@ async def run_forever() -> None:
         base_url=settings.okx_api_url,
         user_agent=settings.okx_http_user_agent,
     )
+    oracle = USDCUSDOracle(api_url=settings.kraken_api_url)
     market_data = OKXFuturesMarketDataProvider(
         settings=settings,
         client=client,
-        fx_oracle=USDCUSDOracle(api_url=settings.kraken_api_url),
+        fx_oracle=oracle,
         snapshot_repository=PostgresFuturesMarketRepository(
             database_url=settings.database_url
         ),
     )
+    colony_repository = PostgresColonyRepository(
+        database_url=settings.database_url
+    )
+    colony_repository.futures_fx_resolver = usdc_fx_resolver(oracle)
     engine = FuturesPaperExecutionEngine(
         settings=settings,
         repository=PostgresFuturesPaperRepository(
             database_url=settings.database_url
         ),
-        colony_repository=PostgresColonyRepository(
-            database_url=settings.database_url
-        ),
+        colony_repository=colony_repository,
         market_data=market_data,
         spot_exchange=settings.market_data_provider,
     )

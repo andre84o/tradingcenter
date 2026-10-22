@@ -57,6 +57,27 @@ def order_book_from_okx(book: Mapping[str, Any]) -> OrderBook:
     )
 
 
+def usdc_fx_resolver(oracle: USDCUSDOracle):
+    """``(base, quote) -> FxQuote | None`` for futures valuation.
+
+    Only USDC/USD and USD/USDC exist (the independent Kraken oracle used by
+    the spot PAPER cutover); any other pair, or an unavailable or
+    out-of-band rate, is ``None`` and the caller fails closed.
+    """
+
+    async def resolve(base: str, quote: str) -> FxQuote | None:
+        pair = (base.upper(), quote.upper())
+        if pair not in {(USDC, LEDGER_CURRENCY), (LEDGER_CURRENCY, USDC)}:
+            return None
+        try:
+            quotes = fx_quotes_from_usdc_usd(await oracle.get_quote())
+        except QuoteConversionError:
+            return None
+        return quotes.get(pair)
+
+    return resolve
+
+
 class FixtureFuturesMarketDataProvider:
     """Deterministic inputs for tests and for runs with live data off."""
 
@@ -202,4 +223,5 @@ __all__ = [
     "FixtureFuturesMarketDataProvider",
     "OKXFuturesMarketDataProvider",
     "order_book_from_okx",
+    "usdc_fx_resolver",
 ]
