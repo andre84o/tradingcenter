@@ -310,6 +310,10 @@ class FillSlice:
     slippage_cost_usd: Decimal    # >= 0, informational (already in price)
     realized_pnl_settle: Decimal
     realized_pnl_usd: Decimal
+    # The fill price converted to USD with the plan's FX (stored as
+    # execution_fills.fill_price_usd). Optional only when the price currency
+    # is USD itself; the repository refuses a non-USD slice without it.
+    price_usd: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -429,6 +433,16 @@ class LockedFuturesState(Protocol):
         self, entries: Sequence["FundingAccrual"]
     ) -> int: ...
 
+    async def liquidation_count(self, position_episode_id: str) -> int: ...
+
+    async def record_liquidation(
+        self, *, position_episode_id: str, symbol: str, sequence: int,
+        kind: str, trigger_mark_price_native: Decimal,
+        position_equity_usd: Decimal, maintenance_margin_usd: Decimal,
+        contracts_before: Decimal, contracts_liquidated: Decimal,
+        order_id: str, details: Mapping[str, Any] | None = None,
+    ) -> str: ...
+
 
 @dataclass(frozen=True)
 class FundingAccrual:
@@ -472,6 +486,43 @@ class FuturesPaperRepository(Protocol):
     async def reconcile(
         self, agent_id: str | None = None
     ) -> list[dict[str, Any]]: ...
+
+
+def _canonical_decimal(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    normalized = Decimal(value).normalize()
+    return format(normalized, "f")
+
+
+def request_fingerprint(request: FuturesOrderRequest) -> str:
+    """sha256 of the canonical request, stored as
+    ``execution_orders.request_fingerprint`` (migration 108).
+
+    The same idempotency key with a different fingerprint is
+    ``IDEMPOTENCY_CONFLICT``. ``reason`` is descriptive text and not part of
+    the identity; decimals are normalized (``1.0`` == ``1``).
+    """
+    import hashlib
+    import json
+
+    payload = {
+        "agent_id": str(request.agent_id),
+        "symbol": request.symbol,
+        "side": PositionSide(request.side).value,
+        "effect": PositionEffect(request.effect).value,
+        "contracts": _canonical_decimal(request.contracts),
+        "idempotency_key": request.idempotency_key,
+        "decision_id": (
+            str(request.decision_id) if request.decision_id else None
+        ),
+        "leverage": _canonical_decimal(request.leverage),
+        "order_type": OrderType(request.order_type).value,
+        "limit_price_native": _canonical_decimal(request.limit_price_native),
+        "origin": OrderOrigin(request.origin).value,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 __all__ = [name for name in dir() if not name.startswith("_")]
