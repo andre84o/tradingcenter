@@ -12,7 +12,7 @@
 // Results are shown as tested, never as proof: a proposal is a hypothesis,
 // and a result is compared only on the same data.
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
@@ -20,10 +20,11 @@ import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
-import { hubHash, jobState, jobTone, openInResearchHub } from "./research-hub-model";
+import { hubHash, jobState, jobTone, notifyStrategyLabBuilt, openInResearchHub } from "./research-hub-model";
 import { StrategyComparison } from "./strategy-comparison";
 import {
   STRATEGY_LAB_PROPOSALS_PATH,
+  WORKFLOW_TABS,
   actionPath,
   startableSymbols,
   step0Blocker,
@@ -36,9 +37,12 @@ import {
   learningTone,
   latestRun,
   multipleTestingWarning,
+  newProposalCount,
+  newlyReadyIds,
   riskFacts,
   ruleText,
   statusTone,
+  tabLabel,
   testFigures,
   type KnowledgeRef,
   type LabProposal,
@@ -66,7 +70,8 @@ type WorkflowView = WorkflowSection | "all";
 type WorkflowState = {
   data: ReturnType<typeof useLoad<ProposalsResponse>>;
   grouped: ReturnType<typeof groupProposals>;
-  visibleSections: WorkflowSection[];
+  /** New proposals waiting for a decision: the only notification count. */
+  newCount: number;
   section: WorkflowView;
   setSection: (view: WorkflowView) => void;
   allProposals: LabProposal[];
@@ -88,31 +93,39 @@ export function StrategyLabWorkflowProvider({ apiUrl, children }: { apiUrl: stri
     60_000,
   );
   const grouped = useMemo(() => groupProposals(data.data?.proposals ?? []), [data.data]);
-  // "Alla" first, then only the sections that hold something. A chosen
-  // section that empties falls back to "Alla".
-  const visibleSections = SECTIONS.filter((key) => grouped[key].length > 0);
-  const section: WorkflowView = chosen !== "all" && visibleSections.includes(chosen) ? chosen : "all";
+  // Every tab stays visible; a chosen tab stays chosen when it empties and
+  // shows its empty message.
+  const section: WorkflowView = chosen;
   const allProposals = SECTIONS.flatMap((key) => grouped[key]);
+  const newCount = newProposalCount(data.data?.proposals ?? []);
+  // A strategy that became ready for test since the last load (manual build
+  // or autopilot): tell the Research Hub to re-read its strategy list.
+  const readyRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const list = data.data?.proposals;
+    if (!list) return;
+    if (newlyReadyIds(readyRef.current, list).length > 0) notifyStrategyLabBuilt();
+    readyRef.current = new Set(list.filter((p) => p.status === "ready_for_test").map((p) => p.id));
+  }, [data.data]);
   return (
-    <WorkflowContext.Provider value={{ data, grouped, visibleSections, section, setSection, allProposals }}>
+    <WorkflowContext.Provider value={{ data, grouped, newCount, section, setSection, allProposals }}>
       {children}
     </WorkflowContext.Provider>
   );
 }
 
-/** Filter tabs ("Alla" + the non-empty steps) for the top of the tile. A
- *  chosen step's proposals are listed right under the tabs, so a click shows
- *  its result where the tabs are; "Alla" leaves the library directly below. */
+/** Filter tabs for the top of the tile: always every tab, also when empty.
+ *  Only "Nya förslag" carries a count (new proposals waiting for a
+ *  decision), and only above zero. A chosen step's proposals are listed
+ *  right under the tabs; "Alla" leaves the library directly below. */
 export function StrategyLabWorkflowTabs({ apiUrl }: { apiUrl: string }) {
   const w = useT().lab.workflow;
-  const { grouped, visibleSections, section, setSection, allProposals } = useWorkflow();
-  if (visibleSections.length === 0) return null;
+  const { newCount, section, setSection } = useWorkflow();
   return (
     <div className="space-y-3">
     <div role="tablist" className="flex flex-wrap gap-1.5">
-      {(["all", ...visibleSections] as const).map((key) => {
+      {WORKFLOW_TABS.map((key) => {
         const selected = key === section;
-        const count = key === "all" ? allProposals.length : grouped[key].length;
         return (
           <button
             key={key}
@@ -127,7 +140,7 @@ export function StrategyLabWorkflowTabs({ apiUrl }: { apiUrl: string }) {
               color: selected ? "#1f2937" : "#64748b",
             }}
           >
-            {w.tabs[key]} <span className="tabular-nums">({count})</span>
+            <span className="tabular-nums">{tabLabel(key, w.tabs[key], newCount)}</span>
           </button>
         );
       })}
@@ -235,7 +248,7 @@ function ProposalList({ apiUrl }: { apiUrl: string }) {
     <div className="space-y-3">
       <div className="space-y-2">
         {list.length === 0 ? (
-          <Status s={data} empty={w.empty[section === "all" ? "proposals" : section]} />
+          <Status s={data} empty={w.empty[section]} />
         ) : (
           list.map((p) => (
             <ProposalCard
@@ -427,6 +440,9 @@ function ProposalCard({
                   onClick={(event) => {
                     // Re-fires when the same link is already in the address bar.
                     event.preventDefault();
+                    // Make sure the Research Hub has the newest strategy list
+                    // before it preselects this one.
+                    notifyStrategyLabBuilt();
                     openInResearchHub({ profile: b.profile_key });
                   }}
                   className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"

@@ -3864,10 +3864,15 @@ migration `101_agent_advisor_issues.sql` applied through the "Deploy VPS"
 has `ADVISOR_ISSUE_APPROVER_EMAILS` set to the operator; after the restart
 `tradingcenter-api.service` is `active` from the `90474aa` release,
 `/health` answers 200 and an unauthenticated `GET /v1/advisor/issues` 401.
-Not yet verified: issues created from a live report, an AI analysis or an
-approval. `ADVISOR_ISSUE_SYNC_ENABLED` is not set and the learning worker
-still runs an older release, so issues are observed only when the API
-builds a report.
+Verified in production on 2026-10-22: the dashboard shows the issue cards
+(31 issues observed); a rejection was recorded; "Analyze with AI" ran first
+on Opus (03:50, 0.063 USD) and, after PR #395 (API on `b5f1193`), on
+DeepSeek Flash (04:31, `deepseek-flash`, valid, Swedish text, 0.00255 USD).
+`tradingcenter-learning.service` moved from `d09157f` to `90474aa` with
+`ADVISOR_ISSUE_SYNC_ENABLED=true`; its first cycle logged
+`advisor_issue_sync observed=31 created=0 resolved=0 reopened=0
+pull_requests_checked=0 errors=0`. Not yet observed: an approved action, a
+linked pull request and a `RESOLVED_VERIFIED` transition.
 
 The advisor report is recomputed from current evidence, so a finding used to
 disappear as soon as its window moved or a source was down. The issue ledger

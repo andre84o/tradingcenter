@@ -13,8 +13,8 @@ export const lab = {
       refresh: "Uppdatera AI-förslag",
       tabs: {
         all: "Alla",
-        proposals: "AI-förslag",
-        inProgress: "Pågår",
+        proposals: "Nya förslag",
+        inProgress: "Under arbete",
         ready: "Redo för test",
         results: "Testresultat",
         closed: "Avslagna och dubbletter",
@@ -45,7 +45,8 @@ export const lab = {
       notApprover: "Bara operatören kan godkänna eller avslå förslag.",
       noApprovers: "Ingen godkännare är konfigurerad (STRATEGY_LAB_APPROVER_EMAILS), så inga förslag kan godkännas än.",
       empty: {
-        proposals: "Inga AI-förslag väntar på beslut.",
+        all: "Inga strategier i Strategy Lab än.",
+        proposals: "Inga nya strategiförslag.",
         inProgress: "Inga godkända förslag byggs just nu.",
         ready: "Inga byggda strategier väntar på test.",
         results: "Inga AI-strategier har testats än.",
@@ -551,7 +552,7 @@ export const lab = {
       refresh: "Refresh AI proposals",
       tabs: {
         all: "All",
-        proposals: "AI proposals",
+        proposals: "New proposals",
         inProgress: "In progress",
         ready: "Ready for test",
         results: "Test results",
@@ -583,7 +584,8 @@ export const lab = {
       notApprover: "Only the operator can approve or reject proposals.",
       noApprovers: "No approver is configured (STRATEGY_LAB_APPROVER_EMAILS), so no proposal can be approved yet.",
       empty: {
-        proposals: "No AI proposals wait for a decision.",
+        all: "No strategies in Strategy Lab yet.",
+        proposals: "No new strategy proposals.",
         inProgress: "No approved proposal is being built right now.",
         ready: "No built strategy waits for a test.",
         results: "No AI strategy has been tested yet.",

@@ -17,10 +17,14 @@ import {
   learningTone,
   latestRun,
   multipleTestingWarning,
+  newProposalCount,
+  newlyReadyIds,
   riskFacts,
   ruleText,
   sectionOf,
   statusTone,
+  tabLabel,
+  WORKFLOW_TABS,
   testFigures,
   type KnowledgeRef,
   type LabProposal,
@@ -165,4 +169,58 @@ test("step 0 can only be started for symbols without a pending, running, complet
   assert.deepEqual(startableSymbols(tests, "lab-p", ["BTC/USD", "ETH/USD", "SOL/USD"]), ["ETH/USD", "SOL/USD"]);
   assert.equal(step0Blocker(tests, "lab-p", "BTC/USD")?.status, "rejected");
   assert.deepEqual(startableSymbols(tests, "other-profile", ["BTC/USD"]), ["BTC/USD"]);
+});
+
+type Item = Pick<LabProposal, "id" | "status" | "tests">;
+const item = (id: string, status: LabProposal["status"], finished = 0): Item => ({
+  id,
+  status,
+  tests: { tests: [], finished, positive: 0 },
+});
+
+test("the notification counts only new proposals waiting for a decision", () => {
+  // DeepSeek proposes one strategy, then two more.
+  assert.equal(newProposalCount([item("a", "proposed")]), 1);
+  const three = [item("a", "proposed"), item("b", "proposed"), item("c", "proposed")];
+  assert.equal(newProposalCount(three), 3);
+  // Approve & Build (manual or autopilot): building, then ready_for_test.
+  assert.equal(newProposalCount([item("a", "building"), item("b", "proposed"), item("c", "proposed")]), 2);
+  assert.equal(newProposalCount([item("a", "ready_for_test"), item("b", "proposed"), item("c", "proposed")]), 2);
+  // History is never new: rejected, duplicate, built, tested, failed builds.
+  const history = [
+    item("r", "rejected"),
+    item("d", "duplicate"),
+    item("t", "ready_for_test", 3),
+    item("f", "build_failed"),
+    item("n", "needs_capability"),
+    item("w", "awaiting_code_approval"),
+    item("x", "code_work_approved"),
+    item("p", "approved"),
+  ];
+  assert.equal(newProposalCount(history), 0);
+  // A failed build stays visible in "Under arbete", not as a new proposal.
+  assert.equal(sectionOf(item("f", "build_failed")), "inProgress");
+});
+
+test("tabs never disappear and only Nya förslag shows a count above zero", () => {
+  assert.deepEqual([...WORKFLOW_TABS], ["all", "proposals", "inProgress", "ready", "results", "closed"]);
+  assert.equal(tabLabel("proposals", "Nya förslag", 3), "Nya förslag (3)");
+  assert.equal(tabLabel("proposals", "Nya förslag", 1), "Nya förslag (1)");
+  assert.equal(tabLabel("proposals", "Nya förslag", 0), "Nya förslag");
+  for (const tab of WORKFLOW_TABS.filter((t) => t !== "proposals")) assert.equal(tabLabel(tab, "X", 5), "X");
+  // Every tab has its own (possibly empty) list; an empty library groups to empty lists.
+  const empty = groupProposals([]);
+  for (const tab of WORKFLOW_TABS.filter((t) => t !== "all")) assert.deepEqual(empty[tab], []);
+});
+
+test("a strategy that becomes ready for test is announced once, manual or autopilot", () => {
+  // First load: nothing is announced, whatever is already built.
+  assert.deepEqual(newlyReadyIds(null, [item("old", "ready_for_test", 2)]), []);
+  const before = new Set(["old"]);
+  // Manual Approve & Build or an autopilot build: same transition.
+  assert.deepEqual(newlyReadyIds(before, [item("old", "ready_for_test", 2), item("a", "ready_for_test")]), ["a"]);
+  // Still building, rejected or failed: nothing for the Research Hub.
+  assert.deepEqual(newlyReadyIds(before, [item("old", "ready_for_test"), item("b", "building"), item("c", "build_failed")]), []);
+  // Already known: no repeat.
+  assert.deepEqual(newlyReadyIds(new Set(["old", "a"]), [item("old", "ready_for_test"), item("a", "ready_for_test")]), []);
 });

@@ -29,6 +29,7 @@ import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
 import {
   HUB_PROFILES_PATH,
+  STRATEGY_LAB_BUILT_EVENT,
   HUB_QUEUE_PATH,
   approvePath,
   approveRequest,
@@ -176,6 +177,8 @@ export function ResearchHub({
       setProfileKey(target.profile);
       setSymbolChoice("");
       setLinkedProfile({ key: target.profile, at: Date.now() });
+      // A strategy built a moment ago may not be in the loaded list yet.
+      reloadProfilesRef.current();
       setFormFlash(true);
       window.setTimeout(() => setFormFlash(false), 1800);
       // After the tile has rendered open: bring the preselected form into view.
@@ -200,10 +203,23 @@ export function ResearchHub({
     }
   };
 
+  // When the strategy list was last fetched: a Strategy Lab link is only
+  // reported as missing against a list fetched after the link.
+  const profilesFetchedAtRef = useRef(0);
   const profiles = useLoad([apiUrl], async (getToken, force) => {
     const res = await apiGet<{ profiles: HubProfile[] }>(apiUrl, HUB_PROFILES_PATH, await getToken(), force);
+    profilesFetchedAtRef.current = Date.now();
     return res.profiles ?? [];
   });
+  const reloadProfilesRef = useRef(profiles.reload);
+  reloadProfilesRef.current = profiles.reload;
+  // Strategy Lab built a strategy (manual "Approve & Build" or autopilot):
+  // re-read the list so it is in the dropdown without a page reload.
+  useEffect(() => {
+    const reload = () => reloadProfilesRef.current();
+    window.addEventListener(STRATEGY_LAB_BUILT_EVENT, reload);
+    return () => window.removeEventListener(STRATEGY_LAB_BUILT_EVENT, reload);
+  }, []);
   const jobs = useLoad(
     [apiUrl],
     async (getToken, force) => {
@@ -224,6 +240,8 @@ export function ResearchHub({
       setLinkError(null);
       setToast(fill(tr.link.selected, { name: found.label }));
     } else {
+      // Not in a list fetched before the link: wait for the reload it started.
+      if (profilesFetchedAtRef.current < linkedProfile.at) return;
       setToast(null);
       setLinkError(fill(tr.link.missing, { key: linkedProfile.key }));
     }
