@@ -522,6 +522,33 @@ class PostgresFuturesMarketRepository(_PostgresBase):
         return int(row_id["id"])
 
 
+    async def funding_rate_for(
+        self,
+        *,
+        internal_symbol: str,
+        funding_time: datetime,
+    ) -> dict[str, Any] | None:
+        """The published rate for the period settling at ``funding_time``.
+
+        The latest observation taken at or before the settlement whose
+        ``next_funding_at`` is that settlement; None when no such rate was
+        observed (the funding ledger then waits instead of guessing).
+        """
+        return await self._fetchone(
+            """
+            select id, funding_rate, mark_price, mark_observed_at, observed_at
+              from public.futures_market_snapshots
+             where internal_symbol = %s
+               and funding_status = 'rate_published'
+               and next_funding_at = %s
+               and observed_at <= %s
+             order by observed_at desc, id desc
+             limit 1
+            """,
+            (internal_symbol, funding_time, funding_time),
+        )
+
+
 class PostgresQuantRepository(_PostgresBase):
     async def get_candles(
         self,

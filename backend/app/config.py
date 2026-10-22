@@ -404,9 +404,26 @@ class Settings(BaseSettings):
     okx_readonly_api_key: SecretStr = SecretStr("")
     okx_readonly_api_secret: SecretStr = SecretStr("")
     okx_readonly_api_passphrase: SecretStr = SecretStr("")
-    # Futures PAPER execution is phase C; the flag exists so it can be
-    # refused explicitly until then.
+    # Futures PAPER execution (phase C, docs/okx-futures-long-short.md).
+    # Off by default; even when on, an agent needs an operator-granted row in
+    # agent_trading_permissions. Risk-reducing orders, funding and
+    # liquidation of open positions run regardless of this flag.
     paper_futures_execution_enabled: bool = False
+    # Maintenance worker (mark-to-market, funding, liquidation); needs
+    # OKX_FUTURES_MARKET_DATA_ENABLED.
+    paper_futures_maintenance_enabled: bool = False
+    paper_futures_maintenance_interval_seconds: float = 15.0
+    # Gross exposure (spot value + futures notional) over agent equity.
+    # 1.0 = leverage saves margin but never raises exposure above spot.
+    paper_futures_max_gross_exposure_multiple: Decimal = Decimal("1.0")
+    paper_futures_min_liquidation_distance_pct: Decimal = Decimal("0.10")
+    paper_futures_stress_move_pct: Decimal = Decimal("0.15")
+    paper_futures_reduce_max_quote_age_seconds: Decimal = Decimal("60")
+    paper_futures_fx_max_age_seconds: Decimal = Decimal("120")
+    paper_futures_max_book_participation: Decimal = Decimal("0.25")
+    paper_futures_extra_slippage_bps: Decimal = Decimal("0")
+    paper_futures_book_levels: int = 20
+    okx_futures_terms_refresh_seconds: float = 600.0
 
     def ai_provider_budget_limits(
         self,
@@ -1569,11 +1586,7 @@ class Settings(BaseSettings):
 
         if not self.okx_http_user_agent.strip():
             raise ValueError("OKX_HTTP_USER_AGENT cannot be empty")
-        if self.paper_futures_execution_enabled:
-            raise ValueError(
-                "PAPER_FUTURES_EXECUTION_ENABLED is not implemented in this "
-                "release (futures PAPER execution is phase C)"
-            )
+        self._validate_paper_futures()
         funding_model = self.okx_futures_funding_model.strip().lower()
         if funding_model not in {"unverified", "none", "periodic"}:
             raise ValueError(
@@ -1634,6 +1647,80 @@ class Settings(BaseSettings):
                     "OKX_READONLY_API_KEY, OKX_READONLY_API_SECRET and "
                     "OKX_READONLY_API_PASSPHRASE"
                 )
+
+
+    def _validate_paper_futures(self) -> None:
+        if not (
+            Decimal("1") <= self.paper_futures_max_gross_exposure_multiple
+            <= Decimal("3")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MAX_GROSS_EXPOSURE_MULTIPLE must be in [1, 3]"
+            )
+        if not (
+            Decimal("0") < self.paper_futures_max_book_participation
+            <= Decimal("1")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MAX_BOOK_PARTICIPATION must be in (0, 1]"
+            )
+        for name in (
+            "paper_futures_min_liquidation_distance_pct",
+            "paper_futures_stress_move_pct",
+        ):
+            value = getattr(self, name)
+            if not Decimal("0") < value < Decimal("1"):
+                raise ValueError(f"{name.upper()} must be in (0, 1)")
+        for name in (
+            "paper_futures_reduce_max_quote_age_seconds",
+            "paper_futures_fx_max_age_seconds",
+        ):
+            if getattr(self, name) <= Decimal("0"):
+                raise ValueError(f"{name.upper()} must be positive")
+        if self.paper_futures_extra_slippage_bps < Decimal("0"):
+            raise ValueError("PAPER_FUTURES_EXTRA_SLIPPAGE_BPS cannot be negative")
+        if not 1 <= self.paper_futures_book_levels <= 400:
+            raise ValueError("PAPER_FUTURES_BOOK_LEVELS must be in [1, 400]")
+        if self.paper_futures_maintenance_interval_seconds < 5:
+            raise ValueError(
+                "PAPER_FUTURES_MAINTENANCE_INTERVAL_SECONDS must be >= 5"
+            )
+        if self.okx_futures_terms_refresh_seconds < 60:
+            raise ValueError("OKX_FUTURES_TERMS_REFRESH_SECONDS must be >= 60")
+        if (
+            self.paper_futures_maintenance_enabled
+            and not self.okx_futures_market_data_enabled
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MAINTENANCE_ENABLED requires "
+                "OKX_FUTURES_MARKET_DATA_ENABLED=true"
+            )
+        if not self.paper_futures_execution_enabled:
+            return
+        missing = []
+        if self.database_backend != "postgres":
+            missing.append("DATABASE_BACKEND=postgres")
+        if (
+            self.execution_mode != ExecutionMode.PAPER
+            or self.exchange_provider.lower() != "paper"
+            or self.live_trading_enabled
+        ):
+            missing.append("simulated PAPER with LIVE_TRADING_ENABLED=false")
+        if not self.okx_futures_market_data_enabled:
+            missing.append("OKX_FUTURES_MARKET_DATA_ENABLED=true")
+        if not self.okx_futures_account_read_enabled:
+            # Settlement currency and fee group come from the account view.
+            missing.append("OKX_FUTURES_ACCOUNT_READ_ENABLED=true")
+        if not self.paper_futures_maintenance_enabled:
+            missing.append("PAPER_FUTURES_MAINTENANCE_ENABLED=true")
+        if self.okx_futures_funding_model.strip().lower() == "unverified":
+            missing.append("OKX_FUTURES_FUNDING_MODEL verified (none|periodic)")
+        if not self.okx_futures_verified_settle_currency_set:
+            missing.append("OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES")
+        if missing:
+            raise ValueError(
+                "PAPER_FUTURES_EXECUTION_ENABLED requires: " + ", ".join(missing)
+            )
 
 
 @lru_cache

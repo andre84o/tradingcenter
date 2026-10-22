@@ -23,6 +23,7 @@ SERVICES = (
     "tradingcenter-paper-shadow",
     "tradingcenter-market-intel",
     "tradingcenter-okx-venue-observer",
+    "tradingcenter-futures-paper",
 )
 
 def plan(sha: str, installed: dict[str, str]) -> dict:

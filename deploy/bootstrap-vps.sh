@@ -88,6 +88,7 @@ expected_units=(
   tradingcenter-realtime-execution.service
   tradingcenter-market-intel.service
   tradingcenter-okx-venue-observer.service
+  tradingcenter-futures-paper.service
   tradingcenter-knowledge-daily.service
   tradingcenter-knowledge-daily.timer
   tradingcenter-knowledge-weekly.service
@@ -241,6 +242,9 @@ if is_true "${MARKET_INTEL_SNAPSHOT_ENABLED:-false}"; then
 fi
 if is_true "${OKX_VENUE_OBSERVER_ENABLED:-false}"; then
   enabled_services+=(tradingcenter-okx-venue-observer.service)
+fi
+if is_true "${PAPER_FUTURES_MAINTENANCE_ENABLED:-false}"; then
+  enabled_services+=(tradingcenter-futures-paper.service)
 fi
 
 enabled_services+=(tradingcenter-worker-watchdog.timer)

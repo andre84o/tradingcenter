@@ -31,6 +31,7 @@ def test_futures_is_off_by_default():
     assert current.okx_futures_market_data_enabled is False
     assert current.okx_futures_account_read_enabled is False
     assert current.paper_futures_execution_enabled is False
+    assert current.paper_futures_maintenance_enabled is False
     assert current.okx_futures_funding_model == "unverified"
     assert current.okx_futures_verified_settle_currency_set == frozenset()
     assert current.okx_http_user_agent == "TradingCenter-ConnectivityCheck/1.0"
@@ -40,9 +41,64 @@ def test_futures_is_off_by_default():
     assert current.okx_futures_symbol_list == ["BTC/USD:XPERP", "ETH/USD:XPERP"]
 
 
-def test_paper_futures_execution_cannot_be_enabled_in_phase_b():
-    with pytest.raises(ValidationError, match="PAPER_FUTURES_EXECUTION_ENABLED"):
+ENABLED_PREREQUISITES = {
+    "database_backend": "postgres",
+    "database_url": "postgresql://example/db",
+    "okx_futures_market_data_enabled": True,
+    "okx_futures_account_read_enabled": True,
+    "paper_futures_maintenance_enabled": True,
+    "okx_futures_funding_model": "periodic",
+    "okx_futures_verified_settle_currencies": "USDC",
+    **CREDS,
+}
+
+
+def test_paper_futures_execution_requires_every_prerequisite():
+    with pytest.raises(ValidationError, match="PAPER_FUTURES_EXECUTION_ENABLED requires"):
         settings(paper_futures_execution_enabled=True)
+    for missing in (
+        "okx_futures_account_read_enabled",
+        "paper_futures_maintenance_enabled",
+    ):
+        values = {**ENABLED_PREREQUISITES, missing: False}
+        if missing == "okx_futures_account_read_enabled":
+            values["okx_futures_account_read_enabled"] = False
+        with pytest.raises(ValidationError):
+            settings(paper_futures_execution_enabled=True, **values)
+    with pytest.raises(ValidationError, match="OKX_FUTURES_FUNDING_MODEL verified"):
+        settings(
+            paper_futures_execution_enabled=True,
+            **{**ENABLED_PREREQUISITES, "okx_futures_funding_model": "unverified"},
+        )
+    with pytest.raises(ValidationError, match="OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES"):
+        settings(
+            paper_futures_execution_enabled=True,
+            **{**ENABLED_PREREQUISITES, "okx_futures_verified_settle_currencies": ""},
+        )
+    with pytest.raises(ValidationError, match="LIVE_TRADING_ENABLED=false"):
+        settings(
+            paper_futures_execution_enabled=True,
+            live_trading_enabled=True,
+            **ENABLED_PREREQUISITES,
+        )
+    enabled = settings(paper_futures_execution_enabled=True, **ENABLED_PREREQUISITES)
+    assert enabled.paper_futures_execution_enabled is True
+    assert enabled.paper_futures_max_gross_exposure_multiple == Decimal("1.0")
+
+
+@pytest.mark.parametrize(
+    ("values", "match"),
+    [
+        ({"paper_futures_max_gross_exposure_multiple": Decimal("3.5")}, "GROSS_EXPOSURE"),
+        ({"paper_futures_max_book_participation": Decimal("0")}, "BOOK_PARTICIPATION"),
+        ({"paper_futures_stress_move_pct": Decimal("1")}, "STRESS_MOVE"),
+        ({"paper_futures_extra_slippage_bps": Decimal("-1")}, "EXTRA_SLIPPAGE"),
+        ({"paper_futures_maintenance_enabled": True}, "requires OKX_FUTURES_MARKET_DATA_ENABLED"),
+    ],
+)
+def test_invalid_paper_futures_settings_are_rejected(values, match):
+    with pytest.raises(ValidationError, match=match):
+        settings(**values)
 
 
 def test_account_read_requires_market_data_and_all_credentials():
