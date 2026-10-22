@@ -1193,6 +1193,28 @@ class PostgresFuturesPaperRepository(_PostgresBase):
             source=row["source"],
         )
 
+    async def funding_times_between(
+        self,
+        symbol: str,
+        after: datetime,
+        until: datetime,
+    ) -> list[datetime]:
+        """Funding times OKX announced for ``symbol`` in ``(after, until]``."""
+        rows = await self._fetchall(
+            """
+            select distinct next_funding_at
+              from public.futures_market_snapshots
+             where venue = 'okx' and internal_symbol = %s
+               and funding_status = 'rate_published'
+               and next_funding_at is not null
+               and next_funding_at > %s
+               and next_funding_at <= %s
+             order by next_funding_at
+            """,
+            (symbol, after, until),
+        )
+        return [row["next_funding_at"] for row in rows]
+
     async def funding_snapshot_for(
         self,
         symbol: str,

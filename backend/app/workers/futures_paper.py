@@ -1,0 +1,124 @@
+"""Futures PAPER maintenance: market snapshots, funding and liquidation.
+
+docs/okx-futures-long-short.md, "Futures PAPER execution (phase C)".
+
+    python -m app.workers.futures_paper
+
+Each cycle records an OKX public market snapshot per configured futures
+symbol (the funding and equity valuation read these rows), settles funding
+once per announced funding time and liquidates positions under maintenance
+margin. It places no order of its own except a liquidation of an existing
+PAPER position, and it never opens or increases a position.
+
+It refuses to start without PAPER mode, PostgreSQL and
+``OKX_FUTURES_MARKET_DATA_ENABLED``. It runs the funding and liquidation
+steps whenever futures positions are open, even with
+``PAPER_FUTURES_EXECUTION_ENABLED=false``, so a position is never left
+unmonitored. No systemd unit is installed in phase C.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from typing import Any
+
+from app.config import get_settings
+from app.services.futures_paper_engine import FuturesPaperExecutionEngine
+from app.services.futures_paper_market_data import (
+    OKXFuturesMarketDataProvider,
+)
+from app.services.futures_paper_repository import (
+    PostgresFuturesPaperRepository,
+)
+from app.services.market_data.okx_futures import OKXFuturesPublicClient
+from app.services.market_data.paper_usdc_fx import USDCUSDOracle
+from app.services.postgres_repositories import (
+    PostgresColonyRepository,
+    PostgresFuturesMarketRepository,
+)
+
+CYCLE_SECONDS = 15.0
+
+
+def _log(message: str) -> None:
+    print(f"[futures-paper] {message}", flush=True)
+
+
+async def run_cycle(
+    *,
+    settings: Any,
+    engine: FuturesPaperExecutionEngine,
+    market_data: Any,
+    now: datetime,
+) -> dict[str, Any]:
+    report: dict[str, Any] = {"snapshots": [], "funding": None, "liquidation": None}
+    for symbol in settings.okx_futures_symbol_list:
+        try:
+            await market_data.market_inputs(symbol, now=now)
+            report["snapshots"].append(symbol)
+        except Exception as exc:  # recorded, retried next cycle
+            _log(f"snapshot_failed symbol={symbol} error={type(exc).__name__}: {exc}")
+    positions = await engine.repository.list_open_futures_positions()
+    if not positions:
+        return report
+    report["funding"] = await engine.accrue_funding(now=now)
+    report["liquidation"] = await engine.run_liquidations(now=now)
+    return report
+
+
+async def run_forever() -> None:
+    settings = get_settings()
+    if settings.database_backend != "postgres":
+        raise RuntimeError("Futures PAPER worker requires PostgreSQL")
+    if not settings.okx_futures_market_data_enabled:
+        raise RuntimeError(
+            "Futures PAPER worker requires OKX_FUTURES_MARKET_DATA_ENABLED=true"
+        )
+    client = OKXFuturesPublicClient(
+        base_url=settings.okx_api_url,
+        user_agent=settings.okx_http_user_agent,
+    )
+    market_data = OKXFuturesMarketDataProvider(
+        settings=settings,
+        client=client,
+        fx_oracle=USDCUSDOracle(api_url=settings.kraken_api_url),
+        snapshot_repository=PostgresFuturesMarketRepository(
+            database_url=settings.database_url
+        ),
+    )
+    engine = FuturesPaperExecutionEngine(
+        settings=settings,
+        repository=PostgresFuturesPaperRepository(
+            database_url=settings.database_url
+        ),
+        colony_repository=PostgresColonyRepository(
+            database_url=settings.database_url
+        ),
+        market_data=market_data,
+        spot_exchange=settings.market_data_provider,
+    )
+    _log(
+        "started "
+        f"symbols={','.join(settings.okx_futures_symbol_list)} "
+        f"execution_enabled={settings.paper_futures_execution_enabled} "
+        "live_authority=false"
+    )
+    while True:
+        try:
+            report = await run_cycle(
+                settings=settings,
+                engine=engine,
+                market_data=market_data,
+                now=datetime.now(timezone.utc),
+            )
+            if report["funding"] or report["liquidation"]:
+                _log(f"cycle {report}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _log(f"cycle_failed error={type(exc).__name__}: {exc}")
+        await asyncio.sleep(CYCLE_SECONDS)
+
+
+if __name__ == "__main__":
+    asyncio.run(run_forever())
