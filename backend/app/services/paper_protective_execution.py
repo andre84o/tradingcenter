@@ -50,6 +50,15 @@ def protective_exit_reason(
     return None
 
 
+def _free_cash_usd(account: dict[str, Any]) -> Decimal:
+    """Cash not reserved as futures margin (identical without futures)."""
+    cash = _d(account["cash_balance_usd"])
+    reserved = _d(account.get("reserved_margin_usd"))
+    if reserved > Decimal("0"):
+        return cash - reserved
+    return cash
+
+
 async def _risk_context(
     *,
     repository: Any,
@@ -74,7 +83,7 @@ async def _risk_context(
         agent_status=str(agent["status"]),
         net_equity_usd=_d(agent["net_equity_usd"]),
         peak_net_equity_usd=_d(agent["peak_net_equity_usd"]),
-        cash_balance_usd=_d(account["cash_balance_usd"]),
+        cash_balance_usd=_free_cash_usd(account),
         position_quantity=quantity,
         market_price_usd=price,
         last_trade_at=last_trade,
@@ -98,6 +107,10 @@ async def execute_paper_protective_exit(
     source: str,
     market_reference: dict[str, Any] | None = None,
 ) -> bool:
+    if str(position.get("market_type") or "SPOT").upper() != "SPOT":
+        # Futures positions have their own reduce/close and liquidation path
+        # (futures PAPER engine); the SPOT protective exit never acts on one.
+        return False
     now = now or utc_now()
     reason = protective_exit_reason(
         position=position,

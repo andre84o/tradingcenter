@@ -616,6 +616,7 @@ class PostgresAgentReplayRepository:
                                 on p.agent_id = d.agent_id
                                and p.symbol = d.symbol
                                and p.quantity > 0
+                               and p.market_type = 'SPOT'
                              where d.symbol = %s
                                and d.action = 'buy'::public.trade_action
                                and lower(x.side) = 'buy'
@@ -672,6 +673,7 @@ class PostgresAgentReplayRepository:
                           join public.agents a
                             on a.id = p.agent_id
                          where p.quantity > 0
+                           and p.market_type = 'SPOT'
                            and p.symbol = %s
                          order by p.opened_at asc, p.agent_id asc
                         """,

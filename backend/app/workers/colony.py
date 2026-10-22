@@ -497,6 +497,21 @@ async def _colony_risk_snapshot(
     }
 
 
+def _free_cash_usd(account: dict[str, Any]) -> Decimal:
+    """PAPER cash not reserved as futures margin.
+
+    Futures margin is reserved from the same cash pool
+    (docs/okx-futures-long-short.md, "Capital model"); SPOT entries and
+    reproduction may only use the free part. Without reserved margin this is
+    exactly ``cash_balance_usd``.
+    """
+    cash = _d(account["cash_balance_usd"])
+    reserved = _d(account.get("reserved_margin_usd"))
+    if reserved > Decimal("0"):
+        return cash - reserved
+    return cash
+
+
 async def _risk_context(
     *,
     repository: Any,
@@ -563,9 +578,7 @@ async def _risk_context(
             peak_net_equity_usd=_d(
                 agent["peak_net_equity_usd"]
             ),
-            cash_balance_usd=_d(
-                account["cash_balance_usd"]
-            ),
+            cash_balance_usd=_free_cash_usd(account),
             position_quantity=quantity,
             market_price_usd=price,
             last_trade_at=last_trade,
@@ -1106,7 +1119,15 @@ async def _close_all_positions_for_lifecycle(
     remaining = await repository.get_open_positions(
         agent["id"]
     )
-    return len(remaining) == 0
+    if remaining:
+        return False
+    # The colony never closes futures positions (phase C has no futures
+    # decisions); an agent with an open futures position is not flat and is
+    # not marked dead until that position is closed or liquidated.
+    if hasattr(repository, "get_open_futures_positions"):
+        if await repository.get_open_futures_positions(agent["id"]):
+            return False
+    return True
 
 
 async def _process_legacy_lifecycle(
@@ -1145,7 +1166,7 @@ async def _process_legacy_lifecycle(
     if state == "reproduce":
         account = await repository.get_account(refreshed["id"])
         birth_capital = _d(refreshed["birth_capital_usd"])
-        if _d(account["cash_balance_usd"]) < birth_capital:
+        if _free_cash_usd(account) < birth_capital:
             return "reproduction_waiting_for_cash"
 
         child_generation = int(refreshed["generation"]) + 1
@@ -1256,7 +1277,7 @@ async def _process_lifecycle_v1(
     if reproduction_eligible_v1(agent=refreshed):
         account = await repository.get_account(refreshed["id"])
         birth_capital = _d(refreshed["birth_capital_usd"])
-        if _d(account["cash_balance_usd"]) < birth_capital:
+        if _free_cash_usd(account) < birth_capital:
             return "reproduction_waiting_for_cash"
 
         child_generation = int(refreshed["generation"]) + 1

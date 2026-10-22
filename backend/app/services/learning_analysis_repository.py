@@ -345,6 +345,7 @@ class PostgresLearningAnalysisRepository:
               join public.agents a on a.id = p.agent_id
              where a.execution_mode::text = 'paper'
                and p.quantity > 0
+               and p.market_type = 'SPOT'
                and nullif(trim(a.lineage), '') is not null
                and nullif(trim(p.symbol), '') is not null
         """

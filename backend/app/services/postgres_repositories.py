@@ -24,6 +24,13 @@ from app.services.execution_order_state import (
 from app.services.market_data.repository import MarketDataRepositoryError
 from app.services.quant_repository import QuantRepositoryError
 from app.services.risk import RiskApproval
+from app.services.futures_paper_types import SpotExposure
+from app.services.futures_risk_guard import (
+    FuturesAgentFacts,
+    FuturesPositionValuation,
+    fetch_futures_agent_facts,
+    value_futures_position,
+)
 from app.services.trading_permissions import (
     AgentTradingPermissions,
     permissions_from_row,
@@ -1548,6 +1555,10 @@ class PostgresColonyRepository(_PostgresBase):
     ) -> None:
         super().__init__(database_url=database_url)
         self.paper_fx_converter = paper_fx_converter
+        # Optional async (base, quote) -> FxQuote | None for valuing futures
+        # positions whose price/settle currency is not USD. Without it only
+        # USD-priced, USD-settled futures can be valued; others fail closed.
+        self.futures_fx_resolver: Any | None = None
 
     async def normalize_paper_market_reference(
         self, *, exchange: str, symbol: str, reference: dict[str, Any],
@@ -1840,6 +1851,7 @@ class PostgresColonyRepository(_PostgresBase):
                 select symbol, sum(quantity) as quantity
                   from public.paper_positions
                  where quantity > 0
+                   and market_type = 'SPOT'
                  group by symbol
                 """
             )
@@ -1853,6 +1865,11 @@ class PostgresColonyRepository(_PostgresBase):
                     Decimal(str(row["quantity"]))
                     * price
                 )
+            # One common capital base: open futures count with their
+            # |notional| at mark; an unavailable or stale mark counts with
+            # its conservative (never zero) notional.
+            for valuation in await self.get_futures_position_valuations():
+                exposure += valuation.conservative_notional_usd
             return exposure
         except ColonyRepositoryError:
             raise
@@ -1867,11 +1884,14 @@ class PostgresColonyRepository(_PostgresBase):
         exchange: str,
     ) -> dict[str, Decimal]:
         try:
+            # SPOT only: the correlation context pairs these with SPOT
+            # closes (observational, no Risk Guard effect).
             rows = await self._fetchall(
                 """
                 select symbol, sum(quantity) as quantity
                   from public.paper_positions
                  where quantity > 0
+                   and market_type = 'SPOT'
                  group by symbol
                 """
             )
@@ -2184,6 +2204,7 @@ class PostgresColonyRepository(_PostgresBase):
                 select *
                   from public.paper_positions
                  where agent_id = %s and symbol = %s
+                   and market_type = 'SPOT'
                  limit 1
                 """,
                 (agent_id, symbol),
@@ -2313,12 +2334,152 @@ class PostgresColonyRepository(_PostgresBase):
                 select *
                   from public.paper_positions
                  where agent_id = %s and quantity > 0
+                   and market_type = 'SPOT'
                 """,
                 (agent_id,),
             )
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres open-position read failed: {exc}"
+            ) from exc
+
+    async def get_open_futures_positions(
+        self,
+        agent_id: UUID | str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Open FUTURES rows (phase C); SPOT readers never see these."""
+        try:
+            if agent_id is None:
+                return await self._fetchall(
+                    """
+                    select *
+                      from public.paper_positions
+                     where quantity > 0
+                       and market_type = 'FUTURES'
+                     order by agent_id, symbol
+                    """
+                )
+            return await self._fetchall(
+                """
+                select *
+                  from public.paper_positions
+                 where agent_id = %s and quantity > 0
+                   and market_type = 'FUTURES'
+                 order by symbol
+                """,
+                (agent_id,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres open futures-position read failed: {exc}"
+            ) from exc
+
+    async def get_futures_position_valuations(
+        self,
+        agent_id: UUID | str | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> list[FuturesPositionValuation]:
+        """Open futures positions valued at the latest OKX mark in USD.
+
+        docs/okx-futures-long-short.md, "Futures in equity and exposure".
+        A mark (or FX) older than PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS
+        leaves ``unrealized_pnl_usd``/``notional_usd`` None; nothing is
+        valued at its entry price to hide a loss.
+        """
+        rows = await self.get_open_futures_positions(agent_id)
+        if not rows:
+            return []
+        current = now or datetime.now(timezone.utc)
+        from app.config import get_settings
+
+        max_age = Decimal(
+            str(get_settings().paper_futures_reduce_fallback_max_age_seconds)
+        )
+        symbols = sorted({str(row["symbol"]) for row in rows})
+        try:
+            marks = await self._fetchall(
+                """
+                select distinct on (internal_symbol)
+                       internal_symbol, price_currency, mark_price,
+                       mark_observed_at
+                  from public.futures_market_snapshots
+                 where venue = 'okx'
+                   and internal_symbol = any(%s::text[])
+                 order by internal_symbol, mark_observed_at desc
+                """,
+                (symbols,),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres futures mark read failed: {exc}"
+            ) from exc
+        mark_by_symbol = {str(row["internal_symbol"]): row for row in marks}
+        fx: dict[tuple[str, str], Any] = {}
+        resolver = getattr(self, "futures_fx_resolver", None)
+        if resolver is not None:
+            pairs: set[tuple[str, str]] = set()
+            for row in rows:
+                price_ccy = str(row.get("price_currency") or "").upper()
+                settle_ccy = str(row.get("settle_currency") or "").upper()
+                if price_ccy and settle_ccy and price_ccy != settle_ccy:
+                    pairs.add((price_ccy, settle_ccy))
+                if settle_ccy and settle_ccy != "USD":
+                    pairs.add((settle_ccy, "USD"))
+            for base, quote in sorted(pairs):
+                try:
+                    quote_row = await resolver(base, quote)
+                except Exception as exc:
+                    logger.warning(
+                        "futures FX %s/%s unavailable: %s", base, quote, exc
+                    )
+                    quote_row = None
+                if quote_row is not None:
+                    fx[(base, quote)] = quote_row
+        return [
+            value_futures_position(
+                position=row,
+                mark=mark_by_symbol.get(str(row["symbol"])),
+                fx=fx,
+                now=current,
+                max_age_seconds=max_age,
+            )
+            for row in rows
+        ]
+
+    async def get_agent_spot_exposure(
+        self,
+        agent_id: UUID | str,
+        *,
+        exchange: str,
+    ) -> SpotExposure:
+        """Open SPOT positions of one agent at the latest SPOT price."""
+        total = Decimal("0")
+        for position in await self.get_open_positions(agent_id):
+            price = await self.get_latest_market_price(
+                exchange=exchange,
+                symbol=str(position["symbol"]),
+            )
+            total += Decimal(str(position["quantity"])) * price
+        return SpotExposure(
+            gross_notional_usd=total,
+            valued_at=datetime.now(timezone.utc),
+        )
+
+    async def get_futures_agent_facts(
+        self,
+        agent_id: UUID | str,
+    ) -> FuturesAgentFacts:
+        """Agent status, halt and PAPER entry pause for the futures guard."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    return await fetch_futures_agent_facts(cur, agent_id)
+        except LookupError as exc:
+            raise ColonyRepositoryError(str(exc)) from exc
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres futures agent facts read failed: {exc}"
             ) from exc
 
     async def raise_research_atr_trailing_stop(
@@ -2364,6 +2525,7 @@ class PostgresColonyRepository(_PostgresBase):
                          where p.agent_id = %s
                            and p.symbol = %s
                            and p.quantity > 0
+                           and p.market_type = 'SPOT'
                          for update of p
                         """,
                         (
@@ -2415,6 +2577,7 @@ class PostgresColonyRepository(_PostgresBase):
                                updated_at = now()
                          where agent_id = %s
                            and symbol = %s
+                           and market_type = 'SPOT'
                            and position_episode_id
                                is not distinct from %s
                         """,
@@ -2464,6 +2627,7 @@ class PostgresColonyRepository(_PostgresBase):
                   join public.agents a on a.id = p.agent_id
                  where p.symbol = %s
                    and p.quantity > 0
+                   and p.market_type = 'SPOT'
                    and a.status = 'active'
                    and a.execution_mode = 'paper'
                  order by p.opened_at asc
@@ -3181,6 +3345,21 @@ class PostgresColonyRepository(_PostgresBase):
                         ))
                         + fill.slippage_cost_usd
                     )
+                    # The fill was computed from an earlier read. When the
+                    # locked cash still equals it (always, without futures)
+                    # the fill's cash is written unchanged; when futures
+                    # fees/PnL/funding moved the shared cash pool meanwhile,
+                    # the fill's cash change is applied to the locked value
+                    # so no futures ledger effect is overwritten. The CHECK
+                    # reserved_margin_usd <= cash_balance_usd still refuses
+                    # a BUY that would spend reserved margin.
+                    locked_cash = Decimal(str(account["cash_balance_usd"]))
+                    cash_after = fill.cash_balance_after_usd
+                    if locked_cash != fill.cash_balance_before_usd:
+                        cash_after = locked_cash + (
+                            fill.cash_balance_after_usd
+                            - fill.cash_balance_before_usd
+                        )
                     await cur.execute(
                         """
                         update public.paper_accounts
@@ -3192,7 +3371,7 @@ class PostgresColonyRepository(_PostgresBase):
                          where agent_id = %s
                         """,
                         (
-                            fill.cash_balance_after_usd,
+                            cash_after,
                             realized,
                             cumulative_fee,
                             cumulative_slippage,
@@ -3206,6 +3385,7 @@ class PostgresColonyRepository(_PostgresBase):
                         select *
                           from public.paper_positions
                          where agent_id = %s and symbol = %s
+                           and market_type = 'SPOT'
                          for update
                         """,
                         (agent_id, fill.symbol),
@@ -3615,6 +3795,45 @@ class PostgresColonyRepository(_PostgresBase):
                 Decimal(str(account["cash_balance_usd"]))
                 + position_value
             )
+            # Futures (phase C): unrealized PnL at mark joins the common
+            # capital base, and an insolvency deficit stays visible. An
+            # unavailable or stale mark/FX never values a position at its
+            # entry price: the refresh is skipped and the previous equity
+            # stays until a usable mark arrives.
+            valuations = await self.get_futures_position_valuations(
+                agent_id
+            )
+            unavailable = [
+                valuation
+                for valuation in valuations
+                if valuation.unrealized_pnl_usd is None
+            ]
+            if unavailable:
+                logger.warning(
+                    "agent equity refresh skipped agent=%s: futures "
+                    "valuation unavailable %s",
+                    agent_id,
+                    [
+                        f"{item.symbol}:{item.reason}"
+                        for item in unavailable
+                    ],
+                )
+                return
+            futures_upnl = sum(
+                (
+                    valuation.unrealized_pnl_usd
+                    for valuation in valuations
+                    if valuation.unrealized_pnl_usd is not None
+                ),
+                Decimal("0"),
+            )
+            if valuations:
+                gross_equity += futures_upnl
+            deficit = Decimal(
+                str(account.get("insolvency_deficit_usd") or 0)
+            )
+            if deficit != 0:
+                gross_equity -= deficit
             # AI spending remains in the account cost ledger but cannot
             # reduce agent trading equity, drawdown, or lifecycle capital.
             external_costs = (
@@ -4132,6 +4351,7 @@ class PostgresDashboardRepository(_PostgresBase):
                        updated_at
                   from public.paper_positions
                  where quantity > 0
+                   and market_type = 'SPOT'
                  order by updated_at desc
                 """
             )

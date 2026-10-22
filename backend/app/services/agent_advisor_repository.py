@@ -815,6 +815,7 @@ class PostgresAgentAdvisorRepository:
             from public.paper_positions
             where agent_id = any(%s::uuid[])
               and quantity > 0
+              and market_type = 'SPOT'
             """,
             (agent_ids,),
         )

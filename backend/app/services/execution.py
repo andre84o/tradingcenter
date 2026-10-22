@@ -143,6 +143,25 @@ class PaperExecutionVenue:
             else Decimal("0")
         )
 
+        cash_balance = _d(account["cash_balance_usd"])
+        reserved_margin = _d(account.get("reserved_margin_usd"))
+        if (
+            approval.approved_action == TradeAction.BUY
+            and reserved_margin > Decimal("0")
+        ):
+            # Futures margin is reserved from the same cash pool
+            # (docs/okx-futures-long-short.md, "Capital model"). A SPOT BUY
+            # may only spend free cash; with nothing reserved this check is
+            # skipped and SPOT behaves exactly as before. The DB CHECK
+            # reserved_margin_usd <= cash_balance_usd is the backstop.
+            required_cash = approval.approved_notional_usd + (
+                approval.approved_notional_usd
+                * _d(settings.paper_fee_bps)
+                / Decimal("10000")
+            )
+            if required_cash > cash_balance - reserved_margin:
+                return False
+
         fill = execute_paper_order(
             PaperOrderRequest(
                 agent_id=agent["id"],
@@ -150,9 +169,7 @@ class PaperExecutionVenue:
                 action=approval.approved_action,
                 market_price_usd=market_price_usd,
                 notional_usd=approval.approved_notional_usd,
-                cash_balance_usd=_d(
-                    account["cash_balance_usd"]
-                ),
+                cash_balance_usd=cash_balance,
                 position_quantity=quantity,
                 average_entry_price_usd=average_entry,
                 fee_bps=_d(settings.paper_fee_bps),
