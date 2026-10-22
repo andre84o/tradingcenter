@@ -19,6 +19,7 @@ def _base_item(
     subject: dict,
     claim: dict,
     lineage: str | None = "momentum-day",
+    strategy_version: str | None = "v1",
     symbols: list[str] | None = None,
     timeframes: list[str] | None = None,
     regimes: list[str] | None = None,
@@ -36,7 +37,7 @@ def _base_item(
         "timeframes": timeframes,
         "regimes": regimes,
         "lineage": lineage,
-        "strategy_version": "v1",
+        "strategy_version": strategy_version,
     }
     return {
         "id": f"id-{knowledge_type.lower()}",
@@ -49,7 +50,7 @@ def _base_item(
         "timeframe_scope": timeframes,
         "regime_scope": regimes,
         "lineage": lineage,
-        "strategy_version": "v1",
+        "strategy_version": strategy_version,
         "strategy_version_id": None,
         "evidence_state": evidence_state,
         "evidence_type": evidence_type,
@@ -167,6 +168,26 @@ def _items_by_type() -> dict[str, dict]:
             regimes=["trend:trend_up"],
             evidence_type="historical_validation",
         ),
+        "STRATEGY_FAMILY_VERDICT": dict(
+            _base_item(
+                knowledge_type="STRATEGY_FAMILY_VERDICT",
+                subject={
+                    "kind": "strategy_family",
+                    "strategy_family": "mean_reversion",
+                    "verdict_code": "MEAN_REVERSION_NO_EDGE",
+                },
+                claim={
+                    "predicate": "strategy_family_has_edge_after_costs",
+                    "supported": False,
+                },
+                lineage=None,
+                strategy_version=None,
+                evidence_type="historical_validation",
+                evidence_state="TESTED_NOT_SUPPORTED",
+                effect_direction="negative",
+            ),
+            subject_key="strategy_family:mean_reversion",
+        ),
         "COUNTERFACTUAL_RULE_DECISION": _base_item(
             knowledge_type="COUNTERFACTUAL_RULE_DECISION",
             subject={
@@ -265,6 +286,25 @@ def test_all_current_knowledge_types_have_normalization_contract():
         assert normalized["timeframes"] == ["15m"]
         assert normalized["evidence"]["sample_size"] == 20
         assert normalized["provenance"]["source_id"]
+
+
+def test_strategy_family_verdict_preserves_family_identity():
+    item = _items_by_type()["STRATEGY_FAMILY_VERDICT"]
+    normalized = normalize_knowledge_item(item)
+
+    assert normalized["semantic_family"] == "strategy"
+    assert normalized["dimension"] == "strategy"
+    assert normalized["concept_key"] == "strategy_family:mean_reversion"
+    assert normalized["lineage"] is None
+    assert normalized["evidence"]["state"] == "TESTED_NOT_SUPPORTED"
+    assert normalized["evidence"]["type"] == "historical_validation"
+
+
+def test_strategy_family_verdict_rejects_mismatched_subject_key():
+    item = _items_by_type()["STRATEGY_FAMILY_VERDICT"]
+    item["subject_key"] = "strategy_family:unrelated"
+    with pytest.raises(KnowledgeNormalizationError, match="subject_key disagrees"):
+        normalize_knowledge_item(item)
 
 
 def test_feature_normalization_preserves_rule_semantics():
