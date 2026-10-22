@@ -62,7 +62,7 @@ tc-deploy ALL=(root) NOPASSWD: /usr/local/sbin/tradingcenter-deploy verify [0-9a
 ```
 
 and the next run (`migrate 093_research_ai_proposals.sql`) ended green with `skip applied` and `MIGRATE_OK 702a653e…`. The entrypoint validates the argument count, the SHA and the filename itself, so the sudo wildcards are not the only guard.
-- `inventory`: verify those conditions exactly like `verify` (including its `git fetch`), then print a **read-only** report of what actually runs on the VPS: the release each `tradingcenter-*` unit runs, the release directories, the migration ledger, schema facts, open PAPER positions and unsettled orders, allow-listed non-secret flags and public OKX USDC facts. Nothing is pulled, staged, switched, restarted, migrated or written. See "Inventory mode" below; it needs the one-time owner steps there before it works.
+- `inventory`: verify those conditions exactly like `verify` (including its `git fetch`), then print a **read-only** report of what actually runs on the VPS: the release each `tradingcenter-*` unit runs, the release directories, the migration ledger, schema facts, open PAPER positions and unsettled orders, allow-listed non-secret flags, public OKX USDC facts, public Kraken USDC/USD facts against the PAPER FX guards, and whether `api-verified` matches the release the API runs. Nothing is pulled, staged, switched, restarted, migrated or written. See "Inventory mode" below; it needs the one-time owner steps there before it works.
 - `deploy-api`: verify those conditions, fast-forward pull main, run `deploy/bootstrap-vps.sh --verify-only`, stage `/opt/tradingcenter/releases/<sha>` with its own venv if it is not already complete, then run `deploy/api_release_switch.py activate --sha <sha> --apply`, which switches **only** `tradingcenter-api.service` to that release, verifies it and pins `api-verified`. On activation failure the switch tool restores the previous pinned release itself. If `api-verified` already equals the SHA (a rerun, or another session deployed it first), the switch is skipped, `API_ALREADY_ON_SHA <sha>` is printed and only the service and `/health` checks run, so the run ends green with `DEPLOY_API_OK`. Before 2026-10-21 this case failed with `ReleaseError: Target is already the verified API release`; that red run changed nothing. The installed `/usr/local/sbin/tradingcenter-deploy` must be updated once to get this behaviour.
 
 The job fails closed when the working tree has tracked modifications or when main has changed since the workflow was dispatched. Concurrent manual VPS jobs are serialized.
@@ -97,7 +97,16 @@ as root through the same `sudo -n` entrypoint:
   release directory exists, and whether `readlink /proc/<MainPID>/cwd`
   equals `WorkingDirectory`. A service without a release path is
   `release=UNPINNED(app-checkout)`. Installed `tradingcenter-*` units that
-  the checkout does not version are listed separately.
+  the checkout does not version are listed separately. Then
+  `state.api_running_release=<sha>` (the release of
+  `tradingcenter-api.service`) and `state.api_verified_matches_running=yes`
+  only when `api-verified` is a full SHA equal to that release, the API's
+  release drop-in is present and its MainPID cwd equals `WorkingDirectory`;
+  anything else is `NO`. `NO` means the API was switched outside
+  `deploy-api`: the next `deploy-api` fails closed and `rollback` would use a
+  stale pointer. Repair it only with `api_release_switch.py adopt`
+  (`docs/api-release-operations.md`, "Adopting a release switched outside the
+  manager").
 - `releases`: the names of the directories in `/opt/tradingcenter/releases`.
 - As the deploy user (`andre`, who already reads the `.env` for `migrate`),
   `python3 -I` from the standard library:
@@ -133,6 +142,22 @@ as root through the same `sudo -n` entrypoint:
     with its state, whether `USDC-USD`, `USDC-EUR`, `USDT-USDC`, `BTC-USDC`,
     `ETH-USDC` are listed, and the `USDC-USD` ticker (bid, ask, last, ts) if
     it exists. These are facts for the owner's FX decision, not a decision.
+  - `kraken_fx` (owner decision 2026-10-22: Kraken is the primary USDC/USD
+    source if a reliable pair exists): first the guard constants
+    `MIN_USDC_USD`, `MAX_USDC_USD`, `MAX_SPREAD_BPS` and
+    `MIN_24H_BASE_VOLUME`, read from
+    `backend/app/services/market_data/paper_usdc_fx.py` **in the app
+    checkout** (`kraken.guards.source=app_head …`; unreadable is `BLOCKED`,
+    never a guessed value). Then public GET requests only (no credentials,
+    10 s timeout, the same User-Agent) to
+    `https://api.kraken.com/0/public/AssetPairs?pair=USDCUSD`
+    (`kraken.usdcusd.listed=yes|no`, then `key`, `altname`, `wsname`,
+    `status`) and `…/public/Ticker?pair=USDCUSD`: bid, ask, last, 24h volume
+    (`v[1]`, as `paper_usdc_fx` reads it), `spread_bps` =
+    (ask − bid) / mid × 10 000, and `band`, `spread`, `volume` =
+    `pass|FAIL` with `passes_guards=yes|NO` under the same rules as
+    `parse_kraken_usdcusd_ticker` (bid ≤ ask inside the band, spread ≤ cap,
+    volume ≥ floor). A single observation is a fact, not a reliability proof.
 
 A section that cannot be read prints `BLOCKED: <reason>` and the run still
 ends green; only the preconditions make it red. The whole report passes
@@ -160,6 +185,8 @@ UNIT tradingcenter-api.service load=loaded active=active sub=running unit_file=e
 UNIT tradingcenter-research-orchestrator.timer load=loaded active=active sub=waiting unit_file=enabled triggers=tradingcenter-research-orchestrator.service dropins=none release=n/a(trigger-unit)
 units.manifest_count=25
 units.installed_not_in_checkout=none
+state.api_running_release=<sha>
+state.api_verified_matches_running=NO
 == SECTION releases
 RELEASE_DIR <sha>
 releases.count=4
@@ -192,6 +219,12 @@ okx.api_host=eea.okx.com okx.api_source=default okx.user_agent=TradingCenter-Con
 OKX_INSTRUMENT instId=USDC-EUR base=USDC quote=EUR state=live
 okx.listed.USDC-USD=no
 okx.ticker.USDC-USD=NOT_LISTED
+== SECTION kraken_fx
+kraken.guards.source=app_head min_usdc_usd=0.985 max_usdc_usd=1.015 max_spread_bps=30 min_24h_volume=1000
+kraken.usdcusd.listed=yes
+kraken.usdcusd.pair key=USDCUSD altname=USDCUSD wsname=USDC/USD status=online
+kraken.ticker.USDCUSD bid=0.99990 ask=0.99991 last=0.99990 volume_24h=1234567.8 spread_bps=0.10
+kraken.usdcusd.guards band=pass spread=pass volume=pass passes_guards=yes
 INVENTORY_END
 INVENTORY_OK <sha>
 read-only: nothing pulled, staged, switched, restarted, migrated or written
@@ -199,8 +232,8 @@ read-only: nothing pulled, staged, switched, restarted, migrated or written
 
 (The values above illustrate the format only; they are not observations.)
 `grep '^UNIT '`, `grep '^LEDGER '`, `grep '^UNRECORDED '`,
-`grep '^migration\.'` and `grep 'BLOCKED'` on the job log give the main
-answers. The read-only contract is enforced by
+`grep '^migration\.'`, `grep '^state\.'`, `grep '^kraken\.'` and
+`grep 'BLOCKED'` on the job log give the main answers. The read-only contract is enforced by
 `backend/tests/test_deploy_inventory_mode.py`.
 
 **One-time owner steps (done by the owner, never by an agent).** After the
@@ -237,6 +270,10 @@ user, moves the checkout and changes no running service):
 3. Run **Deploy VPS** with `mode=inventory` on `main` and keep the job log as
    the evidence. Without step 2 the run fails with
    `sudo: a password is required`, which changes nothing.
+
+A later change to the inventory report (for example the `state.api_*` and
+`kraken_fx` lines) reaches the VPS only after step 1 is repeated from the
+updated checkout; the sudo rule does not change.
 
 ## First run checklist
 

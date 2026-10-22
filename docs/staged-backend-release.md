@@ -78,7 +78,9 @@ Consequences:
 
 - `deploy/api_release_switch.py` — the only apply tool. API-only: stages
   nothing, switches the API drop-in, verifies health and 401, pins
-  `api-verified` and keeps a rollback pointer. See
+  `api-verified` and keeps a rollback pointer. Its `adopt` action only
+  re-pins `api-verified` to a release the API already runs after the API
+  was switched outside the tool (no drop-in change, no restart). See
   `docs/api-release-operations.md`.
 - `deploy/tradingcenter-deploy` — the VPS entrypoint for the GitHub
   "Deploy VPS" workflow. `deploy-api` stages the release directory for the
