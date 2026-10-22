@@ -393,7 +393,7 @@ def test_walk_forward_requires_base_candles_even_when_unweighted() -> None:
         mode=BacktestMode.FAITHFUL,
         evaluation_interval_minutes=15,
         history_candles=40,
-        min_candles=30,
+        min_candles=35,
         benchmark_interval_minutes=5,
         benchmark_sma_lookback=20,
     )
@@ -440,7 +440,7 @@ def test_walk_forward_base_is_not_an_entry_scoring_weight() -> None:
         fee_bps=Decimal("10"),
         slippage_bps=Decimal("5"),
         history_candles=40,
-        min_candles=30,
+        min_candles=35,
     )
     assert set(result["context_timeframes"]) == {1, 5}
     assert result["timeframes"] == [5]
