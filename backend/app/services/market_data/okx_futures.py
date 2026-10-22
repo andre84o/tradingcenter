@@ -165,6 +165,8 @@ class FuturesInstrumentSpec:
     listed_at: datetime | None
     expires_at: datetime | None
     raw: Mapping[str, Any] = field(compare=False, repr=False)
+    # OKX fee group (``groupId``); only the account instrument view has it.
+    fee_group_id: str | None = None
 
     @property
     def base_asset(self) -> str:
@@ -204,6 +206,7 @@ class FuturesInstrumentSpec:
                 str(self.max_leverage) if self.max_leverage is not None else None
             ),
             "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+            "fee_group_id": self.fee_group_id,
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -274,6 +277,7 @@ def parse_instrument(internal_symbol: str, row: Mapping[str, Any]) -> FuturesIns
         listed_at=_time(row.get("listTime"), name="listTime", allow_empty=True),
         expires_at=_time(row.get("expTime"), name="expTime", allow_empty=True),
         raw=dict(row),
+        fee_group_id=str(row.get("groupId") or "").strip() or None,
     )
 
 
@@ -353,6 +357,83 @@ def contract_model_blockers(
         if remaining < min_days_to_expiry:
             blockers.append("instrument_near_expiry")
     return blockers
+
+
+def reconcile_account_instrument(
+    public: FuturesInstrumentSpec,
+    account: FuturesInstrumentSpec | None,
+) -> dict[str, Any]:
+    """Settlement currency and fee group as they apply to *this* account.
+
+    OKX's public instrument list and the signed account view can disagree:
+    verified 2026-10-22, the public list reports ``settleCcy=USD`` for the
+    X-Perps while the account view reports ``USDC``. The account view is what
+    this account settles in, so it is authoritative; without it settlement is
+    unverified. The contract terms that drive the math must agree in both
+    views, otherwise the instrument is blocked.
+    """
+    result: dict[str, Any] = {
+        "public_settle_currency": public.settle_currency,
+        "account_settle_currency": account.settle_currency if account else None,
+        "settle_currency": None,
+        "fee_group_id": None,
+        "blockers": [],
+    }
+    if account is None:
+        result["blockers"].append("account_instrument_view_missing")
+        return result
+    if account.instrument_id != public.instrument_id:
+        raise OKXFuturesError(
+            "instrument_mismatch",
+            "Account instrument differs from the public instrument",
+        )
+    for name in (
+        "contract_type",
+        "contract_value",
+        "contract_value_currency",
+        "contract_multiplier",
+    ):
+        if getattr(public, name) != getattr(account, name):
+            result["blockers"].append(f"contract_terms_disagree:{name}")
+    result["settle_currency"] = account.settle_currency
+    result["fee_group_id"] = account.fee_group_id
+    if account.fee_group_id is None:
+        result["blockers"].append("fee_group_missing")
+    return result
+
+
+def fee_bps_for_group(
+    trade_fee_rows: list[Mapping[str, Any]],
+    group_id: str | None,
+) -> dict[str, Decimal]:
+    """Maker/taker fee in bps for an OKX fee group.
+
+    OKX reports a fee paid as a negative rate (``-0.0005`` = 5 bps paid) and a
+    rebate as a positive one; this returns the cost in bps (a rebate becomes a
+    negative cost). A missing group or rate raises: an unknown fee blocks
+    PAPER futures execution rather than being guessed.
+    """
+    if not group_id:
+        raise OKXFuturesError("fee_group_missing", "Instrument has no OKX fee group")
+    for row in trade_fee_rows:
+        for group in row.get("feeGroup") or []:
+            if not isinstance(group, Mapping):
+                continue
+            if str(group.get("groupId")) != str(group_id):
+                continue
+            maker = _decimal(group.get("maker"), name="maker", allow_empty=True)
+            taker = _decimal(group.get("taker"), name="taker", allow_empty=True)
+            if maker is None or taker is None:
+                raise OKXFuturesError(
+                    "fee_rate_missing", "OKX fee group has no maker/taker rate",
+                )
+            return {
+                "maker_fee_bps": -maker * Decimal("10000"),
+                "taker_fee_bps": -taker * Decimal("10000"),
+            }
+    raise OKXFuturesError(
+        "fee_group_not_found", f"OKX fee group {group_id} not in trade-fee response",
+    )
 
 
 # Contract math (linear, base-denominated contract value) --------------------
@@ -1020,16 +1101,24 @@ class OKXReadOnlyAccountClient(_OKXHttp):
         )
         return parse_instrument(spec.internal_symbol, rows[0])
 
-    async def fetch_trade_fee(self, spec: FuturesInstrumentSpec) -> dict[str, Any]:
+    async def fetch_trade_fee_rows(
+        self,
+        spec: FuturesInstrumentSpec,
+    ) -> list[dict[str, Any]]:
+        """Trade-fee rows (fee level, groups, rates) for the instrument family.
+
+        Use ``fee_bps_for_group`` with the account instrument's fee group;
+        the top-level maker/taker fields can be empty for X-Perps.
+        """
         params = {"instType": "FUTURES"}
         if spec.instrument_family:
             params["instFamily"] = spec.instrument_family
-        row = (await self._get_rows("/api/v5/account/trade-fee", params))[0]
-        return {
-            key: row.get(key)
-            for key in ("level", "maker", "taker", "makerU", "takerU", "ts")
-            if key in row
-        }
+        rows = await self._get_rows("/api/v5/account/trade-fee", params)
+        keep = (
+            "level", "category", "ruleType", "feeGroup", "maker", "taker",
+            "makerU", "takerU", "makerUSDC", "takerUSDC", "delivery", "ts",
+        )
+        return [{key: row.get(key) for key in keep if key in row} for row in rows]
 
     async def count_open_futures_positions(self) -> int:
         rows = await self._get_rows(
@@ -1071,6 +1160,8 @@ __all__ = [
     "assess_market_quality",
     "base_quantity_for_contracts",
     "contract_model_blockers",
+    "fee_bps_for_group",
+    "reconcile_account_instrument",
     "contracts_for_base_quantity",
     "futures_symbol_spec",
     "index_id_for",
