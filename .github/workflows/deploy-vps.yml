@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "verify = read-only checks; deploy-api = pull main and restart API only; migrate = apply one named migration"
+        description: "verify = read-only checks; inventory = read-only report of releases, migrations and flags; deploy-api = pull main and restart API only; migrate = apply one named migration"
         required: true
         type: choice
         default: verify
         options:
           - verify
+          - inventory
           - deploy-api
           - migrate
       migration:
