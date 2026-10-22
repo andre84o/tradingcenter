@@ -73,6 +73,12 @@ DEFAULT_TAKE_PROFIT_RR = 2.0
 # a percent, ratio or bounded score that means the same on every symbol.
 NUMERIC_FEATURES: dict[str, tuple[float, float, str]] = {
     "rsi_14": (0, 100, "RSI(14), 0-100"),
+    "rsi_7": (0, 100, "RSI(7), 0-100"),
+    "rsi_9": (0, 100, "RSI(9), 0-100"),
+    "rsi_10": (0, 100, "RSI(10), 0-100"),
+    "rsi_12": (0, 100, "RSI(12), 0-100"),
+    "plus_di_14": (0, 100, "Wilder +DI(14)"),
+    "minus_di_14": (0, 100, "Wilder -DI(14)"),
     "adx_14": (0, 100, "ADX(14) trendstyrka, 0-100"),
     "ema_200_distance_pct": (-60, 60, "stängning mot EMA200 i procent"),
     "ema_50_distance_pct": (-60, 60, "stängning mot EMA50 i procent"),
@@ -84,6 +90,7 @@ NUMERIC_FEATURES: dict[str, tuple[float, float, str]] = {
     "nearest_support_distance_pct": (0, 50, "avstånd till närmaste stöd i procent"),
     "nearest_support_strength": (0, 100, "styrka på närmaste stöd, 0-100"),
     "nearest_resistance_distance_pct": (0, 50, "avstånd till närmaste motstånd i procent"),
+    "nearest_resistance_distance_atr": (0, 100, "avstånd till bekräftat motstånd i ATR-enheter"),
     "nearest_resistance_strength": (0, 100, "styrka på närmaste motstånd, 0-100"),
     "candle_body_pct": (0, 50, "ljusets kropp i procent av öppningspriset"),
     "candle_range_pct": (0, 50, "ljusets spann i procent av öppningspriset"),
@@ -121,6 +128,7 @@ ENUM_FEATURES: dict[str, tuple[tuple[str, ...], str]] = {
 LEVEL_FEATURES: dict[str, str] = {
     "close_price": "senaste stängningspris",
     "ema_200": "EMA200",
+    "ema_20": "EMA20",
     "ema_50": "EMA50",
     "bollinger_upper_20": "övre Bollinger-bandet (20, 2)",
     "bollinger_middle_20": "Bollinger-mitten (SMA20)",
@@ -138,10 +146,12 @@ NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte", "between")
 # warm-up rule).
 WARMUP_BARS: dict[str, int] = {
     "ema_200": 200, "ema_200_distance_pct": 200, "ema_200_warmup_complete": 200,
-    "ema_50": 50, "ema_50_distance_pct": 50,
+    "ema_20": 20, "ema_50": 50, "ema_50_distance_pct": 50,
     "macd": 35, "macd_signal": 35, "macd_histogram": 35,
-    "adx_14": 28, "volume_ratio_20": 21, "volatility_20_pct": 21,
-    "rsi_14": 15, "momentum_10_pct": 11,
+    "adx_14": 28, "plus_di_14": 15, "minus_di_14": 15,
+    "volume_ratio_20": 21, "volatility_20_pct": 21,
+    "rsi_14": 15, "rsi_7": 8, "rsi_9": 10,
+    "rsi_10": 11, "rsi_12": 13, "momentum_10_pct": 11,
 }
 DEFAULT_WARMUP_BARS = 40
 

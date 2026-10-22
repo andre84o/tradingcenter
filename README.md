@@ -82,6 +82,19 @@ backtest), with `entry_risk_plan_rejections_omitted_count` for the remainder.
 The full strategy result is stored in validation preflight/walk-forward
 checkpoints; the rejection decision itself is unchanged.
 
+### Multi-factor trend Research Hub profiles (research only)
+
+Three manual Research Hub test profiles compare BTC/USD and ETH/USD LONG
+hypotheses on closed 1h/4h candles: A (RSI + EMA20/50 + resistance room),
+B (RSI + EMA20/50 + ADX/DI + relative volume), and C (B + resistance
+room + 4h EMA200). Quant exposes research RSI(7/9/10/12), EMA20,
++DI/-DI and confirmed resistance room in ATR units, without modifying
+the PAPER Quant score or live trading authority. All three frozen v1
+candidates have identical 1h ATR stops and trails. Their tests are
+**not queued or executed by code installation**. See
+[`docs/multi-factor-trend-research.md`](docs/multi-factor-trend-research.md)
+for exact rules, warmup, limitations and the manual test workflow.
+
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 
 The existing Quant Engine exposes two research-only numeric snapshot

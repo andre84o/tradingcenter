@@ -49,20 +49,22 @@ def _clean_number(value: float, name: str) -> float:
     return float(value)
 
 
-def _rsi_14_series(close: pd.Series) -> pd.Series:
+def _rsi_series(close: pd.Series, period: int) -> pd.Series:
+    if period < 2:
+        raise ValueError("RSI period must be at least 2")
     delta = close.diff()
     gains = delta.clip(lower=0)
     losses = -delta.clip(upper=0)
 
     avg_gain = gains.ewm(
-        alpha=1 / 14,
+        alpha=1 / period,
         adjust=False,
-        min_periods=14,
+        min_periods=period,
     ).mean()
     avg_loss = losses.ewm(
-        alpha=1 / 14,
+        alpha=1 / period,
         adjust=False,
-        min_periods=14,
+        min_periods=period,
     ).mean()
 
     denominator = avg_loss.replace(0, np.nan)
@@ -74,6 +76,10 @@ def _rsi_14_series(close: pd.Series) -> pd.Series:
     )
     return series.astype(float)
 
+
+
+def _rsi_14_series(close: pd.Series) -> pd.Series:
+    return _rsi_series(close, 14)
 
 def _rsi_14(close: pd.Series) -> float:
     series = _rsi_14_series(close)
@@ -114,16 +120,18 @@ def _log_returns(close: pd.Series) -> pd.Series:
     return np.log(close / close.shift(1))
 
 
-def _adx_14_series(
+def _dmi_14_series(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-) -> pd.Series:
+) -> tuple[pd.Series, pd.Series, pd.Series]:
     """Wilder ADX(14): 14 smoothed TR/DM periods, then 14 DX values."""
     period = 14
     result = pd.Series(np.nan, index=close.index, dtype=float)
-    if len(close) < period * 2:
-        return result
+    plus_di = pd.Series(np.nan, index=close.index, dtype=float)
+    minus_di = pd.Series(np.nan, index=close.index, dtype=float)
+    if len(close) < period + 1:
+        return result, plus_di, minus_di
 
     highs = high.to_numpy(dtype=float)
     lows = low.to_numpy(dtype=float)
@@ -147,6 +155,12 @@ def _adx_14_series(
             smoothed_tr += float(tr[i - 1]) - smoothed_tr / period
             smoothed_plus += float(plus_dm[i - 1]) - smoothed_plus / period
             smoothed_minus += float(minus_dm[i - 1]) - smoothed_minus / period
+        if smoothed_tr > 0:
+            plus_di.iloc[i] = 100.0 * smoothed_plus / smoothed_tr
+            minus_di.iloc[i] = 100.0 * smoothed_minus / smoothed_tr
+        else:
+            plus_di.iloc[i] = 0.0
+            minus_di.iloc[i] = 0.0
         # Both DI values share the same TR denominator; it cancels in DX.
         di_sum = smoothed_plus + smoothed_minus
         dx.append(
@@ -161,7 +175,11 @@ def _adx_14_series(
                 (float(result.iloc[i - 1]) * (period - 1) + dx[-1])
                 / period
             )
-    return result
+    return result, plus_di, minus_di
+
+
+def _adx_14_series(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
+    return _dmi_14_series(high, low, close)[0]
 
 
 QUANT_RESEARCH_FEATURE_WARMUPS = {
@@ -169,6 +187,13 @@ QUANT_RESEARCH_FEATURE_WARMUPS = {
     "ema_50_distance_pct": 50,
     "ema_50": 50,
     "adx_14": 28,
+    "plus_di_14": 15,
+    "minus_di_14": 15,
+    "ema_20": 20,
+    "rsi_7": 8,
+    "rsi_9": 10,
+    "rsi_10": 11,
+    "rsi_12": 13,
 }
 
 
@@ -190,6 +215,10 @@ def quant_research_feature_series(
     if feature == "bollinger_bandwidth_pct":
         middle, upper, lower = _bollinger_bands(close)
         result = (upper - lower) / middle.where(middle > 0) * 100.0
+    elif feature in {"rsi_7", "rsi_9", "rsi_10", "rsi_12"}:
+        result = _rsi_series(close, int(feature.split("_")[1]))
+    elif feature == "ema_20":
+        result = close.ewm(span=20, adjust=False).mean()
     elif feature in {"ema_50", "ema_50_distance_pct"}:
         ema = close.ewm(span=50, adjust=False).mean()
         result = (
@@ -204,7 +233,8 @@ def quant_research_feature_series(
         low = pd.to_numeric(
             pd.Series([row.get("low") for row in candles]), errors="coerce"
         )
-        result = _adx_14_series(high, low, close)
+        adx, plus_di, minus_di = _dmi_14_series(high, low, close)
+        result = {"adx_14": adx, "plus_di_14": plus_di, "minus_di_14": minus_di}[feature]
     result.iloc[:warmup - 1] = np.nan
     return [
         float(value) if pd.notna(value) and np.isfinite(value) else None
@@ -364,6 +394,7 @@ def _compute_quant_snapshot_from_frame(
 
     ema_200_series = close.ewm(span=200, adjust=False).mean()
     ema_50_series = close.ewm(span=50, adjust=False).mean()
+    ema_20_series = close.ewm(span=20, adjust=False).mean()
     (
         bollinger_middle_series,
         bollinger_upper_series,
@@ -436,7 +467,8 @@ def _compute_quant_snapshot_from_frame(
         if previous_volume_mean_20 > 0
         else 0.0
     )
-    adx_14 = _adx_14_series(high, low, close).iloc[-1]
+    adx_series, plus_di_series, minus_di_series = _dmi_14_series(high, low, close)
+    adx_14 = adx_series.iloc[-1]
     rsi_series = _rsi_14_series(close)
     rsi_14 = float(rsi_series.iloc[-1])
     macd = float(macd_series.iloc[-1])
@@ -603,6 +635,30 @@ def _compute_quant_snapshot_from_frame(
         "close_price": close_price,
         **values,
         # Research-only snapshot fields: these do not enter Quant score.
+        "ema_20": float(ema_20_series.iloc[-1]) if len(frame) >= 20 else None,
+        # ATR units to nearest confirmed resistance; missing pivot fails closed.
+        "nearest_resistance_distance_atr": (
+            float(market_structure["nearest_resistance_distance_pct"])
+            * close_price / (100.0 * atr_14)
+            if atr_14 > 0 and close_price > 0
+            and market_structure.get("nearest_resistance_distance_pct") is not None
+            else None
+        ),
+        "plus_di_14": (
+            float(plus_di_series.iloc[-1])
+            if len(frame) >= 15 and pd.notna(plus_di_series.iloc[-1]) else None
+        ),
+        "minus_di_14": (
+            float(minus_di_series.iloc[-1])
+            if len(frame) >= 15 and pd.notna(minus_di_series.iloc[-1]) else None
+        ),
+        **{
+            f"rsi_{period}": (
+                float(_rsi_series(close, period).iloc[-1])
+                if len(frame) >= period + 1 else None
+            )
+            for period in (7, 9, 10, 12)
+        },
         "ema_50": (
             float(ema_50_series.iloc[-1])
             if len(frame) >= 50 and float(ema_50_series.iloc[-1]) > 0

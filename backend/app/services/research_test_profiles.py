@@ -64,6 +64,7 @@ RUNNER_SCRIPTS: tuple[tuple[str, str], ...] = (
     # Strategy Lab strategies: loaded from the database by family and spec
     # (no specs in code; the robot resolves them separately).
     ("run_strategy_lab_candidates.py", "strategy-lab-candidates"),
+    ("run_multi_factor_trend_candidates.py", "multi-factor-trend-candidates"),
 )
 
 TEST_STEPS: tuple[dict[str, str | int], ...] = (
@@ -178,6 +179,30 @@ def walk_forward_for(timeframe_minutes: Any = None) -> dict[str, int] | None:
 # mean-reversion v6 runs used (v6 sets research_evaluation_interval_minutes
 # = 15, which may not exceed the poll).
 PROFILES: dict[str, dict[str, Any]] = {
+    "multi-factor-trend-a": {
+        "label": "Multi-factor A · RSI / EMA / Structure (1h)",
+        "strategy_family": "multi-factor-trend-a-1h",
+        "spec_version": "v1",
+        "timeframe_minutes": 60,
+        "intelligence_poll_seconds": 3600,
+        "symbols": ("BTC/USD", "ETH/USD"),
+    },
+    "multi-factor-trend-b": {
+        "label": "Multi-factor B · RSI / EMA / ADX / Volume (1h)",
+        "strategy_family": "multi-factor-trend-b-1h",
+        "spec_version": "v1",
+        "timeframe_minutes": 60,
+        "intelligence_poll_seconds": 3600,
+        "symbols": ("BTC/USD", "ETH/USD"),
+    },
+    "multi-factor-trend-c": {
+        "label": "Multi-factor C · Trend / Structure / 4h Regime (1h)",
+        "strategy_family": "multi-factor-trend-c-1h",
+        "spec_version": "v1",
+        "timeframe_minutes": 60,
+        "intelligence_poll_seconds": 3600,
+        "symbols": ("BTC/USD", "ETH/USD"),
+    },
     "breakout-trend-v2": {
         "label": "Breakout trend v2 (1h)",
         "strategy_family": "breakout-trend-v2-1h",
