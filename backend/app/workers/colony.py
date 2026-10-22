@@ -51,6 +51,7 @@ from app.services.paper_experiments import (
     build_runtime_sizing_overlay,
 )
 from app.services.market_regime import classify_point_in_time_regime
+from app.services.market_type_isolation import spot_symbol_items
 from app.services.paper_feature_history import (
     build_paper_feature_history,
 )
@@ -397,7 +398,9 @@ async def _colony_risk_snapshot(
         and hasattr(repository, "get_recent_market_closes")
     ):
         try:
-            exposures_by_symbol = (
+            # Correlated exposure is a SPOT price-correlation context;
+            # futures notional counts in total exposure, not here.
+            exposures_by_symbol = spot_symbol_items(
                 await repository.get_colony_exposure_by_symbol_usd(
                     exchange=exchange,
                 )
@@ -565,6 +568,9 @@ async def _risk_context(
             ),
             cash_balance_usd=_d(
                 account["cash_balance_usd"]
+            ),
+            reserved_margin_usd=_d(
+                account.get("reserved_margin_usd")
             ),
             position_quantity=quantity,
             market_price_usd=price,
@@ -1029,6 +1035,13 @@ async def _process_protective_exits(
                 closed += 1
     return closed
 
+def _available_cash(account: dict[str, Any]) -> Decimal:
+    """Cash minus reserved futures margin (never spendable elsewhere)."""
+    return _d(account["cash_balance_usd"]) - _d(
+        account.get("reserved_margin_usd")
+    )
+
+
 async def _close_all_positions_for_lifecycle(
     *,
     repository: Any,
@@ -1106,7 +1119,25 @@ async def _close_all_positions_for_lifecycle(
     remaining = await repository.get_open_positions(
         agent["id"]
     )
-    return len(remaining) == 0
+    if remaining:
+        return False
+    # This path closes SPOT positions only. An agent with open FUTURES
+    # positions is not flat: death/retirement waits (fail closed) until the
+    # futures engine has closed them.
+    if hasattr(repository, "get_open_futures_positions_for_capital"):
+        open_futures = (
+            await repository.get_open_futures_positions_for_capital(
+                agent["id"]
+            )
+        )
+        if open_futures:
+            print(
+                f"[colony] lifecycle close pending agent={agent['id']} "
+                f"open_futures_positions={len(open_futures)}",
+                flush=True,
+            )
+            return False
+    return True
 
 
 async def _process_legacy_lifecycle(
@@ -1145,7 +1176,7 @@ async def _process_legacy_lifecycle(
     if state == "reproduce":
         account = await repository.get_account(refreshed["id"])
         birth_capital = _d(refreshed["birth_capital_usd"])
-        if _d(account["cash_balance_usd"]) < birth_capital:
+        if _available_cash(account) < birth_capital:
             return "reproduction_waiting_for_cash"
 
         child_generation = int(refreshed["generation"]) + 1
@@ -1256,7 +1287,7 @@ async def _process_lifecycle_v1(
     if reproduction_eligible_v1(agent=refreshed):
         account = await repository.get_account(refreshed["id"])
         birth_capital = _d(refreshed["birth_capital_usd"])
-        if _d(account["cash_balance_usd"]) < birth_capital:
+        if _available_cash(account) < birth_capital:
             return "reproduction_waiting_for_cash"
 
         child_generation = int(refreshed["generation"]) + 1
@@ -2046,6 +2077,18 @@ async def run_once() -> None:
                         ),
                         "cash_balance_usd": str(
                             context.cash_balance_usd
+                        ),
+                        **(
+                            {
+                                "reserved_margin_usd": str(
+                                    context.reserved_margin_usd
+                                ),
+                                "available_cash_usd": str(
+                                    context.available_cash_usd
+                                ),
+                            }
+                            if context.reserved_margin_usd > 0
+                            else {}
                         ),
                         "position_quantity": str(
                             context.position_quantity

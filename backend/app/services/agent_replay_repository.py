@@ -317,6 +317,7 @@ class PostgresAgentReplayRepository:
                             on r.decision_id = d.id
                           left join public.trades x
                             on x.decision_id = d.id
+                           and x.market_type = 'SPOT'
                          where d.agent_id = %s
                            and d.symbol = %s
                            and d.created_at >= %s
@@ -436,6 +437,7 @@ class PostgresAgentReplayRepository:
                           from public.trades t
                           join public.agents a on a.id = t.agent_id
                          where t.symbol = %s
+                           and t.market_type = 'SPOT'
                            and t.opened_at >= %s
                            and t.opened_at < %s
                          order by t.opened_at desc, t.id desc
@@ -495,6 +497,7 @@ class PostgresAgentReplayRepository:
                             on r.decision_id = d.id
                           left join public.trades x
                             on x.decision_id = d.id
+                           and x.market_type = 'SPOT'
                          where d.symbol = %s
                            and d.created_at >= %s
                          order by
@@ -570,6 +573,7 @@ class PostgresAgentReplayRepository:
                 on r.decision_id = d.id
               left join public.trades x
                 on x.decision_id = d.id
+               and x.market_type = 'SPOT'
         """
 
         try:
@@ -616,6 +620,7 @@ class PostgresAgentReplayRepository:
                                 on p.agent_id = d.agent_id
                                and p.symbol = d.symbol
                                and p.quantity > 0
+                               and p.market_type = 'SPOT'
                              where d.symbol = %s
                                and d.action = 'buy'::public.trade_action
                                and lower(x.side) = 'buy'
@@ -672,6 +677,7 @@ class PostgresAgentReplayRepository:
                           join public.agents a
                             on a.id = p.agent_id
                          where p.quantity > 0
+                           and p.market_type = 'SPOT'
                            and p.symbol = %s
                          order by p.opened_at asc, p.agent_id asc
                         """,

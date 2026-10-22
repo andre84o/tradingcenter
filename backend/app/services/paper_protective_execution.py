@@ -8,6 +8,7 @@ from app.services.clock import utc_now
 from app.domain.models import TradeAction
 from app.services.execution import create_execution_venue
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.market_type_isolation import is_futures_row
 from app.services.risk import RiskContext, evaluate_risk
 
 
@@ -75,6 +76,7 @@ async def _risk_context(
         net_equity_usd=_d(agent["net_equity_usd"]),
         peak_net_equity_usd=_d(agent["peak_net_equity_usd"]),
         cash_balance_usd=_d(account["cash_balance_usd"]),
+        reserved_margin_usd=_d(account.get("reserved_margin_usd")),
         position_quantity=quantity,
         market_price_usd=price,
         last_trade_at=last_trade,
@@ -98,6 +100,10 @@ async def execute_paper_protective_exit(
     source: str,
     market_reference: dict[str, Any] | None = None,
 ) -> bool:
+    if is_futures_row(position):
+        # SPOT protective exits never act on a futures position; futures
+        # risk-reducing orders and liquidation belong to the futures engine.
+        return False
     now = now or utc_now()
     reason = protective_exit_reason(
         position=position,

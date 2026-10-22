@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Iterable
 
+from app.services.market_type_isolation import spot_rows_only
+
 BPS = Decimal("10000")
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -141,8 +143,12 @@ def _finalize_episode(
 def reconstruct_position_episodes(
     trades: Iterable[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Reconstruct long-only PAPER position episodes from immutable fills."""
+    """Reconstruct long-only PAPER position episodes from immutable fills.
 
+    SPOT only: FUTURES fills are dropped before reconstruction.
+    """
+
+    trades = spot_rows_only(trades)
     grouped: dict[
         tuple[str, str],
         list[dict[str, Any]],

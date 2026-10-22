@@ -62,6 +62,10 @@ class PaperOrderRequest(BaseModel):
     market_price_usd: Decimal = Field(gt=0)
     notional_usd: Decimal = Field(default=Decimal("0"), ge=0)
     cash_balance_usd: Decimal = Field(ge=0)
+    # Cash backing open futures isolated margins (paper_accounts
+    # .reserved_margin_usd). It stays inside cash_balance_usd; a SPOT BUY
+    # may only use cash_balance_usd - reserved_margin_usd.
+    reserved_margin_usd: Decimal = Field(default=Decimal("0"), ge=0)
     position_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     average_entry_price_usd: Decimal = Field(default=Decimal("0"), ge=0)
     fee_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000)
@@ -70,6 +74,15 @@ class PaperOrderRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_action_amount(self) -> "PaperOrderRequest":
+        if ":" in self.symbol:
+            raise ValueError(
+                "PaperOrderRequest is SPOT only; futures symbols use the "
+                "futures PAPER engine"
+            )
+        if self.reserved_margin_usd > self.cash_balance_usd:
+            raise ValueError(
+                "reserved_margin_usd cannot exceed cash_balance_usd"
+            )
         if self.action in (TradeAction.BUY, TradeAction.SELL):
             if self.notional_usd <= 0:
                 raise ValueError("BUY and SELL require notional_usd > 0")

@@ -62,6 +62,13 @@ def execute_paper_order(order: PaperOrderRequest) -> PaperFill:
 
         if required_cash > order.cash_balance_usd:
             raise PaperTradeError("Insufficient paper cash for BUY")
+        # Futures isolated margin stays in cash but is not spendable.
+        available_cash = order.cash_balance_usd - order.reserved_margin_usd
+        if required_cash > available_cash:
+            raise PaperTradeError(
+                "Insufficient available paper cash for BUY: "
+                f"{order.reserved_margin_usd} USD is reserved as futures margin"
+            )
 
         new_quantity = order.position_quantity + quantity
         previous_cost_basis = (

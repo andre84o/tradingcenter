@@ -121,6 +121,11 @@ class PaperExecutionVenue:
     ) -> bool:
         if not approval.approved or not approval.approved_action:
             return False
+        if ":" in str(symbol):
+            raise ExecutionVenueError(
+                "SPOT PAPER venue refuses futures symbol "
+                f"{symbol}; futures orders use the futures PAPER engine"
+            )
 
         self.capabilities.validate(
             action=approval.approved_action,
@@ -152,6 +157,9 @@ class PaperExecutionVenue:
                 notional_usd=approval.approved_notional_usd,
                 cash_balance_usd=_d(
                     account["cash_balance_usd"]
+                ),
+                reserved_margin_usd=_d(
+                    account.get("reserved_margin_usd")
                 ),
                 position_quantity=quantity,
                 average_entry_price_usd=average_entry,

@@ -70,6 +70,14 @@ class RiskContext:
     autonomous_risk_adaptation: dict[str, Any] = field(
         default_factory=dict
     )
+    # Cash backing open futures isolated margins
+    # (paper_accounts.reserved_margin_usd). It is part of cash_balance_usd
+    # but a SPOT entry may only use cash_balance_usd - reserved_margin_usd.
+    reserved_margin_usd: Decimal = ZERO
+
+    @property
+    def available_cash_usd(self) -> Decimal:
+        return self.cash_balance_usd - self.reserved_margin_usd
 
 
 @dataclass(frozen=True)
@@ -434,6 +442,17 @@ def evaluate_risk(
     if action != TradeAction.BUY:
         return reject("unsupported_action")
 
+    # Shared capital base: futures isolated margin is inside cash but never
+    # spendable by a SPOT entry. Inconsistent margin fails closed.
+    if (
+        context.reserved_margin_usd < ZERO
+        or context.reserved_margin_usd > context.cash_balance_usd
+    ):
+        return reject("reserved_margin_inconsistent")
+    available_cash = context.available_cash_usd
+    if context.reserved_margin_usd > ZERO and available_cash <= ZERO:
+        return reject("insufficient_available_cash_reserved_margin")
+
     # A rule-spec genome PAPER runs with its validated exits never adds to an
     # open position: replay enters only when flat, and an add-on would reset
     # the ratcheted trailing stop (paper_research_exits).
@@ -532,7 +551,7 @@ def evaluate_risk(
         sizing = autonomous_position_sizing(
             genome=context.genome,
             net_equity_usd=context.net_equity_usd,
-            cash_balance_usd=context.cash_balance_usd,
+            cash_balance_usd=available_cash,
             existing_position_notional_usd=existing_notional,
             fee_bps=fee_bps,
             slippage_bps=slippage_bps,
@@ -573,8 +592,8 @@ def evaluate_risk(
 
         fee_ratio = max(ZERO, fee_bps) / Decimal("10000")
         cash_capacity = (
-            context.cash_balance_usd / (ONE + fee_ratio)
-            if context.cash_balance_usd > ZERO
+            available_cash / (ONE + fee_ratio)
+            if available_cash > ZERO
             else ZERO
         )
         entry_cash_capacity = cash_capacity * entry_cash_pct

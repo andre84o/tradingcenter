@@ -337,6 +337,7 @@ class PostgresLearningAnalysisRepository:
               join public.agents a on a.id = d.agent_id
              where a.execution_mode::text = 'paper'
                and d.created_at >= now() - interval '24 hours'
+               and strpos(d.symbol, ':') = 0
                and nullif(trim(a.lineage), '') is not null
                and nullif(trim(d.symbol), '') is not null
             union
@@ -345,6 +346,7 @@ class PostgresLearningAnalysisRepository:
               join public.agents a on a.id = p.agent_id
              where a.execution_mode::text = 'paper'
                and p.quantity > 0
+               and p.market_type = 'SPOT'
                and nullif(trim(a.lineage), '') is not null
                and nullif(trim(p.symbol), '') is not null
         """
@@ -507,6 +509,7 @@ class PostgresLearningAnalysisRepository:
                         left join public.trade_learning_outcomes t
                             on t.position_episode_id = pe.id
                         where a.lineage = %s and pe.symbol = %s
+                          and pe.market_type = 'SPOT'
                           and pe.opened_at >= %s
                           and pe.closed_at is not null
                         """,
@@ -540,6 +543,7 @@ class PostgresLearningAnalysisRepository:
                           and tr.created_at >= %s
                           and tr.execution_mode::text = 'paper'
                           and tr.simulated = true
+                          and tr.market_type = 'SPOT'
                           and (
                               tr.position_episode_id is null
                               or not exists (
