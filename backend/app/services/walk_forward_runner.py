@@ -396,8 +396,11 @@ async def _evaluate_window_job(
         int(value)
         for value in payload.get("risk_timeframes", [])
     )
+    # Base candles drive order fills, execution chronology and stop checks
+    # even when the strategy intentionally gives that interval zero weight.
     context_timeframes = (
         strategy_timeframes | gate_timeframes | risk_timeframes
+        | {base_interval}
     )
     fetch_timeframes = [
         int(value)
@@ -880,8 +883,13 @@ async def execute_walk_forward(
         if frozen_research_entry_risk is not None
         else set()
     )
+    # Execution protocol always requires base candles for faithful replay.
+    # Strategy scoring timeframes alone may omit them (Agent #1: 5/15/60m,
+    # while PAPER-aligned walk-forward executes on the 1m base).
+    base_interval = int(protocol["base_interval_minutes"])
     context_timeframes = (
         strategy_timeframes | gate_timeframes | risk_timeframes
+        | {base_interval}
     )
     fetch_timeframes = sorted(
         context_timeframes
