@@ -746,6 +746,24 @@ async def _spot_position(agent_id: str, symbol: str, quantity: str) -> None:
         await conn.commit()
 
 
+async def _close_spot_positions(agent_id: str) -> None:
+    """Leave no priceless SPOT test position behind: colony-wide readers
+    (get_colony_total_exposure_usd) price every open SPOT row."""
+    async with await _connect() as conn:
+        await conn.execute(
+            """
+            update public.position_episodes set closed_at = now()
+             where agent_id = %s and market_type = 'SPOT' and closed_at is null
+            """,
+            (agent_id,),
+        )
+        await conn.execute(
+            "delete from public.paper_positions where agent_id = %s and market_type = 'SPOT'",
+            (agent_id,),
+        )
+        await conn.commit()
+
+
 def test_combined_spot_and_futures_exposure_cap():
     async def body():
         inst = Instrument()
@@ -757,6 +775,7 @@ def test_combined_spot_and_futures_exposure_cap():
         # 9 contracts (90.009 notional) still fit under 10000.
         assert (await world.run(inst, LONG, OPEN, "9", leverage="2")).status == "filled"
         await world.clean()
+        await _close_spot_positions(world.agent_id)
 
     run(body)
 
@@ -1320,6 +1339,7 @@ def test_spot_fill_and_equity_after_futures_activity():
         expected = account["cash_balance_usd"] + D("500") + D("0.2") * (D("1010") - D("1000.1"))
         assert D(str(refreshed["gross_equity_usd"])) == expected
         assert D(str(refreshed["net_equity_usd"])) == expected
+        await _close_spot_positions(a)
 
     run(body)
 
