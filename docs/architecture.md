@@ -3886,10 +3886,9 @@ drop-in backup `.bak-90474aa…`): `ActiveState=active`, `NRestarts=0`, and
 the first cycle logged `[learning] advisor_issue_sync observed=31 created=0
 resolved=0 reopened=0 pull_requests_checked=0 errors=0`. The flag was on
 while the worker still ran `90474aa` (the probe before #396) for a short
-time; whether any issue was resolved then is checked with a read-only query
-on `agent_advisor_issues` (`status = 'RESOLVED_VERIFIED'`, `verification
-->> 'basis'`); a wrongly resolved issue reopens as soon as the problem is
-observed again. Not yet verified on the VPS: a probe result or an approval
+time; a read-only query on `agent_advisor_issues` right after the move
+returned no `RESOLVED_VERIFIED` issue (0 rows), so nothing was resolved by
+the old probe. Not yet verified on the VPS: a probe result or an approval
 effect on a live issue, and PR follow-up (needs
 `CAPABILITY_REPAIR_GITHUB_TOKEN` in the learning worker's environment).
 
