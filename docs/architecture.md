@@ -1347,7 +1347,10 @@ discovery services run from
 `/opt/tradingcenter/releases/def9e8e…/backend` (`WorkingDirectory`,
 `PYTHONPATH`, `ExecStart`), both timers active. **Backfill and v2 (#412,
 `e7c6c6e`):** API on `e7c6c6e` (Deploy VPS run 73 `DEPLOY_API_OK e7c6c6e…`,
-rollback `e89d018`). **Backfill applied on the VPS on 2026-10-22** from
+rollback `e89d018`), and the Test-Robot the same day with
+`setup-research-orchestrator.sh e7c6c6e…` (test, run-now and discovery
+services on `/opt/tradingcenter/releases/e7c6c6e…/backend`, both timers
+active), so new blocks get v2 analyses from `diagnose`. **Backfill applied on the VPS on 2026-10-22** from
 `/opt/tradingcenter/releases/e7c6c6e…/backend` for batch
 `strategy-lab-9266fe1fd179-v1-1h-btc-usd-g0` (BTC/USD, 1h, generation 0):
 dry-run first (5 of 5 blocks `ready`, 0 refused; 93 + 57 + 66 + 80 + 90 =
