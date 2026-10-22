@@ -125,3 +125,71 @@ def test_research_hub_profiles_are_manual_and_match_runner():
         assert profile["symbols"] == ("BTC/USD", "ETH/USD")
     visible = {p["key"] for p in describe_profiles()}
     assert {"multi-factor-trend-a", "multi-factor-trend-b", "multi-factor-trend-c"} <= visible
+
+
+def test_four_hour_a_is_exact_candle_timeframe_port_of_frozen_one_hour_a():
+    from copy import deepcopy
+
+    original = multi.build_candidates()[0]
+    four_hour_candidates = multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)
+    assert len(four_hour_candidates) == 1
+    clone = four_hour_candidates[0]
+    assert clone == multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)[0]
+    assert clone["label"] == "A4H"
+    assert clone["lineage"] == "multi-factor-trend-a-4h"
+    assert clone["id"] != original["id"]
+    assert clone["fingerprint"] != original["fingerprint"]
+    assert clone["evidence"]["design_version"] == multi.FOUR_HOUR_SPEC_VERSION
+    assert clone["genome"]["research_only"] is True
+
+    rules = clone["genome"]["rule_spec"]["entry_rules"]
+    assert all(rule["timeframe_minutes"] == 240 for rule in rules)
+    assert [(r["feature"], r["operator"], r["value"]) for r in rules] == [
+        ("rsi_14", "gt", 20),
+        ("rsi_14", "lt", 80),
+        ("mft_ema_bullish_240", "eq", True),
+        ("nearest_resistance_distance_atr", "gte", 2.0),
+    ]
+    assert clone["genome"]["research_entry_risk"]["atr_timeframe_minutes"] == 240
+    assert clone["genome"]["research_exit_policy"]["atr_trail"]["atr_timeframe"] == 240
+
+    # Reverse only timeframe/identity changes and compare EVERY frozen genome
+    # field, including risk sizing, exits, max hold and all numeric thresholds.
+    restored = deepcopy(clone["genome"])
+    restored["lineage"] = original["genome"]["lineage"]
+    restored["research_entry_risk"]["atr_timeframe_minutes"] = 60
+    restored["research_exit_policy"]["atr_trail"]["atr_timeframe"] = 60
+    adapters = restored["rule_spec"]["feature_adapters"]
+    adapter = adapters.pop("mft_ema_bullish_240")
+    adapter["feature_key"] = "mft_ema_bullish_60"
+    adapters["mft_ema_bullish_60"] = adapter
+    for rule in restored["rule_spec"]["entry_rules"]:
+        rule["timeframe_minutes"] = 60
+        if rule["feature"] == "mft_ema_bullish_240":
+            rule["feature"] = "mft_ema_bullish_60"
+    assert restored == original["genome"]
+    assert original == multi.build_candidates()[0]
+
+
+def test_four_hour_a_profile_resolves_to_distinct_research_runner():
+    orchestrator_spec = importlib.util.spec_from_file_location(
+        "run_research_orchestrator_4h", SCRIPTS / "run_research_orchestrator.py"
+    )
+    orchestrator = importlib.util.module_from_spec(orchestrator_spec)
+    orchestrator_spec.loader.exec_module(orchestrator)
+
+    profile = PROFILES["multi-factor-trend-a-4h"]
+    runner = orchestrator.resolve_runner(profile["strategy_family"], "v2")
+    assert runner["script"] == "run_multi_factor_trend_candidates.py"
+    assert runner["label"] == "A4H"
+    assert runner["signal_interval_minutes"] == 240
+    assert runner["evaluation_interval_minutes"] is None
+    assert profile["intelligence_poll_seconds"] == 14400
+    assert profile["symbols"] == ("BTC/USD", "ETH/USD")
+
+    listed = {p["key"]: p for p in describe_profiles()}
+    assert listed["multi-factor-trend-a-4h"]["timeframe"] == "4h"
+    assert listed["multi-factor-trend-a"]["timeframe"] == "1h"
+    assert listed["multi-factor-trend-a-4h"]["validation_model"] == (
+        listed["multi-factor-trend-a"]["validation_model"]
+    )
