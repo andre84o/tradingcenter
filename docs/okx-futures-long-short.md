@@ -1,11 +1,10 @@
 # OKX EEA X-Perps: FUTURES LONG/SHORT
 
-Status: **phase B implemented on branch `claude/adoring-pascal-q3ukwk`, not
-merged and not deployed.** Migration
-`107_futures_market_type_and_trading_permissions.sql` has not been applied on
-the VPS. Nothing in this document enables futures trading: futures PAPER
-execution does not exist yet (phase C), LIVE stays locked, every futures flag
-is off by default, and no agent has a futures permission.
+Status: **phase B merged and deployed (migration 107 applied); phase C in
+progress on branch `claude/adoring-pascal-q3ukwk`, not merged and not
+deployed.** Nothing in this document enables futures trading: every futures
+flag is off by default, no agent has a futures permission, and LIVE stays
+locked.
 
 This document is the contract for extending TradingCenter from long-only spot
 to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps. It is an
@@ -311,6 +310,170 @@ a funding rate is published, the account's trade fee for the instrument
 family, and `acctLv`/`posMode`. A missing funding-rate response is reported
 as `no_funding_data`, which is **not** proof that the contract has no
 funding; that must be confirmed against OKX's contract terms.
+
+## Phase C: execution model
+
+Status: **in progress on branch `claude/adoring-pascal-q3ukwk`** (migration
+`108_futures_paper_execution.sql`). Phase B (migration 107) is merged and
+deployed. Phase C builds the futures PAPER execution capability; it does not
+give any agent the right to use it.
+
+### Units and currencies
+
+- Prices (`entry_price`, fills, mark, index, book) are in the instrument's
+  price currency (`USD` for X-Perps).
+- One contract is `contract_value × contract_multiplier` units of the base
+  asset. `base = contracts × ctVal × ctMult`.
+- PnL, fees and funding arise in the settlement currency (`USDC` for this
+  account): `amount_settle = price_difference × base` (OKX settles a
+  USD-quoted linear contract 1 price unit = 1 settlement unit).
+- The PAPER ledger is USD. Every settlement amount is converted with an
+  explicit `FxQuote` (USD per settlement unit), recorded on the fill or
+  funding row (`fx_rate_to_usd`, `fx_side`, `fx_observed_at`, `fx_source`):
+  - a credit to the agent (positive amount) uses the FX **bid**;
+  - a debit (negative amount, every fee, every margin requirement) uses the
+    FX **ask**;
+  - `settle_currency = USD` uses the identity quote (rate 1,
+    `fx_side = identity`); any other currency needs a real, fresh quote.
+    USD and USDC are never treated as identical.
+- Notional for margin: `notional_usd = to_usd_debit(price × base)`.
+
+### Isolated margin and cash
+
+- `paper_accounts.cash_balance_usd` is total PAPER cash and includes all
+  isolated margins. `reserved_margin_usd = Σ initial_margin_usd` of open
+  futures positions. `available_usd = cash − reserved` is what a spot buy or
+  a new futures margin may use (decision 3: no double counting). The DB
+  enforces `0 ≤ reserved ≤ cash`.
+- `paper_positions.initial_margin_usd` is the position's **isolated margin
+  balance** (changes with INCREASE, REDUCE, funding).
+- Leverage `L`: `1 ≤ L ≤ min(3, permission max_leverage, instrument max,
+  tier max)`. Initial margin rate `imr = max(1/L, tier imr)`;
+  `margin_add = notional_usd × imr`. INCREASE must use the position's
+  leverage (no leverage change on an open position in v1).
+- Agent equity (common capital base for Risk Guard):
+  `cash − futures_deficit + Σ spot market value + Σ futures unrealized PnL`.
+  Futures notional is never added to equity.
+
+### Orders
+
+- Explicit `(PositionSide, PositionEffect)`; the order side is derived
+  (`order_side_for`). OPEN needs a flat position; INCREASE/REDUCE/CLOSE need
+  the same side; REDUCE/CLOSE never exceed the open contracts and never
+  increase exposure; no implicit reversal (CLOSE first, OPEN later).
+- Quantities are contracts: a whole multiple of `lot_size`, at least
+  `min_size` for OPEN/INCREASE; a REDUCE that would leave less than
+  `min_size` must be a CLOSE.
+- Every order is IOC against the stored order book snapshot: BUY walks the
+  asks, SELL the bids, taking at most `max_book_participation` of each
+  level, in whole lots. Fewer contracts available ⇒ partial fill (order
+  `partially_filled`, remainder cancelled); none ⇒ refused
+  (`no_liquidity`), nothing booked.
+- Fill price = VWAP of the consumed levels, plus `extra_slippage_bps`
+  adverse, rounded to the tick against the trader (BUY up, SELL down).
+- Fee = `fee_bps × notional_settle` (taker for market/IOC; maker only if a
+  later order type rests). Slippage cost = `|fill − mid| × base` in USD.
+- OPEN/INCREASE: `cash −= fee_usd`; `reserved += margin_add`;
+  position `margin += margin_add`; entry becomes the base-weighted average.
+  Refused with `insufficient_margin` unless
+  `available_usd ≥ margin_add + fee_usd`. Refused with `insolvent` while
+  `futures_deficit_usd > 0`.
+- REDUCE/CLOSE of fraction `f = closed/contracts`:
+  `pnl_settle = sign × (fill − entry) × base_closed` (`sign = +1` LONG,
+  `−1` SHORT); `net_usd = to_usd(pnl_settle) − fee_usd`;
+  `margin_release = margin × f`. The position's isolated margin pays its own
+  losses: a loss larger than `margin_release` is taken from the remaining
+  position margin, and a loss larger than the whole position margin is
+  recorded as `deficit` (cash never pays more than the position owns, and
+  never goes below what other positions reserve).
+  `cash += max(net_usd, −margin_total)`; `reserved −= margin_release +
+  extra_taken`; `deficit += max(0, −net_usd − margin_total)`.
+- Realized PnL, fees and funding are booked to the position (cumulative
+  columns), the account (`realized_pnl_usd`, `cumulative_exchange_fee_usd`,
+  `cumulative_slippage_cost_usd`) and `agent_ledger` (`trading_pnl`,
+  `exchange_fee`, `funding_fee`). Funding is settled in cash and is **not**
+  added to `cumulative_funding_fee_usd` (which `refresh_agent_equity`
+  subtracts again). AI costs never enter any of this.
+
+### Maintenance margin and liquidation
+
+- `maintenance_usd = mmr(tier for contracts) × to_usd_debit(mark × base)
+  + estimated close fee` (taker).
+- `unrealized_usd = to_usd(sign × (mark − entry) × base)`;
+  `position equity = margin + unrealized`; liquidatable when
+  `equity ≤ maintenance`; `health = equity / maintenance`.
+- Estimated liquidation price (settlement-currency terms, `m = mmr`, `f`
+  = taker fee rate, `M` = margin in settlement units):
+  LONG `P = (E·b − M) / (b·(1 − m − f))`, SHORT
+  `P = (E·b + M) / (b·(1 + m + f))`.
+- PAPER liquidation model (v1): when the trigger holds on a **fresh** mark,
+  the whole position is closed with a taker IOC against the stored book
+  (`liquidation = true`). If the book cannot absorb everything, the filled
+  part is booked, `liquidation_pending` stays true and the next cycle
+  continues with the next `sequence`. Losses beyond the isolated margin go
+  to `futures_deficit_usd`. Each step is one `futures_liquidation_events`
+  row, unique per `(episode, sequence)`, so a restart cannot liquidate
+  twice. This is a simulation: OKX liquidates by its own engine, tiers,
+  insurance fund and ADL; a simulated liquidation price does not guarantee
+  the exchange outcome.
+
+### Funding
+
+- `funding_model = periodic` (verified, 8-hourly). For each funding time `t`
+  after the position's `last_funding_at` (or its open time) up to now, with
+  the published rate `r` for `t`: `notional_settle = mark_t × base`;
+  `amount_settle = −r × notional` for LONG, `+r × notional` for SHORT
+  (positive rate: longs pay shorts). Paid funding comes out of the
+  position's isolated margin (cash and reserved fall together); received
+  funding is added to it (cash and reserved rise together). Funding that
+  exceeds the margin is recorded as deficit.
+- Idempotency: `futures_funding_events` is unique per
+  `(position_episode_id, funding_time)` and `last_funding_at` advances in the
+  same transaction; a retry or restart cannot book a period twice.
+- `funding_model = none` books nothing; an unknown model blocks execution.
+
+### Persistence and concurrency
+
+- One PostgreSQL transaction per economic event (order fill, funding
+  period, liquidation step): lock `paper_accounts` `FOR UPDATE`, then the
+  `paper_positions` row (same order as SPOT `apply_fill`), run the pure
+  engine on the **locked** state, write order, order events, fills, trades,
+  position, episode, account and ledger rows, commit. Nothing economic lives
+  only in memory.
+- Idempotency: an order's `client_order_id` is
+  `paper-futures:{decision_id}` (unique per exchange); re-running the same
+  decision returns the stored result and books nothing. Funding and
+  liquidation are idempotent through their unique keys.
+- Two concurrent orders of one agent serialize on the account lock and each
+  is evaluated against the state the previous one committed, so together
+  they cannot exceed available cash or the position size.
+- `reconcile_futures_paper_state(agent)` recomputes `reserved_margin_usd`
+  from the open positions and position quantities from fills and reports
+  any difference (never silently repairs it).
+
+### Risk Guard (futures)
+
+`app.services.futures_risk.evaluate_futures_risk` runs before every order
+and is pure. Risk-increasing orders (OPEN/INCREASE) must pass all of:
+`PAPER_FUTURES_EXECUTION_ENABLED`; agent permission (phase B, separately for
+LONG and SHORT); agent active and not halted; no deficit; contract terms
+complete (no `contract_model_blockers`, fee and funding model known); fresh
+mark and book (`OKX_FUTURES_MAX_MARKET_AGE_SECONDS`) and fresh FX; leverage
+limits; notional ≤ permission cap; margin utilization
+`(reserved + margin_add) / equity ≤ permission cap`; combined gross exposure
+`Σ spot value + Σ futures notional + new notional ≤
+PAPER_FUTURES_MAX_GROSS_EXPOSURE_MULTIPLE × equity` (default 1.0: leverage
+saves margin, it does not raise exposure above the spot limit); the colony's
+total exposure and daily-loss guards counting futures notional; liquidation
+distance from mark ≥ `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT`; a stress
+move of `PAPER_FUTURES_STRESS_MOVE_PCT` against the position must not make
+it liquidatable; enough book depth to close the whole resulting position.
+
+Risk-reducing orders (REDUCE/CLOSE, liquidation) are never blocked by
+permissions, flags, deficit or exposure. They still need a real bid/ask
+book no older than `PAPER_FUTURES_REDUCE_MAX_QUOTE_AGE_SECONDS` and a real
+FX quote; without one the order is deferred (retried next cycle), never
+filled at an invented price.
 
 ## What phase B does not do
 
