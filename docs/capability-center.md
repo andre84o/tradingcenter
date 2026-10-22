@@ -616,7 +616,12 @@ operator that an advisor code defect is outside the AI repair scope; the
 scope is not widened), `running_release_sha` and the GitHub client. The
 client got one read-only method, `get_pull(number)`, which the learning
 worker uses to follow a pull request the operator linked to an approved
-advisor code action. No advisor issue is dispatched to the repair workflow.
+advisor code action. No advisor issue is dispatched to the repair workflow:
+every advisor code plan names files outside `REPAIR_ALLOWED_PATHS`
+(`agent_advisor.py`, migrations, shared gate code), and the advisor card
+states that "Approve Fix" records a manual code fix and starts no AI repair
+(`approval_effect`, 2026-10-22). Widening the policy for advisor files would
+be a separate decision.
 
 ## Endpoints
 

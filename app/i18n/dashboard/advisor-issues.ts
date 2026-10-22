@@ -121,13 +121,23 @@ const texts = {
     cost: "cost",
   },
   approval: {
-    confirm: "Approve exactly this action?\n\n{executes}\n\nNothing is merged or deployed, and PAPER, LIVE and Risk Guard are not changed.",
+    confirm: "Approve exactly this action?\n\n{effect}\n\n{executes}\n\nNothing is merged or deployed, and PAPER, LIVE and Risk Guard are not changed.",
     rejectReason: "Reason for rejecting this plan (optional)",
     noApprover: "Approvals are off: no approver is configured (ADVISOR_ISSUE_APPROVER_EMAILS).",
     notAllowed: "You are not an approver for advisor issues.",
     rejected: "This plan was rejected and is not offered again.",
     noApprovalNeeded: "No approval applies to this route.",
     autoRepairNo: "Automatic AI code repair is not allowed for these files ({reason}); use the prompt and a reviewed pull request.",
+    effectTitle: "What Approve Fix does",
+    effects: {
+      queues_research_validation:
+        "Queues research validation of this hypothesis (advisor validation queue, then the Research Runner). It does not start an AI code repair.",
+      records_manual_code_fix:
+        "Records your decision for a manual code fix: use Generate Prompt with Claude Code, then link the reviewed pull request here. It does not start an AI code repair.",
+      records_manual_decision:
+        "Records your decision; the operator carries out the steps with the documented procedures. Nothing runs from here and no AI code repair starts.",
+      nothing_to_approve: "Nothing to approve on this route.",
+    },
     prompt: "Pull request number or URL",
     prInvalid: "Not a pull request number.",
     reopenReason: "Why reopen this issue? (optional)",

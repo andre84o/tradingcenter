@@ -819,6 +819,40 @@ def _component_findings(
     return findings
 
 
+# The autonomous improvement chain, in order (improvement_loop_disabled and
+# its issue probe).
+IMPROVEMENT_LOOP_FLAGS = (
+    ("learning_auto_paper_analysis_enabled", "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED"),
+    ("learning_auto_strategy_evolution_enabled", "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED"),
+    ("research_isolated_runner_enabled", "RESEARCH_ISOLATED_RUNNER_ENABLED"),
+    ("research_auto_parameter_evolution_enabled", "RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED"),
+    ("research_auto_challenger_enabled", "RESEARCH_AUTO_CHALLENGER_ENABLED"),
+    ("paper_shadow_enabled", "PAPER_SHADOW_ENABLED"),
+    ("paper_promotion_gate_enabled", "PAPER_PROMOTION_GATE_ENABLED"),
+)
+
+
+def halt_reason_constraint_ok(schema_checks: dict[str, Any] | None) -> bool | None:
+    """True when the agents halt-reason check allows CHAMPION_HEALTH_DEGRADED,
+    False when it does not, None when the definition cannot be read."""
+    definition = (schema_checks or {}).get("agents_execution_halt_reason_check")
+    if not definition:
+        return None
+    return "CHAMPION_HEALTH_DEGRADED" in str(definition).upper()
+
+
+def entry_block_code(buy_requests: int, approved: int, rejected: int) -> str | None:
+    """Which Risk Guard entry finding the counts raise: every entry rejected,
+    at least half rejected, or none. Shared with the issue probe."""
+    if buy_requests <= 0 or rejected <= 0:
+        return None
+    if approved == 0:
+        return "entries_blocked_by_risk_guard"
+    if rejected * 2 >= buy_requests:
+        return "entries_partially_blocked"
+    return None
+
+
 def _settings_findings(
     settings: dict[str, Any],
     learning_backlog: dict[str, Any] | None,
@@ -888,16 +922,7 @@ def _settings_findings(
             )
         )
 
-    chain = [
-        ("learning_auto_paper_analysis_enabled", "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED"),
-        ("learning_auto_strategy_evolution_enabled", "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED"),
-        ("research_isolated_runner_enabled", "RESEARCH_ISOLATED_RUNNER_ENABLED"),
-        ("research_auto_parameter_evolution_enabled", "RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED"),
-        ("research_auto_challenger_enabled", "RESEARCH_AUTO_CHALLENGER_ENABLED"),
-        ("paper_shadow_enabled", "PAPER_SHADOW_ENABLED"),
-        ("paper_promotion_gate_enabled", "PAPER_PROMOTION_GATE_ENABLED"),
-    ]
-    disabled = [env for key, env in chain if not settings.get(key)]
+    disabled = [env for key, env in IMPROVEMENT_LOOP_FLAGS if not settings.get(key)]
     if disabled:
         findings.append(
             _finding(
@@ -940,13 +965,9 @@ def _schema_findings(
     schema_checks: dict[str, Any] | None,
     settings: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    if not schema_checks:
+    if halt_reason_constraint_ok(schema_checks) is not False:
         return []
-    definition = schema_checks.get("agents_execution_halt_reason_check")
-    if not definition:
-        return []
-    if "CHAMPION_HEALTH_DEGRADED" in str(definition).upper():
-        return []
+    definition = (schema_checks or {}).get("agents_execution_halt_reason_check")
     enabled = bool(settings.get("paper_champion_health_halt_enabled"))
     return [
         _finding(
@@ -1447,7 +1468,8 @@ def _no_trade_findings(
         top_reason, top_count = next(iter(rejected.items()))
         guidance = _reason_guidance(top_reason)
         rejected_total = sum(rejected.values())
-        if approved == 0:
+        block = entry_block_code(buy_requests, approved, rejected_total)
+        if block == "entries_blocked_by_risk_guard":
             severity = CRITICAL if top_reason == "max_drawdown_guard" else WARNING
             code = "entries_blocked_by_risk_guard"
             title = _text(
@@ -1455,7 +1477,7 @@ def _no_trade_findings(
                 f"{label}: all {buy_requests} entries were rejected by "
                 "Risk Guard",
             )
-        elif rejected_total * 2 >= buy_requests:
+        elif block == "entries_partially_blocked":
             severity = INFO
             code = "entries_partially_blocked"
             title = _text(
@@ -2113,21 +2135,44 @@ def _profitability_findings(
     return findings, primary
 
 
+# An agent's capital is "eroding" while it is in PROBATION or its net equity
+# is 10 % or more below its birth capital. Detection (_capital_findings) and
+# the Strategy Advisor issue probe (agent_advisor_issues.probe) both use
+# capital_erosion_state, so an issue can only be verified as resolved by the
+# same condition that raised it.
+CAPITAL_EROSION_THRESHOLD_PCT = Decimal("-10")
+
+
+def capital_erosion_state(agent: dict[str, Any]) -> dict[str, Any] | None:
+    """``None`` when capital or birth capital is unreadable; otherwise
+    ``{"eroding": bool, "change_pct", "lifecycle_state"}``."""
+    birth = _d(agent.get("birth_capital_usd"))
+    equity = _d(agent.get("net_equity_usd"))
+    if birth is None or equity is None or birth <= 0:
+        return None
+    lifecycle_state = str(agent.get("lifecycle_state") or "").upper()
+    change_pct = (equity - birth) / birth * 100
+    return {
+        "eroding": lifecycle_state == "PROBATION" or change_pct <= CAPITAL_EROSION_THRESHOLD_PCT,
+        "change_pct": change_pct,
+        "lifecycle_state": lifecycle_state or None,
+    }
+
+
 def _capital_findings(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    state = capital_erosion_state(agent)
+    if state is None or not state["eroding"]:
+        return []
     birth = _d(agent.get("birth_capital_usd"))
     equity = _d(agent.get("net_equity_usd"))
     peak = _d(agent.get("peak_net_equity_usd"))
-    if birth is None or equity is None or birth <= 0:
-        return []
-    lifecycle_state = str(agent.get("lifecycle_state") or "").upper()
-    change_pct = (equity - birth) / birth * 100
+    lifecycle_state = state["lifecycle_state"] or ""
+    change_pct = state["change_pct"]
     drawdown_pct = (
         (peak - equity) / peak * 100
         if peak is not None and peak > 0
         else None
     )
-    if lifecycle_state != "PROBATION" and change_pct > -10:
-        return []
     label = _agent_label(agent)
     return [
         _finding(
@@ -3474,8 +3519,14 @@ def build_agent_advisor_report(evidence: dict[str, Any]) -> dict[str, Any]:
                 "evaluations": risk["evaluations"] if risk_ready else None,
                 "buy_requests": risk["buy_requests"] if risk_ready else None,
                 "approved_entries": risk["approved_entries"] if risk_ready else None,
+                "rejected_entries": sum(risk["rejected_entry_reasons"].values()) if risk_ready else None,
                 "submitted_buy_orders": sum(int(r.get("decisions_with_orders") or 0) for r in current_execution_rows) if execution_ready else None,
                 "filled_buy_decisions": sum(int(r.get("decisions_with_fills") or 0) for r in current_execution_rows) if execution_ready else None,
+                # The execution findings' own counts, so the issue probes can
+                # verify the same condition that raised them.
+                "approved_buy_decisions": sum(int(r.get("approved_buy_decisions") or 0) for r in current_execution_rows) if execution_ready else None,
+                "missing_buy_orders": sum(int(r.get("missing_orders") or 0) for r in current_execution_rows) if execution_ready else None,
+                "unfilled_buy_orders": sum(int(r.get("unfilled_orders") or 0) for r in current_execution_rows) if execution_ready else None,
                 "recovery_min_notional_rejections": sum(
                     int(item.get("n") or 0)
                     for item in agent_risk_rows
