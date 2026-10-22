@@ -12,6 +12,7 @@ export const lab = {
         "DeepSeek letar efter nya strategihypoteser i inlästa forskningskällor, tidigare tester, Knowledge Bank och marknadsdata. Varje förslag måste bygga på en prövbar tradingtes. Med autonom forskning på byggs och testas förslagen historiskt utan knapptryck; annars godkänner du dem och startar testet i Research Hub.",
       refresh: "Uppdatera AI-förslag",
       tabs: {
+        all: "Alla",
         proposals: "AI-förslag",
         inProgress: "Pågår",
         ready: "Redo för test",
@@ -547,6 +548,7 @@ export const lab = {
         "DeepSeek looks for new strategy hypotheses in uploaded research sources, earlier tests, the Knowledge Bank and market data. Every proposal must rest on a testable trading thesis. With autonomous research on, proposals are built and tested historically without clicks; otherwise you approve them and start the test in the Research Hub.",
       refresh: "Refresh AI proposals",
       tabs: {
+        all: "All",
         proposals: "AI proposals",
         inProgress: "In progress",
         ready: "Ready for test",

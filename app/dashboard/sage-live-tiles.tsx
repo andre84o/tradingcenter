@@ -1219,12 +1219,15 @@ export function StrategyLabTile({
   apiUrl,
   maxH,
   labWorkflow,
+  labWorkflowTabs,
   className = "md:col-span-6 xl:col-span-6",
 }: {
   apiUrl: string;
   maxH?: number;
-  /** Strategy Lab's AI proposal workflow, shown above the strategy library. */
+  /** Strategy Lab's AI proposal workflow, shown below the strategy library. */
   labWorkflow?: ReactNode;
+  /** Its filter tabs, shown at the top of the tile. */
+  labWorkflowTabs?: ReactNode;
   className?: string;
 }) {
   const t = useT();
@@ -1318,7 +1321,10 @@ export function StrategyLabTile({
         </div>
         {strategyOpen && (
         <>
-        {labWorkflow}
+        {/* Filter tabs ("Alla" + steps) at the top; the strategy library
+            follows, and the AI research workflow (the proposals the tabs
+            filter) sits below the library. */}
+        {labWorkflowTabs && <div className="mb-3">{labWorkflowTabs}</div>}
         {labWorkflow && (
           <div className="mb-2">
             <Label>{t.lab.workflow.library}</Label>
@@ -1370,6 +1376,8 @@ export function StrategyLabTile({
             </button>
           </div>
         )}
+
+        {labWorkflow && <div className="mt-5">{labWorkflow}</div>}
 
         {/* A/B experiments */}
         <div className="mt-5">

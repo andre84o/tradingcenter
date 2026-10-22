@@ -38,7 +38,7 @@ import {
   type ColonyAgent,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
-import { StrategyLabWorkflow } from "./strategy-lab-workflow";
+import { StrategyLabWorkflow, StrategyLabWorkflowProvider, StrategyLabWorkflowTabs } from "./strategy-lab-workflow";
 import { CapabilityCenterTile } from "./capability-center";
 import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
@@ -531,11 +531,14 @@ export function SageDashboard({
 
             {/* 3. STRATEGY LAB beside RESEARCH HUB (research test cards, detail popup
                 and AI explanation), same height; both lay out by their own width. */}
-            <StrategyLabTile
-              apiUrl={apiUrl}
-              maxH={H.strategy}
-              labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
-            />
+            <StrategyLabWorkflowProvider apiUrl={apiUrl}>
+              <StrategyLabTile
+                apiUrl={apiUrl}
+                maxH={H.strategy}
+                labWorkflowTabs={<StrategyLabWorkflowTabs apiUrl={apiUrl} />}
+                labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
+              />
+            </StrategyLabWorkflowProvider>
             <ResearchHub apiUrl={apiUrl} maxH={H.strategy} className="md:col-span-6 xl:col-span-6" />
 
             {/* 4. COST-DRAG + INGESTION + CAPABILITY */}

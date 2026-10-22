@@ -12,7 +12,7 @@
 // Results are shown as tested, never as proof: a proposal is a hypothesis,
 // and a result is compared only on the same data.
 
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
@@ -56,27 +56,93 @@ async function send(url: string, init: RequestInit): Promise<unknown> {
   return res.json();
 }
 
-export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
-  const t = useT();
-  const w = t.lab.workflow;
-  const locale = useDateLocale();
-  const [chosen, setSection] = useState<WorkflowSection>("proposals");
+type WorkflowView = WorkflowSection | "all";
+
+/** Shared state of the workflow: the proposals and the chosen filter tab.
+ *  The tabs (StrategyLabWorkflowTabs) sit at the top of the Strategy Lab
+ *  tile, the proposal list (StrategyLabWorkflow) below the library. */
+type WorkflowState = {
+  data: ReturnType<typeof useLoad<ProposalsResponse>>;
+  grouped: ReturnType<typeof groupProposals>;
+  visibleSections: WorkflowSection[];
+  section: WorkflowView;
+  setSection: (view: WorkflowView) => void;
+  allProposals: LabProposal[];
+};
+
+const WorkflowContext = createContext<WorkflowState | null>(null);
+
+function useWorkflow(): WorkflowState {
+  const state = useContext(WorkflowContext);
+  if (!state) throw new Error("Strategy Lab workflow parts need StrategyLabWorkflowProvider");
+  return state;
+}
+
+export function StrategyLabWorkflowProvider({ apiUrl, children }: { apiUrl: string; children: ReactNode }) {
+  const [chosen, setSection] = useState<WorkflowView>("all");
   const data = useLoad(
     [apiUrl],
     async (getToken, force) => apiGet<ProposalsResponse>(apiUrl, STRATEGY_LAB_PROPOSALS_PATH, await getToken(), force),
     60_000,
   );
   const grouped = useMemo(() => groupProposals(data.data?.proposals ?? []), [data.data]);
+  // "Alla" first, then only the sections that hold something. A chosen
+  // section that empties falls back to "Alla".
+  const visibleSections = SECTIONS.filter((key) => grouped[key].length > 0);
+  const section: WorkflowView = chosen !== "all" && visibleSections.includes(chosen) ? chosen : "all";
+  const allProposals = SECTIONS.flatMap((key) => grouped[key]);
+  return (
+    <WorkflowContext.Provider value={{ data, grouped, visibleSections, section, setSection, allProposals }}>
+      {children}
+    </WorkflowContext.Provider>
+  );
+}
+
+/** Filter tabs ("Alla" + the non-empty steps) for the top of the tile. A
+ *  chosen step's proposals are listed right under the tabs, so a click shows
+ *  its result where the tabs are; "Alla" leaves the library directly below. */
+export function StrategyLabWorkflowTabs({ apiUrl }: { apiUrl: string }) {
+  const w = useT().lab.workflow;
+  const { grouped, visibleSections, section, setSection, allProposals } = useWorkflow();
+  if (visibleSections.length === 0) return null;
+  return (
+    <div className="space-y-3">
+    <div role="tablist" className="flex flex-wrap gap-1.5">
+      {(["all", ...visibleSections] as const).map((key) => {
+        const selected = key === section;
+        const count = key === "all" ? allProposals.length : grouped[key].length;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => setSection(key)}
+            className="rounded-full border px-2.5 py-1 text-xs font-medium"
+            style={{
+              borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
+              background: selected ? "#e9f1ea" : SAGE.SURFACE,
+              color: selected ? "#1f2937" : "#64748b",
+            }}
+          >
+            {w.tabs[key]} <span className="tabular-nums">({count})</span>
+          </button>
+        );
+      })}
+    </div>
+    {section !== "all" && <ProposalList apiUrl={apiUrl} />}
+    </div>
+  );
+}
+
+export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const w = t.lab.workflow;
+  const locale = useDateLocale();
+  const { data, section } = useWorkflow();
   const discovery = data.data?.discovery ?? null;
   const run = discovery ? latestRun(discovery.runs) : null;
   const when = (v: string | null) => (v ? new Date(v).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "—");
-  // Only sections that hold something get a tab; the chosen one stays while
-  // it has items, otherwise the first non-empty section is shown.
-  const visibleSections = SECTIONS.filter((key) => grouped[key].length > 0);
-  const section: WorkflowSection = visibleSections.includes(chosen)
-    ? chosen
-    : visibleSections[0] ?? "proposals";
-  const list = grouped[section];
 
   return (
     <div data-testid="strategy-lab-workflow" className="mb-5 space-y-3">
@@ -148,34 +214,26 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
         <p className="text-xs text-slate-500">{w.notApprover}</p>
       )}
 
-      {visibleSections.length > 0 && (
-      <div role="tablist" className="flex flex-wrap gap-1.5">
-        {visibleSections.map((key) => {
-          const selected = key === section;
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => setSection(key)}
-              className="rounded-full border px-2.5 py-1 text-xs font-medium"
-              style={{
-                borderColor: selected ? SAGE.ACCENT : SAGE.BORDER,
-                background: selected ? "#e9f1ea" : SAGE.SURFACE,
-                color: selected ? "#1f2937" : "#64748b",
-              }}
-            >
-              {w.tabs[key]} <span className="tabular-nums">({grouped[key].length})</span>
-            </button>
-          );
-        })}
-      </div>
-      )}
 
+      {/* With "Alla" every proposal is listed here; a chosen step is listed
+          right under the tabs at the top instead (StrategyLabWorkflowTabs). */}
+      {section === "all" && <ProposalList apiUrl={apiUrl} />}
+    </div>
+  );
+}
+
+/** The proposals of the chosen view, with the results disclaimer and the
+ *  AI's lessons on the results step. */
+function ProposalList({ apiUrl }: { apiUrl: string }) {
+  const w = useT().lab.workflow;
+  const { data, grouped, section, allProposals } = useWorkflow();
+  const discovery = data.data?.discovery ?? null;
+  const list = section === "all" ? allProposals : grouped[section];
+  return (
+    <div className="space-y-3">
       <div className="space-y-2">
         {list.length === 0 ? (
-          <Status s={data} empty={w.empty[section]} />
+          <Status s={data} empty={w.empty[section === "all" ? "proposals" : section]} />
         ) : (
           list.map((p) => (
             <ProposalCard
