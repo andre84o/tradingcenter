@@ -205,6 +205,14 @@ def higher_timeframe_filter_timeframes(
     htf_filter = genome.get("higher_timeframe_entry_filter")
     if not isinstance(htf_filter, dict):
         return ()
+    # Legacy Agent #1 G0 stored an inherited 4h filter. Its signal now
+    # ignores that rule unless explicitly enabled, so faithful replay must
+    # also avoid requiring 4h candle data for the unused gate.
+    if (
+        strategy_type_for_genome(genome) == AUTONOMOUS_TRADER_V1.strategy_type
+        and htf_filter.get("enabled") is not True
+    ):
+        return ()
     intervals: set[int] = set()
     for rule in htf_filter.get("rules") or []:
         if not isinstance(rule, dict):

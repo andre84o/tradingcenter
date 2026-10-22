@@ -292,11 +292,16 @@ def test_strategy_is_replayable_and_loads_its_filter_timeframes():
     assert definition.research_only is False  # FAITHFUL walk-forward
     assert set(required_timeframes_for_genome(g0())) >= {5, 15, 60}
     # Four-hour confirmation can still be explicitly opted into and tested.
-    opted_in = {
+    legacy = {
         **g0(),
+        "higher_timeframe_entry_filter":
+            seed("conservative-day")["higher_timeframe_entry_filter"],
+    }
+    assert 240 not in required_timeframes_for_genome(legacy)
+    opted_in = {
+        **legacy,
         "higher_timeframe_entry_filter": {
-            **seed("conservative-day")["higher_timeframe_entry_filter"],
-            "enabled": True,
+            **legacy["higher_timeframe_entry_filter"], "enabled": True,
         },
     }
     assert 240 in required_timeframes_for_genome(opted_in)
