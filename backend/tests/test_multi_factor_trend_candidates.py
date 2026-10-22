@@ -4,9 +4,9 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+import pandas as pd
 
 from app.services.quant import (
-    _dmi_14_series,
     _rsi_series,
     compute_quant_snapshot,
     quant_research_feature_series,
@@ -50,7 +50,7 @@ def test_rsi14_baseline_and_dmi_adx_are_unchanged():
         include_market_structure=True,
     )
     assert snapshot["rsi_14"] == pytest.approx(_rsi_series(
-        __import__("pandas").Series([float(c["close"]) for c in candles]), 14
+        pd.Series([float(c["close"]) for c in candles]), 14
     ).iloc[-1])
     assert 0 <= snapshot["plus_di_14"] <= 100
     assert 0 <= snapshot["minus_di_14"] <= 100
@@ -110,11 +110,15 @@ def test_ema_di_adapters_fail_closed_on_missing_inputs():
 
 
 def test_research_hub_profiles_are_manual_and_match_runner():
-    from run_research_orchestrator import resolve_runner
+    orchestrator_spec = importlib.util.spec_from_file_location(
+        "run_research_orchestrator", SCRIPTS / "run_research_orchestrator.py"
+    )
+    orchestrator = importlib.util.module_from_spec(orchestrator_spec)
+    orchestrator_spec.loader.exec_module(orchestrator)
     for label in ("a", "b", "c"):
         key = f"multi-factor-trend-{label}"
         profile = PROFILES[key]
-        runner = resolve_runner(profile["strategy_family"], "v1")
+        runner = orchestrator.resolve_runner(profile["strategy_family"], "v1")
         assert runner["script"] == "run_multi_factor_trend_candidates.py"
         assert runner["signal_interval_minutes"] == 60
         assert runner["evaluation_interval_minutes"] is None
