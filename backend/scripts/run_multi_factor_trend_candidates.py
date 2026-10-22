@@ -30,9 +30,11 @@ _spec.loader.exec_module(step5b)
 
 SPEC_VERSION = "multi-factor-trend-candidates-v1"
 FOUR_HOUR_SPEC_VERSION = "multi-factor-trend-candidates-v2"
+ISOLATED_SPEC_VERSION = "multi-factor-trend-candidates-v3"
 SPEC_VERSIONS = {
     SPEC_VERSION: {"frozen": True},
     FOUR_HOUR_SPEC_VERSION: {"frozen": True},
+    ISOLATED_SPEC_VERSION: {"frozen": True},
 }
 RISK_LINEAGE = "macro-swing"
 SIGNAL_INTERVAL = 60
@@ -141,6 +143,8 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         raise ValueError(f"unknown frozen spec version {spec_version}")
     if spec_version == FOUR_HOUR_SPEC_VERSION:
         return [_build_a_4h_candidate()]
+    if spec_version == ISOLATED_SPEC_VERSION:
+        return _build_a_4h_isolated_candidates()
     seed = step5b._seed_genome(RISK_LINEAGE)
     risk = {key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed}
     risk.update(RISK_OVERRIDES)
@@ -287,6 +291,160 @@ def _build_a_4h_candidate() -> dict[str, Any]:
     return candidate
 
 
+
+# Exactly one intentional change from frozen v2 per candidate. Do not
+# select a winner using the previously viewed 2025-26 holdout.
+ISOLATED_VARIANTS = {
+    "ADX": ("rising ADX(14) > 25 on 4h", "adx"),
+    "PART": ("50% scale-out at +1.5R", "partial"),
+    "TRAIL": ("1.9 x 4h ATR trail", "trail"),
+    "TIME": ("maximum hold of 24 closed 4h bars (96h)", "time"),
+    "ROOM": ("confirmed resistance >= 3.0 x 4h ATR", "room"),
+    "STOP": ("fixed initial stop of 2.2 x 4h ATR", "stop"),
+    "HEALTH": ("exit on two 4h closes below EMA20", "health"),
+}
+
+
+def _history_gate(
+    feature_key: str,
+    expression: dict[str, Any],
+    primitives: list[str],
+    rationale: str,
+) -> dict[str, Any]:
+    return {
+        "feature_key": feature_key,
+        "mode": "contextual_boundary",
+        "value_type": "boolean",
+        "primitive_features": primitives,
+        "history_spec": {
+            "lookback_bars": 120,
+            "research_only": True,
+            "parameter_provenance": {
+                "source": "system_hypothesis",
+                "hypothesis_id": "mft-a-4h-isolated-2026-10-23",
+                "rationale": rationale,
+                "execution_authority": False,
+            },
+            "expression": expression,
+        },
+    }
+
+
+def _build_a_4h_isolated_candidates() -> list[dict[str, Any]]:
+    """One-factor-at-a-time experiments copied from the unchanged 4h A.
+
+    These are separate fixed families and fingerprints. The 1h v1 and 4h
+    v2 strategies are never edited and no position execution is authorized.
+    """
+    result = []
+    for label, (description, change) in ISOLATED_VARIANTS.items():
+        candidate = deepcopy(_build_a_4h_candidate())
+        genome = candidate["genome"]
+        rules = genome["rule_spec"]
+        candidate["label"] = label
+        candidate["lineage"] = f"multi-factor-trend-a-4h-{change}"
+        candidate["title"] = f"Multi-factor A 4h: {description}"
+        genome["lineage"] = candidate["lineage"]
+
+        if label == "ADX":
+            key = "mft_adx_14_rising_240"
+            rules["feature_adapters"][key] = _history_gate(
+                key,
+                {
+                    "op": "gt",
+                    "args": [
+                        {"feature": "adx_14"},
+                        {"lag": {"feature": "adx_14", "bars": 1}},
+                    ],
+                },
+                ["adx_14"],
+                "4h ADX(14) must rise versus the preceding closed 4h bar",
+            )
+            rules["entry_rules"].extend([
+                _rule(240, "adx_14", "gt", 25),
+                _rule(240, key, "eq", True),
+            ])
+        elif label == "PART":
+            genome["research_exit_policy"]["partial_exit"] = {
+                "trigger_r": 1.5,
+                "fraction": 0.5,
+            }
+        elif label == "TRAIL":
+            genome["research_exit_policy"]["atr_trail"]["atr_multiple"] = 1.9
+        elif label == "TIME":
+            genome["research_max_hold_minutes"] = 24 * 240
+        elif label == "ROOM":
+            resistance = [
+                rule for rule in rules["entry_rules"]
+                if rule["feature"] == "nearest_resistance_distance_atr"
+            ]
+            if len(resistance) != 1:
+                raise ValueError("expected one frozen 4h resistance rule")
+            resistance[0]["value"] = 3.0
+        elif label == "STOP":
+            # A fixed 2.5 ATR stop paired with an entry cap of 2.2 ATR
+            # would reject EVERY trade. This explicitly tests a *shorter*
+            # stop, not the proposed rejection rule.
+            genome["research_entry_risk"]["atr_multiple"] = 2.2
+        elif label == "HEALTH":
+            key = "mft_two_closes_below_ema20_240"
+            rules["feature_adapters"][key] = _history_gate(
+                key,
+                {
+                    "op": "and",
+                    "args": [
+                        {
+                            "op": "lt",
+                            "args": [{"field": "close"}, {"feature": "ema_20"}],
+                        },
+                        {
+                            "op": "lt",
+                            "args": [
+                                {"lag": {"field": "close", "bars": 1}},
+                                {"lag": {"feature": "ema_20", "bars": 1}},
+                            ],
+                        },
+                    ],
+                },
+                ["candle_close", "ema_20"],
+                "Exit on two consecutive CLOSED 4h closes below each bar's EMA20",
+            )
+            rules["exit_rules"].append(_rule(240, key, "eq", True))
+        else:
+            raise ValueError(f"unsupported isolated variant {label}")
+
+        provenance = candidate["evidence"]["provenance"]
+        provenance["spec_version"] = ISOLATED_SPEC_VERSION
+        provenance["hypothesis_id"] = "mft-a-4h-isolated-2026-10-23"
+        provenance["hypothesis_source"] = (
+            "Operator-directed post-holdout research: one isolated change "
+            "relative to the frozen v2 4h version; exploratory only"
+        )
+        provenance["variant"] = label
+        provenance["isolated_change"] = change
+        provenance["known_simplifications"]["isolated_change"] = description
+        candidate["hypothesis"]["statement"] = (
+            f"Changing only {description} versus the unchanged Multi-factor "
+            "A 4h baseline may improve cost-adjusted research outcomes"
+        )
+        candidate["hypothesis"]["uncertainties"].append(
+            "Historical 2025-26 holdout was already viewed; development blocks only"
+        )
+        fingerprint = canonical_fingerprint({
+            "spec_version": ISOLATED_SPEC_VERSION,
+            "genome": genome,
+            "provenance": provenance,
+        })
+        candidate["fingerprint"] = fingerprint
+        candidate["id"] = uuid5(
+            NAMESPACE_URL, "tradingcenter:multi-factor-trend:" + fingerprint
+        )
+        candidate["evidence"]["manual_design_fingerprint"] = fingerprint
+        candidate["evidence"]["design_version"] = ISOLATED_SPEC_VERSION
+        result.append(candidate)
+    return result
+
+
 COMMANDS = {
     name: step5b.COMMANDS[name]
     for name in ("plan", "create", "validate", "persist", "diagnose", "report")
@@ -294,7 +452,7 @@ COMMANDS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h) and A (4h); no PAPER/LIVE rights")
+    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h), A (4h) and isolated 4h tests; no PAPER/LIVE rights")
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--only", help="Candidate label A, B or C")
     parser.add_argument("--candidate", help="Diagnostic candidate label")
@@ -306,7 +464,7 @@ def main() -> None:
     parser.add_argument("--output")
     parser.add_argument("--diagnosis-file")
     parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--spec", choices=("v1", "v2"), default="v1")
+    parser.add_argument("--spec", choices=("v1", "v2", "v3"), default="v1")
     args = parser.parse_args()
 
     spec_version = f"multi-factor-trend-candidates-{args.spec}"
