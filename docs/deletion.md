@@ -5,7 +5,7 @@ Strategy Lab library strategies (`backend/app/services/operator_deletion.py`,
 not yet deployed; apply migration `102_operator_deletions.sql` before moving
 the API). **Strategy Lab AI proposal deletion is not implemented**: the
 schema does not allow it (see "Strategy Lab AI proposals" below). The
-dashboard controls are built separately.
+dashboard control (`DeleteControl`) is on the Research-inläsning rows, Research Hub test cards and Strategy Lab library cards; AI proposal cards show no button (no `deletion` field).
 
 One shared way to delete things from the dashboard so that the item is
 really removed from the database and disk on the VPS, never silently, and
