@@ -7,6 +7,10 @@ import httpx
 
 from app.domain.models import PaperFill, TradeAction
 from app.services.risk import RiskApproval
+from app.services.trading_permissions import (
+    AgentTradingPermissions,
+    default_permissions,
+)
 
 
 class ColonyRepositoryError(RuntimeError):
@@ -484,6 +488,16 @@ class SupabaseColonyRepository:
                 f"Paper account missing for agent {agent_id}"
             )
         return rows[0]
+
+    async def get_agent_trading_permissions(
+        self,
+        agent_id: UUID | str,
+    ) -> AgentTradingPermissions:
+        """Supabase never reads futures permissions: SPOT/LONG only.
+
+        FUTURES needs the transactional PostgreSQL backend (migration 107).
+        """
+        return default_permissions(agent_id)
 
     async def get_position(
         self,

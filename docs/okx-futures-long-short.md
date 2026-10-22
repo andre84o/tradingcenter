@@ -1,8 +1,11 @@
 # OKX EEA X-Perps: FUTURES LONG/SHORT
 
-Status: **Phase B in progress (not deployed).** Nothing in this document
-enables futures trading. PAPER futures execution does not exist yet, LIVE
-stays locked, and no agent has futures permission.
+Status: **phase B implemented on branch `claude/adoring-pascal-q3ukwk`, not
+merged and not deployed.** Migration
+`107_futures_market_type_and_trading_permissions.sql` has not been applied on
+the VPS. Nothing in this document enables futures trading: futures PAPER
+execution does not exist yet (phase C), LIVE stays locked, every futures flag
+is off by default, and no agent has a futures permission.
 
 This document is the contract for extending TradingCenter from long-only spot
 to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps. It is an
@@ -14,8 +17,8 @@ not a separate trading system.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
-| B | Domain model, migration, agent trading permissions, OKX futures read-only adapter, VPS verification script | In progress |
-| C | Futures PAPER execution, margin/PnL, futures Risk Guard, portfolio risk | Not started |
+| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Implemented, in review |
+| C | Futures PAPER execution, margin/PnL, futures Risk Guard, portfolio risk, futures market-data worker | Not started; needs the VPS verification report |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
 | E | UI, regression tests, deployment plan | Not started |
 
@@ -32,6 +35,192 @@ Decisions approved with phase A (2026-10-22):
    approval.
 5. Futures strategies may reach PAPER Shadow but never become Champion
    automatically; a future activation is a separate decision.
+
+## Domain model
+
+`backend/app/domain/trading.py`.
+
+- `MarketType = SPOT | FUTURES`, `PositionSide = LONG | SHORT`,
+  `OrderSide = BUY | SELL`, `PositionEffect = OPEN | INCREASE | REDUCE |
+  CLOSE`.
+- The order side is never chosen freely. `order_side_for(side, effect)` is
+  the only mapping, and migration 107 enforces the same rule in SQL:
+
+  | position | OPEN / INCREASE | REDUCE / CLOSE |
+  | --- | --- | --- |
+  | LONG | BUY | SELL |
+  | SHORT | SELL | BUY |
+
+- `reduce_only` is true exactly for REDUCE and CLOSE.
+- A position's quantity is absolute (never negative); its direction is
+  `position_side`. One agent has at most one position per instrument, which
+  matches OKX `net_mode` at agent level.
+- `validate_intent` fails closed on: SPOT shorts, OPEN on a non-flat position
+  (no implicit reversal), INCREASE/REDUCE of the opposite side, REDUCE larger
+  than the position, a partial CLOSE, and mixed market types. Reversal is
+  CLOSE first, OPEN later.
+- `TradeAction` (BUY/SELL/HOLD/CLOSE) is unchanged and remains the SPOT
+  decision vocabulary. Existing SPOT code paths do not use the new types.
+
+### Symbols
+
+Futures have their own internal symbols with a `:KIND` suffix:
+`BTC/USD:XPERP` and `ETH/USD:XPERP`. Spot symbols never contain `:`
+(`BTC/USD` on Kraken, `BTC/USDC` on OKX spot). Database CHECKs enforce this
+on positions, episodes, orders, fills, trades, permissions and snapshots, so
+an OKX futures position can never share a row, a price key or a PnL
+computation with a Kraken spot position. The OKX instrument id behind a
+futures symbol is resolved from OKX's live instrument list, not stored in
+code.
+
+## Migration 107
+
+`backend/postgres/migrations/107_futures_market_type_and_trading_permissions.sql`
+is additive. Every existing row becomes SPOT/LONG, which is what it already
+was; nothing is updated, reclassified or deleted, and `position_effect` stays
+NULL for legacy orders, fills and trades instead of being inferred.
+
+| Table | Change |
+| --- | --- |
+| `paper_positions` | `market_type`, `position_side`, `venue`, `instrument_id`, `contract_quantity`, `contract_size`, `leverage`, `initial_margin_usd`, `maintenance_margin_usd`, `liquidation_price_usd`, `instrument_metadata_fingerprint`. SPOT rows must be LONG with no futures fields; FUTURES rows need all contract and margin fields. |
+| `position_episodes` | `market_type`, `position_side`, `venue`, `instrument_id`; immutable after insert (trigger). |
+| `execution_orders`, `execution_fills`, `trades` | `market_type`, `position_side`, `position_effect`, `reduce_only`, `venue`, `instrument_id`, `contract_quantity` (orders also `leverage`). The order side must match the side/effect rule above. |
+| `paper_accounts` | `reserved_margin_usd` (default 0), `0 <= reserved_margin_usd <= cash_balance_usd`. |
+| `agent_trading_permissions` | New, operator-owned permissions (next section). |
+| `agent_trading_permission_events` | New, append-only audit of every permissions version. |
+| `futures_instrument_snapshots` | New, OKX instrument metadata per metadata fingerprint (idempotent). |
+| `futures_market_snapshots` | New, mark/index/bid/ask/funding observations in the instrument's own price currency. |
+
+Capital: futures margin will be reserved from the agent's existing PAPER cash
+(decision 3). The DB constraint makes reserved margin a part of cash, never an
+addition to it, so the same dollar cannot back a spot buy and a futures
+margin. Phase C makes the spot entry sizing subtract reserved margin; until
+then it is always 0.
+
+## Agent trading permissions
+
+`backend/app/services/trading_permissions.py`, table
+`agent_trading_permissions`.
+
+- Lives outside `agents.genome`. No evolution, mutation, Strategy Advisor,
+  AI output, worker or API route writes it; `evaluate_trading_permission`
+  takes no genome or AI input.
+- No row means today's behaviour: SPOT, LONG, no futures. No existing agent
+  gets a row from the migration.
+- Fields: `futures_enabled`, `allowed_market_types`, `allowed_directions`,
+  `allowed_futures_symbols`, `max_leverage`, `max_position_notional_usd`,
+  `max_margin_utilization_pct`, `version`, `updated_by`, `reason`.
+- `futures_enabled` requires FUTURES in the market types, at least one
+  futures symbol, a notional cap and a margin-utilization cap. SHORT requires
+  FUTURES.
+- `max_leverage` has a hard ceiling of 3 in both the CHECK and the code
+  (`FUTURES_LEVERAGE_HARD_CAP`). Raising it needs a new migration and an
+  explicit decision.
+- Reducing or closing an existing position is always allowed: a revoked
+  permission never traps an agent in a position.
+- Every insert/update must step `version` by exactly 1 and writes one
+  `agent_trading_permission_events` row (previous and new record). Rows
+  cannot be deleted; disabling futures is a new version.
+- Production reads go through `PostgresColonyRepository`. The Supabase
+  repository always returns the SPOT/LONG default: futures require
+  PostgreSQL.
+
+Operator script (read-only by default; a change is a dry run unless
+`--operator-approved` is given):
+
+```bash
+$PY scripts/agent_trading_permissions.py list
+$PY scripts/agent_trading_permissions.py show <agent_id>
+$PY scripts/agent_trading_permissions.py set <agent_id> \
+    --futures-enabled --market-type SPOT --market-type FUTURES \
+    --direction LONG --direction SHORT --futures-symbol BTC/USD:XPERP \
+    --max-leverage 1 --max-position-notional-usd 25 \
+    --max-margin-utilization-pct 0.25 \
+    --expected-version 0 --reason "..." [--operator-approved]
+$PY scripts/agent_trading_permissions.py disable-futures <agent_id> \
+    --expected-version N --reason "..." [--operator-approved]
+```
+
+The values above are an example, not a decision. A permission executes
+nothing by itself: futures PAPER execution is phase C behind its own flag.
+
+## OKX futures adapter
+
+`backend/app/services/market_data/okx_futures.py` extends the existing OKX
+integration (`market_data/okx.py` keeps its spot USDC identities unchanged).
+
+- **Public client** (`OKXFuturesPublicClient`): FUTURES instruments,
+  resolution of an internal symbol to exactly one live instrument with the
+  matching `ruleType` (zero or several matches fail closed; an optional pin
+  must still be live), mark price, index ticker, futures ticker (bid/ask),
+  order book (sizes in contracts), funding rate and position tiers
+  (maintenance-margin rates).
+- **Read-only account client** (`OKXReadOnlyAccountClient`): signed GET
+  requests to `/api/v5/account/config` (only `acctLv`, `posMode`, `perm` are
+  kept), `/account/instruments`, `/account/trade-fee` and the count of open
+  FUTURES positions. There is no method for another verb or path; both
+  clients refuse any path outside their allow-list. Error messages are
+  re-raised with credential values scrubbed and without the original
+  exception chain; `OKXReadOnlyCredentials` has a redacted `repr`.
+- **User-Agent**: every request sends `OKX_HTTP_USER_AGENT` (default
+  `TradingCenter-ConnectivityCheck/1.0`, the agent OKX EEA answered with 200;
+  the default `Python-urllib` agent received 403).
+- **Errors**: 10 s timeout; HTTP 429 or OKX code `50011` is retried 3 times
+  with exponential backoff and then fails with `rate_limited`; other HTTP
+  errors, invalid payloads, instrument mismatches and crossed books raise
+  `OKXFuturesError` with a stable `code`.
+- **Metadata**: contract value/currency/multiplier, settlement currency,
+  tick/lot/min size, maximum leverage, listing and expiry are parsed from
+  OKX and fingerprinted (`metadata_fingerprint`). Nothing is hard-coded.
+- **Contract model gate** (`contract_model_blockers`): v1 prices only linear
+  contracts whose value is in the base asset, settled in a currency listed in
+  `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES`, live, and more than 30 days from
+  expiry. Anything else is a blocker until the model is extended explicitly.
+- **Contract math**: base quantity = contracts × `ctVal` × `ctMult`;
+  contracts for a base quantity round **down** to `lotSz` and return 0 below
+  `minSz`, never up to an unapproved size; fill prices round to the tick
+  against the trader.
+- **Funding** (decision 2): OKX's answer is recorded as `rate_published`,
+  `no_rate_published` or `request_failed`. `no_rate_published` is never read
+  as "no funding". `resolve_funding_model` combines it with the operator's
+  verified contract terms (`OKX_FUTURES_FUNDING_MODEL`): `none` only counts if
+  OKX publishes no rate, `periodic` only if it does; any disagreement, a
+  failed request or `unverified` is `UNKNOWN`, which phase C treats as a
+  blocker for PAPER futures execution.
+- **Data quality** (`assess_market_quality`): mark price and bid/ask must be
+  present, not older than `OKX_FUTURES_MAX_MARKET_AGE_SECONDS`, not from the
+  future beyond 5 s clock skew, mark within 100 bps of mid, and the funding
+  request must not have failed. `usable=false` blocks entries in phase C.
+- **Currency**: prices stay in the instrument's own price currency
+  (`price_currency`, from the instrument family) and the settlement currency
+  is a separate fact. Conversion into the USD PAPER ledger reuses the
+  fail-closed USDC/USD path in phase C; no 1:1 assumption is made.
+- **Persistence**: `PostgresFuturesMarketRepository` writes
+  `futures_instrument_snapshots` (idempotent per fingerprint) and
+  `futures_market_snapshots`. No worker writes them yet (phase C).
+
+The PAPER venue (`PaperExecutionVenue`) declares `supported_market_types =
+{SPOT}`, so a FUTURES order fails with `ExecutionVenueCapabilityError` until
+phase C adds futures execution. `create_execution_venue` still has no LIVE
+venue.
+
+## Flags and settings
+
+All default off or to the fail-closed value. None is set in
+`/etc/tradingcenter/.env` by this change.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `OKX_HTTP_USER_AGENT` | `TradingCenter-ConnectivityCheck/1.0` | Sent on every OKX futures REST request; must not be empty. |
+| `OKX_FUTURES_MARKET_DATA_ENABLED` | `false` | Allows the public futures client to be used by workers (phase C). Requires PAPER, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false`, https `OKX_API_URL`. |
+| `OKX_FUTURES_ACCOUNT_READ_ENABLED` | `false` | Allows the signed read-only account client. Requires the market-data flag and all three credentials. |
+| `OKX_FUTURES_SYMBOLS` | `BTC/USD:XPERP,ETH/USD:XPERP` | Internal futures symbols; only known ones are accepted. |
+| `OKX_FUTURES_INSTRUMENT_PINS` | empty | Optional `SYMBOL=INSTRUMENT_ID` pins; a pin must still be live. |
+| `OKX_FUTURES_MAX_MARKET_AGE_SECONDS` | `10` | Freshness limit for mark price and bid/ask. |
+| `OKX_FUTURES_FUNDING_MODEL` | `unverified` | `unverified`, `none` or `periodic`, set only after the contract terms are verified. |
+| `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES` | empty | Settlement currencies verified for valuation in the USD ledger. Empty blocks every instrument. |
+| `OKX_READONLY_API_KEY`, `OKX_READONLY_API_SECRET`, `OKX_READONLY_API_PASSPHRASE` | empty | Read-only credentials (`SecretStr`, never rendered). |
+| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Refused at startup when true: futures PAPER execution is phase C. |
 
 ## VPS verification
 
@@ -75,3 +264,25 @@ a funding rate is published, the account's trade fee for the instrument
 family, and `acctLv`/`posMode`. A missing funding-rate response is reported
 as `no_funding_data`, which is **not** proof that the contract has no
 funding; that must be confirmed against OKX's contract terms.
+
+## What phase B does not do
+
+- No futures PAPER execution, margin accounting, liquidation simulation,
+  funding accrual or futures Risk Guard (phase C).
+- No worker polls OKX futures data yet (phase C).
+- No change to SPOT execution, Risk Guard, colony decisions, protective exits
+  or learning. Agent decisions cannot produce a futures order.
+- No research/backtest SHORT support; parked short candidates stay parked
+  (phase D).
+- No UI (phase E).
+- No LIVE venue, no order endpoint, no private write endpoint.
+
+## Future LIVE design (documented, not activated)
+
+OKX keeps one net position per instrument (`net_mode`) while TradingCenter
+keeps one virtual position per agent. A future LIVE path needs a central
+position manager that nets agent intents into one exchange order, checks
+conflicts before submission, reconciles against the exchange's actual net
+position, and attributes fills and costs back to agents so that one agent's
+order never closes another agent's position. None of this is implemented or
+enabled; LIVE remains locked.
