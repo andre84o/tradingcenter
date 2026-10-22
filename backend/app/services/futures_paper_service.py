@@ -25,7 +25,7 @@ from __future__ import annotations
 import dataclasses
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Callable, Mapping, Protocol
 from uuid import UUID, uuid4
@@ -38,7 +38,6 @@ from app.domain.futures_paper import (
     FuturesQuote,
     FxQuote,
     BookLevel,
-    MarginTier,
 )
 from app.domain.trading import PositionEffect
 from app.services.clock import utc_now
@@ -65,7 +64,7 @@ IDENTITY_FX_SOURCE = "identity"
 
 class FuturesMarketData(Protocol):
     async def contract_terms(
-        self, symbol: str, *, now: datetime
+        self, symbol: str, *, now: datetime, reduce_only: bool = False
     ) -> FuturesContractTerms: ...
 
     async def quote(self, symbol: str, *, now: datetime) -> FuturesQuote: ...
@@ -128,7 +127,9 @@ class FixtureFuturesMarketData:
     def set_funding(self, symbol: str, observation: FundingRateObservation) -> None:
         self._funding[(symbol, observation.funding_time)] = observation
 
-    async def contract_terms(self, symbol: str, *, now: datetime) -> FuturesContractTerms:
+    async def contract_terms(
+        self, symbol: str, *, now: datetime, reduce_only: bool = False
+    ) -> FuturesContractTerms:
         try:
             return self._terms[symbol]
         except KeyError as exc:
@@ -208,8 +209,14 @@ class OKXFuturesMarketData:
             market_repository=market_repository,
         )
 
-    async def contract_terms(self, symbol: str, *, now: datetime) -> FuturesContractTerms:
-        cached = self._terms.get(symbol)
+    async def contract_terms(
+        self, symbol: str, *, now: datetime, reduce_only: bool = False
+    ) -> FuturesContractTerms:
+        """``reduce_only`` tolerates only the blockers that must never trap an
+        open position (near expiry, unknown funding); see
+        ``paper_futures.build_contract_terms``."""
+        key = f"{symbol}|reduce_only={reduce_only}"
+        cached = self._terms.get(key)
         refresh = float(self.settings.okx_futures_terms_refresh_seconds)
         if cached is not None and self._monotonic() - cached[0] < refresh:
             return cached[1]
@@ -239,15 +246,16 @@ class OKXFuturesMarketData:
                 self.settings.okx_futures_verified_settle_currency_set
             ),
             now=now,
+            reduce_only=reduce_only,
         )
         await self.market_repository.save_futures_instrument_snapshot(
             account.snapshot_row(observed_at=now)
         )
-        self._terms[symbol] = (self._monotonic(), terms)
+        self._terms[key] = (self._monotonic(), terms)
         return terms
 
     async def quote(self, symbol: str, *, now: datetime) -> FuturesQuote:
-        terms = await self.contract_terms(symbol, now=now)
+        terms = await self.contract_terms(symbol, now=now, reduce_only=True)
         try:
             spec = await self.public.resolve(
                 symbol,
@@ -369,13 +377,15 @@ class FuturesPaperService:
     # -- data collection -------------------------------------------------
 
     async def _market(
-        self, symbol: str, *, now: datetime
+        self, symbol: str, *, now: datetime, reduce_only: bool = False
     ) -> tuple[FuturesContractTerms | None, str | None, FuturesQuote | None, FxQuote | None, list[str]]:
         problems: list[str] = []
         terms = quote = fx = None
         terms_error = None
         try:
-            terms = await self.market_data.contract_terms(symbol, now=now)
+            terms = await self.market_data.contract_terms(
+                symbol, now=now, reduce_only=reduce_only,
+            )
         except (FuturesExecutionError, OKXFuturesError) as exc:
             terms_error = exc.code
             problems.append(f"terms:{exc.code}")
@@ -410,7 +420,9 @@ class FuturesPaperService:
         notional = ZERO
         problems: list[str] = []
         for position in await self.repository.list_open_futures_positions(agent_id):
-            terms, _, quote, fx, missing = await self._market(position.symbol, now=now)
+            terms, _, quote, fx, missing = await self._market(
+                position.symbol, now=now, reduce_only=True,
+            )
             if terms is None or quote is None or fx is None:
                 problems.extend(f"{position.symbol}:{item}" for item in missing)
                 continue
@@ -475,7 +487,10 @@ class FuturesPaperService:
         permissions = await self.repository.get_agent_trading_permissions(agent_id)
         account = await self.repository.get_futures_account_state(agent_id)
         position = await self.repository.get_futures_position(agent_id, request.symbol)
-        terms, terms_error, quote, fx, problems = await self._market(request.symbol, now=now)
+        reducing = request.effect in (PositionEffect.REDUCE, PositionEffect.CLOSE)
+        terms, terms_error, quote, fx, problems = await self._market(
+            request.symbol, now=now, reduce_only=reducing,
+        )
         spot_value = await self._spot_market_value_usd(agent_id)
         unrealized, other_notional, book_problems = await self._futures_book(
             agent_id, exclude_symbol=request.symbol, now=now,
@@ -581,7 +596,9 @@ class FuturesPaperService:
         }
         for position in await self.repository.list_open_futures_positions(None):
             summary["positions"] += 1
-            terms, _, quote, fx, problems = await self._market(position.symbol, now=now)
+            terms, _, quote, fx, problems = await self._market(
+                position.symbol, now=now, reduce_only=True,
+            )
             if terms is None or quote is None or fx is None:
                 summary["unmanaged"].append(
                     {"agent_id": str(position.agent_id), "symbol": position.symbol, "problems": problems}

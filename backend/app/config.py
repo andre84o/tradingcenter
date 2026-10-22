@@ -416,10 +416,10 @@ class Settings(BaseSettings):
     # Gross exposure (spot value + futures notional) over agent equity.
     # 1.0 = leverage saves margin but never raises exposure above spot.
     paper_futures_max_gross_exposure_multiple: Decimal = Decimal("1.0")
-    paper_futures_min_liquidation_distance_pct: Decimal = Decimal("0.10")
+    paper_futures_min_liquidation_distance_pct: Decimal = Decimal("0.20")
     paper_futures_stress_move_pct: Decimal = Decimal("0.15")
-    paper_futures_reduce_max_quote_age_seconds: Decimal = Decimal("60")
-    paper_futures_fx_max_age_seconds: Decimal = Decimal("120")
+    paper_futures_reduce_max_quote_age_seconds: Decimal = Decimal("30")
+    paper_futures_fx_max_age_seconds: Decimal = Decimal("30")
     paper_futures_max_book_participation: Decimal = Decimal("0.25")
     paper_futures_extra_slippage_bps: Decimal = Decimal("0")
     paper_futures_book_levels: int = 20
