@@ -920,6 +920,42 @@ def test_colony_holds_her_when_genome_store_is_unavailable():
 # ---------------------------------------------------------------- validation
 
 
+def test_autonomous_validation_protocol_retains_execution_base():
+    from app.services.autonomous_trader_validation import build_validation_plan
+    from app.services.knowledge_bank import canonical_fingerprint
+
+    parent_genome = g0()
+    parent_fp = canonical_fingerprint(parent_genome)
+    child = mutate_genome(
+        parent_genome, parameter="entry_threshold", direction="decrease"
+    )
+    assert child is not None
+    plan = build_validation_plan(
+        run={
+            "id": uuid4(),
+            "agent_id": AGENT_ID,
+            "hypothesis_fingerprint": "f" * 64,
+            "hypothesis": {"kind": "missed_opportunities"},
+        },
+        parent={
+            "id": (parent_id := uuid4()),
+            "generation": 0,
+            "genome": parent_genome,
+            "genome_fingerprint": parent_fp,
+        },
+        children=[{
+            "id": uuid4(),
+            "parent_version_id": parent_id,
+            "genome": child,
+            "genome_fingerprint": canonical_fingerprint(child),
+            "diff": genome_diff(parent_genome, child),
+        }],
+        settings=Settings(_env_file=None),
+    )
+    assert plan["execution_protocol"]["base_interval_minutes"] == 1
+    assert set(required_timeframes_for_genome(parent_genome)) == {5, 15, 60}
+
+
 def test_validation_plan_compares_children_with_her_active_genome():
     from app.services.autonomous_trader_validation import build_validation_plan
     from app.services.knowledge_bank import canonical_fingerprint

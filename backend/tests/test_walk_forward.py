@@ -338,6 +338,114 @@ def test_walk_forward_window_runs_strategy_and_benchmarks() -> None:
     ] is True
 
 
+def test_walk_forward_requires_base_candles_even_when_unweighted() -> None:
+    """Agent #1 regression: 1m fill series, 5m indicator strategy.
+
+    Preserve execution price granularity without silently adding the base
+    timeframe to the strategy's scoring weights.
+    """
+    from app.services.walk_forward import WalkForwardWindow
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    window = WalkForwardWindow(
+        index=1,
+        train_start=start,
+        train_end=start + timedelta(minutes=500),
+        purge_end=start + timedelta(minutes=500),
+        test_start=start + timedelta(minutes=500),
+        test_end=start + timedelta(minutes=750),
+        embargo_end=start + timedelta(minutes=750),
+    )
+    candles = {
+        interval: _candles(
+            start=start,
+            count=800 // interval,
+            interval_minutes=interval,
+            step=Decimal("0.01") * interval,
+        )
+        for interval in (1, 5)
+    }
+    genome = {
+        "strategy_type": "weighted_signal_v1",
+        "lineage": "test-5m-only",
+        "trading_style": "day",
+        "timeframe_weights": {"5": 1.0},
+        "weights": {"quant": 1.0, "news": 0.0, "macro": 0.0, "chief": 0.0},
+        "entry_threshold": 0.5,
+        "exit_threshold": 0.4,
+        "min_confidence": 0.5,
+        "risk_per_trade_pct": 0.005,
+        "max_position_pct": 0.15,
+        "stop_loss_pct": 0.015,
+        "take_profit_rr": 2.0,
+        "max_drawdown_pct": 0.10,
+        "cooldown_minutes": 30,
+    }
+    result = evaluate_walk_forward_window(
+        window=window,
+        candle_sets=candles,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("10"),
+        slippage_bps=Decimal("5"),
+        mode=BacktestMode.FAITHFUL,
+        evaluation_interval_minutes=15,
+        history_candles=40,
+        min_candles=30,
+        benchmark_interval_minutes=5,
+        benchmark_sma_lookback=20,
+    )
+    assert result["strategy"]["evaluated_steps"] > 0
+    assert set(result["strategy"]["context_timeframes"]) == {1, 5}
+    assert result["benchmarks"]["buy_and_hold"]["interval_minutes"] == 1
+
+
+def test_walk_forward_base_is_not_an_entry_scoring_weight() -> None:
+    from app.services.backtest import run_multitimeframe_backtest
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles = {
+        interval: _candles(
+            start=start,
+            count=400 // interval,
+            interval_minutes=interval,
+            step=Decimal("0.01") * interval,
+        )
+        for interval in (1, 5)
+    }
+    genome = {
+        "strategy_type": "weighted_signal_v1",
+        "lineage": "test-5m-only",
+        "trading_style": "day",
+        "timeframe_weights": {"5": 1.0},
+        "weights": {"quant": 1.0, "news": 0, "macro": 0, "chief": 0},
+        "entry_threshold": 0.5,
+        "exit_threshold": 0.4,
+        "min_confidence": 0.5,
+        "risk_per_trade_pct": 0.005,
+        "max_position_pct": 0.15,
+        "stop_loss_pct": 0.015,
+        "take_profit_rr": 2.0,
+        "max_drawdown_pct": 0.10,
+        "cooldown_minutes": 30,
+    }
+    result = run_multitimeframe_backtest(
+        candle_sets=candles,
+        genome=genome,
+        symbol="BTC/USD",
+        base_interval_minutes=1,
+        initial_capital_usd=Decimal("100"),
+        fee_bps=Decimal("10"),
+        slippage_bps=Decimal("5"),
+        history_candles=40,
+        min_candles=30,
+    )
+    assert set(result["context_timeframes"]) == {1, 5}
+    assert result["timeframes"] == [5]
+
+
 def test_walk_forward_summary_compounds_and_groups_regimes() -> None:
     rows = []
     for index, (

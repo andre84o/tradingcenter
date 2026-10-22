@@ -553,15 +553,19 @@ def evaluate_walk_forward_window(
         genome,
         replay_semantics,
     )
+    # Include execution-base candles even when they have zero scoring
+    # weight. Required for next-bar fills, stops and stop-loss replay.
+    required_timeframes = set(strategy_timeframes) | {
+        base_interval_minutes
+    }
     strategy_sets = {
         interval: candle_sets[interval]
-        for interval in strategy_timeframes
+        for interval in required_timeframes
         if interval in candle_sets
     }
-    if set(strategy_sets) != set(strategy_timeframes):
+    if set(strategy_sets) != required_timeframes:
         missing = sorted(
-            set(strategy_timeframes)
-            - set(strategy_sets)
+            required_timeframes - set(strategy_sets)
         )
         raise ValueError(
             "Walk-forward window is missing strategy data: "

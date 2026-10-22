@@ -1888,9 +1888,12 @@ def run_multitimeframe_backtest(
             )
         )
 
+    # The base is execution evidence, not necessarily a scoring interval.
+    # Direct replay (without a prepared cache) must also retain it.
     context_timeframes = sorted(
         set(weighted_timeframes)
         | set(strategy_timeframes)
+        | {base_interval_minutes}
     )
     selected_candle_sets = {
         interval: candle_sets[interval]
