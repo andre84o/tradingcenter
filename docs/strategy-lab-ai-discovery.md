@@ -393,7 +393,7 @@ mapping in `strategy-lab-proposals-model.ts`, texts in
 - The discovery line: on or off, latest run, cost today out of the cap, the budget used including reservations, and a budget-stop notice.
 - Per test: the evidence status with its reasons, and the Strategy Comparison (deltas, benchmark, evidence grades, verdict, reasons a pair is not comparable, and a link to the Research Hub for a matching test).
 - Per built timeframe: why a symbol is not testable, and the 1m profile note.
-- Tabs **AI-förslag**, **Pågår**, **Redo för test**, **Testresultat** and **Avslagna och dubbletter**.
+- Tabs **AI-förslag**, **Pågår**, **Redo för test**, **Testresultat** and **Avslagna och dubbletter**. Only tabs with at least one item are shown; when the chosen tab empties, the first non-empty one is shown, and with no items at all there are no tabs.
 - Above the existing list, which is now titled **Strategibibliotek**.
 
 Each card shows:

@@ -60,7 +60,7 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
   const t = useT();
   const w = t.lab.workflow;
   const locale = useDateLocale();
-  const [section, setSection] = useState<WorkflowSection>("proposals");
+  const [chosen, setSection] = useState<WorkflowSection>("proposals");
   const data = useLoad(
     [apiUrl],
     async (getToken, force) => apiGet<ProposalsResponse>(apiUrl, STRATEGY_LAB_PROPOSALS_PATH, await getToken(), force),
@@ -70,6 +70,12 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
   const discovery = data.data?.discovery ?? null;
   const run = discovery ? latestRun(discovery.runs) : null;
   const when = (v: string | null) => (v ? new Date(v).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "—");
+  // Only sections that hold something get a tab; the chosen one stays while
+  // it has items, otherwise the first non-empty section is shown.
+  const visibleSections = SECTIONS.filter((key) => grouped[key].length > 0);
+  const section: WorkflowSection = visibleSections.includes(chosen)
+    ? chosen
+    : visibleSections[0] ?? "proposals";
   const list = grouped[section];
 
   return (
@@ -142,8 +148,9 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
         <p className="text-xs text-slate-500">{w.notApprover}</p>
       )}
 
+      {visibleSections.length > 0 && (
       <div role="tablist" className="flex flex-wrap gap-1.5">
-        {SECTIONS.map((key) => {
+        {visibleSections.map((key) => {
           const selected = key === section;
           return (
             <button
@@ -164,6 +171,7 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
           );
         })}
       </div>
+      )}
 
       <div className="space-y-2">
         {list.length === 0 ? (
