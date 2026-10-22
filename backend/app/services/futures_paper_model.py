@@ -1393,9 +1393,11 @@ def build_execution_plan(
                 },
             )
         )
-        # The uncovered part is not paid from cash: cash ends exactly at the
-        # reserved margin that remains (other positions' margin untouched).
-        cash_delta += deficit_usd
+        # The uncovered part is not paid from cash: cash moves by
+        # cash_delta_usd + insolvency_deficit_delta_usd and ends exactly at
+        # the reserved margin that remains (other positions' margin is
+        # untouched). cash_delta_usd stays the full loss (the sum of the
+        # cash ledger entries), so the loss is never hidden.
 
     # Position after ------------------------------------------------------
     tier_record: dict[str, Any] | None = None

@@ -362,7 +362,9 @@ class ExecutionPlan:
     ledger: tuple[LedgerEntryPlan, ...]
     position_before: FuturesPositionState | None
     position_after: PositionAfter
-    cash_delta_usd: Decimal          # sum of cash ledger entries
+    # Sum of the cash ledger entries (the full loss). Cash moves by
+    # cash_delta_usd + insolvency_deficit_delta_usd.
+    cash_delta_usd: Decimal
     reserved_margin_delta_usd: Decimal  # sum of margin ledger entries
     insolvency_deficit_delta_usd: Decimal
     risk_snapshot: Mapping[str, Any]

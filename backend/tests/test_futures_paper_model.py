@@ -594,7 +594,8 @@ def test_liquidation_order_fee_and_insolvency_deficit():
     assert p.insolvency_deficit_delta_usd == D("1003.9985")
     assert entries(p, LedgerEntryType.INSOLVENCY_DEFICIT)[0].amount_usd == D("1003.9985")
     assert p.reserved_margin_delta_usd == D("-3000")
-    new_cash = D("5000") + p.cash_delta_usd
+    assert p.cash_delta_usd == D("-4003.9985")
+    new_cash = D("5000") + p.cash_delta_usd + p.insolvency_deficit_delta_usd
     assert new_cash == D("2000") == D("5000") + p.reserved_margin_delta_usd
 
 
