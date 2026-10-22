@@ -113,6 +113,18 @@ Market Events may optionally add a consensus economic-calendar source. Released 
 
 The signed economic surprise is retained for audit, but v1 deliberately sets market impact to neutral rather than assuming that a numerically positive macro surprise is automatically bullish or bearish for BTC/ETH. The source is opt-in with `TRADING_ECONOMICS_CALENDAR_ENABLED=false` by default and requires `TRADING_ECONOMICS_API_KEY`. No new Intelligence worker or execution gate is introduced.
 
+## Multi-factor trend research profiles (no execution authority)
+
+The existing closed-candle Quant and research-rule adapter provide
+RSI(7/9/10/12), EMA20, +DI/-DI(14), and nearest confirmed resistance
+distance in ATR units, beyond the existing RSI(14), EMA50, ADX(14)
+and relative volume features. Three fixed Research Hub profiles A/B/C
+are registered with the Test-Robot for BTC/USD and ETH/USD LONG-only
+research on 1h, with optional 4h EMA200 context. All three share
+identical 2.5 ATR initial stops and 3 ATR trails for filter comparison,
+with no custom AI scoring or automatic activation. See
+[`multi-factor-trend-research.md`](multi-factor-trend-research.md).
+
 ## Market data
 
 The initial market-data provider is Kraken Spot.
