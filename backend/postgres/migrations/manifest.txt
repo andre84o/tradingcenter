@@ -93,3 +93,4 @@
 099_research_short_side_parking.sql
 100_strategy_lab_research_chain.sql
 101_agent_advisor_issues.sql
+102_operator_deletions.sql
