@@ -149,6 +149,19 @@ class Settings(BaseSettings):
     # report per window for this many seconds and serves concurrent
     # requests from one build; 0 disables the cache. Read-only.
     advisor_report_cache_seconds: int = 120
+    # Strategy Advisor issue ledger (migration 101). The API observes issues
+    # whenever it builds a fresh default-window report; the learning worker
+    # additionally observes once per interval and follows linked fix pull
+    # requests when this flag is on (default off). Read-only towards PAPER,
+    # LIVE, Risk Guard and genomes.
+    advisor_issue_sync_enabled: bool = False
+    advisor_issue_sync_interval_minutes: int = 60
+    # Who may approve, reject, link or reopen an advisor issue action.
+    # Comma-separated e-mails; empty allows no one (fail closed).
+    advisor_issue_approver_emails: str = ""
+    # "Analyze with AI" per issue (advisor role, ADVISOR_AI_ENABLED):
+    # calls per issue per 24 h, invalid answers included.
+    advisor_issue_ai_max_calls_per_issue_per_day: int = 3
 
     bea_api_key: str = ""
     bls_api_key: str = ""
@@ -409,6 +422,14 @@ class Settings(BaseSettings):
                 values.append(series_id)
                 seen.add(series_id)
         return values
+
+    @property
+    def advisor_issue_approver_email_list(self) -> list[str]:
+        return [
+            email.strip().lower()
+            for email in self.advisor_issue_approver_emails.split(",")
+            if email.strip()
+        ]
 
     @property
     def strategy_lab_approver_email_list(self) -> list[str]:
@@ -1106,6 +1127,18 @@ class Settings(BaseSettings):
         if not 0 <= self.advisor_report_cache_seconds <= 3600:
             raise ValueError(
                 "ADVISOR_REPORT_CACHE_SECONDS must be between 0 and 3600"
+            )
+        if self.advisor_issue_sync_enabled and not self.learning_enabled:
+            raise ValueError(
+                "ADVISOR_ISSUE_SYNC_ENABLED requires LEARNING_ENABLED=true"
+            )
+        if not 5 <= self.advisor_issue_sync_interval_minutes <= 1440:
+            raise ValueError(
+                "ADVISOR_ISSUE_SYNC_INTERVAL_MINUTES must be between 5 and 1440"
+            )
+        if not 0 <= self.advisor_issue_ai_max_calls_per_issue_per_day <= 10:
+            raise ValueError(
+                "ADVISOR_ISSUE_AI_MAX_CALLS_PER_ISSUE_PER_DAY must be between 0 and 10"
             )
         if (
             self.research_auto_parameter_evolution_enabled

@@ -607,6 +607,17 @@ exceptions, a rule that the agent may only add to existing test files
 the control), and repair of shared research code behind a per-strategy
 feature flag.
 
+### Reuse by the Strategy Advisor (2026-10-22)
+
+The Strategy Advisor issue ledger (`docs/architecture.md`, "Strategy Advisor
+issue lifecycle") reuses, unchanged, `redact` from `capability_prompt.py`,
+`approved_files_for_plan` from `capability_repair_policy.py` (to tell the
+operator that an advisor code defect is outside the AI repair scope; the
+scope is not widened), `running_release_sha` and the GitHub client. The
+client got one read-only method, `get_pull(number)`, which the learning
+worker uses to follow a pull request the operator linked to an approved
+advisor code action. No advisor issue is dispatched to the repair workflow.
+
 ## Endpoints
 
 | Method | Path | Effect |

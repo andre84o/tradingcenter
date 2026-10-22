@@ -64,6 +64,7 @@ from app.services.agent_advisor_auto_synthesis import (
 from app.services.agent_advisor_autonomy import (
     run_advisor_autonomous_learning_once,
 )
+from app.services.agent_advisor_issue_sync import run_advisor_issue_sync_once
 from app.services.agent_advisor_followup import (
     run_advisor_followup_once,
 )
@@ -176,6 +177,7 @@ async def run_learning_cycle() -> dict[str, int]:
             "advisor_auto_errors": 0,
             "advisor_auto_synthesis_calls": 0,
             "advisor_auto_synthesis_errors": 0,
+            "advisor_issue_sync_errors": 0,
         }
 
     auto_strategy_evolution = _auto_strategy_evolution_enabled(settings)
@@ -759,6 +761,7 @@ async def run_learning_cycle() -> dict[str, int]:
     advisor_auto_errors = 0
     advisor_auto_synthesis_calls = 0
     advisor_auto_synthesis_errors = 0
+    advisor_issue_sync_errors = 0
     # Strategy Advisor phase 3. Both jobs are default off. Follow-up only
     # derives the hypothesis outcome ledger from persisted chain state; the
     # autonomous hand-off queues at most the configured daily limit through
@@ -832,6 +835,57 @@ async def run_learning_cycle() -> dict[str, int]:
                 flush=True,
             )
 
+    # Strategy Advisor issue ledger: observe the default report once per
+    # interval and follow linked fix pull requests (read-only). Default off.
+    if getattr(settings, "advisor_issue_sync_enabled", False):
+        try:
+            from app.services.agent_advisor_issue_repository import (
+                PostgresAgentAdvisorIssueRepository,
+            )
+            from app.services.capability_repair import running_release_sha
+            from app.services.capability_repair_github import CapabilityRepairGithub
+
+            def _github():
+                return CapabilityRepairGithub(
+                    token=settings.capability_repair_github_token,
+                    repo=settings.capability_repair_github_repo,
+                    workflow=settings.capability_repair_workflow,
+                )
+
+            issue_sync = await run_advisor_issue_sync_once(
+                settings=settings,
+                advisor_repository=PostgresAgentAdvisorRepository(settings=settings),
+                issue_repository=PostgresAgentAdvisorIssueRepository(
+                    database_url=settings.database_url
+                ),
+                github_factory=(
+                    _github
+                    if str(settings.capability_repair_github_token or "").strip()
+                    else None
+                ),
+                release_sha=running_release_sha(),
+                now=datetime.now(timezone.utc),
+            )
+            advisor_issue_sync_errors = int(issue_sync.get("errors") or 0)
+            if issue_sync.get("status") == "ran":
+                print(
+                    "[learning] advisor_issue_sync "
+                    f"observed={issue_sync.get('observed')} "
+                    f"created={issue_sync.get('created')} "
+                    f"resolved={issue_sync.get('resolved')} "
+                    f"reopened={issue_sync.get('reopened')} "
+                    f"pull_requests_checked={issue_sync.get('pull_requests_checked')} "
+                    f"errors={advisor_issue_sync_errors}",
+                    flush=True,
+                )
+        except Exception as exc:
+            advisor_issue_sync_errors += 1
+            print(
+                "[learning] advisor_issue_sync_error="
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
+
     return {
         "forward_labels": forward_labels,
         "ai_shadow_outcomes": ai_shadow_outcomes,
@@ -888,6 +942,7 @@ async def run_learning_cycle() -> dict[str, int]:
         "advisor_auto_errors": advisor_auto_errors,
         "advisor_auto_synthesis_calls": advisor_auto_synthesis_calls,
         "advisor_auto_synthesis_errors": advisor_auto_synthesis_errors,
+        "advisor_issue_sync_errors": advisor_issue_sync_errors,
     }
 
 

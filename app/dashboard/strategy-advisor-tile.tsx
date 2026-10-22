@@ -25,6 +25,8 @@ import {
   type ChipTone,
 } from "./sage-live-tiles";
 import { SAGE, num, signUsd, toneColor } from "./sage-ui";
+import { AdvisorIssuesSection } from "./strategy-advisor-issues";
+import { currentSynthesis, previousSynthesis } from "./advisor-issues-model";
 
 type LocalText = { sv: string; en: string };
 type Lang = "sv" | "en";
@@ -325,7 +327,15 @@ type AiSynthesis = {
   synthesis: {
     headline: LocalText;
     flow_summary: LocalText | null;
-    agents: { agent_id: string; explanation: LocalText; caveats: LocalText[] }[];
+    agents: {
+      agent_id: string;
+      explanation: LocalText;
+      caveats: LocalText[];
+      /** Findings the explanation rests on (validated against the report). */
+      cited_finding_ids?: string[];
+      grounded?: boolean;
+      unsupported_certainty?: boolean;
+    }[];
     priorities: { recommendation_id: string; rank: number; reason: LocalText }[];
   };
   validation: Record<string, unknown>;
@@ -355,7 +365,10 @@ export type AdvisorReport = {
   recommendations: Recommendation[];
   hypothesis_outcomes?: HypothesisOutcome[];
   autonomy?: AutonomyStatus | null;
+  /** Only ever the synthesis of this exact diagnosis. */
   ai_synthesis: AiSynthesis | null;
+  /** Newest synthesis of an earlier diagnosis; never a current conclusion. */
+  ai_synthesis_previous?: AiSynthesis | null;
   /** Fingerprint of the diagnosis; compare with ai_synthesis.semantic_fingerprint. */
   semantic_fingerprint?: string;
   evidence_fingerprint: string;
@@ -788,6 +801,7 @@ function AgentCard({
 }) {
   const t = useT().advisor;
   const da = useT().dashboard.advisor;
+  const ti = useT().advisorIssues;
   const cause = row.root_cause;
   const net = num(row.net_pnl_usd);
   const aiAgent = synthesis?.synthesis.agents.find((item) => item.agent_id === row.agent_id) ?? null;
@@ -843,6 +857,13 @@ function AgentCard({
           <div className="rounded-lg border px-3 py-2" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
             <Label>{t.aiTitle}</Label>
             <p className="mt-1 text-slate-700">{aiAgent.explanation[lang] || aiAgent.explanation.en}</p>
+            {(aiAgent.grounded === false || aiAgent.unsupported_certainty) && (
+              <p className="mt-1 text-xs" style={{ color: SAGE.AMBER }}>
+                {[aiAgent.grounded === false ? ti.synthesis.notGrounded : null, aiAgent.unsupported_certainty ? ti.synthesis.unsupportedCertainty : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
             {aiAgent.caveats.length > 0 && (
               <ul className="mt-1 list-disc pl-4 text-xs text-slate-500">
                 {aiAgent.caveats.map((caveat, index) => (
@@ -1036,6 +1057,7 @@ export function StrategyAdvisorTile({ apiUrl, maxH }: { apiUrl: string; maxH?: n
       onRefresh={s.reload}
       actions={actions}
       maxH={maxH}
+      apiUrl={apiUrl}
     />
   );
 }
@@ -1051,6 +1073,7 @@ export function StrategyAdvisorView({
   onRefresh,
   actions,
   maxH,
+  apiUrl,
 }: {
   report: AdvisorReport | null;
   loading: boolean;
@@ -1059,6 +1082,8 @@ export function StrategyAdvisorView({
   onRefresh: () => void;
   actions?: AdvisorActions;
   maxH?: number;
+  /** When set, the persistent issue ledger replaces the plain findings list. */
+  apiUrl?: string;
 }) {
   const t = useT().advisor;
   const da = useT().dashboard.advisor;
@@ -1094,13 +1119,15 @@ export function StrategyAdvisorView({
     return byCategory;
   }, [report]);
 
-  const activeSynthesis = synthesis ?? report?.ai_synthesis ?? null;
-  // The attached synthesis describes a previous diagnosis when the fingerprints differ.
-  const synthesisStale = Boolean(
-    report?.semantic_fingerprint &&
-      activeSynthesis?.semantic_fingerprint &&
-      report.semantic_fingerprint !== activeSynthesis.semantic_fingerprint,
-  );
+  // Only a synthesis of this exact diagnosis is current. A result kept in
+  // local state from an earlier click stops counting as soon as the report's
+  // fingerprint changes; an earlier one is shown apart, marked as such.
+  const activeSynthesis = currentSynthesis(report?.semantic_fingerprint, report?.ai_synthesis, synthesis);
+  const earlierSynthesis = activeSynthesis
+    ? null
+    : previousSynthesis(report?.semantic_fingerprint, report?.ai_synthesis_previous, report?.ai_synthesis, synthesis);
+  const synthesisStale = earlierSynthesis !== null;
+  const ti = useT().advisorIssues;
   const visible = (report?.findings ?? []).filter((finding) => category === "all" || finding.category === category);
   const net = num(report?.summary.net_pnl_usd ?? null);
   const friction = num(report?.summary.friction_usd ?? null);
@@ -1113,10 +1140,40 @@ export function StrategyAdvisorView({
       const result = await actions.synthesize();
       setSynthesis(result);
       setAiState({ busy: false, error: null, cached: result.cached });
+      // Re-read the report so its fingerprint and the new synthesis match.
+      onRefresh();
     } catch (err: unknown) {
       setAiState({ busy: false, error: err instanceof Error ? err.message : "?", cached: null });
     }
   };
+
+  // Plain findings list: the fallback while the issue ledger is unavailable.
+  const renderFindings = (current: AdvisorReport) => (
+    <>
+      <div className="mt-3 flex flex-wrap gap-1.5" role="tablist">
+        {(["all", ...CATEGORIES] as const).map((key) => {
+          const count = key === "all" ? current.findings.length : counts[key] ?? 0;
+          if (key !== "all" && count === 0) return null;
+          const on = category === key;
+          return (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={on}
+              onClick={() => setCategory(key)}
+              className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
+              style={{ background: on ? SAGE.ACCENT : SAGE.SURFACE_ALT, color: on ? "#fff" : "#475569" }}
+            >
+              {key === "all" ? t.all : label(t.category, key)} · {count}
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-3 space-y-3">
+        {visible.length === 0 ? <Empty>{t.noFindings}</Empty> : visible.map((finding) => <FindingCard key={finding.id} finding={finding} lang={lang} />)}
+      </div>
+    </>
+  );
 
   const onQueue = actions
     ? async (id: string) => {
@@ -1262,6 +1319,19 @@ export function StrategyAdvisorView({
             ) : (
               !aiState.error && <p className="mt-1 text-xs text-slate-500">{t.aiNone}</p>
             )}
+            {earlierSynthesis && (
+              <details className="mt-2 text-xs">
+                <summary className="cursor-pointer text-slate-500">
+                  {ti.synthesis.previousTitle} · {new Date(earlierSynthesis.created_at).toLocaleString(lang === "sv" ? "sv-SE" : "en-GB")}
+                </summary>
+                <div className="mt-1 opacity-75">
+                  <p className="text-slate-700">{earlierSynthesis.synthesis.headline[lang] || earlierSynthesis.synthesis.headline.en}</p>
+                  {earlierSynthesis.synthesis.flow_summary && (
+                    <p className="text-slate-600">{earlierSynthesis.synthesis.flow_summary[lang] || earlierSynthesis.synthesis.flow_summary.en}</p>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
 
           <div
@@ -1341,30 +1411,22 @@ export function StrategyAdvisorView({
             </div>
           )}
 
-          <SectionHeader title={t.findingsTitle} count={report.findings.length} />
-          <div className="mt-3 flex flex-wrap gap-1.5" role="tablist">
-            {(["all", ...CATEGORIES] as const).map((key) => {
-              const count = key === "all" ? report.findings.length : counts[key] ?? 0;
-              if (key !== "all" && count === 0) return null;
-              const on = category === key;
-              return (
-                <button
-                  key={key}
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setCategory(key)}
-                  className="rounded-full px-3 py-1 text-xs font-medium transition-colors"
-                  style={{ background: on ? SAGE.ACCENT : SAGE.SURFACE_ALT, color: on ? "#fff" : "#475569" }}
-                >
-                  {key === "all" ? t.all : label(t.category, key)} · {count}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-3 space-y-3">
-            {visible.length === 0 ? <Empty>{t.noFindings}</Empty> : visible.map((finding) => <FindingCard key={finding.id} finding={finding} lang={lang} />)}
-          </div>
+          {apiUrl ? (
+            <>
+              <SectionHeader title={ti.title} />
+              <AdvisorIssuesSection
+                apiUrl={apiUrl}
+                lang={lang}
+                reloadKey={report.generated_at}
+                fallback={renderFindings(report)}
+              />
+            </>
+          ) : (
+            <>
+              <SectionHeader title={t.findingsTitle} count={report.findings.length} />
+              {renderFindings(report)}
+            </>
+          )}
 
           <AgentTable rows={report.agents} />
 

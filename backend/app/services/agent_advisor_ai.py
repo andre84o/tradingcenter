@@ -21,7 +21,7 @@ from app.services.intelligence import parse_json_object
 from app.services.knowledge_bank import canonical_fingerprint, to_json_compatible
 
 
-SYNTHESIS_VERSION = "agent-advisor-ai-synthesis-v3"
+SYNTHESIS_VERSION = "agent-advisor-ai-synthesis-v4"
 AI_ROLE = "advisor"
 AI_USAGE_PURPOSE = "agent_advisor:synthesis"
 MAX_TEXT_CHARS = 1200
@@ -45,6 +45,7 @@ OUTPUT_SCHEMA_TEXT = """{
   "flow_summary": {"sv": "...", "en": "..."},
   "agents": [
     {"agent_id": "<id from report>",
+     "finding_ids": ["<finding id from report the explanation rests on>"],
      "explanation": {"sv": "...", "en": "..."},
      "caveats": [{"sv": "...", "en": "..."}]}
   ],
@@ -57,6 +58,29 @@ OUTPUT_SCHEMA_TEXT = """{
 
 class AdvisorSynthesisError(RuntimeError):
     pass
+
+
+# Tiers that may carry a "proven/verified" wording. Everything else is a
+# pattern or a hypothesis and must not be presented as established fact.
+_ESTABLISHED_TIERS = frozenset({"deterministic", "statistically_supported"})
+_CERTAINTY_WORDS = (
+    "proven",
+    "proves",
+    "verified",
+    "confirmed",
+    "statistically significant",
+    "definitely",
+    "certainly",
+    "bevisad",
+    "bevisat",
+    "bevisar",
+    "verifierad",
+    "verifierat",
+    "bekräftad",
+    "bekräftat",
+    "statistiskt signifikant",
+    "definitivt",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +205,7 @@ def semantic_fingerprint(report: dict[str, Any]) -> str:
 def _compact_finding(finding: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": finding.get("id"),
+        "agent_id": (finding.get("scope") or {}).get("agent_id"),
         "severity": finding.get("severity"),
         "category": finding.get("category"),
         "evidence_tier": finding.get("evidence_tier"),
@@ -275,7 +300,11 @@ def build_synthesis_prompt(report: dict[str, Any]) -> str:
         "recommendations whose evidence_tier is statistically_supported or "
         "deterministic and whose validation has no blockers. Be explicit when "
         "evidence is insufficient. Write every text in both Swedish (sv) and "
-        "English (en). Use only ids that appear in the report. Be brief: each "
+        "English (en). Use only ids that appear in the report. For every agent "
+        "list in finding_ids the ids of the findings your explanation rests on "
+        "(that agent's or system findings). Never call something proven or "
+        "verified unless its evidence_tier is deterministic or "
+        "statistically_supported. Be brief: each "
         "explanation at most two sentences, each caveat and each reason one "
         "short sentence, at most three caveats per agent, and no repetition "
         "between agents.\n"
@@ -306,8 +335,14 @@ def validate_synthesis(
 
     known_agents = {str(agent.get("agent_id")) for agent in report.get("agents") or []}
     known_recs = {str(rec.get("id")) for rec in report.get("recommendations") or []}
+    findings_by_id = {
+        str(finding.get("id")): finding for finding in report.get("findings") or []
+    }
     dropped_agents: list[str] = []
     dropped_recs: list[str] = []
+    dropped_findings: list[str] = []
+    ungrounded_agents: list[str] = []
+    overclaiming_agents: list[str] = []
 
     agents_out = []
     seen_agents: set[str] = set()
@@ -326,9 +361,43 @@ def validate_synthesis(
             for raw in (item.get("caveats") or [])[:MAX_CAVEATS]
             if (cleaned := _clean_text(raw)) is not None
         ]
+        cited: list[str] = []
+        for raw_id in item.get("finding_ids") or []:
+            finding_id = str(raw_id or "")
+            finding = findings_by_id.get(finding_id)
+            scope = (finding or {}).get("scope") or {}
+            # A citation must exist and concern this agent or the system.
+            if finding is None or (
+                scope.get("type") == "agent" and str(scope.get("agent_id")) != agent_id
+            ):
+                dropped_findings.append(finding_id)
+                continue
+            if finding_id not in cited:
+                cited.append(finding_id)
+        grounded = bool(cited)
+        if not grounded:
+            ungrounded_agents.append(agent_id)
+        text = f"{explanation['sv']} {explanation['en']}".lower()
+        established = any(
+            str(findings_by_id[fid].get("evidence_tier") or "deterministic")
+            in _ESTABLISHED_TIERS
+            for fid in cited
+        )
+        unsupported_certainty = (
+            any(word in text for word in _CERTAINTY_WORDS) and not established
+        )
+        if unsupported_certainty:
+            overclaiming_agents.append(agent_id)
         seen_agents.add(agent_id)
         agents_out.append(
-            {"agent_id": agent_id, "explanation": explanation, "caveats": caveats}
+            {
+                "agent_id": agent_id,
+                "explanation": explanation,
+                "caveats": caveats,
+                "cited_finding_ids": cited,
+                "grounded": grounded,
+                "unsupported_certainty": unsupported_certainty,
+            }
         )
 
     priorities_out = []
@@ -372,6 +441,9 @@ def validate_synthesis(
     validation = {
         "dropped_unknown_agent_ids": dropped_agents,
         "dropped_unknown_recommendation_ids": dropped_recs,
+        "dropped_finding_citations": dropped_findings,
+        "agents_without_cited_findings": ungrounded_agents,
+        "agents_with_unsupported_certainty": overclaiming_agents,
         "recommendations_not_ranked": missing_recs,
         "agents_explained": len(agents_out),
         "recommendations_ranked": len(priorities_out),

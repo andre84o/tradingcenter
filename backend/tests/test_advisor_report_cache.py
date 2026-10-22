@@ -136,7 +136,7 @@ def test_unhandled_exception_returns_500_with_cors_for_allowed_origin(monkeypatc
         app.dependency_overrides.clear()
 
 
-def test_report_attaches_latest_synthesis_as_stale_when_fingerprint_differs(monkeypatch) -> None:
+def test_report_never_presents_an_earlier_synthesis_as_current(monkeypatch) -> None:
     class _Repo(_CountingRepository):
         def __init__(self) -> None:
             super().__init__()
@@ -152,13 +152,16 @@ def test_report_attaches_latest_synthesis_as_stale_when_fingerprint_differs(monk
     client = _client(monkeypatch, repository, Settings(_env_file=None, advisor_report_cache_seconds=0))
     try:
         body = client.get("/v1/advisor/report").json()
-        assert body["ai_synthesis"]["id"] == "old"
+        # The synthesis of an earlier diagnosis is kept apart from current.
+        assert body["ai_synthesis"] is None
+        assert body["ai_synthesis_previous"]["id"] == "old"
         assert body["ai_synthesis_stale"] is True
         assert body["semantic_fingerprint"] != "deadbeef"
 
         repository.latest = None
         body = client.get("/v1/advisor/report").json()
         assert body["ai_synthesis"] is None
+        assert body["ai_synthesis_previous"] is None
         assert body["ai_synthesis_stale"] is False
     finally:
         app.dependency_overrides.clear()

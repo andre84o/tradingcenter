@@ -19,8 +19,16 @@ given, and check the listed signal before the next step.
 | PAPER Shadow → Promotion Gate → PENDING activation | `workers/paper_shadow.py` | `tradingcenter-paper-shadow` | `PAPER_SHADOW_ENABLED`, `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED` |
 | Follow-up ledger (both tracks) | `agent_advisor_followup.py` | `tradingcenter-learning` | `ADVISOR_FOLLOWUP_ENABLED` |
 | Daily AI explanation of the report (one Opus call per day at most, only when the diagnosis changed) | `agent_advisor_auto_synthesis.py` | `tradingcenter-learning` | `ADVISOR_AI_AUTO_SYNTHESIS_ENABLED` (+ `ADVISOR_AI_ENABLED`) |
+| Persistent issue ledger: observe issues, verify resolutions, follow linked fix PRs (no AI call, no execution) | `agent_advisor_issue_sync.py` | API (every fresh default-window report) and `tradingcenter-learning` | `ADVISOR_ISSUE_SYNC_ENABLED` (learning worker only; API observation needs migration 101) |
 
 All services read `/etc/tradingcenter/.env`, so one file controls every flag.
+
+The issue ledger, "Analyze with AI", "Generate Prompt" and "Approve Fix" on
+the advisor's issue cards are described in `docs/architecture.md`, "Strategy
+Advisor issue lifecycle". Approving a research action there uses the same
+`queue_recommendation_validation` path as the queue button (it needs
+`ADVISOR_VALIDATION_QUEUE_ENABLED=true` and an approver in
+`ADVISOR_ISSUE_APPROVER_EMAILS`); it adds no autonomy.
 
 ## Prerequisites
 

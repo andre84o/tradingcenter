@@ -149,6 +149,22 @@ class CapabilityRepairGithub:
             }
         return None
 
+    async def get_pull(self, *, number: int) -> dict[str, Any] | None:
+        """One pull request by number (read only; used by the Strategy
+        Advisor to follow a linked fix). Never merges or approves."""
+        pull = await self._request("GET", f"/pulls/{int(number)}")
+        if not pull:
+            return None
+        return {
+            "number": pull.get("number"),
+            "html_url": pull.get("html_url"),
+            "state": pull.get("state"),
+            "draft": pull.get("draft"),
+            "base": ((pull.get("base") or {}).get("ref")),
+            "merged_at": pull.get("merged_at"),
+            "merge_commit_sha": pull.get("merge_commit_sha") if pull.get("merged_at") else None,
+        }
+
     async def contains(self, *, commit: str, release: str) -> bool:
         """True when ``commit`` is an ancestor of (or equal to) ``release``."""
         data = await self._request("GET", f"/compare/{commit}...{release}")

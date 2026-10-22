@@ -3769,9 +3769,9 @@ A separate default-off `champion-health-halt-v1` consumer may set the exact ACTI
 
 **Validation hand-off.** `POST /v1/advisor/recommendations/{id}/queue-validation` is default off (`ADVISOR_VALIDATION_QUEUE_ENABLED=false`). When enabled it persists one post_trade candidate (`created_by=agent-strategy-advisor-v2`, `autonomous_evolution` provenance with the frozen seed parent) and one queued `parameter_genome` evolution run through the existing `enqueue_parameter_run`, idempotent on the hypothesis identity. It executes nothing: the isolated research runner performs the bounded discovery/holdout sweep later under `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED`, and results flow through Evidence Policy, the autonomous challenger bridge, PAPER Shadow and Promotion Gate as for any other hypothesis. There is no automatic genome change, threshold change or promotion.
 
-**AI synthesis (`agent_advisor_ai.py`).** Default off (`ADVISOR_AI_ENABLED=false`). `POST /v1/advisor/ai-synthesis` asks the `advisor` AI role (Claude Opus 5.5 through the shared provider client, budget guard and `ai_usage` with purpose `agent_advisor:synthesis`) to explain the findings and rank the recommendation ids in Swedish and English. The answer is validated against the report: unknown agent or recommendation ids are dropped and recorded, and the result is cached in `agent_advisor_ai_syntheses` by a semantic fingerprint of findings, root causes and recommendation states, so one unchanged situation costs one call. The deterministic report remains the source of truth; the synthesis has no authority of any kind.
+**AI synthesis (`agent_advisor_ai.py`).** Default off (`ADVISOR_AI_ENABLED=false`). `POST /v1/advisor/ai-synthesis` asks the `advisor` AI role (Claude Opus 5.5 through the shared provider client, budget guard and `ai_usage` with purpose `agent_advisor:synthesis`) to explain the findings and rank the recommendation ids in Swedish and English. The answer is validated against the report: unknown agent or recommendation ids are dropped and recorded; since `agent-advisor-ai-synthesis-v4` (2026-10-22) every agent explanation also lists the `finding_ids` it rests on, citations of unknown findings or of another agent's findings are dropped (`dropped_finding_citations`), an explanation without a valid citation is marked `grounded=false`, and "proven/verified" wording without a deterministic or statistically supported cited finding is marked `unsupported_certainty` (the dashboard shows both warnings). The result is cached in `agent_advisor_ai_syntheses` by a semantic fingerprint of findings, root causes and recommendation states, so one unchanged situation costs one call. The deterministic report remains the source of truth; the synthesis has no authority of any kind.
 
-**Automatic daily synthesis (`agent_advisor_auto_synthesis.py`).** Default off (`ADVISOR_AI_AUTO_SYNTHESIS_ENABLED=false`, requires `ADVISOR_AI_ENABLED` and `LEARNING_ENABLED`). `tradingcenter-learning.service` builds the report once per `ADVISOR_AI_AUTO_SYNTHESIS_INTERVAL_HOURS` (24), computes the semantic fingerprint and, when no synthesis exists for it, makes one `advisor`-role call through the same `synthesize_advisor_report` path as the dashboard button, into the same cache table. Bounds: no call on an unchanged fingerprint, none while the report is `INCOMPLETE`, at most one call per interval measured from the newest stored synthesis (so the cap survives restarts), and the provider budget guard. The dashboard shows the stored synthesis automatically because `GET /v1/advisor/report` attaches it. Each non-idle cycle logs `[learning] advisor_auto_synthesis status=… calls=… cost_usd=…`. `GET /v1/advisor/report` also returns the report's own `semantic_fingerprint`, so the dashboard can compare it with the attached synthesis: the Strategy Advisor header shows "Explained HH:MM" (not clickable) while they match, and only turns into a clickable "New diagnosis, explain" control (one Opus call) when the diagnosis has changed since the stored synthesis or no synthesis exists yet. The report's own refresh control is an "Updated HH:MM" indicator; the report polls itself every two minutes. When no synthesis matches the current fingerprint the API attaches the newest stored one with `ai_synthesis_stale=true`, so the last explanation stays visible under the stale indicator instead of disappearing. The fingerprint (`agent-advisor-ai-synthesis-v3`) buckets the rolling-window numbers it includes (BUY request and approved-entry counts by order of magnitude, P&L and friction to whole dollars, win rate to 5 points, max score to 0.1) because in production on 2026-10-20 the exact values changed the key three times in a few hours without a single closed trade; classification, blockers, gate state, evidence tiers, recommendation ids and their validation state remain exact.
+**Automatic daily synthesis (`agent_advisor_auto_synthesis.py`).** Default off (`ADVISOR_AI_AUTO_SYNTHESIS_ENABLED=false`, requires `ADVISOR_AI_ENABLED` and `LEARNING_ENABLED`). `tradingcenter-learning.service` builds the report once per `ADVISOR_AI_AUTO_SYNTHESIS_INTERVAL_HOURS` (24), computes the semantic fingerprint and, when no synthesis exists for it, makes one `advisor`-role call through the same `synthesize_advisor_report` path as the dashboard button, into the same cache table. Bounds: no call on an unchanged fingerprint, none while the report is `INCOMPLETE`, at most one call per interval measured from the newest stored synthesis (so the cap survives restarts), and the provider budget guard. The dashboard shows the stored synthesis automatically because `GET /v1/advisor/report` attaches it. Each non-idle cycle logs `[learning] advisor_auto_synthesis status=… calls=… cost_usd=…`. `GET /v1/advisor/report` also returns the report's own `semantic_fingerprint`, so the dashboard can compare it with the attached synthesis: the Strategy Advisor header shows "Explained HH:MM" (not clickable) while they match, and only turns into a clickable "New diagnosis, explain" control (one Opus call) when the diagnosis has changed since the stored synthesis or no synthesis exists yet. The report's own refresh control is an "Updated HH:MM" indicator; the report polls itself every two minutes. `ai_synthesis` is only ever the synthesis of the current fingerprint. When none matches, the newest stored one is returned separately as `ai_synthesis_previous` (with `ai_synthesis_stale=true` for compatibility) and the dashboard shows it collapsed as "Earlier AI explanation (for a previous diagnosis, not current)"; its agent explanations and priorities are never shown on the agent cards. A result the dashboard keeps in local state from the button counts only while its fingerprint equals the report's (`currentSynthesis` in `app/dashboard/advisor-issues-model.ts`), and the report is re-read after the click (fixed 2026-10-22: before, the newest synthesis of an earlier diagnosis and an old local result were shown as current). The fingerprint (`agent-advisor-ai-synthesis-v4`) buckets the rolling-window numbers it includes (BUY request and approved-entry counts by order of magnitude, P&L and friction to whole dollars, win rate to 5 points, max score to 0.1) because in production on 2026-10-20 the exact values changed the key three times in a few hours without a single closed trade; classification, blockers, gate state, evidence tiers, recommendation ids and their validation state remain exact.
 
 **Database.** Migration 077 widens `agents_execution_halt_reason_check` to the exact `CHAMPION_HEALTH_DEGRADED_V1:<sha256>` shape that `champion-health-halt-v1` writes, which the original constraint rejected. Migration 078 adds the synthesis cache table.
 
@@ -3852,6 +3852,163 @@ TradingCenter's learning, research and self-repair serve one purpose: long-term 
 **Learning from the economic result.** The follow-up ledger stores, per tested hypothesis, `economic_result` from the persisted holdout comparison (`improved_net_return_and_risk`, `higher_return_with_disproportionate_risk`, `did_not_improve_net_return`, `insufficient_evidence`) with per-symbol return, drawdown, risk-adjusted and loss-window deltas, and the lesson `not_better_risk_adjusted` where it applies.
 
 **UI.** Each agent card shows an economics block: current economic problem and metrics, the value of trades passed on, why the system wants a change and what it expects, the required proof, the tested result for net return and risk, what was learned, and the next step.
+
+## Strategy Advisor issue lifecycle
+
+Status (2026-10-22): implemented on branch `claude/upbeat-cannon-gf95o8`
+with migration `101_agent_advisor_issues.sql`; not yet deployed or
+migrated on the VPS.
+
+The advisor report is recomputed from current evidence, so a finding used to
+disappear as soon as its window moved or a source was down. The issue ledger
+(`agent_advisor_issues.py`, `agent_advisor_issue_repository.py`) keeps one
+persistent issue per finding identity and drives one chain: problem →
+evidence → AI analysis → prompt/proposal → approval → action → test →
+verified resolution → history. It is a layer on the existing advisor, the
+Capability Center's reusable pieces and the existing research chain, not a
+second diagnosis engine or repair engine.
+
+**Identity.** `issue_identity` hashes problem type (finding code), scope
+type, agent id, component/unit, symbol, candidate, recommendation key and,
+for agents, `strategy_version_id` and `genome_fingerprint`. A repeated
+diagnosis updates the same row (`observation_count`, `last_observed_at`);
+concurrent syncs are serialized by a transaction-scoped advisory lock and a
+unique `issue_key`. Positive or contextual findings (`agent_profitable`,
+`historical_strategy_outcomes_excluded`, `worker_health_unobservable`) are
+not issues.
+
+**Evidence.** Each issue carries an evidence label, separate from severity:
+`VERIFIED` (read from persisted state or computed from the genome: workers,
+schema, settings, halts, reachability), `OBSERVED` (a pattern with an
+indicative or statistically supported tier), `HYPOTHESIS` (pipeline and
+hypothesis findings), `INSUFFICIENT_EVIDENCE` (observation tier, or the
+agent is below the outcome/decision floor even when the finding is
+critical) and `STALE` (not observed for 24 h). `data_completeness` lists
+unavailable report sections, the window, row caps, excluded older-strategy
+outcomes, legacy genomes and statistical tiers.
+
+**Statuses.** `OPEN`, `ANALYZING` (an AI call in progress; a marker older
+than 10 minutes is released), `AWAITING_APPROVAL` (an approvable action
+without blockers), `FIX_PENDING`, `FIX_IN_PROGRESS`, `VERIFYING`,
+`RESOLVED_VERIFIED`, `REOPENED`, `BLOCKED`. `presence` says what the latest
+report showed: `observed`, `clean` (the healthy condition was observed),
+`not_observed` (absent, not proof), `source_unavailable`, `superseded` (the
+agent left or its strategy version changed; the issue is kept, never
+resolved, and listed under "Superseded").
+
+**Verification.** `probe` defines, per problem type, what positive evidence
+looks like: the unit healthy in systemd, the source fresh, the component
+contributing, the budget not blocked, the evidence section available,
+approved entries after new BUY requests (Risk Guard), executed fills after
+approvals, sufficient decisions with the finding absent (reachability), a
+different inactivity classification, or for profitability findings at least
+10 closed outcomes **and** 5 new current-strategy outcomes since the issue
+was last seen (a finding that only left the 30-day window proves nothing).
+Problem types without a probe never resolve on their own. Two clean
+observations at least one hour apart are required for `RESOLVED_VERIFIED`;
+a missing source, a PR, a merge, a queued job or an AI answer never closes
+an issue. A problem observed again during `VERIFYING` fails the
+verification; after `RESOLVED_VERIFIED` it reopens the same issue
+(`reopen_count + 1`, history kept). The operator can reopen a resolved or
+superseded issue by hand.
+
+**Routing (`route_for`, `plan_action`).** Only three routes have an approval,
+and the card shows exactly what it will do before the click:
+
+| Problem kind | Route | What happens |
+| --- | --- | --- |
+| Strategy parameters, losing strategy or inactive agent **with** a queueable advisor recommendation | `research_validation` | Approval queues that recommendation through `queue_recommendation_validation` (Research Runner: Replay → purged walk-forward → Regime Safety → Evidence Policy → challenger → PAPER Shadow → Promotion Gate). Queue states move the issue to `FIX_PENDING`/`FIX_IN_PROGRESS`; a rejected/failed run fails the action (`OPEN`); a validated one is `VERIFYING` / `research_supported_awaiting_strategy_activation`, because Champion activation stays a separate operator decision. |
+| Code defect (`halt_reason_constraint_mismatch`, `normalization_gate_integrity`) | `code_change` | Approval records the plan and the SHA-256 of the generated prompt; the change is made with Claude Code in a reviewed pull request, linked with "Link pull request". The Capability Center's hard repair policy (`approved_files_for_plan`) is reused unchanged: the advisor's own and every shared trading module are outside it, so no automatic AI code repair is dispatched. With `CAPABILITY_REPAIR_GITHUB_TOKEN` the learning worker follows the PR read-only (open → merged → contained in the running release) and the issue then waits for observations; a problem still observed after the grace period fails the action (`problem_persists_after_deploy`). Nothing merges or deploys. |
+| Broken service (workers, freshness, components, execution flow, evidence source errors) | `service_repair_plan` | Approval records the plan; the operator performs it with the existing release and worker procedures; no command is executed. |
+| Losing strategy without a queueable hypothesis | `learning_analysis` | Tracked: Learning Analyzer track and strategy validation. No approval. |
+| Inactive agent / parameters without a queueable hypothesis | `inactivity_learning` | Tracked: Root Cause + Inactivity Learning hand-off. No approval. |
+| Missing evidence | `evidence_collection` | Waits for the existing collection (learning outcomes, forward labels). No approval. |
+| Risk Guard block, halt, configuration or budget | `manual_decision` | `BLOCKED` / `separate_manual_decision_required`. The advisor cannot change Risk Guard, flags or budgets. |
+| Agent issue caused by an unavailable component, an already queued/running hypothesis, pipeline findings | `link_existing` | Linked to the existing issue or run (`duplicate_of_key`, `linked`). |
+
+Every approval binds the `action_fingerprint` (route, issue, evidence
+fingerprint, steps, recommendation and hypothesis identity) and the
+`evidence_fingerprint`; a changed evidence or plan is refused as stale, a
+rejected plan is never offered again, a partial unique index keeps one open
+action per issue (double clicks and concurrent approvals end with one
+action), and every decision is an append-only event with the operator's id
+and e-mail. Authorization is on the backend: `ADVISOR_ISSUE_APPROVER_EMAILS`
+(empty allows no one). No table can carry execution authority
+(`execution_authority = false`, `merge_allowed = false` check constraints).
+
+**AI analysis (`agent_advisor_issue_ai.py`).** "Analyze with AI" reuses the
+existing `advisor` role (same provider, model, kill switch
+`ADVISOR_AI_ENABLED`, budget guard; `ai_usage` purpose
+`agent_advisor:issue_analysis`); no model or price was changed. The cheaper
+DeepSeek Flash `capability_diagnosis` role was considered but not adopted
+without a comparison (`backend/scripts/compare_macro_models.py` style); the
+per-issue payload is small (bounded to 12 000 characters). Input is the
+issue's facts (observed values with codes), linked references, the planned
+route and the files. The answer is validated: cited facts, "already handled
+in" references and files must be supplied ones; the certainty is capped by
+the evidence label (`VERIFIED` → verified, `OBSERVED`/`HYPOTHESIS` →
+probable, otherwise unknown) and is unknown without a supported fact;
+certainty wording on an unverified cause and a "handled" claim without a
+reference are flagged. Invalid or truncated answers are stored as `invalid`
+and never shown. A valid analysis is reused for the same evidence
+fingerprint; at most `ADVISOR_ISSUE_AI_MAX_CALLS_PER_ISSUE_PER_DAY` (3,
+invalid answers included) calls per issue per 24 h. Only an analysis of the
+current evidence is "current"; an older one is shown separately as earlier
+analysis.
+
+**Prompt (`agent_advisor_issue_prompt.py`).** "Generate Prompt" builds an
+English Claude Code prompt deterministically: problem, scope, evidence
+label and completeness, where it was classified and the files to read, the
+observed facts, linked work, expected behaviour, the planned route and
+steps, the current AI analysis quoted as data, previous actions, the
+repository's safety rules, and tests and acceptance criteria. Free text is
+redacted with the Capability Center's `redact`.
+
+**Where it runs.** No new worker or timer. The API observes the ledger
+whenever it builds a fresh default-window (24 h / 30 d) report, i.e. at
+most once per `ADVISOR_REPORT_CACHE_SECONDS` while the dashboard is open
+(best effort: a missing migration only sets `report.issue_ledger.available
+= false`). With `ADVISOR_ISSUE_SYNC_ENABLED=true` (default false, requires
+`LEARNING_ENABLED`) `tradingcenter-learning.service` also observes once per
+`ADVISOR_ISSUE_SYNC_INTERVAL_MINUTES` (60) and follows at most five linked
+PRs per cycle, each at most every 10 minutes (log line
+`[learning] advisor_issue_sync …`). No GitHub Actions run is started.
+
+**Endpoints.**
+
+| Method | Path | Effect |
+| --- | --- | --- |
+| GET | `/v1/advisor/issues?bucket=active\|resolved\|superseded\|all` | issues with evidence, proposed action, open action, current/previous analysis and the buttons the caller may use; summary; permissions |
+| GET | `/v1/advisor/issues/{id}` | the issue plus its events, analyses and actions |
+| GET | `/v1/advisor/issues/{id}/prompt` | deterministic prompt and its SHA-256 |
+| POST | `/v1/advisor/issues/{id}/analyze` | one `advisor`-role analysis or the stored one |
+| POST | `/v1/advisor/issues/{id}/approve` | approve exactly the shown action (approvers only, idempotent) |
+| POST | `/v1/advisor/issues/{id}/reject` | reject the shown plan (approvers only) |
+| POST | `/v1/advisor/issues/{id}/link-pr` | link the pull request of an approved code action (approvers only) |
+| POST | `/v1/advisor/issues/{id}/reopen` | reopen a resolved or superseded issue (approvers only) |
+
+**Overlap review (2026-10-22).** The advisor already composes Root Cause,
+Self Diagnosis, Inactivity Learning, the Learning Analyzer summaries and the
+economic case; Capability Center diagnoses research capability gaps, which
+no advisor finding covers; Strategy Lab and Autonomous Strategy Evolution
+own candidates. None of them persisted advisor problems or verified their
+resolution, so nothing was removed. Reused instead of rebuilt: the advisor
+findings and recommendations, `queue_recommendation_validation` and the
+follow-up ledger, the `advisor` AI role and its budget guard, the
+Capability Center's redaction, hard repair policy, GitHub client
+(`get_pull` was added, read-only) and release-SHA detection, the Strategy
+Lab approver check. On the dashboard the issue cards replace the plain
+findings list (the same findings were otherwise shown twice); the list
+remains as the fallback while the ledger is unavailable.
+
+**Tests.** `backend/tests/test_agent_advisor_issues.py` (identity, labels,
+routing, probes, lifecycle, AI validation, prompt, synthesis grounding,
+settings), `test_agent_advisor_issue_repository.py` (PostgreSQL: no
+duplicates under concurrent syncs, one action under concurrent approvals,
+rejection, analysis marker, reopen), `test_agent_advisor_issue_api.py`
+(authorization, stale decisions, research/code/service routes, PR
+follow-up, AI cache, failures and the daily cap) and
+`app/dashboard/advisor-issues-model.test.ts` (`npm test`).
 
 ## Portfolio period P&L (dashboard)
 
