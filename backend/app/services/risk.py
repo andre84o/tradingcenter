@@ -405,7 +405,8 @@ def evaluate_risk(
         "min_confidence",
         "0.35",
     )
-    if confidence < min_confidence:
+    # Agent #1's own entry_threshold is her only signal-confidence gate.
+    if confidence < min_confidence and not autonomous:
         return reject("confidence_below_threshold")
 
     if autonomous:

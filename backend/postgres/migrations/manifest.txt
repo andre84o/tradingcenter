@@ -97,3 +97,4 @@
 103_research_validation_batches.sql
 104_research_robustness_reports.sql
 105_agent1_autonomous_trader.sql
+106_autonomous_trader_independent_cycles.sql

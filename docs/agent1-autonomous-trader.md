@@ -46,15 +46,16 @@ For her, and only her (`backend/app/services/autonomous_trader.py`,
   not apply.
 - **Shared AI budget pause** (`ai_budget_paused`): pauses shared AI calls, not
   her entries.
-- **Intelligence outputs**: she reads none of them. The colony still needs at
-  least one completed intelligence run as its cycle key (`agent_cycles`); she
-  never uses its content.
-- **Global minimum AI confidence**: her `min_confidence` applies to her own
-  signal's confidence, and is a parameter she controls.
+- **Intelligence outputs and completed Intelligence runs**: neither is needed.
+  Her independent `agent_cycles` row uses a Quant-input fingerprint and a
+  NULL Intelligence FK (migration 106), with Quant provenance on the decision.
+  Other agents still require a completed Intelligence run.
+- **Extra signal-confidence gate**: Risk Guard skips the separate
+  `confidence_below_threshold` check for her only; her own score and
+  `entry_threshold` still determine entries.
 
-Still required, unchanged: fresh closed-candle Quant snapshots for every
-configured `QUANT_TIMEFRAMES` (otherwise the whole colony cycle stops), a
-fresh market reference for entries (`market_data_stale` /
+Still required: her own closed-candle Quant inputs (missing data HOLDs for
+the affected symbol, not the whole colony), a fresh market reference for entries (`market_data_stale` /
 `market_data_freshness_unknown`), Bid/Ask fills, cash, positions, equity,
 lifecycle state, `execution_halted`, the colony limits when enabled, the
 `paper_entry_pause` barrier, protective stops/targets/max hold and full audit.
@@ -77,15 +78,17 @@ optional `min_volume_ratio`. SELL when `score ≤ −exit_threshold` and
 `exit_on_signal=true`. A missing weighted timeframe or invalid genome HOLDs.
 
 G0 is bootstrapped once by the colony from her current seed genome
-(`bootstrap_genome_from_seed`): same thresholds, timeframes, filters, stop,
-target and cooldown; all shared-AI keys dropped; rsi/macd/momentum/vwap at
+(`bootstrap_genome_from_seed`): same thresholds, timeframes, primary/confirmation
+filters, stop, target and cooldown, but not the inherited 4h bullish filter.
+Already-persisted G0 rows ignore the old 4h gate unless that rule has
+`enabled=true`; future validated genomes can opt in. Shared-AI keys dropped; rsi/macd/momentum/vwap at
 equal weight; risk values clamped down to the policy.
 
 ### Parameters she may change (bounds in `NUMERIC_BOUNDS`)
 
 | Parameter | Range |
 | --- | --- |
-| `entry_threshold`, `exit_threshold`, `min_confidence` | 0.10–0.90, 0.05–0.90, 0.05–0.90 |
+| `entry_threshold`, `exit_threshold`, `min_confidence` (retained for G0 compatibility, no entry veto) | 0.10–0.90, 0.05–0.90, 0.05–0.90 |
 | `indicator_weights.*` (selection = weight > 0) | 0–3 |
 | `timeframe_weights.{1,5,15,60}` | 0–1 |
 | `primary_timeframe`, `confirmation_timeframes`, `higher_timeframe_entry_filter`, `min_volume_ratio` | allowed timeframes; 0.5–3.0 |
@@ -223,18 +226,21 @@ written.
 
 1. Done 2026-10-22: `105_agent1_autonomous_trader.sql` applied with the
    explicit ledger procedure (GitHub "Deploy VPS" `migrate` mode).
-2. Release colony, learning, research-runner and API from a pinned release
+2. Apply `106_autonomous_trader_independent_cycles.sql` BEFORE switching
+   the Colony worker to this release. It makes the cycle Intelligence FK
+   nullable while preserving the foreign key for other agents.
+3. Release colony, learning, research-runner and API from a pinned release
    (`docs/staged-backend-release.md`).
-3. Look up her id: `select id, agent_number, lineage, generation from
+4. Look up her id: `select id, agent_number, lineage, generation from
    public.agents where agent_number = 1;` and confirm it is
    `conservative-day` G0.
-4. In `/etc/tradingcenter/.env`: `AGENT1_AUTONOMOUS_TRADER_ENABLED=true`,
+5. In `/etc/tradingcenter/.env`: `AGENT1_AUTONOMOUS_TRADER_ENABLED=true`,
    `AGENT1_AUTONOMOUS_TRADER_AGENT_ID=<uuid>`, optionally
    `AGENT1_AUTONOMOUS_LEARNING_ENABLED=true` and
    `AGENT1_AUTONOMOUS_VALIDATION_ENABLED=true`; restart the services that
    read them (colony, learning, research-runner). The Champion activation
    script reads the same env file, so the guard applies to it as well.
-5. Verify: `strategy_snapshot->'autonomous_trader'` on her decisions,
+6. Verify: `strategy_snapshot->'autonomous_trader'` on her decisions,
    `audit_snapshot->'autonomous_risk_policy'` on her risk evaluations, and
    `scripts/autonomous_trader_generation.py status`.
 

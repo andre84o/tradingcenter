@@ -106,7 +106,7 @@ def _d(value: Any, default: str = "0") -> Decimal:
 
 def _runtime_decision_context(
     *,
-    intelligence_run_id: str,
+    intelligence_run_id: str | None,
     quant_context: dict[str, Any],
 ) -> dict[str, Any]:
     snapshot_refs: list[dict[str, Any]] = []
@@ -1395,17 +1395,22 @@ async def run_once() -> None:
             flush=True,
         )
 
-    intelligence_run = (
-        await intelligence.get_latest_completed_run()
-    )
-    if intelligence_run is None:
+    # Agent #1 needs independent Quant evidence, not a completed AI run.
+    # Preserve the shared Intelligence prerequisite for every other agent.
+    try:
+        shared_intelligence_run = await intelligence.get_latest_completed_run()
+    except Exception as exc:  # noqa: BLE001 - independently continue Agent #1
         print(
-            "[colony] no completed intelligence run",
+            "[colony] shared intelligence unavailable "
+            f"error={type(exc).__name__}: {exc}",
             flush=True,
         )
-        return
-
-    run_id = str(intelligence_run["id"])
+        shared_intelligence_run = None
+    run_id = (
+        str(shared_intelligence_run["id"])
+        if shared_intelligence_run is not None
+        else None
+    )
     runtime_quant_context = await intelligence.get_latest_quant_snapshots(
         exchange=exchange,
         symbols=settings.market_data_symbol_list,
@@ -1417,43 +1422,56 @@ async def run_once() -> None:
         for interval in settings.quant_timeframe_list
         if str(interval) not in runtime_quant_context.get(symbol, {})
     ]
+    shared_inputs_ready = (
+        shared_intelligence_run is not None and not missing_runtime_quant
+    )
+    if shared_intelligence_run is None:
+        print("[colony] no completed shared intelligence run", flush=True)
     if missing_runtime_quant:
         print(
-            "[colony] fresh quant context unavailable "
+            "[colony] shared quant context unavailable "
             f"missing={','.join(missing_runtime_quant)}",
             flush=True,
         )
-        return
-
     intelligence_run = {
-        **intelligence_run,
+        **(shared_intelligence_run or {
+            "id": None,
+            "final_decisions": {},
+            "total_ai_cost_usd": Decimal("0"),
+        }),
         "quant_context": runtime_quant_context,
     }
     cycle_now = utc_now()
     knowledge_evidence, knowledge_unavailable = await _knowledge_evidence(
         settings
     )
-    agent_intelligence_runs = await _research_history_intelligence_runs(
-        agents=agents,
-        intelligence_run=intelligence_run,
-        symbols=settings.market_data_symbol_list,
-        exchange=exchange,
-        runtime_history_candles=settings.quant_history_candles,
-        min_candles=settings.quant_min_candles,
-        settings=settings,
-        now=cycle_now,
+    agent_intelligence_runs = (
+        await _research_history_intelligence_runs(
+            agents=agents,
+            intelligence_run=intelligence_run,
+            symbols=settings.market_data_symbol_list,
+            exchange=exchange,
+            runtime_history_candles=settings.quant_history_candles,
+            min_candles=settings.quant_min_candles,
+            settings=settings,
+            now=cycle_now,
+        )
+        if shared_inputs_ready else {}
     )
-    await _update_research_trailing_stops(
-        repository=colony,
-        agents=agents,
-        quant_context=runtime_quant_context,
-        exchange=exchange,
-        now=cycle_now,
-        agent_quant_contexts={
-            agent_id: run["quant_context"]
-            for agent_id, run in agent_intelligence_runs.items()
-        },
-    )
+    if shared_inputs_ready:
+        # The legacy agents retain their existing shared-data precondition.
+        # Without it, do not update their research trailing stops.
+        await _update_research_trailing_stops(
+            repository=colony,
+            agents=agents,
+            quant_context=runtime_quant_context,
+            exchange=exchange,
+            now=cycle_now,
+            agent_quant_contexts={
+                agent_id: run["quant_context"]
+                for agent_id, run in agent_intelligence_runs.items()
+            },
+        )
     cycle_intelligence_run = intelligence_run
     runtime_decision_context = _runtime_decision_context(
         intelligence_run_id=run_id,
@@ -1480,15 +1498,34 @@ async def run_once() -> None:
     births = 0
 
     for agent in agents:
+        is_independent_agent1 = resolve_autonomous_trader_identity(
+            agent=agent,
+            settings=settings,
+        )["matched"]
+        if not is_independent_agent1 and not shared_inputs_ready:
+            continue
+        # A dedicated fingerprint on her closed-candle Quant context; the
+        # NULL Intelligence FK requires migration 106 before this release.
+        agent_run_id = None if is_independent_agent1 else run_id
+        agent_decision_context = (
+            _runtime_decision_context(
+                intelligence_run_id=None,
+                quant_context=runtime_quant_context,
+            )
+            if is_independent_agent1
+            else runtime_decision_context
+        )
         cycle_claim = await colony.claim_cycle(
             agent_id=agent["id"],
-            intelligence_run_id=run_id,
+            intelligence_run_id=agent_run_id,
             decision_context_fingerprint=(
-                runtime_decision_context[
+                agent_decision_context[
                     "decision_context_fingerprint"
                 ]
             ),
-            allocated_ai_cost_usd=allocated_cost,
+            allocated_ai_cost_usd=(
+                Decimal("0") if is_independent_agent1 else allocated_cost
+            ),
         )
         if cycle_claim is None:
             continue
@@ -1915,7 +1952,7 @@ async def run_once() -> None:
                     strategy_score=signal.score,
                     strategy_snapshot={
                         **signal.snapshot,
-                        "runtime_decision_context": runtime_decision_context,
+                        "runtime_decision_context": agent_decision_context,
                         "paper_experiment_runtime": (
                             experiment_runtime_audit
                         ),
@@ -1935,7 +1972,7 @@ async def run_once() -> None:
                             ),
                         },
                     },
-                    intelligence_run_id=run_id,
+                    intelligence_run_id=agent_run_id,
                     market_snapshot={
                         **market_reference,
                         "position_quantity": (
@@ -2099,7 +2136,7 @@ async def run_once() -> None:
             await colony.complete_cycle(
                 agent_id=agent["id"],
                 decision_context_fingerprint=(
-                    runtime_decision_context[
+                    agent_decision_context[
                         "decision_context_fingerprint"
                     ]
                 ),
@@ -2109,7 +2146,7 @@ async def run_once() -> None:
             await colony.fail_cycle(
                 agent_id=agent["id"],
                 decision_context_fingerprint=(
-                    runtime_decision_context[
+                    agent_decision_context[
                         "decision_context_fingerprint"
                     ]
                 ),
