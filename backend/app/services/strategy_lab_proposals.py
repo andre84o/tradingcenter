@@ -1108,6 +1108,7 @@ def learning_view(row: dict[str, Any]) -> dict[str, Any]:
         "volatility_states_worked": analysis.get("volatility_states_worked") or [],
         "volatility_states_failed": analysis.get("volatility_states_failed") or [],
         "overfitting": analysis.get("overfitting") or [],
+        "research_analyses": analysis.get("research_analyses"),
         "evidence_status": row.get("evidence_status"),
         "created_at": _iso(row.get("created_at")),
     }

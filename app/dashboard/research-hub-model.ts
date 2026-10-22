@@ -1,5 +1,5 @@
 // Research Hub: pure data mapping for the queue job cards, the start form
-// and the approve call. No React and no imports, so `node --test` runs it
+// and the approve call. No React and no runtime imports, so `node --test` runs it
 // without a bundler (app/dashboard/research-hub-model.test.ts).
 //
 // The backend owns the test rules (app/services/research_test_profiles.py):
@@ -7,6 +7,15 @@
 // only chooses a profile and a symbol, and every button only appends to the
 // Test-Robot queue; the nightly robot runs the tests. "Kör nu" asks for an
 // immediate run: the API marks the job and systemd starts the robot.
+
+// Type-only import: erased at runtime, so `node --test` still needs no bundler.
+import type {
+  AiAnalysisBasis,
+  AiProposalBasis,
+  AiRisk,
+  AnalysisComparison,
+  ResearchAnalysis,
+} from "./research-analysis-model.ts";
 
 /** One research profile as GET /v1/research/profiles returns it. */
 export type HubProfile = {
@@ -429,6 +438,8 @@ export type BatchComparison = {
   verdict: "improved" | "worse" | "mixed" | "insufficient_evidence" | "not_comparable" | string;
   development: Record<string, { child: string | number | null; parent: string | number | null; delta: string | null }>;
   needs_verification: boolean;
+  /** CVaR, stress and regime evidence of child and parent (absent on older APIs). */
+  analyses?: AnalysisComparison | null;
 };
 
 export type BatchGeneration = {
@@ -461,11 +472,22 @@ export type HubBatch = {
     aggregate: BatchAggregate;
     gate: { available: boolean; eligible?: boolean; reason?: string; window_count?: number } | null;
     evidence: { classification: string; reasons: string[] };
+    /** CVaR, liquidity stress and regime performance of the development
+     *  blocks; null until the whole planned run finished (absent on older APIs). */
+    analysis?: ResearchAnalysis | null;
   };
   holdout: { entry_id: string; status: string; metrics: BatchBlockMetrics | null; used_for_ai: false } | null;
   holdout_skipped?: string | null;
   analysis_ready: boolean;
-  analysis: { status: string; explanation?: string; reason?: string } | null;
+  analysis: {
+    status: string;
+    explanation?: string;
+    reason?: string;
+    /** What the AI read and cited (research-batch-proposal-v2). */
+    analysis_basis?: AiAnalysisBasis | null;
+    risks?: AiRisk[] | null;
+    proposals?: AiProposalBasis[] | null;
+  } | null;
   proposals: BatchProposal[];
   parent_comparison: BatchComparison | null;
   lineage: {

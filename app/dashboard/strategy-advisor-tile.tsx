@@ -26,6 +26,8 @@ import {
 } from "./sage-live-tiles";
 import { SAGE, num, signUsd, toneColor } from "./sage-ui";
 import { AdvisorIssuesSection } from "./strategy-advisor-issues";
+import { AdvisorResearchStrategies } from "./research-analysis";
+import type { AdvisorResearchAnalyses } from "./research-analysis-model";
 import { currentSynthesis, previousSynthesis } from "./advisor-issues-model";
 
 type LocalText = { sv: string; en: string };
@@ -364,6 +366,9 @@ export type AdvisorReport = {
   agents: AdvisorAgentRow[];
   recommendations: Recommendation[];
   hypothesis_outcomes?: HypothesisOutcome[];
+  /** Research strategies by market regime, tail risk and liquidity stress
+   *  (development blocks only); absent on older APIs. */
+  research_strategy_analyses?: AdvisorResearchAnalyses | null;
   autonomy?: AutonomyStatus | null;
   /** Only ever the synthesis of this exact diagnosis. */
   ai_synthesis: AiSynthesis | null;
@@ -1087,6 +1092,7 @@ export function StrategyAdvisorView({
 }) {
   const t = useT().advisor;
   const da = useT().dashboard.advisor;
+  const ra = useT().researchAnalysis;
   const { lang } = useLang();
   const [category, setCategory] = useState<Category | "all">("all");
   // Open/closed is a per-browser convenience; closed shows only the header.
@@ -1425,6 +1431,16 @@ export function StrategyAdvisorView({
             <>
               <SectionHeader title={t.findingsTitle} count={report.findings.length} />
               {renderFindings(report)}
+            </>
+          )}
+
+          {report.research_strategy_analyses && (
+            <>
+              <SectionHeader
+                title={ra.advisor.title}
+                count={report.research_strategy_analyses.profiles?.length ?? 0}
+              />
+              <AdvisorResearchStrategies analyses={report.research_strategy_analyses} />
             </>
           )}
 

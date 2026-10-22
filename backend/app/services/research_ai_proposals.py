@@ -81,28 +81,86 @@ class ResearchProposalError(RuntimeError):
     pass
 
 
-BATCH_PROPOSAL_VERSION = "research-batch-proposal-v1"
+BATCH_PROPOSAL_VERSION = "research-batch-proposal-v2"
 BATCH_SYSTEM_PROMPT = (
     "Du analyserar en avslutad historisk valideringskörning av en "
     "tradingstrategi för en utvecklare. Svara på svenska, kort och konkret. "
     "Använd bara siffror som finns i datan. För få affärer eller saknad data "
-    "är otillräcklig evidens, inte bevis för att strategin är olönsam. Svara "
-    "som ett JSON-objekt: "
+    "är otillräcklig evidens, inte bevis för att strategin är olönsam. En "
+    "analys med status insufficient_evidence eller unavailable får inte "
+    "användas som stöd, och ett gynnsamt CVaR betyder aldrig att strategin "
+    "är säker. Svara som ett JSON-objekt: "
     '{"forklaring": "<varför strategin fungerar eller misslyckas>", '
+    '"risker": [{"risk": "<identifierad risk, med stöd i datan>", '
+    '"analys": "<risk|likviditet|regim|resultat>"}], '
     '"forslag": [{"parameter": "<ett namn ur listan>", "nytt_varde": <tal>, '
-    '"motivering": "<varför, med stöd i datan>"}]}. '
-    "Listan får vara tom om underlaget inte stöder någon ändring."
+    '"motivering": "<varför, med stöd i datan>", '
+    '"analyser": ["<risk|likviditet|regim|resultat>"]}]}. '
+    "Listorna får vara tomma om underlaget inte stöder något."
 )
 BATCH_PROMPT_TEMPLATE = (
     "Här är resultatet av utvecklings- och valideringsblocken (holdout-"
     "perioden är låst och ingår inte): {data}. Förklara varför strategin "
     "fungerar eller misslyckas, per block och sammantaget: affärer, "
     "nettoresultat, avgifter och slippage, drawdown, riskjusterad avkastning "
-    "och marknadsregimer. Föreslå högst {max_count} separata, motiverade "
+    "och marknadsregimer. \"analyses\" innehåller tre deterministiska "
+    "analyser av samma block: risk (historisk VaR/CVaR 95 % på dagliga "
+    "avkastningar efter kostnader), likviditet (samma affärer med bredare "
+    "spread, högre slippage och avgifter och tunnare marknad) och regim "
+    "(resultat per marknadsregim vid beslutstillfället, med evidensklass). "
+    "Lista de risker du ser. Föreslå högst {max_count} separata, motiverade "
     "ändringar, var och en EN parameter ur \"allowed_parameters\" med ett "
-    "nytt värde inom dess gränser. Upprepa inte en version ur "
+    "nytt värde inom dess gränser, och ange i \"analyser\" vilka analyser "
+    "förslaget bygger på. Upprepa inte en version ur "
     "\"already_tested_or_proposed\" och föreslå inget som inte ändrar något."
 )
+
+# The analyses an AI answer may cite (Swedish answer word -> key).
+ANALYSIS_NAMES = {
+    "risk": "risk",
+    "cvar": "risk",
+    "likviditet": "liquidity_stress",
+    "liquidity": "liquidity_stress",
+    "liquidity_stress": "liquidity_stress",
+    "regim": "regime",
+    "regime": "regime",
+    "resultat": "results",
+    "results": "results",
+}
+MAX_RISKS = 5
+
+
+def _analysis_names(raw: Any) -> list[str]:
+    values = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
+    out: list[str] = []
+    for value in values:
+        name = ANALYSIS_NAMES.get(str(value or "").strip().lower())
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def ground_citations(
+    answer: dict[str, Any],
+    usable: set[str],
+) -> dict[str, Any]:
+    """Keep only citations of analyses with sufficient evidence (``usable``,
+    from ``research_risk_analysis.usable_analyses``); a dropped citation is
+    recorded, so an insufficient analysis never backs a proposal or a risk."""
+    usable = set(usable) | {"results"}
+    proposals = []
+    for item in answer.get("proposals") or []:
+        cited = list(item.get("analyses_used") or [])
+        proposals.append({
+            **item,
+            "analyses_used": [n for n in cited if n in usable],
+            "unsupported_analyses": [n for n in cited if n not in usable],
+        })
+    risks = []
+    for item in answer.get("risks") or []:
+        name = item.get("analysis")
+        risks.append({**item, "grounded": name is None or name in usable})
+    return {**answer, "proposals": proposals, "risks": risks}
 
 
 def batch_prompt_parameters(genome: dict[str, Any]) -> dict[str, Any]:
@@ -134,8 +192,16 @@ def parse_batch_answer(raw: Any) -> dict[str, Any]:
                 "parameter": item.get("parameter"),
                 "value": item.get("nytt_varde"),
                 "rationale": str(item.get("motivering") or "").strip(),
+                "analyses_used": _analysis_names(item.get("analyser")),
             })
-    return {"explanation": explanation[:4000], "proposals": proposals}
+    risks = []
+    raw_risks = payload.get("risker")
+    for item in (raw_risks if isinstance(raw_risks, list) else [])[:MAX_RISKS]:
+        text = str((item or {}).get("risk") if isinstance(item, dict) else item or "").strip()
+        if text:
+            names = _analysis_names((item or {}).get("analys")) if isinstance(item, dict) else []
+            risks.append({"risk": text[:400], "analysis": names[0] if names else None})
+    return {"explanation": explanation[:4000], "proposals": proposals, "risks": risks}
 
 
 async def analyze_batch(

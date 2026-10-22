@@ -123,6 +123,8 @@ EXCLUDED_CODES = frozenset(
         "agent_profitable",
         "historical_strategy_outcomes_excluded",
         "worker_health_unobservable",
+        # A research strategy's regime/risk profile is context, not a problem.
+        "research_regime_profile",
     }
 )
 

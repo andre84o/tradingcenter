@@ -318,3 +318,12 @@ retrieval", "Volatility profiles".
 - Joint stress for other symbol pairs or more than two symbols.
 - Any use of the states as entry filters. That would be a new strategy
   feature and needs its own validation and decision.
+
+## Related: research risk analysis
+
+Daily mark-to-market CVaR / Expected Shortfall, execution-side liquidity
+stress (spread, slippage, fees, partial and skipped fills on candle volume)
+and decision-time regime performance per validation batch are a separate,
+complementary analysis computed by the Test-Robot's `diagnose` step: see
+`docs/architecture.md`, "Research risk analysis: CVaR, liquidity stress and
+regime performance".
