@@ -145,6 +145,28 @@ def test_venue_buy_refused_when_it_would_spend_reserved_margin():
     assert applied[0].cash_balance_after_usd == D("498")
 
 
+def test_insolvency_deficit_is_repaid_before_cash_backs_new_exposure():
+    from app.services.futures_paper_types import FuturesAccountState
+
+    # Cash pinned at reserved 0 after an insolvency, then a 1000 SPOT sale:
+    # only 500 is really free.
+    account = {
+        "cash_balance_usd": D("1000"),
+        "reserved_margin_usd": D("0"),
+        "insolvency_deficit_usd": D("500"),
+    }
+    assert _context(account).cash_balance_usd == D("500")
+    executed, applied = _buy(account, notional="600")
+    assert executed is False and applied == []
+    executed, _ = _buy(account, notional="400")
+    assert executed is True
+    state = FuturesAccountState(
+        agent_id="a", cash_balance_usd=D("1000"), reserved_margin_usd=D("200"),
+        realized_pnl_usd=D("0"), insolvency_deficit_usd=D("900"),
+    )
+    assert state.free_cash_usd == D("0")
+
+
 def test_venue_sell_unaffected_by_reserved_margin():
     position = {"quantity": D("5"), "average_entry_price_usd": D("90")}
     results = []

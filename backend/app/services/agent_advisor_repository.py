@@ -1804,6 +1804,8 @@ class PostgresAgentAdvisorRepository:
             left join public.trade_learning_outcomes tlo
               on tlo.position_episode_id = pe.id
             where pe.closed_at is not null
+              -- Futures episodes get no SPOT learning outcome (phase D).
+              and pe.market_type = 'SPOT'
               and pe.closed_at >= %s
               and pe.closed_at < %s
               and tlo.id is null

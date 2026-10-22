@@ -1343,3 +1343,48 @@ def test_funding_due_before_close_is_settled_after_the_close():
         assert [row["amount_usd"] for row in events] == [D("-0.02")]
 
     run(body)
+
+
+def test_thin_book_liquidation_is_recorded_partial_and_finished_later():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        opened = await world.run(inst, LONG, OPEN, "20", leverage="3")
+        episode = opened.position_episode_id
+        # Gap with only 5 contracts on the bid: the book cannot absorb a
+        # full liquidation in one cycle.
+        world.provider.set(inst.inputs(
+            world.now,
+            market=inst.market(world.now, mark="670", bid="669.9", ask="670.1"),
+            bids=[("669.9", "5")],
+            asks=[("670.1", "1000")],
+        ))
+        report = await world.engine().run_liquidations()
+        mine = [i for i in report["liquidated"] if i["position_episode_id"] == episode]
+        assert len(mine) == 1 and mine[0]["kind"] == "partial"
+        assert mine[0]["contracts"] == "5"
+        assert not [i for i in report["failed"] if i["position_episode_id"] == episode]
+        positions = await _positions(world.agent_id)
+        assert next(iter(positions.values()))["contract_quantity"] == D("15")
+        first = await _one(
+            "select * from public.futures_paper_liquidations"
+            " where position_episode_id = %s and sequence = 0",
+            (episode,),
+        )
+        assert first["kind"] == "partial" and first["contracts_liquidated"] == D("5")
+
+        # Liquidity returns: the next cycle liquidates the rest (sequence 1).
+        world.provider.set(_gap(inst, world.now, "670"))
+        report = await world.engine().run_liquidations()
+        mine = [i for i in report["liquidated"] if i["position_episode_id"] == episode]
+        assert len(mine) == 1 and mine[0]["contracts"] == "15"
+        assert await _positions(world.agent_id) == {}
+        rows = await _all(
+            "select sequence from public.futures_paper_liquidations"
+            " where position_episode_id = %s order by sequence",
+            (episode,),
+        )
+        assert [row["sequence"] for row in rows] == [0, 1]
+        assert await world.repository.reconcile(world.agent_id) == []
+
+    run(body)

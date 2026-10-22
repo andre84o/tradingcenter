@@ -59,11 +59,22 @@ async def run_cycle(
             report["snapshots"].append(symbol)
         except Exception as exc:  # recorded, retried next cycle
             _log(f"snapshot_failed symbol={symbol} error={type(exc).__name__}: {exc}")
-    positions = await engine.repository.list_open_futures_positions()
-    if not positions:
-        return report
-    report["funding"] = await engine.accrue_funding(now=now)
-    report["liquidation"] = await engine.run_liquidations(now=now)
+    # Funding also settles episodes closed before their due funding was
+    # recorded, so it runs even when nothing is open. Each step is isolated:
+    # a failing funding run never skips the liquidation check.
+    try:
+        funding = await engine.accrue_funding(now=now)
+        if funding.get("applied") or funding.get("pending"):
+            report["funding"] = funding
+    except Exception as exc:
+        _log(f"funding_failed error={type(exc).__name__}: {exc}")
+        report["funding"] = {"error": type(exc).__name__}
+    try:
+        if await engine.repository.list_open_futures_positions():
+            report["liquidation"] = await engine.run_liquidations(now=now)
+    except Exception as exc:
+        _log(f"liquidation_failed error={type(exc).__name__}: {exc}")
+        report["liquidation"] = {"error": type(exc).__name__}
     return report
 
 

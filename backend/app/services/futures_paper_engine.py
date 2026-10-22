@@ -202,7 +202,12 @@ class FuturesPaperExecutionEngine:
             if adds and pre.approved:
                 valuations = await (
                     self.colony_repository.get_futures_position_valuations(
-                        request.agent_id, now=now
+                        request.agent_id,
+                        now=now,
+                        # A risk-increasing add values the other positions
+                        # no staler than its own FX limit (the 120 s reduce
+                        # fallback age is for reducing only).
+                        max_age_seconds=self.params.fx_max_age_seconds,
                     )
                 )
                 spot = await self.colony_repository.get_agent_spot_exposure(
@@ -319,90 +324,112 @@ class FuturesPaperExecutionEngine:
         for position in await self.repository.list_funding_targets(
             closed_since=closed_since
         ):
-            if position.symbol not in inputs_by_symbol:
-                inputs_by_symbol[position.symbol] = await self._inputs(
-                    position.symbol, now
+            try:
+                await self._accrue_target(
+                    position, now, params, inputs_by_symbol, report
                 )
-            inputs, error = inputs_by_symbol[position.symbol]
-            if inputs is None or inputs.funding_model is not (
-                FundingModel.PERIODIC_VERIFIED
-            ):
+            except Exception as exc:
+                # Rolled back; one episode never blocks the others.
                 report["pending"].append(
                     {
                         "position_episode_id": position.position_episode_id,
-                        "reason": error or "funding_model_not_verified",
+                        "reason": getattr(exc, "code", type(exc).__name__),
                     }
                 )
-                continue
-            since = position.since
-            until = min(position.until, now) if position.until else now
-            times = await self.repository.funding_times_between(
-                position.symbol, since, until
-            )
-            accruals: list[FundingAccrual] = []
-            for funding_time in times:
-                snapshot = await self.repository.funding_snapshot_for(
-                    position.symbol,
-                    funding_time,
-                    params.funding_mark_max_gap_seconds,
-                    instrument_id=position.instrument_id,
-                )
-                if snapshot is None:
-                    report["pending"].append(
-                        {
-                            "position_episode_id": position.position_episode_id,
-                            "funding_time": funding_time.isoformat(),
-                            "reason": "funding_mark_or_rate_missing",
-                        }
-                    )
-                    break  # keep funding in order; retry later
-                quantity = await self.repository.base_quantity_at(
-                    position.position_episode_id, funding_time
-                )
-                if quantity <= ZERO:
-                    continue
-                try:
-                    amount_settle, amount_usd, fx = funding_payment(
-                        side=position.side,
-                        base_quantity=quantity,
-                        mark_price_native=snapshot.mark_price_native,
-                        funding_rate=snapshot.funding_rate,
-                        price_currency=position.price_currency,
-                        settle_currency=position.settle_currency,
-                        fx_map=inputs.fx,
-                        now=now,
-                        params=params,
-                    )
-                except FuturesExecutionError as exc:
-                    report["pending"].append(
-                        {
-                            "position_episode_id": position.position_episode_id,
-                            "funding_time": funding_time.isoformat(),
-                            "reason": exc.code,
-                        }
-                    )
-                    break
-                accruals.append(
-                    FundingAccrual(
-                        agent_id=position.agent_id,
-                        position_episode_id=position.position_episode_id,
-                        symbol=position.symbol,
-                        instrument_id=position.instrument_id,
-                        funding_time=funding_time,
-                        side=position.side,
-                        base_quantity=quantity,
-                        mark_price_native=snapshot.mark_price_native,
-                        funding_rate=snapshot.funding_rate,
-                        amount_settle=amount_settle,
-                        amount_usd=amount_usd,
-                        settle_currency=position.settle_currency,
-                        fx=fx,
-                    )
-                )
-            if accruals:
-                async with self.repository.lock_agent(position.agent_id) as state:
-                    report["applied"] += await state.apply_funding(accruals)
         return report
+
+
+    async def _accrue_target(
+        self,
+        position: Any,
+        now: datetime,
+        params: FuturesExecutionParams,
+        inputs_by_symbol: dict[str, tuple[Any, str | None]],
+        report: dict[str, Any],
+    ) -> None:
+        if position.symbol not in inputs_by_symbol:
+            inputs_by_symbol[position.symbol] = await self._inputs(
+                position.symbol, now
+            )
+        inputs, error = inputs_by_symbol[position.symbol]
+        if inputs is None or inputs.funding_model is not (
+            FundingModel.PERIODIC_VERIFIED
+        ):
+            report["pending"].append(
+                {
+                    "position_episode_id": position.position_episode_id,
+                    "reason": error or "funding_model_not_verified",
+                }
+            )
+            return
+        since = position.since
+        until = min(position.until, now) if position.until else now
+        times = await self.repository.funding_times_between(
+            position.symbol, since, until
+        )
+        accruals: list[FundingAccrual] = []
+        for funding_time in times:
+            snapshot = await self.repository.funding_snapshot_for(
+                position.symbol,
+                funding_time,
+                params.funding_mark_max_gap_seconds,
+                instrument_id=position.instrument_id,
+            )
+            if snapshot is None:
+                report["pending"].append(
+                    {
+                        "position_episode_id": position.position_episode_id,
+                        "funding_time": funding_time.isoformat(),
+                        "reason": "funding_mark_or_rate_missing",
+                    }
+                )
+                break  # keep funding in order; retry later
+            quantity = await self.repository.base_quantity_at(
+                position.position_episode_id, funding_time
+            )
+            if quantity <= ZERO:
+                continue
+            try:
+                amount_settle, amount_usd, fx = funding_payment(
+                    side=position.side,
+                    base_quantity=quantity,
+                    mark_price_native=snapshot.mark_price_native,
+                    funding_rate=snapshot.funding_rate,
+                    price_currency=position.price_currency,
+                    settle_currency=position.settle_currency,
+                    fx_map=inputs.fx,
+                    now=now,
+                    params=params,
+                )
+            except FuturesExecutionError as exc:
+                report["pending"].append(
+                    {
+                        "position_episode_id": position.position_episode_id,
+                        "funding_time": funding_time.isoformat(),
+                        "reason": exc.code,
+                    }
+                )
+                break
+            accruals.append(
+                FundingAccrual(
+                    agent_id=position.agent_id,
+                    position_episode_id=position.position_episode_id,
+                    symbol=position.symbol,
+                    instrument_id=position.instrument_id,
+                    funding_time=funding_time,
+                    side=position.side,
+                    base_quantity=quantity,
+                    mark_price_native=snapshot.mark_price_native,
+                    funding_rate=snapshot.funding_rate,
+                    amount_settle=amount_settle,
+                    amount_usd=amount_usd,
+                    settle_currency=position.settle_currency,
+                    fx=fx,
+                )
+            )
+        if accruals:
+            async with self.repository.lock_agent(position.agent_id) as state:
+                report["applied"] += await state.apply_funding(accruals)
 
     # Liquidation ----------------------------------------------------------
 
@@ -447,11 +474,13 @@ class FuturesPaperExecutionEngine:
                 continue
             try:
                 result = await self._liquidate(candidate, inputs, params, now)
-            except FuturesExecutionError as exc:
+            except Exception as exc:
+                # One position's failure (rolled back) never stops the
+                # check of the others.
                 report["failed"].append(
                     {
                         "position_episode_id": candidate.position_episode_id,
-                        "reason": exc.code,
+                        "reason": getattr(exc, "code", type(exc).__name__),
                     }
                 )
                 continue
@@ -511,6 +540,11 @@ class FuturesPaperExecutionEngine:
                 now=now,
             )
             result = await state.apply(plan)
+            if plan.filled_contracts < position.contracts:
+                # The book (or fallback) filled less than the whole
+                # position: what happened is a partial liquidation; the
+                # rest is liquidated in a later cycle with the next sequence.
+                kind = "partial"
             await state.record_liquidation(
                 position_episode_id=position.position_episode_id,
                 symbol=position.symbol,

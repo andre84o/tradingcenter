@@ -145,9 +145,10 @@ class PaperExecutionVenue:
 
         cash_balance = _d(account["cash_balance_usd"])
         reserved_margin = _d(account.get("reserved_margin_usd"))
+        deficit = _d(account.get("insolvency_deficit_usd"))
         if (
             approval.approved_action == TradeAction.BUY
-            and reserved_margin > Decimal("0")
+            and (reserved_margin > Decimal("0") or deficit > Decimal("0"))
         ):
             # Futures margin is reserved from the same cash pool
             # (docs/okx-futures-long-short.md, "Capital model"). A SPOT BUY
@@ -159,7 +160,8 @@ class PaperExecutionVenue:
                 * _d(settings.paper_fee_bps)
                 / Decimal("10000")
             )
-            if required_cash > cash_balance - reserved_margin:
+            # An insolvency deficit is owed before cash backs a new buy.
+            if required_cash > cash_balance - reserved_margin - deficit:
                 return False
 
         fill = execute_paper_order(

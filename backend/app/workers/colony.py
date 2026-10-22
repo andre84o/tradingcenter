@@ -507,8 +507,10 @@ def _free_cash_usd(account: dict[str, Any]) -> Decimal:
     """
     cash = _d(account["cash_balance_usd"])
     reserved = _d(account.get("reserved_margin_usd"))
-    if reserved > Decimal("0"):
-        return cash - reserved
+    deficit = _d(account.get("insolvency_deficit_usd"))
+    if reserved > Decimal("0") or deficit > Decimal("0"):
+        # An insolvency deficit is owed before cash backs a new entry.
+        return max(Decimal("0"), cash - reserved - deficit)
     return cash
 
 

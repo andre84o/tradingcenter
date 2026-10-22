@@ -24,7 +24,7 @@ Conventions:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, AsyncContextManager, Mapping, Protocol, Sequence
@@ -226,7 +226,15 @@ class FuturesAccountState:
 
     @property
     def free_cash_usd(self) -> Decimal:
-        return self.cash_balance_usd - self.reserved_margin_usd
+        # After an insolvency cash is pinned at the reserved margin and the
+        # uncovered loss is carried as a deficit; later cash (e.g. a SPOT
+        # sale) repays it before it can back new exposure.
+        return max(
+            ZERO,
+            self.cash_balance_usd
+            - self.reserved_margin_usd
+            - self.insolvency_deficit_usd,
+        )
 
 
 @dataclass(frozen=True)
@@ -466,10 +474,9 @@ class FundingAccrual:
 
     @property
     def event_key(self) -> str:
-        return (
-            f"funding:{self.position_episode_id}:"
-            f"{self.funding_time.isoformat()}"
-        )
+        # UTC-normalised so the key never depends on a session time zone.
+        at = self.funding_time.astimezone(timezone.utc).isoformat()
+        return f"funding:{self.position_episode_id}:{at}"
 
 
 class FuturesPaperRepository(Protocol):

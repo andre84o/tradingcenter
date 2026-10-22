@@ -129,7 +129,7 @@ def test_callers_cannot_submit_a_liquidation():
     assert error.value.code == RejectCode.INVALID_INTENT
 
 
-def test_worker_skips_funding_and_liquidation_without_positions():
+def test_worker_settles_funding_but_skips_liquidation_without_positions():
     calls = []
 
     class Repo:
@@ -140,13 +140,50 @@ def test_worker_skips_funding_and_liquidation_without_positions():
         async def market_inputs(self, symbol, *, now):
             calls.append(symbol)
 
-    engine = SimpleNamespace(repository=Repo())
+    class Engine:
+        repository = Repo()
+
+        async def accrue_funding(self, *, now):
+            calls.append("funding")
+            return {"applied": 1, "pending": [], "skipped": []}
+
+        async def run_liquidations(self, *, now):
+            raise AssertionError("nothing is open")
+
     report = asyncio.run(worker.run_cycle(
         settings=SimpleNamespace(okx_futures_symbol_list=["BTC/USD:XPERP"]),
-        engine=engine, market_data=Market(), now=None,
+        engine=Engine(), market_data=Market(), now=None,
     ))
-    assert calls == ["BTC/USD:XPERP"]
-    assert report["funding"] is None and report["liquidation"] is None
+    # Funding still settles episodes closed before their funding was settled.
+    assert calls == ["BTC/USD:XPERP", "funding"]
+    assert report["funding"]["applied"] == 1
+    assert report["liquidation"] is None
+
+
+def test_worker_funding_failure_never_skips_liquidation():
+    class Repo:
+        async def list_open_futures_positions(self, agent_id=None):
+            return ["open"]
+
+    class Engine:
+        repository = Repo()
+
+        async def accrue_funding(self, *, now):
+            raise RuntimeError("db")
+
+        async def run_liquidations(self, *, now):
+            return {"checked": 1}
+
+    class Market:
+        async def market_inputs(self, symbol, *, now):
+            return None
+
+    report = asyncio.run(worker.run_cycle(
+        settings=SimpleNamespace(okx_futures_symbol_list=[]),
+        engine=Engine(), market_data=Market(), now=None,
+    ))
+    assert report["funding"] == {"error": "RuntimeError"}
+    assert report["liquidation"] == {"checked": 1}
 
 
 def test_reconcile_script_is_read_only():

@@ -324,7 +324,10 @@ unchanged and have no futures path.
 - Margin is **isolated per position**. OPEN/INCREASE reserves initial margin
   (notional at the fill prices / leverage) into
   `paper_accounts.reserved_margin_usd`; cash itself does not move.
-  `free cash = cash_balance_usd - reserved_margin_usd`.
+  `free cash = max(0, cash_balance_usd - reserved_margin_usd -
+  insolvency_deficit_usd)`: after an insolvency, later cash (for example a
+  SPOT sale) repays the deficit before it can back any SPOT buy, futures
+  margin or reproduction.
 - An add needs `initial margin + taker fee <= free cash + min(0, summed
   futures unrealized PnL)`. Unrealized losses reduce what is available;
   unrealized gains are never usable. A maker rebate is never counted in
@@ -398,11 +401,17 @@ The mark and every FX quote must be no older than
   `market_type` is not SPOT.
 
 FX limit: the valuation uses only quotes from
-`PostgresColonyRepository.futures_fx_resolver`, which nothing sets in phase C.
-Equity and the fresh notional are therefore available only for instruments
-priced and settled in USD; any other instrument fails closed (equity refresh
-skipped, conservative notional, and the engine refuses an add on another
-symbol while such a position is open, `market_data_missing`).
+`PostgresColonyRepository.futures_fx_resolver`. `create_colony_repository`
+and the futures worker set it (`usdc_fx_resolver`, the independent Kraken
+USDC/USD oracle) only when `OKX_FUTURES_MARKET_DATA_ENABLED=true`; it knows
+only USDC/USD and USD/USDC. Without it, or for any other currency, only
+instruments priced and settled in USD can be valued; anything else fails
+closed (equity refresh skipped, conservative notional, and the engine
+refuses an add on another symbol while such a position is open,
+`market_data_missing`). Marks are matched by symbol **and** instrument id.
+For a risk-increasing add the other positions are valued no staler than
+`PAPER_FUTURES_FX_MAX_AGE_SECONDS`; equity and exposure use the 120 s
+reduce-fallback age.
 
 ### SPOT readers of `paper_positions`
 
@@ -533,6 +542,11 @@ account and positions), in this order:
    + resulting position notional <= net equity x
    `PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT` (`combined_exposure_cap`).
 
+The combined cap is checked on futures adds. A SPOT buy is bounded by the
+existing colony total-exposure cap, whose `colony_total_exposure_usd` now
+includes the futures notional (see "Futures in equity and exposure"); the
+per-agent combined cap is not re-checked on SPOT buys in phase C.
+
 Every cap applies to **notional, never to margin**: leverage never enlarges
 an exposure limit, it only reduces the capital tied up. The effective
 leverage cap is `min(3, permission max_leverage, instrument max leverage,
@@ -566,7 +580,9 @@ has a stable code from `RejectCode`.
 - A refused request is stored as a `rejected` execution order with a
   `rejected` event (`details.code`) only when it has a decision identity (or
   is a liquidation) and its instrument, leverage and contract size are known;
-  otherwise nothing is written and the result has an empty `order_id`.
+  otherwise nothing is written and the result has an empty `order_id`. A
+  stored rejection is replayed for the same key, also when its cause (for
+  example stale data) has passed: a new attempt needs a new key.
 - DB backstops map to codes: the `PAPER_ENTRY_PAUSED` trigger to
   `paper_entries_paused`, the cash/reserved CHECKs to
   `insufficient_available_margin`.
@@ -589,7 +605,7 @@ has a stable code from `RejectCode`.
   the latest snapshot observed no later than `T` that announced `T`. A
   missing mark or rate is reported and retried later; the remaining times of
   that position wait (funding stays in order).
-- Idempotency: ledger `event_key = funding:<episode>:<T>` (unique, insert on
+- Idempotency: ledger `event_key = funding:<episode>:<T in UTC>` (unique, insert on
   conflict do nothing) and `unique (position_episode_id, funding_time)` in
   `futures_paper_funding_events`. Applying twice is a no-op.
 - A payment beyond free cash follows "Insolvency" (entry
@@ -608,7 +624,11 @@ has a stable code from `RejectCode`.
 - **Full** liquidation by default. **Partial** only when the position is
   above the lowest tier and cutting it (lot-floored) into a lower tier leaves
   a remainder whose proportional equity exceeds its maintenance margin plus
-  close fee at that tier.
+  close fee at that tier. When the book fills less than the whole position,
+  the event is recorded as `partial` (what happened) and the rest is
+  liquidated in a later cycle with the next sequence.
+- A failure on one position (rolled back) is reported as `failed` and never
+  stops the check of the other positions.
 - Executed as CLOSE/REDUCE with `origin = 'liquidation'`, no decision, the
   idempotency key `liquidation:<episode>:<n>` (`n` = earlier liquidations of
   the episode), through the same apply path, in the same transaction as its
@@ -629,9 +649,11 @@ has a stable code from `RejectCode`.
 itself requires PAPER, `EXCHANGE_PROVIDER=paper` and LIVE off). Each cycle
 (15 s pause between cycles) it records an OKX public instrument and market snapshot per
 `OKX_FUTURES_SYMBOLS` symbol (funding and equity valuation read those rows);
-when futures positions are open it runs funding accrual and the liquidation
-monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED` says, so an open position
-is never left unmonitored. It opens and increases nothing. **No systemd unit
+it then runs funding accrual (also for episodes closed within the funding
+look-back, so it runs even when nothing is open) and, when futures positions
+are open, the liquidation monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
+says, so an open position is never left unmonitored. The two steps are
+isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. **No systemd unit
 is installed in phase C** (phase E); an open position is monitored only while
 someone runs this worker.
 

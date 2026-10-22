@@ -2379,6 +2379,7 @@ class PostgresColonyRepository(_PostgresBase):
         agent_id: UUID | str | None = None,
         *,
         now: datetime | None = None,
+        max_age_seconds: Decimal | None = None,
     ) -> list[FuturesPositionValuation]:
         """Open futures positions valued at the latest OKX mark in USD.
 
@@ -2393,20 +2394,25 @@ class PostgresColonyRepository(_PostgresBase):
         current = now or datetime.now(timezone.utc)
         from app.config import get_settings
 
-        max_age = Decimal(
-            str(get_settings().paper_futures_reduce_fallback_max_age_seconds)
+        max_age = (
+            Decimal(str(max_age_seconds))
+            if max_age_seconds is not None
+            else Decimal(
+                str(get_settings().paper_futures_reduce_fallback_max_age_seconds)
+            )
         )
         symbols = sorted({str(row["symbol"]) for row in rows})
         try:
             marks = await self._fetchall(
                 """
-                select distinct on (internal_symbol)
-                       internal_symbol, price_currency, mark_price,
-                       mark_observed_at
+                select distinct on (internal_symbol, instrument_id)
+                       internal_symbol, instrument_id, price_currency,
+                       mark_price, mark_observed_at
                   from public.futures_market_snapshots
                  where venue = 'okx'
                    and internal_symbol = any(%s::text[])
-                 order by internal_symbol, mark_observed_at desc
+                 order by internal_symbol, instrument_id,
+                          mark_observed_at desc
                 """,
                 (symbols,),
             )
@@ -2414,7 +2420,12 @@ class PostgresColonyRepository(_PostgresBase):
             raise ColonyRepositoryError(
                 f"Postgres futures mark read failed: {exc}"
             ) from exc
-        mark_by_symbol = {str(row["internal_symbol"]): row for row in marks}
+        # Keyed by instrument too: a re-pinned symbol never values an old
+        # position with another contract's mark.
+        mark_by_symbol = {
+            (str(row["internal_symbol"]), str(row["instrument_id"])): row
+            for row in marks
+        }
         fx: dict[tuple[str, str], Any] = {}
         resolver = getattr(self, "futures_fx_resolver", None)
         if resolver is not None:
@@ -2439,7 +2450,9 @@ class PostgresColonyRepository(_PostgresBase):
         return [
             value_futures_position(
                 position=row,
-                mark=mark_by_symbol.get(str(row["symbol"])),
+                mark=mark_by_symbol.get(
+                    (str(row["symbol"]), str(row.get("instrument_id")))
+                ),
                 fx=fx,
                 now=current,
                 max_age_seconds=max_age,
