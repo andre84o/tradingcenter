@@ -85,13 +85,8 @@ def _derived(key: str, expression: dict[str, Any], primitives: list[str]) -> dic
 
 
 def adapters() -> dict[str, Any]:
-    # Missing inputs remain missing: the existing feature engine fails closed.
-    # Distance is measured in percent of entry price on the SAME 1h snapshot.
-    atr_pct = _op(
-        "mul",
-        _op("div", _field("atr_14"), _field("close_price")),
-        {"const": 100},
-    )
+    # Two cross-indicator comparisons. No numeric constants in derived DSL:
+    # resistance distance / ATR comes straight from Quant snapshots.
     return {
         "mft_ema_bullish_60": _derived(
             "mft_ema_bullish_60",
@@ -107,26 +102,7 @@ def adapters() -> dict[str, Any]:
             _op("gt", _field("plus_di_14"), _field("minus_di_14")),
             ["plus_di_14", "minus_di_14"],
         ),
-        "mft_resistance_room_2_atr_60": _derived(
-            "mft_resistance_room_2_atr_60",
-            _op(
-                "gte",
-                _field("nearest_resistance_distance_pct"),
-                _op("mul", atr_pct, {"const": 2}),
-            ),
-            ["nearest_resistance_distance_pct", "atr_14", "close_price"],
-        ),
-        "mft_resistance_room_2_5_atr_60": _derived(
-            "mft_resistance_room_2_5_atr_60",
-            _op(
-                "gte",
-                _field("nearest_resistance_distance_pct"),
-                _op("mul", atr_pct, {"const": 2.5}),
-            ),
-            ["nearest_resistance_distance_pct", "atr_14", "close_price"],
-        ),
     }
-
 
 def entry_rules(label: str) -> list[dict[str, Any]]:
     if label not in VARIANTS:
@@ -138,7 +114,7 @@ def entry_rules(label: str) -> list[dict[str, Any]]:
         _rule(SIGNAL_INTERVAL, "mft_ema_bullish_60", "eq", True),
     ]
     if label == "A":
-        rules.append(_rule(SIGNAL_INTERVAL, "mft_resistance_room_2_atr_60", "eq", True))
+        rules.append(_rule(SIGNAL_INTERVAL, "nearest_resistance_distance_atr", "gte", 2.0))
     if label in {"B", "C"}:
         rules.extend([
             _rule(SIGNAL_INTERVAL, "adx_14", "gt", 22),
@@ -147,7 +123,7 @@ def entry_rules(label: str) -> list[dict[str, Any]]:
         ])
     if label == "C":
         rules.extend([
-            _rule(SIGNAL_INTERVAL, "mft_resistance_room_2_5_atr_60", "eq", True),
+            _rule(SIGNAL_INTERVAL, "nearest_resistance_distance_atr", "gte", 2.5),
             _rule(REGIME_INTERVAL, "ema_200_warmup_complete", "eq", True),
             _rule(REGIME_INTERVAL, "ema_200_distance_pct", "gt", 0),
         ])
