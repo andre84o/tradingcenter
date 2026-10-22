@@ -1,7 +1,7 @@
 # Research robustness reports: Volatility Intelligence v1 and Monte Carlo Stress Testing v1
 
-**Status:** implemented 2026-10-22 on branch `claude/clever-maxwell-wvr6ee`;
-not merged, not deployed, migration 104 not applied on the VPS. Verified with
+**Status:** merged to `main` 2026-10-22 (#403, `f170246`); not deployed,
+migration 104 not applied on the VPS. Verified with
 unit tests and with walk-forward windows produced by the real backtest engine
 (fees 40 bps, slippage 5 bps, 100 USD per window) on synthetic candles; no
 report has been computed from production data yet.
