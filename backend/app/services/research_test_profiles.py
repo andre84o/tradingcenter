@@ -179,6 +179,14 @@ def walk_forward_for(timeframe_minutes: Any = None) -> dict[str, int] | None:
 # mean-reversion v6 runs used (v6 sets research_evaluation_interval_minutes
 # = 15, which may not exceed the poll).
 PROFILES: dict[str, dict[str, Any]] = {
+    "multi-factor-trend-a-4h": {
+        "label": "Multi-factor A · RSI / EMA / Structure (4h)",
+        "strategy_family": "multi-factor-trend-a-4h",
+        "spec_version": "v2",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+    },
     "multi-factor-trend-a": {
         "label": "Multi-factor A · RSI / EMA / Structure (1h)",
         "strategy_family": "multi-factor-trend-a-1h",
