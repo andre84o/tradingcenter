@@ -415,6 +415,12 @@ class PostgresAutonomousTraderRepository:
                              status = 'queued'
                              or (status = 'running'
                                  and lease_expires_at < now())
+                             or (
+                                 status = 'failed'
+                                 and error like '[retryable-preflight]%%'
+                                 and attempts < 2
+                                 and completed_at <= now() - interval '24 hours'
+                             )
                            )
                          order by created_at
                          limit 1
