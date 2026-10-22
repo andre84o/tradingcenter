@@ -13,6 +13,7 @@ import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "../i18n/useT";
 import { fill } from "../i18n/labels";
 import { Chip, Empty, Expandable, Label, apiGet, useLoad } from "./sage-live-tiles";
+import { useDialog } from "./dialog";
 import { SAGE } from "./sage-ui";
 import {
   ISSUES_PATH,
@@ -127,6 +128,7 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
   const [prompt, setPrompt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [history, setHistory] = useState<IssueEvent[] | null>(null);
+  const [dialog, ask] = useDialog();
   const action = issue.proposed_action;
   const open = issue.open_action;
   const findingAction = issue.finding.action?.[lang] || issue.finding.action?.en || "";
@@ -162,17 +164,21 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
     }
   };
   const effect = label(t.approval.effects, action.approval_effect ?? "nothing_to_approve");
-  const approve = () => {
-    if (!window.confirm(fill(t.approval.confirm, { effect, executes: executes ?? "" }))) return;
+  const approve = async () => {
+    const ok = await ask({
+      message: fill(t.approval.confirm, { effect, executes: executes ?? "" }),
+      confirmLabel: t.buttons.approve,
+    });
+    if (ok === null) return;
     void run("approve", () => api.post(issuePath(issue.id, "approve"), decisionBody(issue)));
   };
-  const reject = () => {
-    const reason = window.prompt(t.approval.rejectReason, "");
+  const reject = async () => {
+    const reason = await ask({ message: t.approval.rejectReason, input: true, confirmLabel: t.buttons.reject });
     if (reason === null) return;
     void run("reject", () => api.post(issuePath(issue.id, "reject"), decisionBody(issue, reason)));
   };
-  const linkPr = () => {
-    const input = window.prompt(t.approval.prompt, "");
+  const linkPr = async () => {
+    const input = await ask({ message: t.approval.prompt, input: true, confirmLabel: t.buttons.linkPr });
     if (input === null) return;
     const number = parsePullRequestNumber(input);
     if (number === null) {
@@ -181,8 +187,8 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
     }
     void run("link", () => api.post(issuePath(issue.id, "link-pr"), JSON.stringify({ pr_number: number })));
   };
-  const reopen = () => {
-    const reason = window.prompt(t.approval.reopenReason, "");
+  const reopen = async () => {
+    const reason = await ask({ message: t.approval.reopenReason, input: true, confirmLabel: t.buttons.reopen });
     if (reason === null) return;
     void run("reopen", () => api.post(issuePath(issue.id, "reopen"), JSON.stringify({ reason })));
   };
@@ -197,7 +203,7 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
     }, false);
   };
 
-  const button = (name: string, text: string, busyText: string | null, onClick: () => void, primary = false) => (
+  const button = (name: string, text: string, busyText: string | null, onClick: () => unknown, primary = false) => (
     <button
       type="button"
       onClick={onClick}
@@ -227,6 +233,7 @@ function IssueCard({ issue, lang, api, onChanged }: { issue: AdvisorIssue; lang:
       right={<span className="text-xs text-slate-500">{issueScopeLabel(issue)}</span>}
     >
       <div className="space-y-2 text-sm">
+        {dialog}
         <p className="text-slate-600">{issue.finding.detail?.[lang] || issue.finding.detail?.en}</p>
         <div className="flex flex-wrap gap-1.5 text-xs">
           <Chip>{t.fields.kind}: {label(t.kinds, issue.problem_kind)}</Chip>

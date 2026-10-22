@@ -17,6 +17,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { DeleteControl } from "./delete-control";
+import { useDialog } from "./dialog";
 import { deleteRequest, proposalDeletePath } from "./delete-model";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
@@ -315,12 +316,13 @@ function ProposalCard({
   const [busy, setBusy] = useState<ProposalAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [dialog, ask] = useDialog();
   const date = (v: string | null) => (v ? new Date(v).toLocaleDateString(locale) : "—");
 
   const act = async (action: ProposalAction) => {
     let reason: string | null = null;
     if (action === "reject") {
-      const answer = window.prompt(w.actions.rejectPrompt, "");
+      const answer = await ask({ message: w.actions.rejectPrompt, input: true, confirmLabel: w.actions.reject });
       if (answer === null) return;
       reason = answer;
     }
@@ -354,6 +356,7 @@ function ProposalCard({
 
   return (
     <div className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+      {dialog}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="break-words text-sm font-semibold text-slate-800">{p.name}</p>

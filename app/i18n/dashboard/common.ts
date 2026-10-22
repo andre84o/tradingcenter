@@ -11,6 +11,8 @@ export const common = {
     expandTile: "Visa {title}",
     collapseTile: "Dölj {title}",
     ago: "{time} sedan",
+    // Centered confirm/input dialog (app/dashboard/dialog.tsx).
+    dialog: { cancel: "Avbryt", ok: "OK" },
     // Operator deletions (app/dashboard/delete-control.tsx, docs/deletion.md).
     delete: {
       label: "Ta bort {what}",
@@ -72,6 +74,7 @@ export const common = {
     expandTile: "Show {title}",
     collapseTile: "Hide {title}",
     ago: "{time} ago",
+    dialog: { cancel: "Cancel", ok: "OK" },
     delete: {
       label: "Delete {what}",
       question: "Delete {what}? This cannot be undone.",
