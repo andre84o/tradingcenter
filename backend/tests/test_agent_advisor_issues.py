@@ -489,7 +489,7 @@ def test_truncated_ai_answer_is_invalid() -> None:
 
     class Providers:
         async def call(self, **kwargs):
-            assert kwargs["role"] == "advisor"
+            assert kwargs["role"] == "advisor_issue"
             return SimpleNamespace(text='{"summary": "cut', finish_reason="max_tokens")
 
     import asyncio
@@ -578,3 +578,22 @@ def test_new_tables_carry_no_execution_authority() -> None:
     assert "check (merge_allowed = false)" in sql
     manifest = (Path(__file__).resolve().parents[1] / "postgres" / "migrations" / "manifest.txt").read_text().split()
     assert manifest[-1] == "101_agent_advisor_issues.sql"
+
+
+def test_issue_analysis_runs_on_deepseek_behind_the_advisor_switch() -> None:
+    from app.ai.catalog import get_model_spec
+
+    spec = get_model_spec("advisor_issue")
+    assert (spec.provider, spec.model, spec.deepseek_thinking) == ("deepseek", "deepseek-flash", "disabled")
+    # The report synthesis keeps its own role and model.
+    assert get_model_spec("advisor").provider == "anthropic"
+    assert Settings(_env_file=None, advisor_ai_enabled=False).ai_role_enabled("advisor_issue") is False
+    assert Settings(_env_file=None, advisor_ai_enabled=True).ai_role_enabled("advisor_issue") is True
+
+
+def test_swedish_certainty_wording_is_flagged() -> None:
+    issue = _issue_for_ai() | {"evidence_label": "OBSERVED"}
+    raw = json.dumps({"summary": "Orsaken är bevisad.", "cause": {"statement": "s", "certainty": "probable",
+                                                                  "facts": ["evidence.status"]}})
+    result = validate_issue_analysis(raw, issue=issue, action=issues.action_for_issue(issue))
+    assert result["validation"]["unsupported_certainty_wording"] is True

@@ -1,9 +1,9 @@
 """"Analyze with AI" for one Strategy Advisor issue.
 
-Reuses the existing ``advisor`` AI role (same provider, model, kill switch
-``ADVISOR_AI_ENABLED``, global and per-provider budget guard and
-``ai_usage`` accounting as the report synthesis); no model or price is
-changed. The model receives the issue's deterministic evidence only (facts
+Uses the ``advisor_issue`` AI role (DeepSeek Flash, thinking disabled; moved
+from the Opus ``advisor`` role by operator decision on 2026-10-22) with the
+advisor's kill switch ``ADVISOR_AI_ENABLED``, the global and per-provider
+budget guard and ``ai_usage`` accounting. Its free text is Swedish. The model receives the issue's deterministic evidence only (facts
 with codes, linked work, the planned route, the files where it was
 classified) and answers in JSON. The answer is then checked against that
 input, as the Capability Center does:
@@ -29,9 +29,9 @@ from app.services.capability_prompt import redact
 from app.services.research_explain import answer_json
 
 
-AI_ROLE = "advisor"
+AI_ROLE = "advisor_issue"
 AI_USAGE_PURPOSE = "agent_advisor:issue_analysis"
-ANALYSIS_PROMPT_VERSION = "advisor-issue-analysis-v1"
+ANALYSIS_PROMPT_VERSION = "advisor-issue-analysis-v2"
 MAX_PAYLOAD_CHARS = 12000
 _CERTAINTY_RANK = {"unknown": 0, "probable": 1, "verified": 2}
 # The strongest certainty an evidence label can support.
@@ -45,6 +45,8 @@ CERTAINTY_CEILING = {
 _CERTAINTY_WORDS = (
     "proven", "proves", "verified", "confirmed", "definitely", "certainly",
     "statistically significant", "guaranteed",
+    "bevisad", "bevisat", "bevisar", "verifierad", "verifierat", "bekräftad",
+    "bekräftat", "definitivt", "garanterat", "statistiskt signifikant",
 )
 
 SYSTEM_PROMPT = (
@@ -58,7 +60,10 @@ SYSTEM_PROMPT = (
     "from a probable cause and from a hypothesis. Never propose changing "
     "PAPER or LIVE execution, Risk Guard, a running genome or a Champion "
     "directly: strategy changes go through Replay, purged walk-forward, "
-    "Regime Safety, PAPER Shadow and the Promotion Gate. Return one JSON "
+    "Regime Safety, PAPER Shadow and the Promotion Gate. Write every text "
+    "value in Swedish; keep JSON keys, fact codes, references, file paths and "
+    "trading terms (PAPER, Risk Guard, Champion, walk-forward) as given. "
+    "Return one JSON "
     "object only, with exactly these fields: "
     '{"summary": str, "cause": {"statement": str, '
     '"certainty": "verified"|"probable"|"unknown", "facts": [fact code]}, '
