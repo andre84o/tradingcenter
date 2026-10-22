@@ -2557,7 +2557,7 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   validated proposals, queues their historical tests, continues only
   promising ones (the holdout once per idea) and retries a failed test a
   bounded number of times; code work, PAPER and LIVE stay manual.
-- **Volatility profiles in discovery** (2026-10-22, not merged): the stored
+- **Volatility profiles in discovery** (merged in #410; on the VPS on `e89d018` since 2026-10-22 (API, Test-Robot and discovery)): the stored
   Volatility Intelligence profile of every completed, pre-cut-off experiment
   (ordinary Research Hub tests included) is attached to the evidence item of
   that experiment as `derived_analysis` (Knowledge Bank historical test, else
