@@ -11,6 +11,24 @@ from app.services.strategy_lab_spec import normalize_proposal
 UNIVERSE = {"BTC/USD": [1, 5, 15, 60, 240], "ETH/USD": [5, 60]}
 
 
+def raw_thesis(**changes):
+    thesis = {
+        "market_problem": "Trendföljande köp över EMA200 gav förluster i svag trend (R1).",
+        "edge_hypothesis": "Momentum bekräftat av RSI kan filtrera bort svaga trender.",
+        "edge_basis": "mechanism_hypothesis",
+        "causality": "plausible_mechanism",
+        "causality_note": "Ett samband i historiken, ingen bevisad orsak.",
+        "prior_research": {"supports": ["R1"], "contradicts": ["R1"], "missing": "Test på fler perioder."},
+        "rule_rationale": "EMA200 ger trenden, RSI-bandet kräver momentum, ATR-stopp begränsar förlusten.",
+        "do_not_use_when": ["sidledes marknad utan trend"],
+        "falsification": {"min_trades": 30, "min_net_return_pct": 0, "max_drawdown_pct": 20,
+                          "min_positive_window_share": 0.5, "must_beat_buy_and_hold": True,
+                          "notes": "Förlust efter avgifter eller för få trades motbevisar idén."},
+    }
+    thesis.update(changes)
+    return thesis
+
+
 def raw_proposal(**changes):
     raw = {
         "name": "EMA200 + RSI + ATR Momentum",
@@ -26,7 +44,10 @@ def raw_proposal(**changes):
         "risk": {"stop": {"type": "atr", "atr_multiple": 2}, "take_profit_rr": 2, "max_hold_hours": 48},
         "market_conditions": {"intended": ["stark trend"], "risky": ["sidledes"]},
         "supporting_evidence": [{"ref": "R1", "note": "breakouts förlorade"}],
+        "contradicting_evidence": [{"ref": "R1", "note": "trendtestet förlorade"}],
         "complexity": "low",
+        "focus": "F1",
+        "thesis": raw_thesis(),
     }
     raw.update(changes)
     return raw
@@ -206,3 +227,81 @@ class FakeCandidateRepository:
                "evidence": evidence, "status": "draft", "full_name": "Ada Lind", "strategy_number": 41}
         self.rows[candidate_id] = row
         return dict(row), True
+
+
+# ---- knowledge-driven chain (migration 099) ------------------------------
+
+R1_ROW = {"key": "R:e1", "kind": "R",
+          "item": {"strategy": "EMA trend v2", "symbol": "BTC/USD", "return_pct": -4.21},
+          "meta": {"symbols": ["BTC/USD"], "timeframes": [5], "families": ["trend"],
+                   "outcome": "not_supported", "source": "tested"},
+          "provenance": {"type": "research_experiment", "research_experiment_id": "e1"}}
+
+
+def thesis_context(refs=None, focuses=None, contradictions=None, numbers=None):
+    return {"refs": refs or {"R1": R1_ROW}, "focuses": focuses or [],
+            "contradictions": contradictions or {}, "numbers": numbers or [4.21]}
+
+
+def thesis_proposal(**changes):
+    """A stored proposal that carries a validated thesis (autopilot-eligible)."""
+    normalized = normalize_proposal(raw_proposal(**changes), universe=UNIVERSE, evidence_refs={"R1"},
+                                    thesis_context=thesis_context())
+    row = stored_proposal(**changes)
+    row.update(thesis=normalized["thesis"], focus=normalized["focus"],
+               knowledge_refs=normalized["knowledge_refs"], autopilot_eligible=True,
+               approval_mode="operator")
+    return row
+
+
+class ChainLabRepository(FakeLabRepository):
+    """FakeLabRepository plus learnings, audit events and autopilot queries."""
+
+    def __init__(self, proposals=None):
+        super().__init__(proposals)
+        self.learning_rows = []
+        self.regimes = {}
+
+    async def learning_keys(self):
+        from app.services.strategy_lab_learning import LEARNING_VERSION
+
+        return {(r["queue_entry_id"], r["result_fingerprint"]) for r in self.learning_rows
+                if r["learning_version"] == LEARNING_VERSION}
+
+    async def insert_learning(self, *, learning):
+        key = (learning["queue_entry_id"], learning["result_fingerprint"], learning["learning_version"])
+        if any((r["queue_entry_id"], r["result_fingerprint"], r["learning_version"]) == key
+               for r in self.learning_rows):
+            return None
+        row = {**deepcopy(learning), "id": uuid4(), "created_at": datetime.now(timezone.utc)}
+        self.learning_rows.append(row)
+        return deepcopy(row)
+
+    async def learnings(self, *, proposal_ids=None, limit=500):
+        rows = [r for r in self.learning_rows
+                if proposal_ids is None or str(r["proposal_id"]) in {str(p) for p in proposal_ids}]
+        return deepcopy(sorted(rows, key=lambda r: r["created_at"], reverse=True)[:limit])
+
+    async def regime_results(self, *, experiment_ids):
+        return [r for i in experiment_ids for r in self.regimes.get(i, [])]
+
+    async def autopilot_candidates(self, *, limit):
+        rows = [r for r in self.rows.values()
+                if r["status"] == "proposed" and r.get("autopilot_eligible") and r.get("thesis")]
+        return deepcopy(sorted(rows, key=lambda r: (-r["priority"], r["created_at"]))[:limit])
+
+    async def record_event(self, *, proposal_id, event_type, actor, detail):
+        key = proposal_id if proposal_id in self.rows else next(
+            (k for k in self.rows if str(k) == str(proposal_id)), None)
+        if key is None:
+            return
+        status = self.rows[key]["status"]
+        self.events_log.append({"proposal_id": key, "event_type": event_type, "from_status": status,
+                                "to_status": status, "actor": actor, "detail": detail,
+                                "created_at": datetime.now(timezone.utc)})
+
+    async def events_of_type(self, *, event_type):
+        return [dict(e) for e in self.events_log if e["event_type"] == event_type]
+
+    async def runs_by_ids(self, *, run_ids):
+        return {str(r["id"]): dict(r) for r in self.runs if str(r["id"]) in {str(x) for x in run_ids}}

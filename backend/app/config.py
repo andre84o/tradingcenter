@@ -1,5 +1,6 @@
 from decimal import Decimal
 from functools import lru_cache
+from uuid import UUID
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -114,6 +115,19 @@ class Settings(BaseSettings):
     strategy_lab_timeframes: str = "1,5,15,30,60,180,240,1440"
     strategy_lab_extra_symbols: str = ""
     strategy_lab_approver_emails: str = ""
+    # Knowledge-driven research chain (docs/strategy-lab-ai-discovery.md).
+    # Supabase user ids whose research sources (books, videos, images, text)
+    # Strategy Lab may read; empty = none (sources of different users are
+    # never mixed without this explicit permission).
+    strategy_lab_knowledge_owner_ids: str = ""
+    strategy_lab_knowledge_max_items: int = 30
+    strategy_lab_focus_count: int = 2
+    # Research-only autopilot: builds validated proposals and queues bounded
+    # historical tests without operator clicks. Off = everything manual.
+    strategy_lab_autopilot_enabled: bool = False
+    strategy_lab_autopilot_max_builds_per_run: int = 2
+    strategy_lab_autopilot_max_pending_tests: int = 4
+    strategy_lab_autopilot_max_retries: int = 1
     # Phase 3 autonomous learning integration. Both default off. The
     # autonomous hand-off needs the operator queue flag (same path, same
     # safety checks) and runs in the learning worker at most once per
@@ -405,6 +419,14 @@ class Settings(BaseSettings):
         ]
 
     @property
+    def strategy_lab_knowledge_owner_id_list(self) -> list[str]:
+        return [
+            owner.strip().lower()
+            for owner in self.strategy_lab_knowledge_owner_ids.split(",")
+            if owner.strip()
+        ]
+
+    @property
     def market_data_symbol_list(self) -> list[str]:
         return [
             symbol.strip().upper()
@@ -488,11 +510,23 @@ class Settings(BaseSettings):
             ("STRATEGY_LAB_MAX_PROPOSALS_PER_RUN", self.strategy_lab_max_proposals_per_run, 1, 5),
             ("STRATEGY_LAB_MAX_AI_CALLS_PER_RUN", self.strategy_lab_max_ai_calls_per_run, 1, 3),
             ("STRATEGY_LAB_MAX_OPEN_PROPOSALS", self.strategy_lab_max_open_proposals, 1, 50),
+            ("STRATEGY_LAB_KNOWLEDGE_MAX_ITEMS", self.strategy_lab_knowledge_max_items, 5, 80),
+            ("STRATEGY_LAB_FOCUS_COUNT", self.strategy_lab_focus_count, 1, 4),
+            ("STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN", self.strategy_lab_autopilot_max_builds_per_run, 1, 10),
+            ("STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS", self.strategy_lab_autopilot_max_pending_tests, 1, 20),
+            ("STRATEGY_LAB_AUTOPILOT_MAX_RETRIES", self.strategy_lab_autopilot_max_retries, 0, 3),
         ):
             if not low <= value <= high:
                 raise ValueError(f"{name} must be between {low} and {high}")
         if self.strategy_lab_daily_cost_limit_usd < Decimal("0"):
             raise ValueError("STRATEGY_LAB_DAILY_COST_LIMIT_USD cannot be negative")
+        for owner in self.strategy_lab_knowledge_owner_id_list:
+            try:
+                UUID(owner)
+            except ValueError as exc:
+                raise ValueError(
+                    "STRATEGY_LAB_KNOWLEDGE_OWNER_IDS must be Supabase user ids (UUIDs)"
+                ) from exc
 
         if self.paper_venue_shadow_liquidity_mode.strip().lower() not in {
             "maker",

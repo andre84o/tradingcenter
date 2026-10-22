@@ -9,7 +9,7 @@ export const lab = {
     workflow: {
       title: "AI-strategiforskning",
       subtitle:
-        "DeepSeek letar efter nya strategihypoteser i tidigare forskningsresultat, Knowledge Bank och marknadsdata. Inget byggs utan ditt godkännande, och inget testas förrän du startar testet i Research Hub.",
+        "DeepSeek letar efter nya strategihypoteser i inlästa forskningskällor, tidigare tester, Knowledge Bank och marknadsdata. Varje förslag måste bygga på en prövbar tradingtes. Med autonom forskning på byggs och testas förslagen historiskt utan knapptryck; annars godkänner du dem och startar testet i Research Hub.",
       refresh: "Uppdatera AI-förslag",
       tabs: {
         proposals: "AI-förslag",
@@ -207,6 +207,69 @@ export const lab = {
             same_strategy: "samma strategi",
           },
         },
+      },
+      research: {
+        autopilotOn:
+          "Autonom forskning: på. Förslag med en godkänd tradingtes byggs och testas historiskt utan knapptryck (högst {builds} byggen per natt, högst {pending} väntande test). Kodändringar, PAPER och LIVE kräver fortfarande ditt beslut.",
+        autopilotOff:
+          "Autonom forskning: av (STRATEGY_LAB_AUTOPILOT_ENABLED=false). Förslag godkänns och tester startas manuellt.",
+        autopilotBadge: "Autonom forskning",
+        autoNote: "Testerna köas automatiskt och körs av den nattliga Test-Roboten.",
+        sourcesOff:
+          "Inlästa forskningskällor används inte: ingen ägare är tillåten (STRATEGY_LAB_KNOWLEDGE_OWNER_IDS).",
+        abstained: "AI:n avstod: {reason}",
+        problem: "Marknadsproblem",
+        hypothesis: "Hypotes",
+        details: "Visa forskningsunderlag",
+        hide: "Dölj forskningsunderlag",
+        basis: {
+          documented_source_claim: "Bygger på en forskningskälla (otestad)",
+          observed_test_result: "Bygger på ett tidigare testresultat",
+          market_statistic: "Bygger på marknadsstatistik",
+          mechanism_hypothesis: "Bygger på en tänkt marknadsmekanism",
+        },
+        causality: {
+          observed_correlation: "observerat samband, ingen bevisad orsak",
+          plausible_mechanism: "rimlig mekanism, ingen bevisad orsak",
+        },
+        sources: "Forskningskällor och avsnitt",
+        tests: "Tidigare test som användes",
+        learnings: "Research Learning-resultat som påverkade beslutet",
+        against: "Evidens som talar emot",
+        missing: "Vad som saknas",
+        rules: "Varför just dessa regler",
+        notWhen: "Bör inte användas när",
+        promisingWhen: "Räknas som lovande om",
+        falsification:
+          "minst {trades} trades, nettoavkastning efter avgifter och slippage minst {ret} %, drawdown högst {dd} % och minst {share} % positiva testfönster",
+        beatsBuyHold: ", och bättre än köp-och-behåll på samma data",
+        verification: {
+          untested_source_claim: "källans påstående – ej testat",
+          unsourced_hypothesis: "idé utan verifierad källa",
+          tested_supported: "testat – stöds",
+          tested_not_supported: "testat – stöds inte",
+          tested_inconclusive: "testat – oklart",
+        },
+        evidenceSource: {
+          book_quote: "bokcitat",
+          figure_analysis: "bildanalys",
+          user_note: "användarens anteckning",
+          ai_interpretation: "AI-tolkning",
+          tested: "testresultat",
+          market: "marknadsstatistik",
+        },
+        learning: {
+          promising: "Lovande – testas vidare",
+          falsified: "Motbevisad av testet",
+          insufficient_evidence: "För lite underlag",
+          no_thesis: "Ingen tes att pröva",
+        },
+        learningTitle: "Vad testet lärde systemet",
+        problems: "Problem",
+        regimesWorked: "Fungerade i",
+        regimesFailed: "Misslyckades i",
+        overfitting: "Varning för överanpassning",
+        technical: "Tekniska referenser",
       },
       lessons: {
         title: "Vad AI:n lärt sig av tidigare test",
@@ -479,7 +542,7 @@ export const lab = {
     workflow: {
       title: "AI strategy research",
       subtitle:
-        "DeepSeek looks for new strategy hypotheses in earlier research results, the Knowledge Bank and market data. Nothing is built without your approval, and nothing is tested until you start the test in the Research Hub.",
+        "DeepSeek looks for new strategy hypotheses in uploaded research sources, earlier tests, the Knowledge Bank and market data. Every proposal must rest on a testable trading thesis. With autonomous research on, proposals are built and tested historically without clicks; otherwise you approve them and start the test in the Research Hub.",
       refresh: "Refresh AI proposals",
       tabs: {
         proposals: "AI proposals",
@@ -677,6 +740,69 @@ export const lab = {
             same_strategy: "same strategy",
           },
         },
+      },
+      research: {
+        autopilotOn:
+          "Autonomous research: on. Proposals with a validated trading thesis are built and tested historically without clicks (at most {builds} builds per night, at most {pending} waiting tests). Code changes, PAPER and LIVE still need your decision.",
+        autopilotOff:
+          "Autonomous research: off (STRATEGY_LAB_AUTOPILOT_ENABLED=false). Proposals are approved and tests started by hand.",
+        autopilotBadge: "Autonomous research",
+        autoNote: "Tests are queued automatically and run by the nightly Test-Robot.",
+        sourcesOff:
+          "Uploaded research sources are not used: no owner is allowed (STRATEGY_LAB_KNOWLEDGE_OWNER_IDS).",
+        abstained: "The AI abstained: {reason}",
+        problem: "Market problem",
+        hypothesis: "Hypothesis",
+        details: "Show research basis",
+        hide: "Hide research basis",
+        basis: {
+          documented_source_claim: "Based on a research source (untested)",
+          observed_test_result: "Based on an earlier test result",
+          market_statistic: "Based on market statistics",
+          mechanism_hypothesis: "Based on an assumed market mechanism",
+        },
+        causality: {
+          observed_correlation: "observed correlation, no proven cause",
+          plausible_mechanism: "plausible mechanism, no proven cause",
+        },
+        sources: "Research sources and sections",
+        tests: "Earlier tests used",
+        learnings: "Research Learning results behind the decision",
+        against: "Evidence against",
+        missing: "What is missing",
+        rules: "Why these rules",
+        notWhen: "Should not be used when",
+        promisingWhen: "Counts as promising if",
+        falsification:
+          "at least {trades} trades, net return after fees and slippage at least {ret} %, drawdown at most {dd} % and at least {share} % positive test windows",
+        beatsBuyHold: ", and better than buy and hold on the same data",
+        verification: {
+          untested_source_claim: "source claim – not tested",
+          unsourced_hypothesis: "idea without a verified source",
+          tested_supported: "tested – supported",
+          tested_not_supported: "tested – not supported",
+          tested_inconclusive: "tested – inconclusive",
+        },
+        evidenceSource: {
+          book_quote: "book quote",
+          figure_analysis: "figure analysis",
+          user_note: "user note",
+          ai_interpretation: "AI interpretation",
+          tested: "test result",
+          market: "market statistics",
+        },
+        learning: {
+          promising: "Promising – tested further",
+          falsified: "Refuted by the test",
+          insufficient_evidence: "Too little evidence",
+          no_thesis: "No thesis to test",
+        },
+        learningTitle: "What the test taught the system",
+        problems: "Problems",
+        regimesWorked: "Worked in",
+        regimesFailed: "Failed in",
+        overfitting: "Overfitting warning",
+        technical: "Technical references",
       },
       lessons: {
         title: "What the AI learned from earlier tests",

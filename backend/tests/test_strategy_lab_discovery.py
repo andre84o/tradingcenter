@@ -34,14 +34,16 @@ def settings(**changes):
 
 
 class Reader:
-    async def research_results(self):
+    async def research_results(self, **kwargs):
+        # A failed EMA200 trend test on BTC/USD 5m: research focus F1 is
+        # trend on BTC/USD 5m and R1 is its contradicting evidence.
         return [{
-            "id": "e1", "name": "Breakout BTC", "symbol": "BTC/USD", "lineage": "breakout-trend-v2-1h",
+            "id": "e1", "name": "EMA trend BTC", "symbol": "BTC/USD", "lineage": "ema-trend-v2-5m",
             "strategy_type": "research_rule_spec_v1", "evaluation_start": "2020-01-01",
-            "evaluation_end": "2021-12-31", "candidate_title": "Breakout trend v2",
+            "evaluation_end": "2021-12-31", "candidate_title": "EMA trend v2",
             "summary": {"strategy": {"trade_count": 41, "compound_return_pct": -4.21, "win_rate_pct": 38.0},
                         "evidence_level": "REJECTED", "evidence_level_detail": {"reason": "negative return"}},
-            "entry_rules": [{"feature": "bollinger_breakout_up", "operator": "eq", "value": True, "timeframe_minutes": 60}],
+            "entry_rules": [{"feature": "lab_close_price_gt_ema_200", "operator": "eq", "value": True, "timeframe_minutes": 5}],
             "exit_rules": [],
         }]
 
@@ -118,7 +120,9 @@ def test_a_valid_answer_becomes_a_stored_proposal_with_its_cost_recorded():
     assert outcome["status"] == "completed" and len(outcome["created"]) == 1
     row = next(iter(repo.rows.values()))
     assert row["status"] == "proposed"
-    assert row["supporting_evidence"][0]["item"]["strategy"] == "Breakout trend v2"
+    assert row["supporting_evidence"][0]["item"]["strategy"] == "EMA trend v2"
+    assert row["thesis"]["market_problem"].startswith("Trendföljande") and row["autopilot_eligible"] is True
+    assert row["focus"]["family"] == "trend" and {r["ref"] for r in row["knowledge_refs"]} == {"R1"}
     assert recorded == [(AI_USAGE_PURPOSE, Decimal("0.0025"))]
     run = repo.runs[0]
     assert run["status"] == "completed" and run["ai_calls"] == 1 and run["proposals_created"] == 1
@@ -143,7 +147,9 @@ def test_invalid_and_invented_proposals_are_counted_not_stored():
 
 def test_only_max_proposals_per_run_are_considered():
     repo = FakeLabRepository()
-    three = [raw_proposal(name=f"Idé {n}", timeframes=[t]) for n, t in ((1, 5), (2, 15), (3, 60))]
+    three = [raw_proposal(name=f"Idé {n}", risk={"stop": {"type": "atr", "atr_multiple": 2},
+                                                 "take_profit_rr": 2, "max_hold_hours": h})
+             for n, h in ((1, 24), (2, 48), (3, 72))]
     discover(repo, Providers([answer(*three)]), cfg=settings(strategy_lab_max_proposals_per_run=2))
     assert len(repo.rows) == 2
 
@@ -154,12 +160,12 @@ def test_duplicates_and_revisits():
     outcome = discover(repo, Providers([answer(raw_proposal(name="Samma igen"))]))
     assert outcome["duplicates"] == 1 and len(repo.rows) == 1  # exact spec: nothing stored
     # The same idea on another timeframe is stored as a duplicate of it.
-    outcome = discover(repo, Providers([answer(raw_proposal(timeframes=[15], symbols=["BTC/USD"]))]), force=True)
+    outcome = discover(repo, Providers([answer(raw_proposal(timeframes=[5, 15], symbols=["BTC/USD"]))]), force=True)
     dup = [r for r in repo.rows.values() if r["status"] == "duplicate"]
     assert len(dup) == 1 and dup[0]["duplicate_of"] == existing["id"]
     # A failed idea may come back only with what changed.
     repo.rows[existing["id"]]["status"] = "rejected"
-    revisit = raw_proposal(timeframes=[60], symbols=["BTC/USD"],
+    revisit = raw_proposal(timeframes=[5, 60], symbols=["BTC/USD"],
                            revisit={"ref": "L1", "what_changed": "Ny evidens R1 visar svag trend."})
     discover(repo, Providers([answer(revisit)]), force=True)
     assert any(r["status"] == "proposed" and r["revisit"] for r in repo.rows.values())

@@ -14,17 +14,29 @@ is true. One run:
    rule). Nothing is assumed about BTC, ETH or 5m.
 3. The evidence pack (deterministic Python): completed research results,
    Knowledge Bank verdicts, historical regime hypotheses, Strategy Lab test
-   results, PAPER learning findings and per-symbol market regime statistics.
-   Every item gets a reference (R1, K2, M3 ...) the AI must cite.
+   results, PAPER learning findings, per-symbol market regime statistics,
+   and (``strategy_lab_knowledge``) the rules and hypotheses Research
+   Learning extracted from books, videos, images and text (S), the
+   Knowledge Bank historical-validation and regime results (B) and the
+   Research Learning record of every finished Strategy Lab test (T). The
+   items are ranked for at most ``STRATEGY_LAB_FOCUS_COUNT`` research
+   focuses (a strategy family on a symbol and timeframe) and capped at
+   ``STRATEGY_LAB_KNOWLEDGE_MAX_ITEMS``. Every item gets a reference (R1,
+   S2, M3 ...) the AI must cite; items that contradict a focus are listed.
 4. When the pack's fingerprint equals the last completed run's, the run is
-   skipped: no identical analysis is paid for twice.
+   skipped: no identical analysis is paid for twice. Without any research
+   item (only market statistics) the run is skipped before the AI call.
 5. One ``strategy_discovery`` call (DeepSeek Flash, JSON mode), at most one
    retry for an unreadable answer, cost recorded in ``ai_usage`` as
-   ``strategy_lab:discovery`` (research cost, never trading PnL).
-6. Every proposal goes through ``strategy_lab_spec.normalize_proposal`` and
-   the duplicate check (exact spec, same rules as a stored proposal or
-   research candidate, similar ideas). Valid ones are stored as
-   ``proposed``; nothing is built or tested without the operator.
+   ``strategy_lab:discovery`` (research cost, never trading PnL). The AI
+   must state a trading thesis (``strategy_lab_thesis``) per proposal, or
+   abstain with a reason.
+6. Every proposal goes through ``strategy_lab_spec.normalize_proposal``
+   (with the thesis and strict reference checks) and the duplicate check
+   (exact spec, same rules as a stored proposal or research candidate,
+   similar ideas). Valid ones are stored as ``proposed`` and, carrying a
+   validated thesis, as ``autopilot_eligible``: the research-only autopilot
+   (``strategy_lab_autopilot``) may build and test them when it is on.
 
 Holdout. The last test step (``TEST_STEPS[2]``, 2024-01-01 .. 2026-06-30) is
 kept out of discovery: no research result, regime statistic or Strategy Lab
@@ -44,6 +56,15 @@ from typing import Any
 
 from app.services.research_evidence_status import HOLDOUT_FILTER_VERSION, touches_holdout
 from app.services.research_test_profiles import PROFILES, TEST_STEPS, steps_for
+from app.services.strategy_lab_knowledge import (
+    KNOWLEDGE_VERSION,
+    PostgresStrategyLabKnowledgeReader,
+    bank_item,
+    learning_item,
+    select_knowledge,
+    source_item,
+    tag_existing,
+)
 from app.services.strategy_lab_spec import (
     LAB_TIMEFRAMES,
     StrategySpecError,
@@ -61,8 +82,8 @@ AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
 # A skip for budget reasons starts with this, so the dashboard can say so.
 BUDGET_SKIP_PREFIX = "strategy_lab_budget"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v2"
-MAX_PACK_CHARS = 24000
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v3"
+MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
 # Discovery sees data up to the end of the out-of-sample step; the last step
@@ -72,54 +93,78 @@ HOLDOUT = {"start": TEST_STEPS[2]["start"], "end": TEST_STEPS[2]["end"]}
 
 SYSTEM_PROMPT = (
     "Du är forskningsanalytiker i TradingCenter, ett system som testar "
-    "kryptostrategier historiskt. Du föreslår NYA forskningshypoteser, inte "
-    "färdiga eller bevisat lönsamma strategier. Regler: (1) använd bara "
-    "indikatorer, operatorer, tidsramar och symboler ur [KATALOG] och "
-    "[UNIVERSUM]; behöver du något som saknas, deklarera det i "
-    "new_capabilities. (2) Endast long på spot, ingen blankning eller "
-    "hävstång. (3) Hitta aldrig på avkastning, backtestresultat eller "
-    "siffror: varje siffra i din text måste finnas i [EVIDENS], och varje "
-    "förslag måste hänvisa till minst ett evidens-id (t.ex. R3) som stöder "
-    "det. (4) Föreslå inte en strategi som redan finns i [TIDIGARE]; en "
-    "idé som misslyckats får bara föreslås igen med revisit.what_changed "
-    "som förklarar vilken ny evidens som motiverar det. (5) Skriv kort och "
-    "begripligt på svenska för någon utan djupa tradingkunskaper. (6) "
-    "En regels timeframe är \"signal\" för strategins egen tidsram; en "
-    "siffra bara för en HÖGRE bekräftelsetidsram än alla strategins "
-    "tidsramar. Svara endast med ett JSON-objekt enligt [SCHEMA]."
+    "kryptostrategier historiskt. Arbeta som en systematisk trader: börja "
+    "med ett observerat marknadsproblem, inte med en kombination av "
+    "indikatorer. Varje förslag MÅSTE ha en tradingtes (thesis) i sex steg: "
+    "A market_problem (vad har vi observerat, med evidens-id), B "
+    "edge_hypothesis + edge_basis + causality (varför en fördel kan finnas; "
+    "skilj observerad korrelation från orsak, inget är bevisat), C "
+    "prior_research (vad stöder, vad talar emot, vad saknas), D "
+    "rule_rationale (varför just dessa entry-, exit-, stop- och målregler; "
+    "positionsstorleken är fast i forskningen), E do_not_use_when (när "
+    "fördelen kan försvinna), F falsification (siffror som skulle visa att "
+    "hypotesen inte fungerar: trades, nettoavkastning efter avgifter och "
+    "slippage, drawdown, andel positiva fönster, köp-och-behåll). Regler: "
+    "(1) använd bara indikatorer, operatorer, tidsramar och symboler ur "
+    "[KATALOG] och [UNIVERSUM]; behöver du något som saknas, deklarera det "
+    "i new_capabilities. (2) Endast long på spot, ingen blankning eller "
+    "hävstång. (3) Hitta aldrig på avkastning, backtestresultat, siffror "
+    "eller källor: varje siffra i din text måste finnas i [EVIDENS], varje "
+    "id du nämner måste finnas där, och ett citat (quote) får bara kopieras "
+    "ordagrant ur ett S-objekts citations. (4) En bok eller video som "
+    "rekommenderar en metod är en hypotes, inte bevis; S-objekt med "
+    "verification untested_source_claim är otestade. (5) Svara på ett fokus "
+    "ur [FOKUS] (fältet focus) och nämn minst ett av fokusets id i [MOTSTRID] "
+    "i contradicting_evidence; dölj aldrig motstridig evidens. (6) Föreslå "
+    "inte en strategi som redan finns i [TIDIGARE]; en idé som misslyckats "
+    "får bara föreslås igen med revisit.what_changed. (7) Räcker evidensen "
+    "inte, föreslå ingenting och skriv varför i abstain. (8) Skriv kort och "
+    "begripligt på svenska. (9) En regels timeframe är \"signal\" för "
+    "strategins egen tidsram; en siffra bara för en HÖGRE bekräftelsetidsram. "
+    "Svara endast med ett JSON-objekt enligt [SCHEMA]."
 )
 
-SCHEMA = {
-    "lessons": [{"ref": "L1", "worked": "text", "failed": "text", "next": "text"}],
-    "proposals": [{
-        "name": "kort namn, t.ex. EMA200 + RSI + ATR Momentum",
-        "summary": "2-3 meningar: vad strategin gör och att den är otestad",
-        "why": "varför den är värd att testa, med hänvisning till evidens-id",
-        "symbols": ["BTC/USD"],
-        "timeframes": [5],
-        "entry_rules": [
-            {"feature": "close_price", "operator": "gt", "compare_to": "ema_200", "timeframe": "signal"},
-            {"feature": "rsi_14", "operator": "between", "value": [55, 70], "timeframe": "signal"},
-            {"feature": "adx_14", "operator": "gte", "value": 20, "timeframe": 240},
-        ],
-        "exit_rules": [{"feature": "rsi_14", "operator": "lt", "value": 45, "timeframe": "signal"}],
-        "risk": {
-            "stop": {"type": "atr", "atr_multiple": 2},
-            "take_profit_rr": 2,
-            "trailing_stop": {"atr_multiple": 3, "activation_r": 1},
-            "breakeven": None,
-            "partial_exit": None,
-            "max_hold_hours": 48,
-        },
-        "risk_management": "kort text om stopp, mål och hålltid",
-        "market_conditions": {"intended": ["..."], "risky": ["..."]},
-        "supporting_evidence": [{"ref": "R3", "note": "vad i R3 som stöder idén"}],
-        "contradicting_evidence": [{"ref": "K1", "note": "vad som talar emot"}],
-        "new_capabilities": [],
-        "revisit": None,
-        "complexity": "low|medium|high",
-    }],
-}
+
+def _schema() -> dict[str, Any]:
+    from app.services.strategy_lab_thesis import SCHEMA as THESIS_SCHEMA
+
+    return {
+        "abstain": "null, eller en mening om varför evidensen inte räcker för något förslag",
+        "lessons": [{"ref": "L1 eller T1", "worked": "text", "failed": "text", "next": "text"}],
+        "proposals": [{
+            "focus": "F1",
+            "name": "kort namn, t.ex. EMA200 + RSI + ATR Momentum",
+            "summary": "2-3 meningar: vad strategin gör och att den är otestad",
+            "why": "varför den är värd att testa, med hänvisning till evidens-id",
+            "thesis": THESIS_SCHEMA,
+            "symbols": ["BTC/USD"],
+            "timeframes": [15],
+            "entry_rules": [
+                {"feature": "close_price", "operator": "gt", "compare_to": "ema_200", "timeframe": "signal"},
+                {"feature": "bollinger_breakout_up", "operator": "eq", "value": True, "timeframe": "signal"},
+                {"feature": "adx_14", "operator": "gte", "value": 20, "timeframe": 240},
+            ],
+            "exit_rules": [{"feature": "rsi_14", "operator": "lt", "value": 45, "timeframe": "signal"}],
+            "risk": {
+                "stop": {"type": "atr", "atr_multiple": 2},
+                "take_profit_rr": 2,
+                "trailing_stop": {"atr_multiple": 3, "activation_r": 1},
+                "breakeven": None,
+                "partial_exit": None,
+                "max_hold_hours": 48,
+            },
+            "risk_management": "kort text om stopp, mål och hålltid",
+            "market_conditions": {"intended": ["..."], "risky": ["..."]},
+            "supporting_evidence": [{"ref": "S1", "note": "vad i S1 som stöder idén", "quote": "valfritt, ordagrant ur S1"}],
+            "contradicting_evidence": [{"ref": "T1", "note": "vad som talar emot"}],
+            "new_capabilities": [],
+            "revisit": None,
+            "complexity": "low|medium|high",
+        }],
+    }
+
+
+SCHEMA = _schema()
 
 
 def _f(value: Any) -> float | None:
@@ -248,26 +293,17 @@ async def testable_symbols_by_timeframe(
     }
 
 
-class PostgresDiscoveryEvidenceReader:
-    """Read-only queries for the evidence pack."""
+class PostgresDiscoveryEvidenceReader(PostgresStrategyLabKnowledgeReader):
+    """Read-only queries for the evidence pack (the S, B and T queries come
+    from ``PostgresStrategyLabKnowledgeReader``)."""
 
     def __init__(self, *, database_url: str, exchange: str) -> None:
-        self.database_url = database_url
+        super().__init__(database_url=database_url)
         self.exchange = exchange
 
-    async def _rows(self, sql: str, params: tuple) -> list[dict[str, Any]]:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
-        conn = await AsyncConnection.connect(self.database_url, row_factory=dict_row)
-        try:
-            async with conn.cursor() as cur:
-                await cur.execute(sql, params)
-                return [dict(r) for r in await cur.fetchall()]
-        finally:
-            await conn.close()
-
-    async def research_results(self, *, limit: int = 40) -> list[dict[str, Any]]:
+    async def research_results(self, *, limit: int = 40, owner_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        # A result of a strategy extracted from another user's research
+        # source is not mixed in (STRATEGY_LAB_KNOWLEDGE_OWNER_IDS).
         return await self._rows(
             """
             select e.id, e.name, e.symbol, e.lineage, e.strategy_type,
@@ -277,12 +313,14 @@ class PostgresDiscoveryEvidenceReader:
                    c.title as candidate_title
               from public.research_experiments e
               left join public.strategy_candidates c on c.id = e.candidate_id
+              left join public.research_sources s on s.id = c.research_source_id
              where e.status = 'completed'
                and e.evaluation_end < %s::date + interval '1 day'
+               and (s.id is null or s.owner_user_id = any(%s::uuid[]))
              order by e.completed_at desc nulls last
              limit %s
             """,
-            (DISCOVERY_DATA_END, limit),
+            (DISCOVERY_DATA_END, list(owner_ids or []), limit),
         )
 
     async def verdicts(self, *, limit: int = 20) -> list[dict[str, Any]]:
@@ -456,6 +494,7 @@ def lab_results(queue_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
         out.append({
             "strategy": entry.get("profile_label") or entry.get("strategy_family"),
             "proposal_id": entry.get("strategy_lab_proposal_id"),
+            "timeframe": _entry_timeframe_label(entry),
             "step": entry.get("step"),
             "period": [entry["test_period"]["start"], entry["test_period"]["end"]],
             "status": entry.get("status"),
@@ -466,6 +505,15 @@ def lab_results(queue_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
             "comparisons": _comparison_evidence(by_id.get(entry.get("id")), jobs),
         })
     return out[-12:]
+
+
+def _entry_timeframe_label(entry: dict[str, Any]) -> str | None:
+    from app.services.research_test_profiles import ResearchProfileError, parse_lab_profile_key
+
+    try:
+        return timeframe_label(parse_lab_profile_key(entry.get("profile"))["timeframe_minutes"])
+    except (ResearchProfileError, TypeError):
+        return None
 
 
 def _comparison_evidence(job: dict[str, Any] | None, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -491,6 +539,14 @@ def _comparison_evidence(job: dict[str, Any] | None, jobs: list[dict[str, Any]])
     return out
 
 
+def _row(prefix: str, item: dict[str, Any], *, raw: dict[str, Any] | None = None,
+         provenance: dict[str, Any] | None = None) -> dict[str, Any]:
+    meta = tag_existing(prefix, item, raw=raw)
+    key = meta.pop("key")
+    return {"key": key, "kind": prefix, "item": item, "meta": meta,
+            "provenance": provenance or {"type": prefix}}
+
+
 def build_evidence_pack(
     *,
     universe: dict[str, Any],
@@ -501,47 +557,136 @@ def build_evidence_pack(
     regimes: dict[str, list[dict[str, Any]]],
     lab: list[dict[str, Any]],
     previous: list[dict[str, Any]],
+    sources: list[dict[str, Any]] | None = None,
+    bank: list[dict[str, Any]] | None = None,
+    learnings: list[dict[str, Any]] | None = None,
+    lab_families: dict[str, list[str]] | None = None,
+    previous_keys: set[str] | None = None,
+    focus_count: int = 2,
+    max_items: int = 40,
 ) -> dict[str, Any]:
-    """Every item with a citable id; deterministic for the fingerprint."""
-    items: dict[str, dict[str, Any]] = {}
+    """Every item with a citable id; deterministic for the fingerprint.
 
-    def add(prefix: str, rows: list[dict[str, Any]]) -> None:
-        for n, row in enumerate(rows, start=1):
-            items[f"{prefix}{n}"] = row
-
-    add("R", [_experiment_item(r) for r in research])
-    add("K", [
-        {"subject": v.get("subject_key"), "state": v.get("evidence_state"),
-         "direction": v.get("effect_direction"), "claim": v.get("claim")}
-        for v in verdicts
-    ])
-    add("H", [
-        {"lineage": h.get("lineage"), "symbol": h.get("symbol"),
-         "question": (h.get("proposal") or {}).get("question") or (h.get("proposal") or {}).get("summary"),
-         "evidence": {k: v for k, v in (h.get("evidence") or {}).items() if k in ("worst_regime", "regime", "metrics", "trade_count")}}
-        for h in hypotheses
-    ])
-    add("P", [
-        {"subject": p.get("subject_key"), "state": p.get("evidence_state"),
-         "direction": p.get("effect_direction"), "sample": p.get("sample_size"), "claim": p.get("claim")}
-        for p in paper
-    ])
-    add("M", [{"symbol": s, "years": rows} for s, rows in sorted(regimes.items()) if rows])
-    add("L", lab)
+    The research items of every kind are ranked for the run's research
+    focuses (``strategy_lab_knowledge.select_knowledge``) and capped; the
+    market statistics (M) are always included. ``lab_families`` maps a
+    Strategy Lab proposal id or lineage to the families of its rules."""
+    lab_families = lab_families or {}
+    rows: list[dict[str, Any]] = []
+    for r in research:
+        rows.append(_row("R", _experiment_item(r), raw=r, provenance={
+            "type": "research_experiment", "research_experiment_id": str(r.get("id"))}))
+    for v in verdicts:
+        rows.append(_row("K", {"subject": v.get("subject_key"), "state": v.get("evidence_state"),
+                               "direction": v.get("effect_direction"), "claim": v.get("claim")},
+                         raw=v, provenance={"type": "knowledge_item", "knowledge_item_id": str(v.get("id"))}))
+    for h in hypotheses:
+        rows.append(_row("H", {
+            "lineage": h.get("lineage"), "symbol": h.get("symbol"),
+            "question": (h.get("proposal") or {}).get("question") or (h.get("proposal") or {}).get("summary"),
+            "evidence": {k: v for k, v in (h.get("evidence") or {}).items() if k in ("worst_regime", "regime", "metrics", "trade_count")},
+        }, raw=h, provenance={"type": "historical_research_hypothesis", "hypothesis_id": str(h.get("id"))}))
+    for p in paper:
+        rows.append(_row("P", {"subject": p.get("subject_key"), "state": p.get("evidence_state"),
+                               "direction": p.get("effect_direction"), "sample": p.get("sample_size"),
+                               "claim": p.get("claim")},
+                         raw=p, provenance={"type": "knowledge_item", "knowledge_item_id": str(p.get("id"))}))
+    for item in lab:
+        meta_raw = {
+            "id": f"{item.get('proposal_id')}:{item.get('step')}:{item.get('timeframe')}:{','.join(item.get('per_symbol') or {})}",
+            "timeframe_minutes": _minutes(item.get("timeframe")),
+            "families": lab_families.get(str(item.get("proposal_id") or ""), []),
+        }
+        rows.append(_row("L", item, raw=meta_raw,
+                         provenance={"type": "research_hub_test", "proposal_id": item.get("proposal_id")}))
+    rows += [source_item(r) for r in sources or []]
+    for r in bank or []:
+        row = bank_item(r)
+        # A Strategy Lab lineage names no family; its proposal's rules do.
+        if not row["meta"]["families"] and str(r.get("lineage") or "") in lab_families:
+            row["meta"]["families"] = lab_families[str(r["lineage"])]
+        rows.append(row)
+    rows += [learning_item(r) for r in learnings or []]
+    universe_minutes = universe["symbols"]
+    selected = select_knowledge(
+        rows, universe=universe_minutes, previous_keys=previous_keys,
+        focus_count=focus_count, max_items=max_items,
+    )
+    refs = dict(selected["refs"])
+    items = {ref: row["item"] for ref, row in refs.items()}
+    for n, (symbol, years) in enumerate(((s, r) for s, r in sorted(regimes.items()) if r), start=1):
+        items[f"M{n}"] = {"symbol": symbol, "years": years}
+        refs[f"M{n}"] = {"key": f"M:{symbol}", "kind": "M", "item": items[f"M{n}"],
+                         "meta": {"symbols": [symbol], "outcome": "insufficient", "source": "market"},
+                         "provenance": {"type": "market_statistics", "symbol": symbol}}
     return {
         "version": DISCOVERY_VERSION,
+        "knowledge_version": KNOWLEDGE_VERSION,
         "data_until": DISCOVERY_DATA_END,
         "holdout_excluded": HOLDOUT,
-        "universe": {s: [timeframe_label(t) for t in tfs] for s, tfs in sorted(universe["symbols"].items())},
-        "universe_minutes": universe["symbols"],
+        "universe": {s: [timeframe_label(t) for t in tfs] for s, tfs in sorted(universe_minutes.items())},
+        "universe_minutes": universe_minutes,
+        "focus": [
+            {"id": f["id"], "family": f["family"], "symbol": f["symbol"],
+             "timeframe": timeframe_label(f["timeframe_minutes"])}
+            for f in selected["focuses"]
+        ],
+        "contradictions": selected["contradictions"],
+        "new_since_last_run": selected["new_refs"],
         "evidence": items,
         "previous": previous,
+        # Internal: the retrieved rows behind every reference (validation,
+        # provenance); never sent to the AI and not part of the fingerprint.
+        "_refs": refs,
+        "_focuses": selected["focuses"],
+        "_keys": selected["keys"],
+        "_dropped": selected["dropped"],
+        # The knowledge itself (every candidate item before ranking): the
+        # fingerprint basis, so the "new since last run" ranking bonus can
+        # never make unchanged knowledge look changed.
+        "_knowledge": sorted(
+            [[row["key"], row["item"]] for row in rows] + [[f"M:{s}", r] for s, r in sorted(regimes.items()) if r],
+            key=lambda pair: pair[0],
+        ),
     }
 
 
+def _minutes(label: Any) -> int | None:
+    text = str(label or "")
+    try:
+        if text.endswith("m"):
+            return int(text[:-1])
+        if text.endswith("h"):
+            return int(text[:-1]) * 60
+        if text.endswith("d"):
+            return int(text[:-1]) * 1440
+    except ValueError:
+        return None
+    return None
+
+
 def evidence_fingerprint(pack: dict[str, Any]) -> str:
-    return sha256(canonical_json({"evidence": pack["evidence"], "universe": pack["universe"],
-                                  "previous": pack["previous"]}).encode("utf-8")).hexdigest()
+    # Proposal statuses change as the autopilot builds and tests; they are
+    # no new knowledge and must not pay for a new analysis.
+    previous = [{k: v for k, v in p.items() if k != "status"} for p in pack["previous"]]
+    knowledge = pack["_knowledge"] if "_knowledge" in pack else pack["evidence"]
+    return sha256(canonical_json({"evidence": knowledge, "universe": pack["universe"],
+                                  "previous": previous}).encode("utf-8")).hexdigest()
+
+
+def research_item_count(pack: dict[str, Any]) -> int:
+    """Items that are research (everything but market statistics)."""
+    return sum(1 for ref in pack["evidence"] if not ref.startswith("M"))
+
+
+def thesis_context(pack: dict[str, Any]) -> dict[str, Any]:
+    """What the thesis and reference checks validate against."""
+    return {
+        "refs": pack["_refs"],
+        "focuses": pack["_focuses"],
+        "contradictions": pack["contradictions"],
+        "numbers": evidence_numbers(pack),
+    }
 
 
 def evidence_numbers(pack: dict[str, Any]) -> list[float]:
@@ -564,17 +709,25 @@ def previous_ideas(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+_PROMPT_KEYS = ("version", "knowledge_version", "data_until", "holdout_excluded", "evidence")
+
+
 def build_prompt(pack: dict[str, Any], *, max_proposals: int) -> str:
-    data = canonical_json({k: v for k, v in pack.items() if k != "universe_minutes"})
+    data = canonical_json({k: pack[k] for k in _PROMPT_KEYS if k in pack})
     if len(data) > MAX_PACK_CHARS:
         data = data[:MAX_PACK_CHARS]
     return (
         f"Föreslå högst {max_proposals} nya strategihypoteser och skriv "
-        "lärdomar (lessons) om de Strategy Lab-tester som finns under L-id. "
-        "Föreslå hellre färre och bättre förslag; inga förslag är ett giltigt "
-        "svar om evidensen inte motiverar något.\n"
+        "lärdomar (lessons) om de Strategy Lab-tester som finns under L- och "
+        "T-id. Föreslå hellre färre och bättre förslag; inga förslag (med "
+        "abstain) är ett giltigt svar om evidensen inte motiverar något. "
+        "S = forskningskällor (böcker, video, bilder, text), B = Knowledge "
+        "Bank-resultat per regim, T = lärdomar från avslutade tester.\n"
         f"[KATALOG]{canonical_json(catalog())}\n"
         f"[UNIVERSUM]{canonical_json(pack['universe'])}\n"
+        f"[FOKUS]{canonical_json(pack.get('focus') or [])}\n"
+        f"[MOTSTRID]{canonical_json(pack.get('contradictions') or {})}\n"
+        f"[NYTT]{canonical_json(pack.get('new_since_last_run') or [])}\n"
         f"[EVIDENS]{data}\n"
         f"[TIDIGARE]{canonical_json(pack['previous'])}\n"
         f"[SCHEMA]{canonical_json(SCHEMA)}\n"
@@ -634,6 +787,27 @@ def _priority(normalized: dict[str, Any], similar: list[dict[str, Any]]) -> int:
         - (10 if similar else 0)
         - (5 if normalized["spec"]["new_capabilities"] else 0)
     )
+
+
+async def _optional(reader: Any, name: str, **kwargs: Any) -> list[dict[str, Any]]:
+    """A reader query that older readers (and test doubles) may lack."""
+    method = getattr(reader, name, None)
+    return [] if method is None else await method(**kwargs)
+
+
+def lab_families(proposals: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Proposal id and lineage -> strategy families of its rules, so test
+    results of a Strategy Lab strategy are found for its family."""
+    from app.services.strategy_lab_knowledge import families_of
+    from app.services.strategy_lab_spec import lineage_for
+
+    out: dict[str, list[str]] = {}
+    for p in proposals:
+        families = families_of(set(p.get("indicators") or []), p.get("name"))
+        if families:
+            out[str(p["id"])] = families
+            out[lineage_for(str(p["id"]))] = families
+    return out
 
 
 def call_max_cost_usd(prompt: str) -> Decimal:
@@ -702,28 +876,56 @@ async def run_discovery(
         regimes = {}
         for symbol in sorted(universe["symbols"]):
             regimes[symbol] = market_regimes(await reader.daily_candles(symbol=symbol))
+        owners = list(getattr(settings, "strategy_lab_knowledge_owner_id_list", []) or [])
+        last = await repository.last_completed_run()
+        previous_keys = (
+            set((last.get("evidence_summary") or {}).get("item_keys") or [])
+            if last is not None and (last.get("evidence_summary") or {}).get("item_keys") is not None
+            else None
+        )
         pack = build_evidence_pack(
             universe=universe,
-            research=await reader.research_results(),
+            research=await reader.research_results(owner_ids=owners),
             verdicts=await reader.verdicts(),
             hypotheses=await reader.hypotheses(),
             paper=await reader.paper_learning(),
             regimes=regimes,
             lab=lab_results(queue_payload),
             previous=previous_ideas(proposals),
+            sources=await _optional(reader, "research_source_knowledge", owner_ids=owners),
+            bank=await _optional(reader, "knowledge_bank_results", owner_ids=owners),
+            learnings=await _optional(reader, "test_learnings"),
+            lab_families=lab_families(proposals),
+            previous_keys=previous_keys,
+            focus_count=int(getattr(settings, "strategy_lab_focus_count", 2)),
+            max_items=int(getattr(settings, "strategy_lab_knowledge_max_items", 30)),
         )
         fingerprint = evidence_fingerprint(pack)
         summary = {
-            "items": {p: sum(1 for k in pack["evidence"] if k.startswith(p)) for p in "RKHPML"},
+            "items": {p: sum(1 for k in pack["evidence"] if k.startswith(p)) for p in "RKHPMLSBT"},
             "data_until": DISCOVERY_DATA_END,
             "holdout_excluded": HOLDOUT,
             "holdout_filter_version": HOLDOUT_FILTER_VERSION,
             "prompt_version": PROMPT_VERSION,
+            "knowledge_version": KNOWLEDGE_VERSION,
+            "focus": pack["focus"],
+            "contradictions": pack["contradictions"],
+            "new_since_last_run": pack["new_since_last_run"],
+            "retrieval_dropped": pack["_dropped"],
+            "research_sources": "owner_allow_list" if owners else "none_allowed",
+            # Every candidate item's stable key, so the next run can tell
+            # which knowledge is new (a re-extracted source gets a new key).
+            "item_keys": pack["_keys"],
         }
-        last = await repository.last_completed_run()
         if not force and last is not None and last.get("evidence_fingerprint") == fingerprint:
             return await skip("evidence unchanged since the last completed run",
                               evidence_fingerprint=fingerprint, evidence_summary=summary, universe=universe)
+        if research_item_count(pack) == 0:
+            # Market statistics alone are no research basis: no AI call, no
+            # strategy just because the run was scheduled.
+            reason = "insufficient_research_evidence: no research result, source, verdict or learning to build on"
+            return await skip(reason, abstain_reason=reason, evidence_fingerprint=fingerprint,
+                              evidence_summary=summary, universe=universe)
 
         max_proposals = int(settings.strategy_lab_max_proposals_per_run)
         prompt = build_prompt(pack, max_proposals=max_proposals)
@@ -788,6 +990,7 @@ async def run_discovery(
 
         numbers = evidence_numbers(pack)
         refs = set(pack["evidence"])
+        context = thesis_context(pack)
         raw_proposals = payload.get("proposals") if isinstance(payload.get("proposals"), list) else []
         created, duplicates, invalid = [], 0, []
         candidates = await repository.existing_rule_sets()
@@ -796,6 +999,7 @@ async def run_discovery(
             try:
                 normalized = normalize_proposal(
                     raw, universe=universe["symbols"], evidence_refs=refs, evidence_numbers=numbers,
+                    thesis_context=context,
                 )
             except StrategySpecError as exc:
                 invalid.append({"name": name, "code": exc.code, "detail": exc.detail[:300]})
@@ -846,6 +1050,12 @@ async def run_discovery(
                 "provider": usage["provider"],
                 "model": usage["model"],
                 "priority": _priority(normalized, dup.get("similar") or []),
+                "thesis": normalized["thesis"],
+                "focus": normalized["focus"],
+                "knowledge_refs": normalized["knowledge_refs"],
+                # Every deterministic check passed, thesis included: the
+                # research-only autopilot may build and test it.
+                "autopilot_eligible": status == "proposed" and normalized["thesis"] is not None,
             })
             if row is None:
                 duplicates += 1
@@ -864,13 +1074,25 @@ async def run_discovery(
                 continue
             lessons.append({"ref": str(item["ref"]).upper(), "worked": texts[0], "failed": texts[1], "next": texts[2],
                             "item": pack["evidence"].get(str(item["ref"]).upper())})
+        abstain = None
+        if not created:
+            stated = " ".join(str(payload.get("abstain") or "").split())[:400]
+            if stated:
+                abstain = f"ai_abstained: {stated}"
+            elif invalid:
+                abstain = "no_valid_proposal: " + ", ".join(sorted({i["code"] for i in invalid}))[:300]
+            elif duplicates:
+                abstain = "only_duplicates"
+            else:
+                abstain = "ai_abstained: no reason given"
         await repository.finish_run(
             run_id=run_id, status="completed",
             proposals_created=len(created), duplicates=duplicates, invalid=len(invalid),
-            rejected_items=invalid, lessons=lessons, **common,
+            rejected_items=invalid, lessons=lessons, abstain_reason=abstain, **common,
         )
         return {"status": "completed", "run_id": str(run_id), "created": created,
-                "duplicates": duplicates, "invalid": invalid, "cost_usd": str(usage["cost"])}
+                "duplicates": duplicates, "invalid": invalid, "cost_usd": str(usage["cost"]),
+                "abstain_reason": abstain}
     except AIBudgetBlockedError as exc:
         await repository.finish_run(run_id=run_id, status="skipped", skip_reason=f"AI budget blocked: {exc}"[:300])
         return {"status": "skipped", "run_id": str(run_id), "reason": "ai_budget_blocked"}

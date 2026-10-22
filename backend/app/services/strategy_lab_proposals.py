@@ -207,7 +207,7 @@ class PostgresStrategyLabRepository:
             "skip_reason", "evidence_fingerprint", "evidence_summary", "universe",
             "ai_calls", "provider", "model", "input_tokens", "output_tokens",
             "estimated_cost_usd", "proposals_created", "duplicates", "invalid",
-            "rejected_items", "lessons", "error",
+            "rejected_items", "lessons", "error", "abstain_reason",
         }
         unknown = set(fields) - allowed
         if unknown:
@@ -372,15 +372,20 @@ class PostgresStrategyLabRepository:
             "supporting_evidence", "contradicting_evidence", "similar_to", "revisit",
             "duplicate_of", "complexity", "required_capabilities",
             "evidence_fingerprint", "provider", "model", "priority",
+            "thesis", "focus", "knowledge_refs", "autopilot_eligible",
         )
         json_columns = {
             "spec", "market_conditions", "supporting_evidence",
             "contradicting_evidence", "similar_to", "revisit", "required_capabilities",
+            "thesis", "focus", "knowledge_refs",
         }
-        values = [
-            (Jsonb(proposal.get(c)) if proposal.get(c) is not None else None) if c in json_columns else proposal.get(c)
-            for c in columns
-        ]
+        defaults = {"knowledge_refs": [], "autopilot_eligible": False}
+        values = []
+        for c in columns:
+            value = proposal.get(c, defaults.get(c))
+            if value is None:
+                value = defaults.get(c)
+            values.append((Jsonb(value) if value is not None else None) if c in json_columns else value)
         async with self._connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -479,6 +484,123 @@ class PostgresStrategyLabRepository:
                      limit %s
                     """,
                     (limit,),
+                )
+                return [dict(r) for r in await cur.fetchall()]
+
+    # ---- test learnings (migration 099) ---------------------------------
+
+    async def learning_keys(self) -> set[tuple[str, str]]:
+        """(queue entry, result fingerprint) of every stored learning of the
+        current learning version."""
+        from app.services.strategy_lab_learning import LEARNING_VERSION
+
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select queue_entry_id, result_fingerprint from public.strategy_lab_test_learnings "
+                    "where learning_version = %s",
+                    (LEARNING_VERSION,),
+                )
+                return {(r["queue_entry_id"], r["result_fingerprint"]) for r in await cur.fetchall()}
+
+    async def insert_learning(self, *, learning: dict[str, Any]) -> dict[str, Any] | None:
+        """Store one learning; None when this result was already learned
+        (concurrent runs insert it once)."""
+        columns = (
+            "queue_entry_id", "proposal_id", "learning_version", "result_fingerprint", "verdict",
+            "step", "symbols", "timeframe_minutes", "test_period_start", "test_period_end",
+            "holdout", "evidence_status", "experiment_ids", "metrics", "analysis",
+        )
+        values = [Jsonb(learning.get(c) or {}) if c in ("metrics", "analysis") else learning.get(c) for c in columns]
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    insert into public.strategy_lab_test_learnings ({', '.join(columns)})
+                    values ({', '.join(['%s'] * len(columns))})
+                    on conflict (queue_entry_id, result_fingerprint, learning_version) do nothing
+                    returning *
+                    """,
+                    values,
+                )
+                row = await cur.fetchone()
+            await conn.commit()
+            return dict(row) if row else None
+
+    async def learnings(self, *, proposal_ids: list[Any] | None = None, limit: int = 500) -> list[dict[str, Any]]:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                if proposal_ids is not None:
+                    await cur.execute(
+                        "select * from public.strategy_lab_test_learnings where proposal_id = any(%s::uuid[]) "
+                        "order by created_at desc limit %s",
+                        ([str(p) for p in proposal_ids], limit),
+                    )
+                else:
+                    await cur.execute(
+                        "select * from public.strategy_lab_test_learnings order by created_at desc limit %s",
+                        (limit,),
+                    )
+                return [dict(r) for r in await cur.fetchall()]
+
+    async def regime_results(self, *, experiment_ids: list[str]) -> list[dict[str, Any]]:
+        """Knowledge Bank per-regime results of these experiments (the
+        historical-validation projection persist wrote)."""
+        ids = [i for i in experiment_ids if i]
+        if not ids:
+            return []
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select id, claim, metrics, regime_scope, symbol_scope
+                      from public.knowledge_items
+                     where knowledge_type = 'STRATEGY_REGIME_HISTORICAL_VALIDATION'
+                       and source_kind = 'research_experiment'
+                       and source_id = any(%s)
+                    """,
+                    (ids,),
+                )
+                return [dict(r) for r in await cur.fetchall()]
+
+    async def autopilot_candidates(self, *, limit: int) -> list[dict[str, Any]]:
+        """Proposals the autopilot may approve: proposed, every
+        deterministic check passed (thesis included), oldest first."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select * from public.strategy_lab_proposals
+                     where status = 'proposed' and autopilot_eligible and thesis is not null
+                     order by priority desc, created_at, id
+                     limit %s
+                    """,
+                    (limit,),
+                )
+                return [dict(r) for r in await cur.fetchall()]
+
+    async def record_event(self, *, proposal_id: UUID, event_type: str, actor: str, detail: dict[str, Any]) -> None:
+        """An audit event without a status change (the autopilot queuing a
+        test of a built proposal)."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("select status from public.strategy_lab_proposals where id = %s", (proposal_id,))
+                row = await cur.fetchone()
+                if row is None:
+                    return
+                await self._event(
+                    cur, proposal_id=proposal_id, event_type=event_type, from_status=row["status"],
+                    to_status=row["status"], actor=actor, detail=detail,
+                )
+            await conn.commit()
+
+    async def events_of_type(self, *, event_type: str) -> list[dict[str, Any]]:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select proposal_id, detail, created_at from public.strategy_lab_proposal_events "
+                    "where event_type = %s order by id",
+                    (event_type,),
                 )
                 return [dict(r) for r in await cur.fetchall()]
 
@@ -923,6 +1045,50 @@ async def approve_code_work(*, repository: Any, proposal_id: UUID, user: dict[st
     return row
 
 
+def _knowledge_view(ref: dict[str, Any]) -> dict[str, Any]:
+    item = ref.get("item") or {}
+    provenance = ref.get("provenance") or {}
+    kind = ref.get("kind")
+    title = (
+        item.get("source") if kind == "S"
+        else item.get("strategy") or item.get("subject") or item.get("symbol") or provenance.get("type")
+    )
+    return {
+        "ref": ref.get("ref"),
+        "role": ref.get("role"),
+        "kind": kind,
+        "title": str(title) if title is not None else None,
+        "source_type": item.get("source_type"),
+        "claim": item.get("claim"),
+        "verification": ref.get("verification"),
+        "evidence_source": ref.get("evidence_source"),
+        "citations": item.get("citations") or [],
+        "verdict": item.get("verdict"),
+        "period": item.get("period"),
+        "return_pct": item.get("return_pct"),
+        "trades": item.get("trades"),
+        "regime": item.get("regime"),
+        "provenance": provenance,
+    }
+
+
+def learning_view(row: dict[str, Any]) -> dict[str, Any]:
+    analysis = row.get("analysis") or {}
+    return {
+        "id": str(row["id"]),
+        "queue_entry_id": row["queue_entry_id"],
+        "verdict": row["verdict"],
+        "metrics": row.get("metrics") or {},
+        "reasons": analysis.get("reasons") or [],
+        "problems": analysis.get("problems") or [],
+        "regimes_worked": analysis.get("regimes_worked") or [],
+        "regimes_failed": analysis.get("regimes_failed") or [],
+        "overfitting": analysis.get("overfitting") or [],
+        "evidence_status": row.get("evidence_status"),
+        "created_at": _iso(row.get("created_at")),
+    }
+
+
 def proposal_view(row: dict[str, Any], *, can_decide: bool) -> dict[str, Any]:
     """The dashboard shape of one proposal (no secrets, no raw AI text)."""
     status = row["status"]
@@ -962,6 +1128,14 @@ def proposal_view(row: dict[str, Any], *, can_decide: bool) -> dict[str, Any]:
         "build_error": row.get("build_error"),
         "build": build,
         "hypothesis_only": True,
+        # The trading thesis and what the AI cited, resolved against what
+        # discovery retrieved (source, section, quote, evidence type and
+        # verification); None/[] for proposals stored before the thesis.
+        "thesis": row.get("thesis"),
+        "focus": row.get("focus"),
+        "knowledge_refs": [_knowledge_view(k) for k in row.get("knowledge_refs") or []],
+        "approval_mode": row.get("approval_mode") or "operator",
+        "autopilot_eligible": bool(row.get("autopilot_eligible")),
         "can_approve": can_decide and status in APPROVABLE,
         "can_reject": can_decide and status in REJECTABLE,
         "can_retry_build": can_decide and status in ("build_failed", "needs_capability", "code_work_approved"),
@@ -985,6 +1159,7 @@ __all__ = [
     "lab_profile_key",
     "lab_profiles_from",
     "lab_test_results",
+    "learning_view",
     "proposal_view",
     "reject",
 ]
@@ -1013,9 +1188,11 @@ def lab_test_results(
     *,
     min_trades: int = 10,
     solid_trades: int = 50,
+    learnings: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Research Hub tests per Strategy Lab proposal, with what makes two
-    results comparable.
+    results comparable and (``learnings``: queue entry id -> latest
+    learning view) what Research Learning concluded.
 
     Two results are only compared when symbol, timeframe, test period and
     cost assumptions (fee and slippage per side) are the same: the
@@ -1067,6 +1244,7 @@ def lab_test_results(
             "comparable": k is not None,
             "tested_on_same_data": len(groups.get(k, ())) if k else None,
             "can_run_next_step": job.get("can_run_next_step"),
+            "learning": (learnings or {}).get(job["id"]),
             # Strategy Comparison with every earlier strategy on the same
             # data (strategy_comparison); read-only, never queues a test.
             "comparison": comparisons_for(

@@ -114,6 +114,7 @@ from app.services.strategy_lab_proposals import (
     build_proposal as strategy_lab_build_proposal,
     lab_profiles_from,
     lab_test_results,
+    learning_view as strategy_lab_learning_view,
     proposal_view as strategy_lab_proposal_view,
     reject as strategy_lab_reject,
 )
@@ -2473,6 +2474,7 @@ def _strategy_lab_run_view(row: dict) -> dict:
         "duplicates": row.get("duplicates"),
         "invalid": row.get("invalid"),
         "rejected_items": row.get("rejected_items") or [],
+        "abstain_reason": row.get("abstain_reason"),
         "lessons": row.get("lessons") or [],
         "evidence_summary": row.get("evidence_summary") or {},
         "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
@@ -2503,10 +2505,18 @@ async def strategy_lab_proposals(
         )
     except Exception:
         jobs = None
+    try:
+        learned = await repository.learnings(limit=2000)
+    except Exception:
+        learned = []
+    latest_learning: dict = {}
+    for row in sorted(learned, key=lambda r: r["created_at"]):
+        latest_learning[row["queue_entry_id"]] = strategy_lab_learning_view(row)
     tests = lab_test_results(
         jobs or [],
         min_trades=settings.research_challenger_min_trades,
         solid_trades=settings.research_challenger_symbol_min_trades,
+        learnings=latest_learning,
     )
     can_decide = strategy_lab_approver_allowed(user, settings.strategy_lab_approver_email_list)
     proposals = []
@@ -2532,6 +2542,13 @@ async def strategy_lab_proposals(
             "budget_used_today_usd": str(budget_used),
             "runs": [_strategy_lab_run_view(r) for r in runs],
             "lessons": (completed or {}).get("lessons") or [],
+            "knowledge_sources_allowed": bool(settings.strategy_lab_knowledge_owner_id_list),
+        },
+        "autopilot": {
+            "enabled": settings.strategy_lab_autopilot_enabled,
+            "max_builds_per_run": settings.strategy_lab_autopilot_max_builds_per_run,
+            "max_pending_tests": settings.strategy_lab_autopilot_max_pending_tests,
+            "max_retries": settings.strategy_lab_autopilot_max_retries,
         },
     }
 

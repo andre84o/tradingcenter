@@ -856,7 +856,12 @@ Since the Strategy Lab change (2026-10-21; Test-Robot on the `569e7a7` release o
 `run` (not `run --requested` or `--entry`) first resumes interrupted
 Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
 due (`strategy_lab_maintenance`; never fatal for the tests);
-`run_research_orchestrator.py discover [--force]` does the same by hand. See
+`run_research_orchestrator.py discover [--force]` does the same by hand.
+With the knowledge-driven chain (migration 099, not deployed yet) the same
+step first records the missing Strategy Lab test learnings and afterwards
+runs the research-only autopilot when `STRATEGY_LAB_AUTOPILOT_ENABLED=true`;
+after each Strategy Lab test in the run the robot records its learning and
+may queue the next period of a promising strategy. See
 `docs/strategy-lab-ai-discovery.md`.
 
 **"Kör nu" (run now).** A waiting job need not wait for 02:00. `POST
@@ -2053,6 +2058,22 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   its own; it never queues a test. Every job has an evidence status
   (`DEVELOPMENT`, `VALIDATION`, `HOLDOUT_CHAIN_UNSEEN`, `HOLDOUT_EXPOSED`,
   `HOLDOUT_INDEPENDENCE_UNVERIFIED`).
+- **Knowledge-driven chain** (migration 099; implemented 2026-10-21, not
+  deployed): discovery also reads the rules and hypotheses Research
+  Learning extracted from books, videos, images and text (only for the
+  owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`), the Knowledge Bank
+  historical-validation and regime results, and the Research Learning record
+  of every finished Strategy Lab test (`strategy_lab_test_learnings`,
+  `strategy_lab_learning.py`); it ranks them for a research focus
+  (`strategy_lab_knowledge.py`, `knowledge_retrieval.rank_for_research_focus`).
+  Every proposal needs a trading thesis with a falsification criterion
+  (`strategy_lab_thesis.py`); invented references and quotes, hidden
+  contradicting evidence and profit claims are refused, and the AI may
+  abstain. The research-only autopilot (`strategy_lab_autopilot.py`,
+  `STRATEGY_LAB_AUTOPILOT_ENABLED`, off by default) approves and builds
+  validated proposals, queues their historical tests, continues only
+  promising ones (the holdout once per idea) and retries a failed test a
+  bounded number of times; code work, PAPER and LIVE stay manual.
 
 ### Primär tidsram, 1m och News som filter (steg 5)
 
