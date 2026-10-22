@@ -61,6 +61,12 @@ with the new SHA moves both. Switch them while no run is active
 (`systemctl is-active tradingcenter-research-orchestrator.service
 tradingcenter-research-orchestrator-now.service`). Both were pinned to
 `1f6eb8f` with the setup script on 2026-10-21 (path unit `active`).
+The Strategy Lab discovery timer (`tradingcenter-strategy-lab-discovery`,
+00/06/12/18; the test timer runs at 03/09/15/21) is installed and pinned by
+the same setup script, so rerunning it with the new SHA moves all three
+services and enables the new timer. Also check
+`systemctl is-active tradingcenter-strategy-lab-discovery.service` before
+switching.
 
 Restart between cycles where possible. Workers that hold leases or run long
 jobs (`research`, `research-runner`) release orphaned leases on startup, but

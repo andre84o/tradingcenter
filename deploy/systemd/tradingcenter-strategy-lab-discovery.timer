@@ -1,0 +1,14 @@
+[Unit]
+Description=Run TradingCenter Strategy Lab discovery four times a day
+
+[Timer]
+# Discovery (proposals, builds, autopilot test queueing; no tests run) at 00,
+# 06, 12 and 18, between the Test-Robot runs at 03, 09, 15 and 21. Needs
+# STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS <= 6 (5 recommended) or the interval
+# check skips most runs. The daily AI cost cap applies across all runs.
+OnCalendar=*-*-* 00,06,12,18:00:00 Europe/Stockholm
+Persistent=true
+Unit=tradingcenter-strategy-lab-discovery.service
+
+[Install]
+WantedBy=timers.target

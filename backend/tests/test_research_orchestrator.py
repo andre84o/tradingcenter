@@ -592,3 +592,40 @@ def test_approved_proposal_becomes_one_pending_entry(tmp_path, monkeypatch):
     assert rerun["parent_id"] == "bt2-a-2020-2021"
     assert entries["bt2-a-2020-2021"]["status"] == "rejected"
     assert fake.queued == [(proposal["id"], "bt2-a-2020-2021-ai1")]
+
+
+# --- Schedule: overlapping runs are skips, discovery holds its own lock -----
+
+
+def test_busy_run_lock_exits_as_a_skip_not_a_failure(tmp_path, monkeypatch):
+    import app.services.research_queue as rq
+
+    def busy(handle, flags):
+        if flags & rq.fcntl.LOCK_NB:
+            raise BlockingIOError("held")
+
+    monkeypatch.setattr(rq.fcntl, "flock", busy)
+    with pytest.raises(SystemExit) as raised:
+        with rq.locked(tmp_path / "queue.json.run.lock", blocking=False):
+            pass
+    # 75 = EX_TEMPFAIL, listed as SuccessExitStatus in the systemd units.
+    assert raised.value.code == rq.LOCK_BUSY_EXIT_CODE == 75
+
+
+def test_discover_runs_under_its_own_non_blocking_lock(tmp_path, monkeypatch):
+    queue = _queue(tmp_path)
+    taken = []
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_locked(path, *, blocking=True):
+        taken.append((Path(path).name, blocking))
+        yield
+
+    monkeypatch.setattr(orchestrator, "_locked", fake_locked)
+    monkeypatch.setattr(orchestrator, "_check_app_import", lambda: None)
+    monkeypatch.setattr(orchestrator, "strategy_lab_maintenance", lambda q, force=False: {"discovery": {"status": "completed"}})
+    code = orchestrator.cmd_discover(Namespace(queue=str(queue.path), force=False))
+    assert code == 0
+    assert taken == [("queue.json.discover.lock", False)]

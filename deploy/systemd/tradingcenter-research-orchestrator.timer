@@ -1,8 +1,13 @@
 [Unit]
-Description=Run the TradingCenter Research Test-Robot nightly
+Description=Run the TradingCenter Research Test-Robot (queued tests) four times a day
 
 [Timer]
-OnCalendar=*-*-* 02:00:00 Europe/Stockholm
+# Test runs at 03, 09, 15 and 21, three hours after each Strategy Lab
+# discovery (tradingcenter-strategy-lab-discovery.timer: 00, 06, 12, 18), so
+# every discovery learns from fresh results and every test run has new
+# strategies to test. A run that finds the previous one still active exits
+# as a skip (exit 75, SuccessExitStatus).
+OnCalendar=*-*-* 03,09,15,21:00:00 Europe/Stockholm
 Persistent=true
 Unit=tradingcenter-research-orchestrator.service
 

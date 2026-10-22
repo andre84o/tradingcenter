@@ -451,7 +451,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 1. Apply migration 095: `--apply-explicit 095_strategy_lab_proposals.sql --acknowledge-legacy-ledger` (`docs/migration-ledger-legacy.md`), or the "Deploy VPS" `migrate` mode with that file.
 2. Set `STRATEGY_LAB_APPROVER_EMAILS` (and, when wanted, `STRATEGY_LAB_DISCOVERY_ENABLED=true`) in `/etc/tradingcenter/.env`.
 3. Move the API to the release (`docs/api-release-operations.md`) and the Test-Robot timer with `deploy/setup-research-orchestrator.sh <sha>` (`docs/worker-release-operations.md`).
-4. Optional first run without waiting for 02:00: `PYTHONPATH=$PWD .venv/bin/python scripts/run_research_orchestrator.py discover` from the release's `backend/`. Set the environment as for every research script.
+4. Optional first run without waiting for the discovery timer (00, 06, 12, 18; `tradingcenter-strategy-lab-discovery.timer`, installed by `deploy/setup-research-orchestrator.sh`): `PYTHONPATH=$PWD .venv/bin/python scripts/run_research_orchestrator.py discover` from the release's `backend/`. Set the environment as for every research script.
 
 ## Not implemented
 

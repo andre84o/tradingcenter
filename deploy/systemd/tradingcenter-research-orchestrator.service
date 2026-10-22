@@ -14,6 +14,8 @@ EnvironmentFile=/etc/tradingcenter/.env
 # anything else). A release drop-in rewrites both paths like other workers.
 Environment=PYTHONPATH=/opt/tradingcenter/app/backend
 ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python scripts/run_research_orchestrator.py run
+# Another run still active -> exit 75 (skip, not a failure).
+SuccessExitStatus=75
 # One entry can validate for hours; never kill a run that is still working.
 TimeoutStartSec=infinity
 Nice=10

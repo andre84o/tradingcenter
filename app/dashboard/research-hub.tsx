@@ -8,7 +8,7 @@
 // The backend owns the test rules (research profiles: strategy, timeframe,
 // cadence and the fixed test steps), so the form only picks a profile and a
 // symbol. "Starta test" and "Godkänn förslag och kör igen" only append to
-// the queue; the nightly robot (02:00) runs the tests.
+// the queue; the Test-Robot runs the tests at 03, 09, 15 and 21.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 

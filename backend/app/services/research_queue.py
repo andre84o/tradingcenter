@@ -18,6 +18,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -25,6 +26,9 @@ from typing import Any, Callable, Iterator
 
 QUEUE_VERSION = "research-orchestrator-queue-v1"
 DEFAULT_QUEUE = "/var/lib/tradingcenter/research-orchestrator/queue.json"
+# Exit code of a run that finds another orchestrator holding the lock
+# (EX_TEMPFAIL): a skip, listed as SuccessExitStatus in the systemd units.
+LOCK_BUSY_EXIT_CODE = 75
 
 # skipped_insufficient_data: the pre-run check found too few
 # historical_candles for the period, symbol and a required timeframe; the
@@ -151,9 +155,15 @@ def locked(path: Path, *, blocking: bool = True) -> Iterator[None]:
         try:
             fcntl.flock(handle, flags)
         except BlockingIOError as exc:
-            raise SystemExit(
-                f"another orchestrator holds {path}; not starting a second run"
-            ) from exc
+            # A scheduled run that finds another one active is a skip, not a
+            # failure: exit with LOCK_BUSY_EXIT_CODE, which the systemd units
+            # list as SuccessExitStatus, so overlapping timers stay green.
+            print(
+                f"another orchestrator holds {path}; not starting a second run",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise SystemExit(LOCK_BUSY_EXIT_CODE) from exc
         try:
             yield
         finally:
@@ -169,6 +179,8 @@ class Queue:
         self.path = Path(path)
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         self.run_lock_path = self.path.with_name(self.path.name + ".run.lock")
+        # Held by `discover` so two scheduled discoveries never overlap.
+        self.discover_lock_path = self.path.with_name(self.path.name + ".discover.lock")
         # "Kör nu": the Research Hub writes this file and the systemd path
         # unit tradingcenter-research-orchestrator-now.path starts the robot
         # for the requested entries (`run --requested`).

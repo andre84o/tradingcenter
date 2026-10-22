@@ -1,0 +1,19 @@
+[Unit]
+Description=TradingCenter Strategy Lab discovery (proposals and builds, no tests)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+Environment=PYTHONPATH=/opt/tradingcenter/app/backend
+# Strategy Lab only: interrupted builds, test learnings, discovery when due
+# and the research-only autopilot. Runs no backtest and touches no PAPER,
+# Risk Guard or Champion state. A discovery already running -> exit 75 (skip).
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python scripts/run_research_orchestrator.py discover
+SuccessExitStatus=75
+TimeoutStartSec=1h
+Nice=10

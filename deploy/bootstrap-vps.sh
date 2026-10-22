@@ -96,6 +96,8 @@ expected_units=(
   tradingcenter-research-orchestrator.timer
   tradingcenter-research-orchestrator-now.service
   tradingcenter-research-orchestrator-now.path
+  tradingcenter-strategy-lab-discovery.service
+  tradingcenter-strategy-lab-discovery.timer
   tradingcenter-worker-watchdog.service
   tradingcenter-worker-watchdog.timer
 )
@@ -223,6 +225,7 @@ fi
 if is_true "${RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED:-false}"; then
   enabled_services+=(tradingcenter-research-orchestrator.timer)
   enabled_services+=(tradingcenter-research-orchestrator-now.path)
+  enabled_services+=(tradingcenter-strategy-lab-discovery.timer)
 fi
 if is_true "${RESEARCH_LEARNING_ENABLED:-false}"   && is_true "${RESEARCH_RULE_REVIEW_ENABLED:-false}"; then
   enabled_services+=(tradingcenter-research-review.service)

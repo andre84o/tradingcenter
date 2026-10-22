@@ -72,6 +72,8 @@ def test_versioned_systemd_manifest_contains_core_and_optional_runtime() -> None
         "tradingcenter-research-orchestrator.timer",
         "tradingcenter-research-orchestrator-now.service",
         "tradingcenter-research-orchestrator-now.path",
+        "tradingcenter-strategy-lab-discovery.service",
+        "tradingcenter-strategy-lab-discovery.timer",
         "tradingcenter-worker-watchdog.service",
         "tradingcenter-worker-watchdog.timer",
     }
@@ -156,7 +158,8 @@ def test_research_orchestrator_runs_nightly_from_its_own_checkout() -> None:
     assert "Type=oneshot" in service
     assert "Environment=PYTHONPATH=/opt/tradingcenter/app/backend" in service
     assert "scripts/run_research_orchestrator.py run" in service
-    assert "OnCalendar=*-*-* 02:00:00 Europe/Stockholm" in timer
+    assert "OnCalendar=*-*-* 03,09,15,21:00:00 Europe/Stockholm" in timer
+    assert "SuccessExitStatus=75" in service
     assert "Persistent=true" in timer
     assert "RESEARCH_ORCHESTRATOR_NIGHTLY_ENABLED" in bootstrap
     # The setup pins the timer to a staged release, never to a branch.
@@ -216,3 +219,25 @@ def test_deploy_workflow_migrate_mode_applies_one_explicit_migration() -> None:
     assert 'grep -qxF "$MIGRATION" "$MANIFEST"' in entry
     migrate = entry.split('if [[ "$MODE" == migrate ]]; then', 1)[1].split("fi\n", 1)[0]
     assert "systemctl" not in migrate and "api_release_switch" not in migrate
+
+
+def test_strategy_lab_discovery_runs_between_the_test_runs() -> None:
+    timer = (SYSTEMD / "tradingcenter-strategy-lab-discovery.timer").read_text(encoding="utf-8")
+    service = (SYSTEMD / "tradingcenter-strategy-lab-discovery.service").read_text(encoding="utf-8")
+    tests_timer = (SYSTEMD / "tradingcenter-research-orchestrator.timer").read_text(encoding="utf-8")
+    setup = (ROOT / "deploy" / "setup-research-orchestrator.sh").read_text(encoding="utf-8")
+    bootstrap = (ROOT / "deploy" / "bootstrap-vps.sh").read_text(encoding="utf-8")
+    # Discovery at 00/06/12/18, tests three hours later at 03/09/15/21.
+    assert "OnCalendar=*-*-* 00,06,12,18:00:00 Europe/Stockholm" in timer
+    assert "OnCalendar=*-*-* 03,09,15,21:00:00 Europe/Stockholm" in tests_timer
+    assert "Persistent=true" in timer
+    # Discovery only (no backtests), a concurrent one is a skip.
+    assert "scripts/run_research_orchestrator.py discover" in service
+    assert "run_research_orchestrator.py run" not in service
+    assert "SuccessExitStatus=75" in service
+    assert "Type=oneshot" in service
+    # Installed and pinned like the other orchestrator units.
+    assert 'DISCOVERY_UNIT="tradingcenter-strategy-lab-discovery"' in setup
+    assert "scripts/run_research_orchestrator.py discover" in setup
+    assert 'systemctl enable --now "$DISCOVERY_UNIT.timer"' in setup
+    assert "enabled_services+=(tradingcenter-strategy-lab-discovery.timer)" in bootstrap

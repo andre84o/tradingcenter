@@ -1052,7 +1052,10 @@ def cmd_discover(args) -> int:
     still apply."""
     _check_app_import()
     queue = Queue(args.queue)
-    outcome = strategy_lab_maintenance(queue, force=args.force)
+    # The discovery timer (00/06/12/18) and a manual run never overlap; a
+    # discovery already running makes this one exit as a skip (exit 75).
+    with _locked(queue.discover_lock_path, blocking=False):
+        outcome = strategy_lab_maintenance(queue, force=args.force)
     discovery = outcome.get("discovery") or {}
     return 1 if discovery.get("status") == "failed" else 0
 

@@ -884,8 +884,21 @@ Research only; no PAPER, Risk Guard, v3 or Champion state.
 **Nightly run.** `deploy/systemd/tradingcenter-research-orchestrator.service`
 (oneshot, user `andre`, `PYTHONPATH` = its own checkout, no start timeout)
 runs `run_research_orchestrator.py run` from
-`tradingcenter-research-orchestrator.timer` every night at 02:00
-Europe/Stockholm (`Persistent=true`). Before each entry it runs the pre-run
+`tradingcenter-research-orchestrator.timer` at 03:00, 09:00, 15:00 and 21:00
+Europe/Stockholm (`Persistent=true`; until 2026-10-22 once a night at 02:00).
+`tradingcenter-strategy-lab-discovery.timer` runs `run_research_orchestrator.py
+discover` (Strategy Lab only: interrupted builds, test learnings, discovery
+when due, the research-only autopilot; no backtest) three hours earlier, at
+00:00, 06:00, 12:00 and 18:00, so every discovery learns from fresh results
+and every test run has new strategies. For discovery to run at each slot,
+`STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS` must be at most 6 (5 recommended);
+the test runs also call discovery when it is due, which the interval then
+skips. The daily AI cost cap (`STRATEGY_LAB_DAILY_COST_LIMIT_USD`) is shared
+by all runs. A run that finds another one holding its lock (`run`: the run
+lock; `discover`: `queue.json.discover.lock`) exits with 75 (EX_TEMPFAIL),
+listed as `SuccessExitStatus` in all three services, so an overlap is a
+skip, not a failed unit; "Kör nu" pressed during a test run then waits for
+the next scheduled test run. Before each entry it runs the pre-run
 data check (see "Research test profiles"): an entry without the candles
 for its period is marked `skipped_insufficient_data` and the run continues. `sudo bash
 deploy/setup-research-orchestrator.sh <release-sha>` installs both units,
