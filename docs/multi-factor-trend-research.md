@@ -92,3 +92,30 @@ PostgreSQL/checkpoint and Research Hub mechanisms.
 - No new data import, queue insertion, env flag, database migration,
   PAPER strategy activation or change to other VPS projects is part of
   this feature.
+
+
+## Multi-factor A: identical 4h timeframe port (v2)
+
+The **separate** fixed profile `multi-factor-trend-a-4h` resolves to
+`multi-factor-trend-a-4h` / `multi-factor-trend-candidates-v2`.
+The existing `multi-factor-trend-a` 1h candidate, frozen v1 design and
+fingerprint remain unchanged.
+
+This is a **timeframe-only port**: closed 4h candles drive RSI(14), EMA20/50,
+close > EMA20 > EMA50 and confirmed resistance distance >=2.0 times ATR(14).
+4h ATR is also used for the existing 2.5x initial stop and 3.0x trailing
+exit after +1R. Position sizing, risk limits, 30-day maximum holding period,
+markets, fees and LONG-only spot research authority are unchanged.
+The relative number of warm-up candles remains 240, now at 4h resolution.
+Decisions occur once per closed 4h candle (14400 seconds).
+
+The hub can display this 4h profile independently for BTC/USD and ETH/USD,
+using the same chronological validation-block configuration. Installing
+the code does not queue or start any test. No database migration, agent
+change, PAPER/LIVE change or unrelated VPS action is required.
+
+**Evidence caution:** this variation was requested after the original 1h
+strategy's 2020–2026 results had been viewed, including its 2025–2026
+holdout. A new 4h test over the same historical range is exploratory
+comparison, **not a new independent holdout**. Independent confirmation
+requires prospective data from after the variation was specified.
