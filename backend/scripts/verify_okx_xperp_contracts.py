@@ -356,7 +356,7 @@ def classify_instrument(row: dict[str, Any]) -> dict[str, Any]:
         "ctType", "ctVal", "ctValCcy", "ctMult", "settleCcy", "quoteCcy",
         "baseCcy", "tickSz", "lotSz", "minSz", "maxLmtSz", "maxMktSz",
         "maxLmtAmt", "maxMktAmt", "lever", "listTime", "expTime",
-        "alias", "contTdSwTime", "openType", "instCategory",
+        "alias", "contTdSwTime", "openType", "instCategory", "groupId",
     )
     facts = {key: row.get(key) for key in keys if key in row}
     exp_raw = str(row.get("expTime") or "")
@@ -622,12 +622,25 @@ def summary_lines(report: dict[str, Any]) -> list[str]:
         if "trade_fee" in entry:
             fee_rows = _rows(entry["trade_fee"])
             fee = fee_rows[0] if fee_rows else {}
+            groups = ",".join(
+                f"{group.get('groupId')}:maker={group.get('maker')}"
+                f"/taker={group.get('taker')}"
+                for group in fee.get("feeGroup") or []
+                if isinstance(group, dict)
+            )
             lines.append(
                 f"  trade_fee: http={entry['trade_fee'].get('http_status')} "
                 f"code={entry['trade_fee'].get('okx_code')} "
-                f"maker={fee.get('makerU', fee.get('maker'))} "
-                f"taker={fee.get('takerU', fee.get('taker'))}"
+                f"level={fee.get('level')} feeGroups={groups or '-'}"
             )
+            account_rows = _rows(entry.get("account_instrument", {}))
+            if account_rows:
+                account = account_rows[0]
+                lines.append(
+                    f"  account_instrument: ruleType={account.get('ruleType')} "
+                    f"groupId={account.get('groupId')} "
+                    f"settleCcy={account.get('settleCcy')}"
+                )
     if "account_config" in report:
         fields = report["account_config"]["fields"]
         lines.append(

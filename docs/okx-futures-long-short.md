@@ -22,7 +22,7 @@ not a separate trading system.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
-| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421); migration 107 applied (verified by inventory run 39838169618, 2026-10-22) |
+| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421); migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
 | C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Merged (PR #424, `0f0ec8b7`); not deployed: migration 108 not applied, the worker has no systemd unit, the order entry has no caller |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
 | E | UI, regression tests, deployment plan | Not started |
@@ -40,6 +40,61 @@ Decisions approved with phase A (2026-10-22):
    approval.
 5. Futures strategies may reach PAPER Shadow but never become Champion
    automatically; a future activation is a separate decision.
+
+## Verified contract terms (VPS, 2026-10-22)
+
+Read-only output of `verify_okx_xperp_contracts.py` from the VPS. These are
+facts as OKX returned them on that day; the adapter re-reads them from OKX
+and never hard-codes them.
+
+| Fact | BTC | ETH |
+| --- | --- | --- |
+| Instrument | `BTC-USD_UM_XPERP-310404` (only live xperp) | `ETH-USD_UM_XPERP-310404` (only live xperp) |
+| Family / index | `BTC-USD_UM_XPERP` / `BTC-USD` | `ETH-USD_UM_XPERP` / `ETH-USD` |
+| Contract | linear, `ctVal=0.0001`, `ctValCcy=BTC`, `ctMult=1` | linear, `ctVal=0.001`, `ctValCcy=ETH`, `ctMult=1` |
+| Tick / lot / min size | 0.1 / 1 / 1 contract | 0.01 / 1 / 1 contract |
+| Settlement | public list `USD`, **account view `USDC`** | public list `USD`, **account view `USDC`** |
+| Fee group | `groupId=7` (account view) | `groupId=7` (account view) |
+| Account fee, group 7, level Lv1 | maker 2 bps, taker 5 bps (OKX `-0.0002` / `-0.0005`) | same |
+| Funding | published, every 8 h (rate fields not in the captured output) | published, every 8 h, cap ±0.75 % per period (`formulaType=withRate`, `method=current_period`) |
+| Position tier 1 | 0–45 000 contracts, mmr 0.65 %, imr 2 %, max leverage 50 | 0–125 000 contracts, mmr 0.65 %, imr 2 %, max leverage 50 |
+| Max leverage | 50 (tier 1) | 50 (instrument and tier 1) |
+| Expiry | 2031-04-04 per instrument id (`expTime` not in the captured output) | 2031-04-04 (`expTime`) |
+
+Account: `acctLv=2`, `posMode=net_mode`, `perm=read_only`, 0 open FUTURES
+positions, account leverage setting 3 (an exchange-side setting; PAPER uses
+the agent's own permission). Delivery fee 3 bps applies only at expiry.
+
+Consequences:
+
+- Both instruments fit the v1 contract model (linear, value in the base
+  asset).
+- **Settlement is USDC for this account**, although the public list says USD.
+  The account view is authoritative: `reconcile_account_instrument` (phase B
+  adapter) takes settlement currency and fee group from it and blocks when
+  the views disagree on contract terms or the account view is missing. The
+  USD PAPER ledger must value USDC through a fail-closed USDC/USD rate, never
+  1:1 (`docs/multi-venue-inventory.md`, "Valutaväxling (USDC/USD)").
+- **Not yet wired into the phase C engine.**
+  `futures_paper_market_data.OKXFuturesMarketDataProvider` builds terms from
+  the public instrument list, which reports `USD`. The safe setting is
+  therefore `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES=USDC`: the public `USD`
+  is then not verified and `contract_model_blockers` blocks every futures
+  add, so nothing can be booked in USD 1:1. Switching the provider to the
+  account view is required before futures activation (with the USDC/USD
+  aggregation decision, P2/P11).
+- Funding exists and must be simulated: `OKX_FUTURES_FUNDING_MODEL=periodic`
+  is the matching setting.
+- Fees: the account's fee group 7 gives maker 2 bps and taker 5 bps
+  (`fee_bps_for_group`; the top-level maker/taker fields of the trade-fee
+  response are empty for X-Perps). Phase C reads fees from
+  `PAPER_FUTURES_MAKER_FEE_RATE` / `PAPER_FUTURES_TAKER_FEE_RATE`. OKX
+  reports `-0.0002` / `-0.0005` (negative = paid); in phase C's convention
+  (positive = cost, negative = rebate) that is
+  `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` and
+  `PAPER_FUTURES_TAKER_FEE_RATE=0.0005`. Setting them is part of the
+  activation decision, not of this change. Slippage is not verified by this
+  report.
 
 ## Domain model
 
@@ -162,8 +217,9 @@ integration (`market_data/okx.py` keeps its spot USDC identities unchanged).
   (maintenance-margin rates).
 - **Read-only account client** (`OKXReadOnlyAccountClient`): signed GET
   requests to `/api/v5/account/config` (only `acctLv`, `posMode`, `perm` are
-  kept), `/account/instruments`, `/account/trade-fee` and the count of open
-  FUTURES positions. There is no method for another verb or path; both
+  kept), `/account/instruments` (with the fee group `groupId`),
+  `/account/trade-fee` (`fetch_trade_fee_rows`, fee groups and rates) and the
+  count of open FUTURES positions. There is no method for another verb or path; both
   clients refuse any path outside their allow-list. Error messages are
   re-raised with credential values scrubbed and without the original
   exception chain; `OKXReadOnlyCredentials` has a redacted `repr`.
@@ -177,6 +233,12 @@ integration (`market_data/okx.py` keeps its spot USDC identities unchanged).
 - **Metadata**: contract value/currency/multiplier, settlement currency,
   tick/lot/min size, maximum leverage, listing and expiry are parsed from
   OKX and fingerprinted (`metadata_fingerprint`). Nothing is hard-coded.
+- **Account reconciliation** (`reconcile_account_instrument`): settlement
+  currency and fee group come from the account instrument view; contract
+  type, value, value currency and multiplier must agree between the public
+  and the account view, and a missing account view or fee group is a
+  blocker. `fee_bps_for_group` turns OKX's signed rates (negative = paid)
+  into a cost in bps and raises when the group or rate is missing.
 - **Contract model gate** (`contract_model_blockers`): v1 prices only linear
   contracts whose value is in the base asset, settled in a currency listed in
   `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES`, live, and more than 30 days from
@@ -225,7 +287,7 @@ All default off or to the fail-closed value. None is set in
 | `OKX_FUTURES_INSTRUMENT_PINS` | empty | Optional `SYMBOL=INSTRUMENT_ID` pins; a pin must still be live. |
 | `OKX_FUTURES_MAX_MARKET_AGE_SECONDS` | `10` | Freshness limit for mark price and bid/ask. |
 | `OKX_FUTURES_FUNDING_MODEL` | `unverified` | `unverified`, `none` or `periodic`, set only after the contract terms are verified. |
-| `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES` | empty | Settlement currencies verified for valuation in the USD ledger. Empty blocks every instrument. |
+| `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES` | empty | Settlement currencies verified for valuation in the USD ledger. Empty blocks every instrument. The verified X-Perps settlement for this account is `USDC` (account view). |
 | `OKX_READONLY_API_KEY`, `OKX_READONLY_API_SECRET`, `OKX_READONLY_API_PASSPHRASE` | empty | Read-only credentials (`SecretStr`, never rendered). |
 | `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Phase C: allowed, see "Futures PAPER settings". Gates OPEN/INCREASE only. |
 
