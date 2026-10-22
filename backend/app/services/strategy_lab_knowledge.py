@@ -14,7 +14,9 @@ stored but never reached it, and ranks everything for a research focus:
   interpretation) and a verification label: a book recommending a method
   is ``untested_source_claim`` until a test on discovery-period data exists.
   Only sources of the owners in ``STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`` are
-  read; sources of other users are never mixed in.
+  read; sources of other users are never mixed in. Short and two-sided
+  candidates (parked by ``research_direction``) are left out: Strategy Lab
+  is long-only and must not read a short rule as long knowledge.
 - **B** (Knowledge Bank results): the ``historical-validation`` projection
   every ``persist`` already writes (``STRATEGY_HISTORICAL_VALIDATION`` and
   the per-regime ``STRATEGY_REGIME_HISTORICAL_VALIDATION``), so discovery
@@ -637,6 +639,10 @@ class PostgresStrategyLabKnowledgeReader:
                and c.status <> 'archived'
                and s.status <> 'failed'
                and s.owner_user_id = any(%s::uuid[])
+               -- Strategy Lab is long-only: short and two-sided rules are
+               -- parked candidates (research_direction), never long knowledge.
+               and coalesce(c.hypothesis->>'direction', c.genome->'rule_spec'->>'direction', 'long') = 'long'
+
              order by c.updated_at desc, c.id
              limit %s
             """,

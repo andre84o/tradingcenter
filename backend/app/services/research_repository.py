@@ -10,7 +10,107 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.research_direction import (
+    SHORT_SIDE_FEATURE,
+    SHORT_SIDE_GAP_CODE,
+    SHORT_SIDE_GAP_DOMAIN,
+    SHORT_SIDE_GAP_RESOLVER_VERSION,
+    SHORT_SIDE_GAP_STATUS,
+    parked_short_side_sql,
+    short_side_capability_ir,
+    short_side_gap_resolution,
+)
 from app.services.strategy_names import name_strategy_best_effort
+
+
+# SQL guard: a candidate parked for short-side execution
+# (docs/research-document-books.md, "Direction").
+_PARKED_C = parked_short_side_sql("c")
+
+# Records the short-side capability gap of one parked candidate. Only a
+# candidate that is still parked (needs_feature + short_side_execution)
+# gets a row; the Feature Builder never writes this key.
+_SHORT_SIDE_GAP_UPSERT_SQL = f"""
+insert into public.research_feature_gaps (
+    candidate_id,
+    research_source_id,
+    feature_key,
+    normalized_feature_key,
+    status,
+    resolver_version,
+    registry_version,
+    resolution,
+    source_evidence,
+    gap_domain,
+    gap_code,
+    capability_ir,
+    capability_classifier_version
+)
+select
+    c.id,
+    c.research_source_id,
+    '{SHORT_SIDE_FEATURE}',
+    '{SHORT_SIDE_FEATURE}',
+    '{SHORT_SIDE_GAP_STATUS}',
+    '{SHORT_SIDE_GAP_RESOLVER_VERSION}',
+    '{SHORT_SIDE_GAP_RESOLVER_VERSION}',
+    %(resolution)s,
+    '[]'::jsonb,
+    '{SHORT_SIDE_GAP_DOMAIN}',
+    '{SHORT_SIDE_GAP_CODE}',
+    %(capability_ir)s,
+    '{SHORT_SIDE_GAP_RESOLVER_VERSION}'
+from public.strategy_candidates c
+where c.id = %(candidate_id)s
+  and c.status = 'needs_feature'
+  and {_PARKED_C}
+on conflict (candidate_id, normalized_feature_key)
+do update
+   set status = excluded.status,
+       resolver_version = excluded.resolver_version,
+       registry_version = excluded.registry_version,
+       resolution = excluded.resolution,
+       gap_domain = excluded.gap_domain,
+       gap_code = excluded.gap_code,
+       capability_ir = excluded.capability_ir,
+       capability_classifier_version =
+         excluded.capability_classifier_version,
+       resolved_at = null,
+       last_seen_at = now()
+"""
+
+
+def _short_side_gap_params(
+    candidate_id: Any,
+    validation_summary: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    summary = (
+        validation_summary
+        if isinstance(validation_summary, dict)
+        else {}
+    )
+    gap = (
+        summary.get("feature_gap")
+        if isinstance(summary.get("feature_gap"), dict)
+        else {}
+    )
+    if gap.get("feature") != SHORT_SIDE_FEATURE:
+        return None
+    direction = gap.get("observed_value")
+    ambiguous = gap.get("direction_ambiguous")
+    return {
+        "candidate_id": candidate_id,
+        "resolution": Jsonb(
+            short_side_gap_resolution(
+                direction=direction, ambiguous=ambiguous
+            )
+        ),
+        "capability_ir": Jsonb(
+            short_side_capability_ir(
+                direction=direction, ambiguous=ambiguous
+            )
+        ),
+    }
 
 
 class ResearchRepositoryError(RuntimeError):
@@ -2001,7 +2101,8 @@ class PostgresResearchRepository:
                             hypothesis,
                             genome,
                             evidence,
-                            status
+                            status,
+                            validation_summary
                         )
                         values (
                             %(id)s,
@@ -2014,7 +2115,8 @@ class PostgresResearchRepository:
                             %(hypothesis)s,
                             %(genome)s,
                             %(evidence)s,
-                            %(status)s
+                            %(status)s,
+                            %(validation_summary)s
                         )
                         on conflict (id) do update
                            set extraction_schema_version =
@@ -2055,10 +2157,35 @@ class PostgresResearchRepository:
                                     )
                                     or {}
                                 ),
+                                "validation_summary": Jsonb(
+                                    candidate.get(
+                                        "validation_summary"
+                                    )
+                                    or {}
+                                ),
                             }
                             for candidate in candidates
                         ],
                     )
+                    # Short/ambiguous candidates are parked at creation;
+                    # record their known capability gap.
+                    gap_rows = [
+                        params
+                        for params in (
+                            _short_side_gap_params(
+                                candidate["id"],
+                                candidate.get("validation_summary"),
+                            )
+                            for candidate in candidates
+                            if candidate.get("status") == "needs_feature"
+                        )
+                        if params is not None
+                    ]
+                    if gap_rows:
+                        await cur.executemany(
+                            _SHORT_SIDE_GAP_UPSERT_SQL,
+                            gap_rows,
+                        )
                 for candidate in candidates:
                     await name_strategy_best_effort(conn, candidate["id"])
         except Exception as exc:
@@ -2289,6 +2416,19 @@ class PostgresResearchRepository:
                             candidate_id,
                         ),
                     )
+                    gap_params = (
+                        _short_side_gap_params(
+                            candidate_id, validation_summary
+                        )
+                        if status == "needs_feature"
+                        else None
+                    )
+                    if gap_params is not None:
+                        # Validation safety net parked a non-long candidate.
+                        await cur.execute(
+                            _SHORT_SIDE_GAP_UPSERT_SQL,
+                            gap_params,
+                        )
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research candidate validation save failed: {exc}"
@@ -2865,6 +3005,8 @@ class PostgresResearchRepository:
                           last_seen_at
                         from public.research_feature_gaps
                         where capability_ir is not null
+                          -- The short-side gap has no B1/B2/B3 path.
+                          and not (resolver_version = 'short-side-park-v1')
                         order by first_seen_at, candidate_id,
                                  normalized_feature_key
                         """
@@ -3195,6 +3337,8 @@ class PostgresResearchRepository:
                           sc.status as candidate_status,
                           sc.validation_summary ->> 'rejection_reason'
                             as candidate_rejection_reason,
+                          sc.validation_summary #>> '{feature_gap,feature}'
+                            as candidate_parked_feature,
                           coalesce(
                             g.research_source_id,
                             sc.research_source_id
@@ -4014,6 +4158,9 @@ class PostgresResearchRepository:
                                 capability_registry_fingerprint,
                                 ''
                               ) <> %s
+                          -- Never re-classified from a Feature Builder
+                          -- resolution: it is not one.
+                          and not (resolver_version = 'short-side-park-v1')
                         order by first_seen_at,
                                  candidate_id,
                                  normalized_feature_key
@@ -4069,21 +4216,24 @@ class PostgresResearchRepository:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
-                        """
+                        f"""
                         select c.*
                         from public.strategy_candidates c
                         where c.origin_type = 'research_source'
                           and c.status = 'needs_feature'
                           and c.research_source_id is not null
+                          -- Parked for short-side execution: no Feature
+                          -- Builder work until short execution exists.
+                          and not ({_PARKED_C})
                           and (
                             coalesce(
                               c.evidence
-                                #>> '{feature_builder,registry_fingerprint}',
+                                #>> '{{feature_builder,registry_fingerprint}}',
                               ''
                             ) <> %s
                             or coalesce(
                               c.evidence
-                                #>> '{feature_builder,builder_version}',
+                                #>> '{{feature_builder,builder_version}}',
                               ''
                             ) <> %s
                             or (
@@ -4101,7 +4251,7 @@ class PostgresResearchRepository:
                             ) > coalesce(
                               nullif(
                                 c.evidence #>>
-                                  '{feature_builder,completed_feature_reextract_attempts_seen}',
+                                  '{{feature_builder,completed_feature_reextract_attempts_seen}}',
                                 ''
                               )::integer,
                               0
@@ -4153,6 +4303,7 @@ class PostgresResearchRepository:
                         where c.origin_type = 'research_source'
                           and c.status = 'needs_feature'
                           and c.research_source_id is not null
+                          and not (coalesce(c.validation_summary #>> '{feature_gap,feature}', '') = 'short_side_execution')
                           and coalesce(
                                 c.extraction_schema_version,
                                 ''
@@ -4551,6 +4702,7 @@ class PostgresResearchRepository:
                              where research_source_id = %s
                                and origin_type = 'research_source'
                                and status = 'needs_feature'
+                               and not (coalesce(validation_summary #>> '{feature_gap,feature}', '') = 'short_side_execution')
                             """,
                             (
                                 Jsonb(
@@ -4706,6 +4858,8 @@ class PostgresResearchRepository:
                          where research_source_id = %s
                            and origin_type = 'research_source'
                            and status = 'needs_feature'
+                           -- Parked short/ambiguous candidates stay parked.
+                           and not (coalesce(validation_summary #>> '{feature_gap,feature}', '') = 'short_side_execution')
                         """,
                         (
                             Jsonb(
@@ -6709,6 +6863,7 @@ class PostgresResearchRepository:
                                 'resolved_derived',
                                 'informational'
                               )
+                              and g.resolver_version <> 'short-side-park-v1'
                           )
                           and not exists (
                             select 1
@@ -6721,6 +6876,7 @@ class PostgresResearchRepository:
                             from public.strategy_candidates c
                             where c.research_source_id = s.id
                               and c.status = 'needs_feature'
+                              and not (coalesce(c.validation_summary #>> '{feature_gap,feature}', '') = 'short_side_execution')
                           )
                           and not (
                             s.source_type = 'document'

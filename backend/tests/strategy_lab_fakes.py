@@ -229,7 +229,7 @@ class FakeCandidateRepository:
         return dict(row), True
 
 
-# ---- knowledge-driven chain (migration 099) ------------------------------
+# ---- knowledge-driven chain (migration 100) ------------------------------
 
 R1_ROW = {"key": "R:e1", "kind": "R",
           "item": {"strategy": "EMA trend v2", "symbol": "BTC/USD", "return_pct": -4.21},

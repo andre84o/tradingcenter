@@ -487,7 +487,7 @@ class PostgresStrategyLabRepository:
                 )
                 return [dict(r) for r in await cur.fetchall()]
 
-    # ---- test learnings (migration 099) ---------------------------------
+    # ---- test learnings (migration 100) ---------------------------------
 
     async def learning_keys(self) -> set[tuple[str, str]]:
         """(queue entry, result fingerprint) of every stored learning of the

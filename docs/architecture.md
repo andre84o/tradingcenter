@@ -501,8 +501,9 @@ single-call extraction unchanged. The pure helpers live in
 - **Checkpoints.** Every section result is a `completed` row in
   `research_document_section_analyses` (`analysis_kind = 'rules'`). The
   fingerprint is the sha256 of the section `text_sha256`, a figure-summary sha
-  (visual summary, frame ids, figure texts), the model, `doc-rules-v1` and
-  `RULE_FEATURE_SCHEMA_VERSION`. A pure locator or metadata change reuses the
+  (visual summary, frame ids, figure texts), the model, the prompt version
+  (`doc-rules-v2` since 2026-10-22: one side per candidate, see "Research
+  candidate direction") and `RULE_FEATURE_SCHEMA_VERSION`. A pure locator or metadata change reuses the
   row. A restart reruns only the section that was in flight. A forced schema
   re-extraction (`should_force_provider_reextraction`) adds the re-extraction
   id to the fingerprint, so it re-reads the book instead of reusing.
@@ -589,7 +590,8 @@ single-call extraction unchanged. The pure helpers live in
 - **Merge.** `merge_section_results()` makes no AI call. Candidates with an
   identical normalised rule set (direction, entry, exit and unresolved rules
   without rationale, and required features) become one candidate with every
-  citation. The result is capped at `RESEARCH_DOCUMENT_MAX_CANDIDATES` (24).
+  citation. Different directions never merge: a long, a short and an
+  ambiguous candidate with the same rules stay three candidates. The result is capped at `RESEARCH_DOCUMENT_MAX_CANDIDATES` (24).
   The order is fixed: source rules before hypotheses, then more book
   citations, then the earliest section, then the title. The merged result is
   stored as `metadata.rule_extraction_deepseek`, which is what the critic
@@ -616,9 +618,14 @@ Research-video hypotheses cannot move directly into PAPER. After rule extraction
 draft candidate
     |
     v
+direction gate (short / ambiguous are parked at creation; safety net here)
+    |
+    +--> short / both / unspecified -> needs_feature (short_side_execution)
+    |
+    v
 logical consistency gate
     |
-    +--> contradictory / unsupported / non-long -> rejected
+    +--> contradictory / unsupported -> rejected
     |
     v
 180-day historical preflight
@@ -639,6 +646,42 @@ challenger eligibility
 ~~~
 
 The contradiction gate is deterministic Python. It detects impossible ALL-entry combinations such as mutually exclusive pivot states, structure-direction conflicts, conflicting equalities and numeric constraints with an empty intersection.
+
+### Research candidate direction
+
+Status: deployed 2026-10-22 on `b0e8308` (research, research-review and
+research-runner moved; migration `099_research_short_side_parking.sql`
+applied; 32 candidates parked, 2 left rejected for `no_required_timeframes`).
+Full contract: `docs/research-document-books.md`, "Direction".
+
+The research backtest adapter is long-only spot, and so is PAPER. Rule
+extraction (video/text and documents) returns exactly one side per
+candidate; a two-sided strategy is returned as a `long` and a `short`
+candidate with their own rules and citations and a shared deterministic
+`pair_id` (`app.services.research_direction`). A candidate whose direction
+is `both`, missing or unknown is kept as `both`/`unspecified` and marked
+`direction_ambiguous`; it is never defaulted to `both` silently and never
+converted to long.
+
+Long candidates are unchanged. Short and ambiguous candidates are **parked,
+not rejected**: `status = 'needs_feature'`, `validation_summary.feature_gap
+= {feature: 'short_side_execution', reason: 'short_side_execution_not_supported'
+| 'direction_ambiguous', field: 'direction', allowed_values: ['long'], ...}`,
+set at candidate creation (`park_non_long_record`) and, as a safety net, by
+`validate_strategy_candidate` before any data read. Before this change the
+same candidates were rejected with `long_only_spot_adapter`. A short
+candidate with another hard blocker is still rejected for that blocker.
+
+Parked candidates are never claimed for validation (only `draft` is moved
+to `queued_backtest`), and the Feature Builder queue, the legacy schema
+re-extraction queue and the source-wide re-extraction reset/exhaustion skip
+them. Each gets one `research_feature_gaps` row (`short_side_execution`,
+`external_gap`, `SHORT_SIDE_EXECUTION_MISSING`, status `blocked`, resolver
+`short-side-park-v1`) that the Capability Center shows as a known external
+capability gap; the capability backfill and the B1 input skip it. They are
+re-testable once short execution and a short-capable backtest adapter
+exist; that requeue is a separate, explicit change. **Nothing here enables
+short trading or changes PAPER/LIVE, Risk Guard, orders or activation.**
 
 Default walk-forward policy uses 365 training days, 90 test days, a 1-day purge and a 7-day embargo. A candidate is challenger-eligible only if the configured minimum evidence gate passes; since 2026-10-20 that gate is `challenger-eligibility-v2` (see "Challenger eligibility" below), which keeps the original v1 gate as one of two paths.
 
@@ -857,7 +900,7 @@ Since the Strategy Lab change (2026-10-21; Test-Robot on the `569e7a7` release o
 Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
 due (`strategy_lab_maintenance`; never fatal for the tests);
 `run_research_orchestrator.py discover [--force]` does the same by hand.
-With the knowledge-driven chain (migration 099, not deployed yet) the same
+With the knowledge-driven chain (migration 100, not deployed yet) the same
 step first records the missing Strategy Lab test learnings and afterwards
 runs the research-only autopilot when `STRATEGY_LAB_AUTOPILOT_ENABLED=true`;
 after each Strategy Lab test in the run the robot records its learning and
@@ -1093,7 +1136,10 @@ The tile `sg-capability` (`app/dashboard/capability-center.tsx`) reads
 (`capability_diagnosis.py`, `capability_dashboard.py`) diagnoses every
 `research_feature_gaps` row from evidence already stored by A3/B1/B2/B2.1/B3,
 `research_jobs`, `research_source_reextractions` and the feature registry,
-in one query. Cases are grouped by feature and diagnosed cause; each keeps
+in one query. A candidate parked for short-side execution (see "Research
+candidate direction") has a `short_side_execution` gap that is shown as a
+known missing capability (`needs_external_development`, never auto-repaired);
+its other gaps are shown closed until short execution exists. Cases are grouped by feature and diagnosed cause; each keeps
 its candidate, source, status and history. Statuses are proven by stored
 jobs and observations. The popup answers ten plain-language questions,
 shows technical evidence, generates a deterministic prompt
@@ -2058,7 +2104,7 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   its own; it never queues a test. Every job has an evidence status
   (`DEVELOPMENT`, `VALIDATION`, `HOLDOUT_CHAIN_UNSEEN`, `HOLDOUT_EXPOSED`,
   `HOLDOUT_INDEPENDENCE_UNVERIFIED`).
-- **Knowledge-driven chain** (migration 099; implemented 2026-10-21, not
+- **Knowledge-driven chain** (migration 100; implemented 2026-10-21, not
   deployed): discovery also reads the rules and hypotheses Research
   Learning extracted from books, videos, images and text (only for the
   owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`), the Knowledge Bank

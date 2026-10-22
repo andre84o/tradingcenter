@@ -140,7 +140,7 @@ export const lab = {
           VALIDATION: "valideringsdata",
           HOLDOUT_CHAIN_UNSEEN: "holdout – ej sett av kedjan",
           HOLDOUT_EXPOSED: "holdout – redan exponerad",
-          HOLDOUT_INDEPENDENCE_UNVERIFIED: "HOLDOUT_INDEPENDENCE_UNVERIFIED",
+          HOLDOUT_INDEPENDENCE_UNVERIFIED: "holdout – oberoende ej verifierat",
         },
         evidenceReason: {
           used_for_development: "AI:n får lära sig av detta resultat.",
@@ -673,7 +673,7 @@ export const lab = {
           VALIDATION: "validation data",
           HOLDOUT_CHAIN_UNSEEN: "holdout – unseen by the chain",
           HOLDOUT_EXPOSED: "holdout – already exposed",
-          HOLDOUT_INDEPENDENCE_UNVERIFIED: "HOLDOUT_INDEPENDENCE_UNVERIFIED",
+          HOLDOUT_INDEPENDENCE_UNVERIFIED: "holdout – independence unverified",
         },
         evidenceReason: {
           used_for_development: "The AI may learn from this result.",

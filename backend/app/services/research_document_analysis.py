@@ -29,9 +29,12 @@ from app.services.research_rules import (
     candidate_record,
     extraction_prompt,
     normalize_extraction,
+    park_non_long_record,
 )
 
-DOCUMENT_RULES_PROMPT_VERSION = "doc-rules-v1"
+# v2 (2026-10-22): one side per candidate; a two-sided strategy is returned
+# as a long and a short candidate sharing a pair_id.
+DOCUMENT_RULES_PROMPT_VERSION = "doc-rules-v2"
 DOCUMENT_MERGE_VERSION = "doc-merge-v1"
 DOCUMENT_ANALYSIS_KIND_RULES = "rules"
 DOCUMENT_AI_USAGE_PURPOSE_RULES = "research_document_rules"
@@ -386,6 +389,12 @@ DOCUMENT SECTION RULES (mandatory, in addition to the shape below):
 5. A candidate the section does not support with a quote is allowed only as
    evidence_type ai_inference; it is stored as a research hypothesis and never
    as a rule from the book.
+6. Direction is "long" or "short", never "both". A strategy the section
+   describes for both sides (for example a breakout above the 20-day high to
+   buy and below the 20-day low to sell) is TWO candidates, one "long" and
+   one "short", each with its own rules and its own citations for that side,
+   and the same "pair_id". Use "unspecified" only when the section does not
+   say which side a rule belongs to; never guess a side.
 """.strip()
 
 
@@ -895,8 +904,11 @@ def _rule_signature(rules: list[dict[str, Any]]) -> list[str]:
 
 def rule_set_signature(candidate: dict[str, Any]) -> str:
     unresolved = candidate.get("unresolved_rules") or {}
+    # Direction is part of the identity: a long and a short candidate (or an
+    # ambiguous one) never merge, even with identical rules.
     payload = {
         "direction": candidate.get("direction"),
+        "direction_ambiguous": bool(candidate.get("direction_ambiguous")),
         "entry_rules": _rule_signature(candidate.get("entry_rules") or []),
         "exit_rules": _rule_signature(candidate.get("exit_rules") or []),
         "unresolved_entry": _rule_signature(unresolved.get("entry_rules") or []),
@@ -1154,8 +1166,9 @@ def document_candidate_record(
         testability["compiler_state"] = "blocked"
     evidence["deterministic_testability"] = testability
     record["evidence"] = evidence
-    record["status"] = "draft"
-    return record
+    # A short or ambiguous book rule is parked (needs_feature,
+    # short_side_execution), a long one stays draft.
+    return park_non_long_record(record)
 
 
 def apply_document_blockers(candidate: dict[str, Any]) -> dict[str, Any]:

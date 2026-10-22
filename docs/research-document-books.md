@@ -5,9 +5,12 @@ Status: deployed 2026-10-21 on `b40f3f4` (main). Migration
 (`migrate`), the API switched with `deploy-api`, and
 `tradingcenter-research`, `tradingcenter-research-review` and
 `tradingcenter-research-runner` moved to the `b40f3f4` release by hand
-(all `active`, `NRestarts=0`). Not yet verified: a real document upload and
-live DeepSeek text/vision calls with this code, and the Postgres integration
-tests (`TEST_DATABASE_URL`).
+(all `active`, `NRestarts=0`). Verified live 2026-10-22 on `b2e041b` (the
+output-limit split fix): a real 8-section thesis PDF was analysed end to end
+with DeepSeek (vision 1 call, rules 14 calls, 0.103 USD in total); one
+section hit the 16 000-token output limit and was split into 3 parts instead
+of failing the book; 10 candidates (6 cited source rules, 4 hypotheses).
+Not yet verified: the Postgres integration tests (`TEST_DATABASE_URL`).
 
 Goal: Research Learning reads a whole trading book (PDF or EPUB), including
 its figures, section by section, and turns it into traceable strategy
@@ -182,13 +185,99 @@ without a `completed` row in `research_document_section_analyses`
 
 Fingerprint = sha256 of (section `text_sha256`, figure summary sha, model,
 prompt version, `RULE_FEATURE_SCHEMA_VERSION`). A restart reruns only the
-section that was in flight.
+section that was in flight. The prompt version is `doc-rules-v2` since
+2026-10-22 (the direction rule below); sections analysed under `doc-rules-v1`
+are re-analysed only when that book is processed again, never automatically.
+`RULE_FEATURE_SCHEMA_VERSION` was not changed, so no source is re-extracted.
 
 After the last section, a deterministic merge (no AI call) combines section
 candidates into book candidates (same normalised rule set → one candidate
 with all citations), caps them at `RESEARCH_DOCUMENT_MAX_CANDIDATES`, and
 writes them through the existing `save_strategy_candidates` /
-`complete_rule_extraction`. The critic review receives the cited sections only.
+`complete_rule_extraction`. The direction is part of the merge identity: a
+long and a short candidate (or an ambiguous one) never merge, even with
+identical rules. The critic review receives the cited sections only.
+
+### Direction (long, short, parked)
+
+Status: deployed 2026-10-22 on `b0e8308`: `tradingcenter-research`,
+`-research-review` and `-research-runner` moved to that release (all
+`active`, `NRestarts=0`, no errors in the journal), then migration
+`099_research_short_side_parking.sql` applied through the Deploy VPS
+workflow. Verified with SQL afterwards: 32 candidates moved from
+`rejected / long_only_spot_adapter` to `needs_feature /
+short_side_execution`; 2 stay rejected because they also have
+`no_required_timeframes`. Not yet verified: a new extraction producing a
+long/short pair.
+
+The research backtest adapter and the PAPER ledger are long-only spot. A
+candidate has one set of entry/exit rules, so a two-sided rule cannot be
+split into a long half afterwards without AI. Therefore:
+
+* The extraction prompt (video/text `extraction_prompt` and document rule 6)
+  asks for exactly one side per candidate. A two-sided strategy (for
+  example Turtle: buy the 20-day breakout, sell short the 20-day breakdown)
+  comes back as two candidates, one `long` and one `short`, each with its own
+  rules and citations and the same `pair_id`. The model's `pair_id` is
+  normalised to a slug and stored as a deterministic per-source id
+  `pair-<16 hex>` in `hypothesis.pair_id` and `evidence.direction` (never in
+  the executable `rule_spec`).
+* A candidate whose direction is `both`, missing or unknown is kept, not
+  guessed into a side and never silently defaulted to `both`: `both` stays
+  `both`, anything else becomes `unspecified`, and it is marked
+  `direction_ambiguous` (`hypothesis.direction_ambiguous`,
+  `evidence.direction`).
+* `long` candidates are `draft` and go to candidate validation unchanged.
+* `short` and ambiguous candidates are **parked at creation**
+  (`candidate_record` / `document_candidate_record` via
+  `park_non_long_record`): `status = 'needs_feature'` with
+
+  ```json
+  {"final_status": "needs_feature", "stage": "direction_parked",
+   "feature_gap": {"feature": "short_side_execution",
+                   "reason": "short_side_execution_not_supported | direction_ambiguous",
+                   "field": "direction", "observed_value": "short",
+                   "allowed_values": ["long"], "direction_ambiguous": false,
+                   "next_action": "await_short_side_execution_support | resolve_direction_from_source_evidence",
+                   "resume_policy": "revalidate_after_short_execution_and_short_backtest_adapter",
+                   "required_features": [], "concept_evidence": [], "resolutions": []},
+   "challenger_eligibility": {"eligible": false, "paper_promotion_allowed": false}}
+  ```
+
+  `claim_candidate_validation_job` moves only `draft` candidates to
+  `queued_backtest`, so a parked candidate is never validated. As a safety
+  net, `validate_strategy_candidate` parks a non-long candidate that still
+  reaches it the same way instead of rejecting it (a candidate with another
+  hard blocker, such as contradictory rules, is still rejected and lists
+  `long_only_spot_adapter` last).
+* Parked candidates are skipped by the Feature Builder queue, the legacy
+  schema re-extraction queue and the source-wide re-extraction reset and
+  exhaustion rejection, so they cost no AI call and keep their state. They do
+  not pin a non-`keep_source` original for retention (their rules are in the
+  database).
+* Each parked candidate gets one `research_feature_gaps` row:
+  `normalized_feature_key = 'short_side_execution'`, `status = 'blocked'`,
+  `gap_domain = 'external_gap'`, `gap_code = 'SHORT_SIDE_EXECUTION_MISSING'`,
+  `resolver_version = 'short-side-park-v1'`. The Capability Center shows it
+  as a known missing capability, not a defect (see
+  `docs/capability-center.md`, "Short-side gap").
+* Re-testing is a later, explicit step and is not implemented: once short
+  execution **and** a short-capable backtest adapter exist, a separate change
+  moves parked candidates back to `draft` and requeues their source's
+  validation job. They are found with
+  `validation_summary #>> '{feature_gap,feature}' = 'short_side_execution'`. Nothing in this
+  change enables short trading, touches PAPER/LIVE, Risk Guard, orders or
+  activation.
+
+Migration `099_research_short_side_parking.sql` moves existing candidates
+that were `rejected` with `rejection_reason = 'long_only_spot_adapter'` and
+no other hard blocker (`adapter_blockers` exactly
+`["long_only_spot_adapter"]`) to the same parked state, keeps the old reason
+as `validation_summary.previous_rejection_reason`, and adds the gap rows.
+Idempotent. Apply it with `--apply-explicit 099_research_short_side_parking.sql
+--acknowledge-legacy-ledger` (or Deploy VPS `migrate`) before or together
+with the research worker release; older workers keep rejecting new short
+candidates until they run this release.
 
 ### Citations, parameters and hypotheses
 
@@ -227,7 +316,7 @@ parsing:
 
 The stored candidates of a book (and of videos, images and text) are read
 by Strategy Lab discovery as S items (`strategy_lab_knowledge.py`, migration
-099), only for the owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`. Nothing is
+100), only for the owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`. Nothing is
 re-read or re-analysed: the item is built from `strategy_candidates.evidence`
 (citations with locator and quote, evidence type, missing parameters,
 critic review). A `book_quote` is only a verified book-text citation; figure
@@ -255,7 +344,9 @@ Document sources are stored with `retention_mode='keep_source'`. The cleanup
 selection additionally never deletes the original or frames of any source
 with unresolved research: an open `research_feature_gaps` row, a queued
 `research_source_reextractions` row, a candidate in `needs_feature`, or an
-unfinished document analysis. Removing a kept source remains an explicit
+unfinished document analysis. A candidate parked for short-side execution
+and its `short_side_execution` gap row do not count (its rules live in the
+database). Removing a kept source remains an explicit
 operator action.
 
 ## Settings

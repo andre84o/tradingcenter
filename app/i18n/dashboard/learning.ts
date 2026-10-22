@@ -142,6 +142,7 @@ export const learning = {
         unclassified_resolver_state: "Funktionen lämnades olöst utan en känd orsak.",
         unsupported_gap_code: "Problemet har en typ som systemet inte känner igen.",
         gap_resolved: "Senaste kontrollen visar att problemet är löst.",
+        short_side_execution_missing: "Strategin är en short-strategi (eller anger inte sida). Systemet handlar bara long spot, och backtest-adaptern kan inte testa short.",
       },
       hypotheses: {
         registry_snapshot_older_than_code: "Registret har inte synkats efter senaste kodändringen.",
@@ -156,6 +157,8 @@ export const learning = {
         blocks_candidate_research_validation: "{n} strategikandidat(er) kan inte testas i Research. PAPER, LIVE och Risk Guard påverkas inte.",
         none: "Ingen påverkan.",
         candidate_closed: "Ingen pågående påverkan: kandidaten är redan avvisad. PAPER, LIVE och Risk Guard påverkas inte.",
+        short_side_candidate_parked: "{n} strategikandidat(er) är parkerade tills short-handel och en short-kapabel backtest-adapter finns. De är inte avvisade. PAPER, LIVE och Risk Guard påverkas inte.",
+        candidate_parked_short_side: "Ingen pågående påverkan: kandidaten är parkerad tills short-handel finns. PAPER, LIVE och Risk Guard påverkas inte.",
       },
       actions: {
         define_concept: "En exakt definition av begreppet behöver tas fram av en människa. Systemet gissar inte handelsregler.",
@@ -169,6 +172,8 @@ export const learning = {
         investigate_resolver: "Orsaken behöver felsökas av en utvecklare.",
         none: "Ingen åtgärd behövs.",
         candidate_closed: "Inget behöver göras. Vill du testa idén igen behövs en ny källa, eller ett godkänt omgranskningsbeslut om kandidaten avvisades för otillräckligt källunderlag.",
+        build_short_side_execution: "Inget kodfel. Short-handel kräver ditt uttryckliga beslut och en separat utveckling (PAPER/LIVE, Risk Guard och en short-kapabel backtest-adapter). Inget AI-fix erbjuds. Parkerade kandidater testas om först därefter.",
+        candidate_parked_short_side: "Inget behöver göras nu. Kandidaten är parkerad tills short-handel finns och testas då om.",
       },
       owners: {
         operator: "Du (operatör)",
@@ -187,6 +192,8 @@ export const learning = {
         reextraction_failed: "Omtolkningen av källan misslyckades.",
         remediation_did_not_resolve: "Omtolkningen är klar men problemet finns kvar.",
         candidate_terminal: "Inget. Strategikandidaten är avvisad eller avslutad och testas inte längre.",
+        short_side_execution: "Ett beslut om short-handel och utveckling av short-stöd. Inget automatiskt steg.",
+        candidate_parked_short_side: "Inget. Kandidaten är parkerad tills short-handel finns.",
         remediation_pickup: "Att Research Worker plockar upp den godkända åtgärden.",
         approved_action_has_no_automation: "Åtgärden är godkänd, men inget automatiskt steg utför den. En människa måste göra den.",
         operator_approval: "Ditt godkännande.",
@@ -362,7 +369,7 @@ export const learning = {
       title: "Cost-drag-fördelning",
       empty: "Ingen cost-drag-fördelning i den senaste analysen.",
       steps: {
-        market: "Marknadsref.",
+        market: "Marknad",
         slippage: "Slippage",
         fees: "Avgifter",
         ai: "AI-kostnad",
@@ -380,8 +387,6 @@ export const learning = {
         excess: "Överavkastning",
       },
       positiveExcessRate: "andel positiv överavkastning",
-      researchSources: "Researchkällor",
-      noResearchSources: "Inga researchkällor.",
     },
     calibration: {
       loading: "Laddar kalibrering…",
@@ -578,6 +583,7 @@ export const learning = {
         unclassified_resolver_state: "The feature was left unresolved without a known cause.",
         unsupported_gap_code: "The problem has a type the system does not recognise.",
         gap_resolved: "The latest check shows the problem is resolved.",
+        short_side_execution_missing: "The strategy is a short strategy (or does not state its side). The system trades long spot only, and the backtest adapter cannot test short.",
       },
       hypotheses: {
         registry_snapshot_older_than_code: "The registry has not been synced since the latest code change.",
@@ -592,6 +598,8 @@ export const learning = {
         blocks_candidate_research_validation: "{n} strategy candidate(s) cannot be tested in Research. PAPER, LIVE and Risk Guard are not affected.",
         none: "No impact.",
         candidate_closed: "No ongoing impact: the candidate is already rejected. PAPER, LIVE and Risk Guard are not affected.",
+        short_side_candidate_parked: "{n} strategy candidate(s) are parked until short trading and a short-capable backtest adapter exist. They are not rejected. PAPER, LIVE and Risk Guard are not affected.",
+        candidate_parked_short_side: "No ongoing impact: the candidate is parked until short trading exists. PAPER, LIVE and Risk Guard are not affected.",
       },
       actions: {
         define_concept: "A person needs to write an exact definition of the concept. The system does not guess trading rules.",
@@ -605,6 +613,8 @@ export const learning = {
         investigate_resolver: "A developer needs to investigate the cause.",
         none: "No action needed.",
         candidate_closed: "Nothing needs to be done. To test the idea again you need a new source, or an approved review decision if the candidate was rejected for insufficient source evidence.",
+        build_short_side_execution: "Not a code defect. Short trading needs your explicit decision and separate development (PAPER/LIVE, Risk Guard and a short-capable backtest adapter). No AI fix is offered. Parked candidates are tested again only after that.",
+        candidate_parked_short_side: "Nothing needs to be done now. The candidate is parked until short trading exists and will be tested again then.",
       },
       owners: {
         operator: "You (operator)",
@@ -623,6 +633,8 @@ export const learning = {
         reextraction_failed: "Re-interpreting the source failed.",
         remediation_did_not_resolve: "Re-interpretation finished but the problem remains.",
         candidate_terminal: "Nothing. The strategy candidate is rejected or closed and is no longer tested.",
+        short_side_execution: "A decision on short trading and development of short support. No automatic step.",
+        candidate_parked_short_side: "Nothing. The candidate is parked until short trading exists.",
         remediation_pickup: "The Research Worker picking up the approved action.",
         approved_action_has_no_automation: "The action is approved, but no automatic step performs it. A person has to do it.",
         operator_approval: "Your approval.",
@@ -798,7 +810,7 @@ export const learning = {
       title: "Cost-drag attribution",
       empty: "No cost-drag attribution in the latest analysis.",
       steps: {
-        market: "Market ref",
+        market: "Market",
         slippage: "Slippage",
         fees: "Fees",
         ai: "AI cost",
@@ -816,8 +828,6 @@ export const learning = {
         excess: "Excess",
       },
       positiveExcessRate: "positive-excess rate",
-      researchSources: "Research sources",
-      noResearchSources: "No research sources.",
     },
     calibration: {
       loading: "Loading calibration…",

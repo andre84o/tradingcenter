@@ -90,8 +90,13 @@ def test_cleanup_selection_protects_unresolved_research() -> None:
     ) in sql
     assert (
         "not exists ( select 1 from public.strategy_candidates c "
-        "where c.research_source_id = s.id and c.status = 'needs_feature' )"
+        "where c.research_source_id = s.id and c.status = 'needs_feature' "
+        "and not (coalesce(c.validation_summary #>> '{feature_gap,feature}', '')"
+        " = 'short_side_execution') )"
     ) in sql
+    # A candidate parked for short-side execution keeps its rules in the
+    # database; it does not pin the original file (as when it was rejected).
+    assert "g.resolver_version <> 'short-side-park-v1'" in gaps.group(0)
     assert (
         "not ( s.source_type = 'document' and exists ( select 1 from "
         "public.research_jobs dj where dj.source_id = s.id and "

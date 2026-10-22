@@ -243,3 +243,8 @@ def test_a_book_rule_is_never_crowded_out_by_many_test_results():
     ranked = rank_for_research_focus(focuses=[focus], items=tests + [book], limit=4, min_per_kind=2)
     kinds = [r["kind"] for r in ranked["items"]]
     assert "S" in kinds and len(kinds) == 4
+
+
+def test_short_and_two_sided_source_rules_are_not_long_knowledge():
+    source = inspect.getsource(PostgresStrategyLabKnowledgeReader.research_source_knowledge)
+    assert "'direction'" in source and "= 'long'" in source
