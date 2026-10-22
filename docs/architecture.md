@@ -900,7 +900,7 @@ Since the Strategy Lab change (2026-10-21; Test-Robot on the `569e7a7` release o
 Strategy Lab builds and runs Strategy Lab discovery when it is enabled and
 due (`strategy_lab_maintenance`; never fatal for the tests);
 `run_research_orchestrator.py discover [--force]` does the same by hand.
-With the knowledge-driven chain (migration 100; migration and API deployed 2026-10-22 on `3ec17d7`, the Test-Robot not moved yet) the same
+With the knowledge-driven chain (migration 100; migration, API and Test-Robot on `3ec17d7` since 2026-10-22) the same
 step first records the missing Strategy Lab test learnings and afterwards
 runs the research-only autopilot when `STRATEGY_LAB_AUTOPILOT_ENABLED=true`;
 after each Strategy Lab test in the run the robot records its learning and
@@ -2104,8 +2104,8 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   its own; it never queues a test. Every job has an evidence status
   (`DEVELOPMENT`, `VALIDATION`, `HOLDOUT_CHAIN_UNSEEN`, `HOLDOUT_EXPOSED`,
   `HOLDOUT_INDEPENDENCE_UNVERIFIED`).
-- **Knowledge-driven chain** (migration 100; migration and API on `3ec17d7` since
-  2026-10-22, Test-Robot not moved yet): discovery also reads the rules and hypotheses Research
+- **Knowledge-driven chain** (migration 100; migration, API and Test-Robot on
+  `3ec17d7` since 2026-10-22): discovery also reads the rules and hypotheses Research
   Learning extracted from books, videos, images and text (only for the
   owners in `STRATEGY_LAB_KNOWLEDGE_OWNER_IDS`), the Knowledge Bank
   historical-validation and regime results, and the Research Learning record
