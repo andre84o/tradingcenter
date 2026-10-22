@@ -117,8 +117,12 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
 1. **API:et kör `b1bca989` men `api-verified` säger `dd6b6f13`.** Bytet till
    `b1bca989` gjordes utanför `deploy-api`/`api_release_switch.py`, så
    rollback-pekaren (`e7c6c6e7`) och `api-verified` stämmer inte med
-   verkligheten. Ett `deploy-api` till en ny SHA fungerar ändå, men
-   ägaren bör känna till att `api-verified` inte beskriver nuläget.
+   verkligheten. Nästa `deploy-api` stoppar därför i `_switch`
+   ("Existing drop-in does not match pinned verified API"), och `rollback`
+   skulle gå till `e7c6c6e7`, inte till den senast verifierade `dd6b6f13`.
+   Rättas utan omstart med `api_release_switch.py adopt` (separat PR,
+   `docs/api-release-operations.md`): plan först, sedan `--apply`;
+   bekräftas med inventory-raden `state.api_verified_matches_running=yes`.
 2. **Fas C körs inte någonstans**; SPOT-tjänsterna kör `b1bca989` (före
    PR #424). Det är förenligt med att det inte finns några futures-rader.
    Fas C:s SPOT-ändringar (fritt kapital, SPOT-filter, `apply_fill` mot låst
