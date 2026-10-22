@@ -886,7 +886,52 @@ async def run_learning_cycle() -> dict[str, int]:
                 flush=True,
             )
 
+    # Agent #1 autonomous trader (docs/agent1-autonomous-trader.md). Default
+    # off. Only her own memory and research queue are written; no backtest,
+    # no AI call, no activation.
+    agent1_autonomous_queued = 0
+    agent1_autonomous_errors = 0
+    if getattr(settings, "agent1_autonomous_learning_enabled", False):
+        try:
+            from app.services.autonomous_trader_learning import (
+                run_autonomous_trader_learning_once,
+            )
+            from app.services.autonomous_trader_repository import (
+                PostgresAutonomousTraderRepository,
+            )
+            from app.services.knowledge_strategy_recommendations import (
+                PostgresKnowledgeRecommendationReader,
+            )
+
+            autonomous = await run_autonomous_trader_learning_once(
+                settings=settings,
+                repository=PostgresAutonomousTraderRepository(
+                    database_url=settings.database_url
+                ),
+                knowledge_reader=PostgresKnowledgeRecommendationReader(
+                    database_url=settings.database_url
+                ),
+            )
+            agent1_autonomous_queued = int(autonomous.get("queued") or 0)
+            print(
+                "[learning] agent1_autonomous "
+                f"status={autonomous.get('status')} "
+                f"queued={agent1_autonomous_queued} "
+                f"hypothesis={autonomous.get('hypothesis')} "
+                f"memory_written={autonomous.get('memory_written')}",
+                flush=True,
+            )
+        except Exception as exc:
+            agent1_autonomous_errors += 1
+            print(
+                "[learning] agent1_autonomous_error="
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
+
     return {
+        "agent1_autonomous_queued": agent1_autonomous_queued,
+        "agent1_autonomous_errors": agent1_autonomous_errors,
         "forward_labels": forward_labels,
         "ai_shadow_outcomes": ai_shadow_outcomes,
         "trade_outcomes": trade_outcomes,

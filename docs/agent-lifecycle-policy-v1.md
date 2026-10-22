@@ -1473,6 +1473,13 @@ minimum-notional failure
 invalid stop/risk plan
 ```
 
+Exception: the Agent #1 autonomous trader (`docs/agent1-autonomous-trader.md`,
+default off) is not vetoed by `critic_block_entry` or `event_risk_guard`
+(shared AI/News inputs). She instead has the fixed
+`agent1-autonomous-risk-policy-v1` vetoes `autonomous_policy_genome_violation`
+and `autonomous_policy_drawdown_pause` (10 % from peak); every lifecycle and
+recovery cap above still applies to her.
+
 This distinction is essential:
 
 > Recovery-compatible does not mean safety checks are bypassed.

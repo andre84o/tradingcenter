@@ -8,6 +8,12 @@ from app.config import get_settings
 from app.services.autonomous_challenger_bridge import (
     process_autonomous_challenger_bridge_once,
 )
+from app.services.autonomous_trader_repository import (
+    PostgresAutonomousTraderRepository,
+)
+from app.services.autonomous_trader_validation import (
+    process_autonomous_trader_validation_once,
+)
 from app.services.closed_learning_evolution import (
     process_closed_learning_evolution_once,
 )
@@ -49,6 +55,16 @@ async def run_task_once(task: str) -> int:
     if processed > 0:
         return processed
 
+    # Agent #1 autonomous-trader children (AGENT1_AUTONOMOUS_VALIDATION_ENABLED,
+    # default off): only when validation and evolution are idle. Research
+    # only; activation stays an operator command.
+    processed = await process_autonomous_trader_validation_once(
+        settings=settings,
+        worker_id=worker_id,
+    )
+    if processed > 0:
+        return processed
+
     # Candidate validation and evolution have priority. When idle, turn any
     # fully gated research SUCCESS into a canonical eligible Challenger
     # (RESEARCH_AUTO_CHALLENGER_ENABLED, default off). Never PAPER/LIVE.
@@ -84,6 +100,10 @@ async def run_forever(task: str) -> None:
                 worker_id=worker_id
             )
         )
+        if settings.agent1_autonomous_validation_enabled:
+            recovered_on_start += await PostgresAutonomousTraderRepository(
+                database_url=settings.database_url
+            ).release_worker_leases(worker_id=worker_id)
 
     print(
         "[research-runner] started "
@@ -94,6 +114,8 @@ async def run_forever(task: str) -> None:
         "auto_parameter_evolution="
         f"{settings.research_auto_parameter_evolution_enabled} "
         f"auto_challenger={settings.research_auto_challenger_enabled} "
+        "agent1_autonomous_validation="
+        f"{settings.agent1_autonomous_validation_enabled} "
         f"restart_recovered={recovered_on_start} "
         "execution_authority=false",
         flush=True,

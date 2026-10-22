@@ -574,6 +574,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/lifecycle.py` / `lifecycle_v2.py` — legacy and versioned lifecycle policy.
 - `backend/app/services/paper_activation.py` — Champion PAPER activation and runtime compatibility.
 - `backend/app/services/paper_experiments.py` / `paper_experiment_repository.py` — observation-only controlled PAPER experiment assignment, exposure tracking and outcome comparison.
+- `backend/app/services/autonomous_trader.py` (+ `_risk_policy`, `_repository`, `_learning`, `_validation`) — Agent #1 Autonomous Trader v1: one agent (by id and number) decides on her own `autonomous_trader_v1` strategy without News/Macro/Chief/Critic, under a fixed external risk policy (≤ 1 % planned loss incl. costs, ≤ 15 % cash per entry, ≤ 15 % position, stop 0.5–4 %, 10 % drawdown pause, PAPER only), keeps a reference-only memory and develops validated generations G0, G1 …; activation/rollback are operator commands. All flags default off, migration 105 not applied in production. Contract: `docs/agent1-autonomous-trader.md`.
 
 ### Research Learning
 
@@ -862,7 +863,8 @@ Already enforced in code:
 - stateful/history Champions fail closed when runtime history is unavailable;
 - Risk Guard remains between strategy intent and PAPER execution;
 - Autonomous Strategy Evolution never mutates seed genomes, Risk Guard or capital-risk parameters, and every new artifact carries `execution_authority=false` / `live_authority=false`; research SUCCESS only reaches the existing Challenger → Shadow → Promotion Gate → PENDING chain;
-- risk-reducing exits are not trapped by entry-only restrictions.
+- risk-reducing exits are not trapped by entry-only restrictions;
+- the Agent #1 autonomous trader (default off) can change only her own bounded genome; her capital limits are a fixed code policy outside it, she is PAPER-only, and generation activation/rollback require an operator command.
 
 Detailed lifecycle and Risk Guard policy: `docs/agent-lifecycle-policy-v1.md`.
 
@@ -1015,6 +1017,7 @@ Use the root README for system orientation and current boundaries. Detailed cont
 - `docs/paper-feature-history-runtime-contract-v1.md` — stateful/history PAPER runtime contract.
 - `docs/ai-contamination-probe.md` — contamination probe design and interpretation.
 - `docs/research-robustness.md` — Volatility Intelligence v1 and Monte Carlo Stress Testing v1 of stored research results.
+- `docs/agent1-autonomous-trader.md` — Agent #1 Autonomous Trader v1: flags, independence from shared AI, fixed risk policy, memory, generations, activation and rollback.
 - `AGENTS.md` — operational rules for automated coding/research work.
 
 ## Current plans and research order

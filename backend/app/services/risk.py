@@ -3,6 +3,10 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.autonomous_trader_risk_policy import (
+    autonomous_position_sizing,
+    drawdown_pause_limit,
+)
 from app.services.clock import utc_now
 from app.services.portfolio_heat import project_portfolio_heat
 from app.domain.models import TradeAction
@@ -58,6 +62,14 @@ class RiskContext:
     # ATR entry plan for a research_rule_spec_v1 Champion with
     # ``research_entry_risk`` (paper_research_exits.paper_entry_risk_plan).
     entry_risk_plan: dict[str, Any] | None = None
+    # Agent #1 autonomous trader (docs/agent1-autonomous-trader.md): set by
+    # the colony for the verified identity. The fixed policy also applies to
+    # any autonomous_trader_v1 genome (replay), so it cannot be opted out of.
+    autonomous_trader: bool = False
+    autonomous_risk_multiplier: Decimal = ONE
+    autonomous_risk_adaptation: dict[str, Any] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -206,6 +218,14 @@ def _recovery_audit(
     }
 
 
+def autonomous_policy_applies(context: RiskContext) -> bool:
+    return bool(context.autonomous_trader) or (
+        isinstance(context.genome, dict)
+        and str(context.genome.get("strategy_type") or "")
+        == "autonomous_trader_v1"
+    )
+
+
 def evaluate_risk(
     *,
     action: TradeAction,
@@ -214,8 +234,10 @@ def evaluate_risk(
     fee_bps: Decimal = Decimal("40"),
     forced_exit_reason: str | None = None,
     now: datetime | None = None,
+    slippage_bps: Decimal = ZERO,
 ) -> RiskApproval:
     current_time = now or utc_now()
+    autonomous = autonomous_policy_applies(context)
     peak = max(context.peak_net_equity_usd, ZERO)
     drawdown = (
         ZERO
@@ -364,7 +386,9 @@ def evaluate_risk(
     ):
         return reject("colony_daily_loss_guard")
 
-    if context.critic_block_entry:
+    # Critic and News event risk are shared AI/News inputs; the autonomous
+    # trader neither needs nor may be blocked by them.
+    if context.critic_block_entry and not autonomous:
         return reject("critic_entry_block")
 
     max_event_risk = _decimal(
@@ -373,7 +397,7 @@ def evaluate_risk(
         str(DEFAULT_MAX_EVENT_RISK),
     )
     event_risk = max(ZERO, min(ONE, context.event_risk))
-    if event_risk >= max_event_risk:
+    if event_risk >= max_event_risk and not autonomous:
         return reject("event_risk_guard")
 
     min_confidence = _decimal(
@@ -384,7 +408,10 @@ def evaluate_risk(
     if confidence < min_confidence:
         return reject("confidence_below_threshold")
 
-    if not recovery_policy:
+    if autonomous:
+        if drawdown >= drawdown_pause_limit(context.genome):
+            return reject("autonomous_policy_drawdown_pause")
+    elif not recovery_policy:
         max_drawdown = _decimal(
             context.genome,
             "max_drawdown_pct",
@@ -493,40 +520,81 @@ def evaluate_risk(
     existing_notional = (
         context.position_quantity * context.market_price_usd
     )
-    max_position_notional = (
-        context.net_equity_usd * max_position_pct
-    )
-    remaining_capacity = max(
-        ZERO,
-        max_position_notional - existing_notional,
-    )
-    risk_budget = (
-        context.net_equity_usd * risk_per_trade_pct
-    )
-    risk_based_notional = risk_budget / stop_loss_pct
+    autonomous_audit: dict[str, Any] | None = None
+    if autonomous:
+        if uses_entry_risk_plan:
+            return reject("autonomous_policy_entry_risk_plan_unsupported")
+        # Fixed external policy: planned loss at the stop incl. fees and
+        # conservative slippage <= risk budget, entry <= 15 % of cash,
+        # position <= 15 % of equity, stop 0.5-4 %. A genome above any
+        # limit is rejected, never clamped.
+        sizing = autonomous_position_sizing(
+            genome=context.genome,
+            net_equity_usd=context.net_equity_usd,
+            cash_balance_usd=context.cash_balance_usd,
+            existing_position_notional_usd=existing_notional,
+            fee_bps=fee_bps,
+            slippage_bps=slippage_bps,
+            risk_multiplier=context.autonomous_risk_multiplier,
+        )
+        autonomous_audit = {
+            **sizing.audit,
+            "risk_adaptation": dict(context.autonomous_risk_adaptation),
+        }
+        if not sizing.approved:
+            return reject(
+                sizing.reason,
+                audit_snapshot={"autonomous_risk_policy": autonomous_audit},
+            )
+        remaining_capacity = Decimal(
+            sizing.audit["remaining_position_capacity_usd"]
+        )
+        risk_based_notional = Decimal(
+            sizing.audit["risk_budget_notional_usd"]
+        )
+        entry_cash_capacity = Decimal(
+            sizing.audit["entry_cash_capacity_usd"]
+        )
+        base_notional = sizing.base_notional_usd
+        bottleneck = sizing.bottleneck
+    else:
+        max_position_notional = (
+            context.net_equity_usd * max_position_pct
+        )
+        remaining_capacity = max(
+            ZERO,
+            max_position_notional - existing_notional,
+        )
+        risk_budget = (
+            context.net_equity_usd * risk_per_trade_pct
+        )
+        risk_based_notional = risk_budget / stop_loss_pct
 
-    fee_ratio = max(ZERO, fee_bps) / Decimal("10000")
-    cash_capacity = (
-        context.cash_balance_usd / (ONE + fee_ratio)
-        if context.cash_balance_usd > ZERO
-        else ZERO
-    )
-    entry_cash_capacity = cash_capacity * entry_cash_pct
-    base_notional = min(
-        remaining_capacity,
-        risk_based_notional,
-        entry_cash_capacity,
-    )
+        fee_ratio = max(ZERO, fee_bps) / Decimal("10000")
+        cash_capacity = (
+            context.cash_balance_usd / (ONE + fee_ratio)
+            if context.cash_balance_usd > ZERO
+            else ZERO
+        )
+        entry_cash_capacity = cash_capacity * entry_cash_pct
+        base_notional = min(
+            remaining_capacity,
+            risk_based_notional,
+            entry_cash_capacity,
+        )
 
-    bottleneck = _base_notional_bottleneck(
-        remaining_position_capacity_usd=remaining_capacity,
-        risk_based_notional_usd=risk_based_notional,
-        entry_cash_capacity_usd=entry_cash_capacity,
-    )
+        bottleneck = _base_notional_bottleneck(
+            remaining_position_capacity_usd=remaining_capacity,
+            risk_based_notional_usd=risk_based_notional,
+            entry_cash_capacity_usd=entry_cash_capacity,
+        )
 
     critic_cap = ONE
     critic_reduced = False
-    if context.critic_risk_level.strip().lower() == "high":
+    if (
+        context.critic_risk_level.strip().lower() == "high"
+        and not autonomous
+    ):
         critic_cap = _clamp_cap(
             context.critic_high_risk_size_multiplier
         )
@@ -574,6 +642,14 @@ def evaluate_risk(
                 context.correlated_exposure_context
             ),
         }
+
+    if autonomous_audit is not None:
+        autonomous_audit["post_cap_notional_usd"] = str(approved_notional)
+        autonomous_audit["post_cap_planned_stop_loss_cost_usd"] = str(
+            approved_notional
+            * Decimal(autonomous_audit["planned_loss_fraction"])
+        )
+        audit_snapshot["autonomous_risk_policy"] = autonomous_audit
 
     heat_projection = project_portfolio_heat(
         current_stop_risk_usd=context.colony_stop_risk_usd,

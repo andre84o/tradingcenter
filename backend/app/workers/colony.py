@@ -75,6 +75,20 @@ from app.services.paper_research_exits import (
     paper_entry_risk_plan,
 )
 from app.services.risk import RiskContext, evaluate_risk
+from app.services.autonomous_trader import (
+    AUTHORITY as AUTONOMOUS_TRADER_AUTHORITY,
+    INDEPENDENCE as AUTONOMOUS_TRADER_INDEPENDENCE,
+    bootstrap_genome_from_seed,
+    resolve_autonomous_trader_identity,
+    risk_adaptation,
+)
+from app.services.autonomous_trader_repository import (
+    AutonomousTraderRepositoryError,
+    PostgresAutonomousTraderRepository,
+)
+from app.services.autonomous_trader_risk_policy import (
+    AUTONOMOUS_TRADER_RISK_POLICY_VERSION,
+)
 from app.services.research_feature_engine import (
     genome_uses_history_engine,
 )
@@ -614,6 +628,110 @@ async def _risk_context(
         ),
         position,
     )
+
+
+async def _autonomous_trader_state(
+    *,
+    agent: dict[str, Any],
+    settings: Any,
+    repository: Any,
+) -> dict[str, Any] | None:
+    """Agent #1 autonomous trader state for this cycle, or None.
+
+    None for every agent that is not the verified Agent #1 identity (they
+    run exactly as before). For her: the active genome (G0 is bootstrapped
+    once from her current genome), and the deterministic risk adaptation
+    from her own closed outcomes on that genome. Any failure yields
+    ``status=unavailable`` and her decisions HOLD (fail closed).
+    """
+    identity = resolve_autonomous_trader_identity(
+        agent=agent,
+        settings=settings,
+    )
+    if not identity["matched"]:
+        if identity["enabled"] and identity["reason"] not in {
+            "different_agent",
+        }:
+            print(
+                "[colony] autonomous trader identity not matched "
+                f"agent={agent.get('lineage')} reason={identity['reason']}",
+                flush=True,
+            )
+        return None
+    state: dict[str, Any] = {
+        "identity": identity,
+        "status": "unavailable",
+        "risk_policy_version": AUTONOMOUS_TRADER_RISK_POLICY_VERSION,
+        "independence": dict(AUTONOMOUS_TRADER_INDEPENDENCE),
+        "authority": dict(AUTONOMOUS_TRADER_AUTHORITY),
+    }
+    if repository is None:
+        state["reason"] = "postgres_backend_required"
+        return state
+    seed_genome = agent.get("genome") or {}
+    try:
+        active = await repository.ensure_bootstrap(
+            agent_id=agent["id"],
+            genome=bootstrap_genome_from_seed(seed_genome),
+            source={
+                "seed_genome_fingerprint": canonical_fingerprint(seed_genome),
+                "lineage": agent.get("lineage"),
+                "agent_number": agent.get("agent_number"),
+            },
+        )
+        genome = dict(active["genome"])
+        outcomes = await repository.get_closed_outcomes(
+            agent_id=agent["id"],
+            genome_fingerprint=active["genome_fingerprint"],
+            limit=200,
+        )
+    except AutonomousTraderRepositoryError as exc:
+        state["reason"] = f"repository_error:{type(exc).__name__}"
+        print(
+            "[colony] autonomous trader genome unavailable "
+            f"agent={agent.get('lineage')} error={exc}",
+            flush=True,
+        )
+        return state
+    except Exception as exc:  # noqa: BLE001 - fail closed, never crash cycle
+        state["reason"] = f"read_failed:{type(exc).__name__}"
+        print(
+            "[colony] autonomous trader genome unavailable "
+            f"agent={agent.get('lineage')} error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return state
+
+    peak = _d(agent.get("peak_net_equity_usd"))
+    net = _d(agent.get("net_equity_usd"))
+    drawdown = (
+        max(Decimal("0"), (peak - net) / peak)
+        if peak > 0
+        else Decimal("0")
+    )
+    multiplier, adaptation = risk_adaptation(
+        genome=genome,
+        outcomes=outcomes,
+        drawdown_pct=drawdown,
+    )
+    return {
+        **state,
+        "status": "active",
+        "genome": genome,
+        "genome_version_id": str(active["id"]),
+        "generation": int(active["generation"]),
+        "genome_fingerprint": str(active["genome_fingerprint"]),
+        "risk_multiplier": multiplier,
+        "risk_adaptation": adaptation,
+    }
+
+
+def _autonomous_snapshot(state: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in state.items()
+        if key not in {"genome", "risk_multiplier"}
+    }
 
 
 async def _knowledge_evidence(
@@ -1220,6 +1338,18 @@ async def run_once() -> None:
         else None
     )
 
+    autonomous_repository = (
+        PostgresAutonomousTraderRepository(
+            database_url=settings.database_url
+        )
+        if (
+            getattr(settings, "agent1_autonomous_trader_enabled", False)
+            and settings.database_backend == "postgres"
+            and settings.database_url
+        )
+        else None
+    )
+
     agents = await colony.ensure_seed_agents(
         seed_genomes=SEED_AGENT_GENOMES,
         birth_capital_usd=Decimal(
@@ -1392,7 +1522,16 @@ async def run_once() -> None:
             if refreshed_agents:
                 agent = refreshed_agents[0]
 
+            autonomous = await _autonomous_trader_state(
+                agent=agent,
+                settings=settings,
+                repository=autonomous_repository,
+            )
             base_genome = agent.get("genome") or {}
+            if autonomous is not None and autonomous["status"] == "active":
+                # Agent #1 decides on her own active genome; agents.genome
+                # (her seed genome) is left untouched for rollback by flag.
+                base_genome = autonomous["genome"]
             execution_role = str(
                 agent.get("execution_role") or "evolution"
             )
@@ -1418,7 +1557,14 @@ async def run_once() -> None:
                 "applied_assignments": [],
                 "blocked_assignments": [],
             }
-            if (
+            if autonomous is not None:
+                # Her sizing comes only from her genome and the fixed
+                # policy; controlled PAPER experiments never overlay it.
+                experiment_runtime = {
+                    **experiment_runtime,
+                    "status": "excluded_autonomous_trader",
+                }
+            elif (
                 paper_experiments is not None
                 and experiment_runtime_enabled
             ):
@@ -1585,6 +1731,20 @@ async def run_once() -> None:
                     )
 
                 if (
+                    autonomous is not None
+                    and autonomous["status"] != "active"
+                ):
+                    signal = AgentSignal(
+                        action=TradeAction.HOLD,
+                        confidence=Decimal("0"),
+                        score=Decimal("0"),
+                        rationale=(
+                            "autonomous trader genome unavailable "
+                            f"reason={autonomous.get('reason')}"
+                        ),
+                        snapshot={"paper_entry_allowed": False},
+                    )
+                elif (
                     history_runtime is not None
                     and not history_runtime["ok"]
                 ):
@@ -1628,6 +1788,9 @@ async def run_once() -> None:
                         runtime_score_normalization=(
                             settings.paper_score_normalization_policy
                         ),
+                        autonomous_trader_authorized=(
+                            autonomous is not None
+                        ),
                     )
                     if (
                         history_runtime is not None
@@ -1649,6 +1812,10 @@ async def run_once() -> None:
                 extra_snapshot: dict[str, Any] = {
                     "runtime_experience_recall": experience_recall,
                 }
+                if autonomous is not None:
+                    extra_snapshot["autonomous_trader"] = (
+                        _autonomous_snapshot(autonomous)
+                    )
                 if (
                     get_strategy_definition(genome).strategy_type
                     == WEIGHTED_SIGNAL_V1.strategy_type
@@ -1698,15 +1865,32 @@ async def run_once() -> None:
                         signal.snapshot.get("critic_risk_level")
                         or "low"
                     ),
+                    # The shared AI budget pause stops shared AI calls; it
+                    # is not a risk input for the autonomous trader, who
+                    # uses no shared AI output.
                     critic_block_entry=(
                         bool(
                             signal.snapshot.get("critic_block_entry")
                         )
-                        or ai_budget_paused
+                        or (ai_budget_paused and autonomous is None)
                     ),
                     colony_risk=colony_risk,
                     genome_override=risk_genome,
                 )
+                if (
+                    autonomous is not None
+                    and autonomous["status"] == "active"
+                ):
+                    context = replace(
+                        context,
+                        autonomous_trader=True,
+                        autonomous_risk_multiplier=(
+                            autonomous["risk_multiplier"]
+                        ),
+                        autonomous_risk_adaptation=(
+                            autonomous["risk_adaptation"]
+                        ),
+                    )
                 context = _with_entry_risk_plan(
                     context=context,
                     action=signal.action,
@@ -1718,6 +1902,9 @@ async def run_once() -> None:
                     confidence=signal.confidence,
                     context=context,
                     fee_bps=_d(settings.paper_fee_bps),
+                    slippage_bps=_d(
+                        getattr(settings, "paper_slippage_bps", 0)
+                    ),
                 )
                 decision_id = await colony.save_decision(
                     agent_id=agent["id"],
@@ -1732,16 +1919,19 @@ async def run_once() -> None:
                         "paper_experiment_runtime": (
                             experiment_runtime_audit
                         ),
-                        "agent_genome": agent.get("genome") or {},
+                        # Agent #1 records her active autonomous genome; her
+                        # seed strategy version does not describe it.
+                        "agent_genome": genome,
                         "strategy_identity": {
                             "strategy_version_id": (
                                 str(agent["strategy_version_id"])
                                 if agent.get("strategy_version_id")
                                 is not None
+                                and autonomous is None
                                 else None
                             ),
                             "genome_fingerprint": canonical_fingerprint(
-                                agent.get("genome") or {}
+                                genome
                             ),
                         },
                     },

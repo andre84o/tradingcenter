@@ -68,8 +68,23 @@ RESEARCH_ENTRY_GATE_OVERLAY_V1 = StrategyDefinition(
     research_only=True,
 )
 
+# Agent #1 autonomous trader (docs/agent1-autonomous-trader.md). Not
+# research-only so FAITHFUL replay and walk-forward can validate her
+# children; PAPER evaluation of this type is refused unless the colony has
+# verified the configured Agent #1 identity (agent_strategy).
+AUTONOMOUS_TRADER_V1 = StrategyDefinition(
+    strategy_type="autonomous_trader_v1",
+    description=(
+        "Agent #1 own closed-candle indicator strategy without News, Macro, "
+        "Chief Trader, Critic or AI-confidence inputs."
+    ),
+    required_timeframes=(),
+    research_only=False,
+)
+
 STRATEGY_REGISTRY: dict[str, StrategyDefinition] = {
     WEIGHTED_SIGNAL_V1.strategy_type: WEIGHTED_SIGNAL_V1,
+    AUTONOMOUS_TRADER_V1.strategy_type: AUTONOMOUS_TRADER_V1,
     TREND_PULLBACK_V1.strategy_type: TREND_PULLBACK_V1,
     RESEARCH_RULE_SPEC_V1.strategy_type: RESEARCH_RULE_SPEC_V1,
     RESEARCH_ENTRY_GATE_OVERLAY_V1.strategy_type: (
@@ -2001,6 +2016,19 @@ def evaluate_registered_strategy(
                 "entry_allowed": False,
                 "failed_gate": "missing_reference_price",
             },
+        )
+
+    if definition.strategy_type == AUTONOMOUS_TRADER_V1.strategy_type:
+        # Imported here: the module builds on agent_strategy's filters,
+        # which import this registry.
+        from app.services.autonomous_trader import (
+            evaluate_autonomous_trader_signal,
+        )
+
+        return evaluate_autonomous_trader_signal(
+            genome=genome,
+            snapshots=snapshots,
+            current_price=price,
         )
 
     if definition.strategy_type == TREND_PULLBACK_V1.strategy_type:
