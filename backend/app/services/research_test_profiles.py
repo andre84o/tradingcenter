@@ -210,6 +210,70 @@ PROFILES: dict[str, dict[str, Any]] = {
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
         "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-adx": {
+        "label": "Multi-factor A 4h · ADX rising > 25 [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-adx",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-partial": {
+        "label": "Multi-factor A 4h · 50% partial at +1.5R [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-partial",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-trail": {
+        "label": "Multi-factor A 4h · 1.9 ATR trailing [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-trail",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-time": {
+        "label": "Multi-factor A 4h · 96h max hold [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-time",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-room": {
+        "label": "Multi-factor A 4h · 3 ATR resistance room [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-room",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-stop": {
+        "label": "Multi-factor A 4h · 2.2 ATR initial stop [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-stop",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-health": {
+        "label": "Multi-factor A 4h · Two closes below EMA20 exit [isolated]",
+        "strategy_family": "multi-factor-trend-a-4h-health",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD",),
+        "development_only": True,
     },
     "breakout-trend-v2": {
         "label": "Breakout trend v2 (1h)",
@@ -407,6 +471,10 @@ def _validate_block_entry(entry: dict[str, Any], profile: dict[str, Any]) -> Non
     entry_id = entry.get("id")
     timeframe = profile.get("timeframe_minutes")
     block = get_block(entry.get("block"), timeframe)
+    if profile.get("development_only") and block["kind"] == HOLDOUT_KIND:
+        raise ResearchProfileError(
+            f"entry {entry_id}: profile {entry['profile']} forbids reused holdout"
+        )
     generation = entry.get("generation")
     if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
         raise ResearchProfileError(f"entry {entry_id}: generation must be an integer >= 0")
@@ -600,7 +668,7 @@ def validation_batch_entries(
     if generation and (parent_batch is None or not parameter_overrides):
         raise ResearchProfileError("a later generation needs its parent batch and overrides")
     timeframe = profile.get("timeframe_minutes")
-    full = generation == 0 and include_holdout
+    full = generation == 0 and include_holdout and not profile.get("development_only")
     blocks = blocks_for(timeframe) if full else development_blocks(timeframe)
     ids = set(existing_ids)
     base = f"{key}-{_slug(symbol)}-g{generation}"[:66]
@@ -637,7 +705,7 @@ def validation_batch_entries(
             entry["strategy_lab_proposal_id"] = profile.get("strategy_lab_proposal_id")
             if profile.get("candidate_id"):
                 entry["candidate_id"] = profile["candidate_id"]
-        if generation == 0 and not include_holdout:
+        if generation == 0 and not full:
             # The strategy chain already looked at the holdout once: a
             # second look would reuse it for selection.
             entry["holdout_skipped"] = "chain_already_saw_holdout"

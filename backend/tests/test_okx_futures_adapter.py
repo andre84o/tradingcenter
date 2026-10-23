@@ -25,6 +25,8 @@ from app.services.market_data.okx_futures import (
     assess_market_quality,
     base_quantity_for_contracts,
     contract_model_blockers,
+    fee_bps_for_group,
+    reconcile_account_instrument,
     contracts_for_base_quantity,
     index_id_for,
     maintenance_margin_rate_for,
@@ -63,6 +65,25 @@ BTC_ROW = {
 }
 ETH_ROW = {**BTC_ROW, "instId": "ETH-USD_UM_XPERP-310404", "instFamily": "ETH-USD_UM", "ctValCcy": "ETH", "ctVal": "0.01"}
 CREDS = OKXReadOnlyCredentials(api_key="KEY-abcdef", secret="SECRET-123456", passphrase="PASS-xyz")
+
+
+# Shapes as OKX EEA returned them to the VPS on 2026-10-22.
+VERIFIED_TRADE_FEE_ROW = {
+    "category": "1", "delivery": "0.0003", "exercise": "",
+    "feeGroup": [{"elpMaker": "-0.0002", "groupId": "7", "maker": "-0.0002",
+                  "rpiMaker": "-0.0002", "taker": "-0.0005"}],
+    "fiat": [], "instType": "FUTURES", "level": "Lv1", "maker": "", "makerU": "",
+    "makerUSDC": "-0.0002", "ruleType": "normal", "settle": "", "taker": "",
+    "takerU": "", "takerUSDC": "-0.0005", "ts": "1792674122221",
+}
+VERIFIED_PUBLIC_BTC = {
+    "instType": "FUTURES", "instId": "BTC-USD_UM_XPERP-310404",
+    "instFamily": "BTC-USD_UM_XPERP", "ruleType": "xperp", "state": "live",
+    "ctType": "linear", "ctVal": "0.0001", "ctValCcy": "BTC", "ctMult": "1",
+    "settleCcy": "USD", "tickSz": "0.1", "lotSz": "1", "minSz": "1",
+    "lever": "50", "expTime": "1933056000000",
+}
+VERIFIED_ACCOUNT_BTC = {**VERIFIED_PUBLIC_BTC, "settleCcy": "USDC", "groupId": "7"}
 
 
 def ok(data):
@@ -401,7 +422,7 @@ def test_account_client_signs_get_requests_per_okx_contract():
     recorder = Recorder({
         "/api/v5/account/config": lambda r: ok([{"acctLv": "2", "posMode": "net_mode", "perm": "read_only", "uid": "777", "ip": "1.2.3.4"}]),
         "/api/v5/account/instruments": lambda r: ok([BTC_ROW]),
-        "/api/v5/account/trade-fee": lambda r: ok([{"makerU": "-0.0002", "takerU": "-0.0005", "uid": "777"}]),
+        "/api/v5/account/trade-fee": lambda r: ok([VERIFIED_TRADE_FEE_ROW | {"uid": "777"}]),
         "/api/v5/account/positions": lambda r: ok([]),
     })
     client = account_client(recorder)
@@ -409,14 +430,17 @@ def test_account_client_signs_get_requests_per_okx_contract():
     async def run():
         mode = await client.fetch_account_mode()
         account_spec = await client.fetch_account_instrument(btc_spec())
-        fee = await client.fetch_trade_fee(btc_spec())
+        fee = await client.fetch_trade_fee_rows(btc_spec())
         positions = await client.count_open_futures_positions()
         return mode, account_spec, fee, positions
 
     mode, account_spec, fee, positions = asyncio.run(run())
     assert mode == {"acctLv": "2", "posMode": "net_mode", "perm": "read_only"}
     assert account_spec.instrument_id == BTC_ID
-    assert fee == {"makerU": "-0.0002", "takerU": "-0.0005"}
+    assert "uid" not in fee[0]
+    assert fee_bps_for_group(fee, "7") == {
+        "maker_fee_bps": Decimal("2.0000"), "taker_fee_bps": Decimal("5.0000"),
+    }
     assert positions == 0
     first = recorder.requests[0]
     timestamp = "2026-10-22T12:00:00.000Z"
@@ -460,3 +484,59 @@ def test_snapshot_rows_are_json_serialisable_for_raw_metadata():
     assert row["raw"]["instId"] == BTC_ID
     json.dumps(row["raw"])
     assert row["metadata_fingerprint"] == btc_spec().metadata_fingerprint
+
+
+def test_verified_xperp_terms_settle_in_usdc_per_account_view():
+    public = parse_instrument("BTC/USD:XPERP", VERIFIED_PUBLIC_BTC)
+    account = parse_instrument("BTC/USD:XPERP", VERIFIED_ACCOUNT_BTC)
+    assert public.settle_currency == "USD" and account.settle_currency == "USDC"
+    assert account.fee_group_id == "7" and public.fee_group_id is None
+    assert account.metadata_fingerprint != public.metadata_fingerprint
+    reconciled = reconcile_account_instrument(public, account)
+    assert reconciled["settle_currency"] == "USDC"
+    assert reconciled["fee_group_id"] == "7"
+    assert reconciled["blockers"] == []
+    assert reconciled["public_settle_currency"] == "USD"
+    # Index the instrument tracks, from the verified family name.
+    assert index_id_for(public) == "BTC-USD"
+    # 1 contract = 0.0001 BTC.
+    assert base_quantity_for_contracts(account, Decimal("1")) == Decimal("0.0001")
+    assert contract_model_blockers(
+        account, verified_settle_currencies=frozenset({"USDC"}), now=NOW,
+    ) == []
+    # The public view alone (USD) is not the verified settlement.
+    assert "settle_currency_not_verified" in contract_model_blockers(
+        public, verified_settle_currencies=frozenset({"USDC"}), now=NOW,
+    )
+
+
+def test_reconciliation_fails_closed_without_account_view_or_on_disagreement():
+    public = parse_instrument("BTC/USD:XPERP", VERIFIED_PUBLIC_BTC)
+    assert reconcile_account_instrument(public, None)["blockers"] == [
+        "account_instrument_view_missing"
+    ]
+    other = parse_instrument("BTC/USD:XPERP", {**VERIFIED_ACCOUNT_BTC, "ctVal": "0.001"})
+    assert "contract_terms_disagree:contract_value" in reconcile_account_instrument(
+        public, other,
+    )["blockers"]
+    no_group = parse_instrument("BTC/USD:XPERP", {**VERIFIED_ACCOUNT_BTC, "groupId": ""})
+    assert "fee_group_missing" in reconcile_account_instrument(public, no_group)["blockers"]
+    wrong = parse_instrument("BTC/USD:XPERP", {**VERIFIED_ACCOUNT_BTC, "instId": "BTC-USD_UM_XPERP-320101"})
+    with pytest.raises(OKXFuturesError):
+        reconcile_account_instrument(public, wrong)
+
+
+def test_fee_group_rates_are_required_and_never_guessed():
+    fees = fee_bps_for_group([VERIFIED_TRADE_FEE_ROW], "7")
+    assert fees == {"maker_fee_bps": Decimal("2"), "taker_fee_bps": Decimal("5")}
+    # A positive OKX rate is a rebate: negative cost.
+    rebate = {**VERIFIED_TRADE_FEE_ROW, "feeGroup": [{"groupId": "9", "maker": "0.0001", "taker": "-0.0004"}]}
+    assert fee_bps_for_group([rebate], "9")["maker_fee_bps"] == Decimal("-1")
+    for group_id, rows, code in (
+        (None, [VERIFIED_TRADE_FEE_ROW], "fee_group_missing"),
+        ("8", [VERIFIED_TRADE_FEE_ROW], "fee_group_not_found"),
+        ("7", [{**VERIFIED_TRADE_FEE_ROW, "feeGroup": [{"groupId": "7", "maker": "", "taker": ""}]}], "fee_rate_missing"),
+    ):
+        with pytest.raises(OKXFuturesError) as exc:
+            fee_bps_for_group(rows, group_id)
+        assert exc.value.code == code
