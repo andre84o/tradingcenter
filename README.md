@@ -100,8 +100,10 @@ The frozen 4h A v2 port and seven *isolated*, BTC/USD-only v3 experiments
 3 ATR resistance room, 2.2 ATR fixed stop, two-closes-below-EMA20 exit)
 are separately selectable in Research Hub **after deployment**. None
 runs the previously exposed 2025–2026 holdout or queues itself on
-installation. Original v1/v2 candidates remain unchanged. Research only;
-see the multi-factor document for the per-variant contract and limits.
+installation. Original v1/v2 candidates remain unchanged. The previously completed 4h A
+BTC/USD block-5 result stays readable as an archival record, but new 4h
+research batches remain blocks 1–4 only. Research only; see the
+multi-factor document for the per-variant contract and limits.
 
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 

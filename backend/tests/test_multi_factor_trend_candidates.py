@@ -305,3 +305,60 @@ def test_isolated_4h_hub_profiles_never_queue_the_previously_seen_holdout(tmp_pa
         }
         with pytest.raises(ResearchProfileError, match="forbids reused holdout"):
             validate_profile_entry(holdout)
+
+
+def test_preexisting_completed_4h_a_holdout_is_readable_but_not_runnable(tmp_path):
+    """The actual 2026-10-22 BTC baseline b5 must not poison the whole queue."""
+    from app.services.research_queue import Queue, QueueError
+    from app.services.research_hub_queue import add_profile_test
+    from app.services.research_test_profiles import validation_batch_entries
+
+    key = "multi-factor-trend-a-4h"
+    dev = validation_batch_entries(key, symbol="BTC/USD", existing_ids=set())
+    assert [entry["block"] for entry in dev] == [1, 2, 3, 4]
+    batch = "multi-factor-trend-a-4h-btc-usd-g0"
+    archived = {
+        **dev[-1],
+        "id": batch + "-b5",
+        "batch_id": batch,
+        "lineage_root": batch,
+        "block": 5,
+        "step": 4,
+        "test_period": {"start": "2025-01-01", "end": "2026-06-30"},
+        "status": "completed",
+        "added_at": "2026-10-22T22:29:20+00:00",
+        "finished_at": "2026-10-22T23:02:28+00:00",
+    }
+
+    queue = Queue(tmp_path / "existing.json")
+    queue.update(lambda payload: payload["entries"].extend([*dev, archived]))
+    assert queue.load()["entries"][-1] == archived
+
+    # The archive may coexist with a brand-new variant in the same queue.
+    add_profile_test(queue, profile="multi-factor-trend-a-4h-adx", symbol="BTC/USD")
+    entries = queue.load()["entries"]
+    new_blocks = [e["block"] for e in entries if e["profile"].endswith("-adx")]
+    assert new_blocks == [1, 2, 3, 4]
+    assert entries[4] == archived
+
+    # A completed old result must never become a runnable/retryable holdout,
+    # and a different timestamp or identity must not forge archival status.
+    changes = (
+        {"status": "pending"},
+        {"status": "running"},
+        {"status": "failed"},
+        {"status": "rejected"},
+        {"added_at": "2026-10-23T14:30:00+00:00"},
+        {"finished_at": "2026-10-23T14:45:00+00:00"},
+        {"finished_at": None},
+        {"id": batch + "-2-b5"},
+        {"generation": 1},
+        {"profile": "multi-factor-trend-a-4h-adx",
+         "strategy_family": "multi-factor-trend-a-4h-adx",
+         "spec_version": "v3"},
+    )
+    for change in changes:
+        other = {**archived, **change}
+        with pytest.raises(QueueError, match="forbids reused holdout"):
+            queue.update(lambda payload: payload["entries"].append(other))
+    assert queue.load()["entries"] == entries
