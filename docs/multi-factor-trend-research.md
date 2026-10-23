@@ -141,7 +141,13 @@ The 4h baseline was proposed **after** the original historical holdout was
 observed (2025-01-01 to 2026-06-30). Consequently, the 4h v2 baseline
 and **every** v3 follow-up profile have `development_only=True`.
 Research Hub queues only blocks 1–4 (2020–2024); block 5 is **not run again**
-for these hypotheses, even if requested by a forged queue entry. An
+for these hypotheses. The already-completed BTC/USD v2 block-5 entry
+`multi-factor-trend-a-4h-btc-usd-g0-b5` (added/finished on 2026-10-22)
+remains **readable as historical evidence** under a narrowly scoped archival
+exception: exactly that ID, batch, lineage, symbol, generation 0, completed
+status and timestamps before 2026-10-23 00:00 UTC. This is not permission
+to enqueue, retry or rerun the holdout; any pending, new or tampered block 5
+still fails queue validation. An
 independent holdout requires genuinely unseen future data. Results on
 blocks 1–4 are exploratory and must not be sold as independent validation.
 

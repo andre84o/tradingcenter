@@ -42,6 +42,7 @@ authority.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -467,11 +468,44 @@ def validate_profile_entry(entry: dict[str, Any]) -> None:
         )
 
 
+def _is_archived_4h_a_holdout(entry: dict[str, Any]) -> bool:
+    """Accept only the completed, pre-policy 4h A BTC holdout as history.
+
+    The operator had already finished this one block before the 4h profile
+    became development-only. It must remain readable in the persisted queue.
+    A new, pending, retried, or post-policy block-5 entry is never allowed.
+    """
+    legacy_id = "multi-factor-trend-a-4h-btc-usd-g0-b5"
+    legacy_batch = "multi-factor-trend-a-4h-btc-usd-g0"
+    if (
+        entry.get("profile") != "multi-factor-trend-a-4h"
+        or entry.get("id") != legacy_id
+        or entry.get("batch_id") != legacy_batch
+        or entry.get("lineage_root") != legacy_batch
+        or entry.get("symbols") != ["BTC/USD"]
+        or entry.get("generation") != 0
+        or entry.get("status") != "completed"
+    ):
+        return False
+    try:
+        added_at = datetime.fromisoformat(str(entry["added_at"]).replace("Z", "+00:00"))
+        finished_at = datetime.fromisoformat(str(entry["finished_at"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError, TypeError):
+        return False
+    cutoff = datetime(2026, 10, 23, tzinfo=timezone.utc)
+    return (
+        added_at.tzinfo is not None
+        and finished_at.tzinfo is not None
+        and added_at <= finished_at <= cutoff
+    )
+
+
 def _validate_block_entry(entry: dict[str, Any], profile: dict[str, Any]) -> None:
     entry_id = entry.get("id")
     timeframe = profile.get("timeframe_minutes")
     block = get_block(entry.get("block"), timeframe)
-    if profile.get("development_only") and block["kind"] == HOLDOUT_KIND:
+    if (profile.get("development_only") and block["kind"] == HOLDOUT_KIND
+            and not _is_archived_4h_a_holdout(entry)):
         raise ResearchProfileError(
             f"entry {entry_id}: profile {entry['profile']} forbids reused holdout"
         )
