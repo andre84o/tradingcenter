@@ -81,7 +81,10 @@ from app.services.walk_forward import (
     summarize_walk_forward,
 )
 
-FUTURES_VALIDATION_VERSION = "futures-validation-v1"
+# v2 (2026-10-25): window rows carry per-trade PnL, fees and slippage, so
+# the summary's profit factor, gross/net PnL and execution cost are filled;
+# v1 checkpoints (empty there) are never reused.
+FUTURES_VALIDATION_VERSION = "futures-validation-v2"
 MARKET = "okx:FUTURES"
 BENCHMARK_SMA_LOOKBACK = 20
 ZERO = Decimal("0")
