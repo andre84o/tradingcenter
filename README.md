@@ -11,6 +11,54 @@ The architecture is intentionally split:
 
 > **LIVE trading is not implemented.** The backend exposes `live_execution_implemented=false`, LIVE cannot be enabled from the dashboard, and research/promotion paths do not grant exchange authority.
 
+## Documentation map: where to start
+
+All documents follow one governing plan. Read them in this order; when two
+disagree, the higher one wins for rules and plans, and for facts the current
+verified code and operations win. Earlier owner decisions are never changed
+by a document edit.
+
+| Level | Document | Role |
+| --- | --- | --- |
+| 1 | [`AGENTS.md`](AGENTS.md) | Mandatory working and safety rules. They apply to every code agent (human or AI) and every change. |
+| 2 | [`docs/multi-venue-masterplan.md`](docs/multi-venue-masterplan.md) | **The governing development plan** (Kraken + OKX, Spot, Futures, LONG/SHORT, autonomous AI). Read it in full before changing anything. Sections 16, 17, 18, 21 and 23 hold the verified current state and the P1–P11 order. |
+| 3 | [`docs/multi-venue-inventory.md`](docs/multi-venue-inventory.md) | **Verified status**: inventory, owner decisions of 2026-10-22, file ownership per agent, the actual PR order and per-PR/migration/service status. On conflicting status claims the inventory wins, as far as its evidence goes. |
+| 4 | [`docs/architecture.md`](docs/architecture.md) | System architecture. |
+| 5 | Area documents in `docs/` | Technical contracts and operating instructions (see the "Where to look" table in `AGENTS.md` and [Detailed documentation](#detailed-documentation)). |
+| 6 | This `README.md` | Overview and entry point to the right document. Dated sections below are historical checkpoints unless they say otherwise. |
+
+## Current state (as of 2026-10-25)
+
+Summary only; the per-PR, per-migration and per-service evidence is in
+[`docs/multi-venue-inventory.md`](docs/multi-venue-inventory.md), section 1
+("Nuläge"), and the masterplan, sections 16 and 23. Every other dated status
+in this README is a historical checkpoint.
+
+- **Active venue:** Kraken Spot PAPER (BTC/USD, ETH/USD). LIVE is off and not
+  implemented. The old global OKX cutover (`MARKET_DATA_PROVIDER=okx` /
+  `OKX_PAPER_CUTOVER_ENABLED`) is implemented but **not active** and must not
+  be activated (see [OKX: the old global cutover versus the multi-venue architecture](#okx-the-old-global-cutover-versus-the-multi-venue-architecture)).
+- **Merged:** #424 phase C (`0f0ec8b7`), #427 P0, #428 `api-verified` adopt,
+  #429 P1, #438 P2 (migration 109), #442 P3, #444 P4, #445 P5 (migration 110),
+  #446 P6, #447 P7 (migration 111), #448 P8a (migration 112), #449 P8b,
+  #450 P8c1. **Open:** #451 P8c2 (futures validation), not merged.
+- **Migrations:** 106–112 applied on the VPS (latest ledger row 112), each
+  with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
+  Migrations 079–105 were verified applied by the 2026-10-22 inventory.
+- **Releases:** all active workers and the worker watchdog run `c5e6802f`;
+  the API and the Test-Robot units run `445395f7`. Every release is staged and
+  locked before activation (`docs/staged-backend-release.md`); the API is
+  switched with `deploy/api_release_switch.py`, workers with
+  `deploy/worker_release_switch.py` (in production since `a154e01d`,
+  2026-10-24). Services may intentionally run different releases.
+- **Futures:** the phase C engine plus P3–P5 is deployed **without a caller**:
+  the futures worker has no systemd unit and is not started (P10), all
+  futures flags are off, no agent has a futures or SHORT permission, and no
+  OKX history has been imported (P7 tables are empty).
+- **Not yet re-verified:** no full read-only `inventory` run since P3; open
+  positions, unfinished orders and Agent #1's generation state are UNKNOWN
+  until checked.
+
 ### Capability Center: history-spec gaps
 
 A `CAPABILITY_MISSING` observation that also has Feature Builder reason
@@ -194,7 +242,7 @@ python scripts/import_kraken_full_history.py \
 
 Review the preflight; remove `--dry-run` to actually persist candles.
 
-**VPS research database verified 2026-10-20:** The checked-out research code at
+**Historical checkpoint — VPS research database verified 2026-10-20:** The checked-out research code at
 `~/tc-research` was `f88f9d1a`. The SHA-256-verified Kraken full-2026Q2
 archive was imported using the existing PostgreSQL repository and checked with
 `COUNT(*)`, `MIN(open_time)`, `MAX(open_time)` against
@@ -222,7 +270,7 @@ an API/worker deployment or PAPER trading check.
 No migration, new service, live/PAPER symbol change, automated research job
 or Vercel deploy was performed as part of this import.
 
-**Historical backtest and persistence verified on the VPS, 2026-10-20
+**Historical checkpoint — backtest and persistence verified on the VPS, 2026-10-20
 (16:03 CEST):** Using `~/tc-research/backend` with the production
 PostgreSQL connection, the existing deterministic
 `scripts/run_historical_backtest.py` completed separately for
@@ -247,15 +295,15 @@ symbols, so do not change the runtime setting merely to validate these assets.
 
 
 
-## Production checkpoint: 2026-10-19 (PAPER-only deployment)
+## Historical checkpoint: 2026-10-19 production deployment (PAPER-only)
 
-**Verified on the production VPS on 2026-10-19.** This checkpoint supersedes the *runtime status* in dated 2026-10-10/11 checkpoints further below. Those sections remain historical, not current release or operator instructions.
+**Historical checkpoint, verified on the production VPS on 2026-10-19.** It superseded the runtime status of the 2026-10-10/11 checkpoints further below, and is itself superseded by [Current state (as of 2026-10-25)](#current-state-as-of-2026-10-25) and `docs/multi-venue-inventory.md`. The releases, SHAs and the "no worker release manager" caveat in the table are the state of 2026-10-19, not current release or operator instructions. The migration notes after the table keep their apply instructions; their "applied / not yet applied" lines are dated snapshots (see the status note below them).
 
 | Area | Verified result | Boundary / remaining caveat |
 | --- | --- | --- |
 | Backend release | All **12 workers** and `tradingcenter-api.service` run from the detached release `/opt/tradingcenter/releases/0e4d69b2e91eeb5b456114f7f6bcbd7c324347e6/backend`. All 13 process working directories were verified. | The mutable `/opt/tradingcenter/app` checkout remained at `ead4aa88a83c57cb39d4b8afdf3c1dda31147a4e`; it is **not** the running backend. Do not deploy from this older checkout by mistake. |
 | API / release manager | `deploy/api_release_switch.py activate --sha 0e4d69b... --apply` completed with `API_RELEASE_VERIFIED`; `/health` returned **200**, unauthenticated `/v1/advisor/report` returned **401**, and `api-verified` records the new SHA. | API rollback is pinned to prior detached release `7ec664135be64a2d78b69fc627fbbd1950f32f8e`; HTTP 401 is not an authenticated Advisor functional test. |
-| Worker deployment | All 12 worker overrides were staged before activation, then the OKX observer, four market/analysis workers, four research/shadow workers, Realtime Execution + Colony, and Learning were switched in controlled groups, with active-PID and actual process-path checks. | **No tested, atomic worker-wide release/rollback manager exists.** Worker drop-ins live at `/etc/systemd/system/tradingcenter-*.service.d/90-tradingcenter-release.conf`; preserve and inspect them before upgrades. |
+| Worker deployment | All 12 worker overrides were staged before activation, then the OKX observer, four market/analysis workers, four research/shadow workers, Realtime Execution + Colony, and Learning were switched in controlled groups, with active-PID and actual process-path checks. | **As of 2026-10-19: no tested worker release/rollback manager existed.** Since `a154e01d` (2026-10-24) the reviewed per-service `deploy/worker_release_switch.py` exists and is used in production (`docs/worker-release-operations.md`); it switches one worker service at a time by design. Worker drop-ins live at `/etc/systemd/system/tradingcenter-*.service.d/90-tradingcenter-release.conf`; preserve and inspect them before upgrades. |
 | Watchdog | The watchdog service was switched to the same release, passed its standalone health check, and `tradingcenter-worker-watchdog.timer` was restarted and verified active. | The watchdog runs approximately every 60 seconds and can restart deliberately stopped workers. Stop/coordinate its timer and service for maintenance; restore them afterwards. |
 | Trading-only lifecycle P&L (migration 086) | `086_trading_only_lifecycle_r.sql` explicitly applied: **99/99** reliable legacy records updated to `lifecycle-r-trading-only-v2`, **99/99** matched `net_trade_pnl_usd`, and **99/99** preserved prior AI-inclusive evidence under `prior_ai_inclusive_metric`. | Trading lifecycle P&L/R uses actual fill cashflows, exchange fees and realized slippage, **excluding AI overhead**. AI costs remain recorded separately. No trade or AI-cost ledger rows were rewritten by this migration. |
 | Transaction-safe PAPER pause (migration 087) | `087_paper_entry_pause.sql` explicitly applied. The row-locking trigger on `paper_positions` blocks new/increased entries during a pause (even from older workers) but permits position reductions and exits. The operator paused entries during cutover, then **resumed at 2026-10-19 22:48:57 CEST**, verifying `entries_paused=false`. | The pause is a PAPER-entry guard, not an alternative to worker/order reconciliation; it grants no LIVE authority. |
@@ -265,25 +313,25 @@ symbols, so do not change the runtime setting merely to validate these assets.
 
 **Migration 088 (`088_paper_research_atr_trail.sql`, 2026-10-20):** adds the nullable `paper_positions.research_high_water_usd` and `stop_source` columns for the PAPER ATR chandelier trail of rule-spec Champions (see `docs/architecture.md`, "Research exit policy and ATR entry risk"). The colony and realtime-execution code that reads them must not run before the migration: apply it first, by exact filename with `--apply-explicit 088_paper_research_atr_trail.sql --acknowledge-legacy-ledger`, after a scoped `paper_positions` backup. Existing rows stay NULL and keep their fixed stops. **Applied on the VPS on 2026-10-20 at about 17:22 CEST** (`applied_rows=10 unrecorded_manifest_entries=69`, only 088 recorded; both columns verified). The script has no execute bit in the checkout: run it as `bash deploy/apply-postgres-migrations.sh …`. The workers had already been moved to `9cd6aee` before the migration, so realtime-execution failed its position read (`column p.stop_source does not exist`) from about 17:16 until its restart at 17:23; there were no open positions and no trades in that window, and the colony fallback covered protective checks. Check the columns before moving workers.
 
-**Migration 089 (`089_agent_human_names.sql`):** adds the nullable `agents.first_name`, `agents.last_name` and the generated `agents.full_name` (see `docs/architecture.md`, "Human agent names"). Presentation metadata only; lineage, generation, strategy, Risk Guard and PAPER are unchanged. The API dashboard query reads the columns, so apply the migration before moving the API: `--apply-explicit 089_agent_human_names.sql --acknowledge-legacy-ledger`. Births in an older or newer worker are unaffected (naming is best-effort in a savepoint). Then name the existing agents from `backend/` with `.venv/bin/python scripts/backfill_agent_names.py` (dry run) and `--apply`. **Not yet applied on the VPS.**
+**Migration 089 (`089_agent_human_names.sql`):** adds the nullable `agents.first_name`, `agents.last_name` and the generated `agents.full_name` (see `docs/architecture.md`, "Human agent names"). Presentation metadata only; lineage, generation, strategy, Risk Guard and PAPER are unchanged. The API dashboard query reads the columns, so apply the migration before moving the API: `--apply-explicit 089_agent_human_names.sql --acknowledge-legacy-ledger`. Births in an older or newer worker are unaffected (naming is best-effort in a savepoint). Then name the existing agents from `backend/` with `.venv/bin/python scripts/backfill_agent_names.py` (dry run) and `--apply`. When written: not yet applied on the VPS. **Status 2026-10-25:** applied (the 2026-10-22 inventory verified migrations 079–105 in the ledger); whether the agent-name backfill ran is not recorded here.
 
 **Migration 090 (`090_strategy_human_names.sql`):** adds the nullable `strategy_candidates.first_name`, `strategy_candidates.last_name` and the generated `strategy_candidates.full_name`, so every strategy in Strategy Lab gets a human name like the agents (see `docs/architecture.md`, "Human strategy names"). Presentation metadata only; id, lineage, genome, validation, Challenger, promotion and PAPER are unchanged. The API's `GET /v1/research/experiments` listing reads the columns, so apply the migration before moving the API: `--apply-explicit 090_strategy_human_names.sql --acknowledge-legacy-ledger`. Candidate creation in an older or newer worker is unaffected (naming is best-effort in a savepoint). Then name the existing strategies from the release's `backend/` with `PYTHONPATH=$PWD .venv/bin/python scripts/backfill_strategy_names.py` (dry run) and `--apply`; without `PYTHONPATH` `app` resolves outside the release source and the script fails with `No module named 'app.services.strategy_names'` (as for the agent backfill). **Verified on the VPS on 2026-10-20:** 090 applied with `--apply-explicit` from the research clone on main after #362, columns `first_name`, `last_name`, `full_name` verified; API switched to `b3f88b2` through Deploy VPS `deploy-api` (`api-verified=b3f88b21…`); backfill applied from the `b3f88b2` release: 89 of 89 candidates named. The workers were not moved, so candidates they create stay unnamed until they run a release with #362 or the backfill is run again. Full names are unique while a family has a free first name; the three duplicates from that first backfill are renamed with `scripts/backfill_strategy_names.py --rename-duplicates` (dry run, then `--apply`).
 
 **Migration 096 (`096_capability_repair_run_binding.sql`):** extends migration 094's `research_capability_repair_jobs` with `dispatch_manifest_sha256`, `dispatched_at`, `authorized_run_attempt`, `restart_allowed` and `restart_allowed_at`, and widens the `research_capability_repair_events` type check with `run_authorized`, `run_refused`, `publish_authorized`, `restart_allowed` and `revoked`. Capability Center AI code repair only (repair policy v3: the API authorizes exactly one GitHub workflow run per dispatch through GitHub OIDC; revoke and a single-use restart grant). The research worker and the API on a release with v3 write these columns, so apply it before moving them: `--apply-explicit 096_capability_repair_run_binding.sql --acknowledge-legacy-ledger`. No PAPER, LIVE or Risk Guard change. **Applied on the VPS on 2026-10-21** (Deploy VPS `migrate`, run 39668541553, `MIGRATE_OK f2cabc7…`); the API (`deploy-api`, run 39668634466, `API_RELEASE_VERIFIED f2cabc7…`, rollback `0ffc9e9`) and `tradingcenter-research.service` (worker procedure, `NO_RECENT_ERRORS` after 20 minutes) were moved to `f2cabc7`; the API later moved on to `569e7a7` with #388 and the research worker to `b40f3f4`. The AI code agent was activated by the operator the same day; see `docs/capability-center.md`. See `docs/capability-center.md`, "One run per dispatch".
 
-**Migration 099 (`099_research_short_side_parking.sql`):** short and two-sided research candidates are parked, not rejected. Rule extraction (video/text and PDF/EPUB, document prompt `doc-rules-v2`) now returns one side per candidate: a two-sided strategy becomes a `long` and a `short` candidate with a shared `pair_id`; `both` or a missing direction is kept and marked `direction_ambiguous`, never guessed into long. Long candidates are validated as before. Short and ambiguous candidates get `status = 'needs_feature'` with `validation_summary.feature_gap.feature = 'short_side_execution'` (at creation, and as a safety net in validation instead of the old `long_only_spot_adapter` rejection), are never claimed for validation, are skipped by the Feature Builder and re-extraction queues, and appear in the Capability Center as one known external capability gap (`SHORT_SIDE_EXECUTION_MISSING`, never auto-repaired). The migration moves existing candidates rejected only for `long_only_spot_adapter` to that state (old reason kept as `previous_rejection_reason`) and adds their gap rows; idempotent. Apply it with `--apply-explicit 099_research_short_side_parking.sql --acknowledge-legacy-ledger` before or with the research worker release. `RULE_FEATURE_SCHEMA_VERSION` is unchanged (no automatic re-extraction). **Nothing here enables short trading**; short candidates stay parked until short execution and a short-capable backtest adapter exist. Not yet applied or verified on the VPS. See `docs/research-document-books.md`, "Direction", and `docs/capability-center.md`, "Short-side gap".
+**Migration 099 (`099_research_short_side_parking.sql`):** short and two-sided research candidates are parked, not rejected. Rule extraction (video/text and PDF/EPUB, document prompt `doc-rules-v2`) now returns one side per candidate: a two-sided strategy becomes a `long` and a `short` candidate with a shared `pair_id`; `both` or a missing direction is kept and marked `direction_ambiguous`, never guessed into long. Long candidates are validated as before. Short and ambiguous candidates get `status = 'needs_feature'` with `validation_summary.feature_gap.feature = 'short_side_execution'` (at creation, and as a safety net in validation instead of the old `long_only_spot_adapter` rejection), are never claimed for validation, are skipped by the Feature Builder and re-extraction queues, and appear in the Capability Center as one known external capability gap (`SHORT_SIDE_EXECUTION_MISSING`, never auto-repaired). The migration moves existing candidates rejected only for `long_only_spot_adapter` to that state (old reason kept as `previous_rejection_reason`) and adds their gap rows; idempotent. Apply it with `--apply-explicit 099_research_short_side_parking.sql --acknowledge-legacy-ledger` before or with the research worker release. `RULE_FEATURE_SCHEMA_VERSION` is unchanged (no automatic re-extraction). **Nothing here enables short trading**; short candidates stay parked until short execution and a short-capable backtest adapter exist. When written: not yet applied or verified on the VPS. **Status 2026-10-25:** applied (inventory 2026-10-22, migrations 079–105 verified); SHORT candidates are still parked: P8c1 can backtest an explicit `direction = short` strategy but is not wired into validation until P8c2 (PR #451, open). See `docs/research-document-books.md`, "Direction", and `docs/capability-center.md`, "Short-side gap".
 
 **Migration 095 (`095_strategy_lab_proposals.sql`):** adds `strategy_lab_proposals` (AI strategy proposals and their lifecycle from proposal to approval and build), `strategy_lab_discovery_runs` (every discovery attempt with its cost, skip reason and lessons) and the append-only `strategy_lab_proposal_events` audit. The API's `/v1/strategy-lab/*` endpoints and `GET /v1/research/profiles` read them, and the Test-Robot writes discovery runs, so apply it before moving the API or the Test-Robot: `--apply-explicit 095_strategy_lab_proposals.sql --acknowledge-legacy-ledger`. **Applied on the VPS on 2026-10-21** (Deploy VPS `migrate`, `MIGRATE_OK 3aa99ab…`; API on `ae79b4f`). Research only; see `docs/strategy-lab-ai-discovery.md`.
 
 **Migration 097 (`097_strategy_lab_ai_reservations.sql`):** adds `reserved_cost_usd` and `unsettled_cost_usd` to `strategy_lab_discovery_runs` for the Strategy Lab AI cost reservation (reserve the call's conservative maximum before each DeepSeek call, release after booking, keep an unknown outcome as unsettled). The API's `/v1/strategy-lab/proposals` and the Test-Robot's discovery read and write them, so apply it before moving either: Deploy VPS `migrate` with that file, or `--apply-explicit 097_strategy_lab_ai_reservations.sql --acknowledge-legacy-ledger`. **Applied on the VPS on 2026-10-21** (Deploy VPS `migrate`, `MIGRATE_OK 569e7a7…`; API and Test-Robot on `569e7a7`). See `docs/strategy-lab-ai-discovery.md`, "AI cost cap".
 
-**Migration 100 (`100_strategy_lab_research_chain.sql`):** adds the trading thesis, the resolved knowledge references, the research focus, `autopilot_eligible` and `approval_mode` to `strategy_lab_proposals`, `abstain_reason` to `strategy_lab_discovery_runs`, and the append-only `strategy_lab_test_learnings` (one Research Learning record per finished Strategy Lab test). Backward compatible; existing rows are not rewritten. The API's `/v1/strategy-lab/proposals` and the Test-Robot read and write them, so apply it before moving either: Deploy VPS `migrate` with that file, or `--apply-explicit 100_strategy_lab_research_chain.sql --acknowledge-legacy-ledger`. **Not applied on the VPS yet.** Research only; see `docs/strategy-lab-ai-discovery.md`, "Knowledge retrieval", "Trading thesis", "Test learning" and "Autonomous research".
+**Migration 100 (`100_strategy_lab_research_chain.sql`):** adds the trading thesis, the resolved knowledge references, the research focus, `autopilot_eligible` and `approval_mode` to `strategy_lab_proposals`, `abstain_reason` to `strategy_lab_discovery_runs`, and the append-only `strategy_lab_test_learnings` (one Research Learning record per finished Strategy Lab test). Backward compatible; existing rows are not rewritten. The API's `/v1/strategy-lab/proposals` and the Test-Robot read and write them, so apply it before moving either: Deploy VPS `migrate` with that file, or `--apply-explicit 100_strategy_lab_research_chain.sql --acknowledge-legacy-ledger`. When written: not applied on the VPS yet. **Status 2026-10-25:** applied (inventory 2026-10-22, migrations 079–105 verified). Research only; see `docs/strategy-lab-ai-discovery.md`, "Knowledge retrieval", "Trading thesis", "Test learning" and "Autonomous research".
 
 **Migration 103 (`103_research_validation_batches.sql`):** extends `research_ai_proposals` for Research Validation v2: several proposals per analysed validation batch (`batch_id`, `proposal_index`, unique per entry and index instead of per entry), the generation and lineage they belong to, the resulting override set, the number of tested variants, an `invalid_reason`, and the status `declined`. The API's `GET /v1/research/queue`, `POST /v1/research/proposals/{id}/approve|decline` and the Test-Robot's batch analysis use it, so apply it before moving the API or the robot: `--apply-explicit 103_research_validation_batches.sql --acknowledge-legacy-ledger`. **Applied on the VPS on 2026-10-22** (Deploy VPS `migrate`, `MIGRATE_OK 447c5db…`; API, Test-Robot, "Kör nu" and discovery on `447c5db`). Research only; see `docs/architecture.md`, "Research Validation v2: validation batches and generations".
 
 **Migration 104 (`104_research_robustness_reports.sql`):** adds the append-only `research_robustness_reports` table for Volatility Intelligence v1 profiles and Monte Carlo Stress Testing v1 reports of stored walk-forward experiments (one row per report kind, version and input fingerprint; deleting an experiment deletes its reports). The read-only `GET /v1/research/experiments/{id}/robustness` reads it (`503` until the migration is applied), and the Test-Robot writes it only with `RESEARCH_ROBUSTNESS_REPORTS_ENABLED=true` (off by default), so apply it before enabling the flag or running `scripts/run_research_robustness.py … --apply`: `--apply-explicit 104_research_robustness_reports.sql --acknowledge-legacy-ledger`. **Applied on the VPS on 2026-10-22** (Deploy VPS `migrate`, `MIGRATE_OK 128d1da…`; API, Test-Robot, "Kör nu" and discovery on `128d1da`; `RESEARCH_ROBUSTNESS_REPORTS_ENABLED=true`; first reports stored the same day). Research only; no PAPER/LIVE, Risk Guard, Challenger or Champion table is touched. See `docs/research-robustness.md`.
 
-**Migration 102 (`102_operator_deletions.sql`):** adds the append-only-by-convention `operator_deletions` audit table: one row per item the operator deleted from the dashboard, written in the deleting transaction. The API's delete endpoints (`POST /v1/research/sources/{id}/delete`, `POST /v1/research/queue/{id}/delete`, `POST /v1/research/strategies/{id}/delete`) write it, so apply it before moving the API: `--apply-explicit 102_operator_deletions.sql --acknowledge-legacy-ledger`. Not yet applied on the VPS. Research rows only, never PAPER/LIVE; see `docs/deletion.md`.
+**Migration 102 (`102_operator_deletions.sql`):** adds the append-only-by-convention `operator_deletions` audit table: one row per item the operator deleted from the dashboard, written in the deleting transaction. The API's delete endpoints (`POST /v1/research/sources/{id}/delete`, `POST /v1/research/queue/{id}/delete`, `POST /v1/research/strategies/{id}/delete`) write it, so apply it before moving the API: `--apply-explicit 102_operator_deletions.sql --acknowledge-legacy-ledger`. When written: not yet applied on the VPS. **Status 2026-10-25:** applied (inventory 2026-10-22, migrations 079–105 verified). Research rows only, never PAPER/LIVE; see `docs/deletion.md`.
 
 **Migration 093 (`093_research_ai_proposals.sql`):** adds `research_ai_proposals`, the Test-Robot's DeepSeek proposal (one allow-listed parameter change) for a rejected or no-trade research test, with its approval and the queued rerun entry. The Research Hub reads and approves it, the robot writes it and queues approved reruns, so apply it before moving the API or enabling the nightly timer: `--apply-explicit 093_research_ai_proposals.sql --acknowledge-legacy-ledger`. **Applied on the VPS** (the ledger had it on 2026-10-21; the GitHub "Deploy VPS" `migrate` run of 2026-10-21 on `702a653e` reported `skip applied` and `MIGRATE_OK`). See `docs/architecture.md`, "Nightly run, AI proposals and approved reruns".
 
@@ -291,9 +339,11 @@ symbols, so do not change the runtime setting merely to validate these assets.
 
 **Migration 091 (`091_strategy_and_experiment_numbers.sql`):** adds `strategy_candidates.strategy_number` and `research_experiments.experiment_number` (not null, unique), numbers existing rows in creation order and assigns new ones from a counter in a `BEFORE INSERT` trigger, like `agents.agent_number` (see `docs/architecture.md`, "Human strategy names"). Presentation identity only; `id` and every other column are unchanged. The API listing reads `strategy_number`, so apply it before moving the API: `--apply-explicit 091_strategy_and_experiment_numbers.sql --acknowledge-legacy-ledger`. Workers on older releases keep inserting unchanged (the trigger numbers their rows). **Verified on the VPS on 2026-10-20:** 091 applied with `--apply-explicit` from the research clone on `4978354` after a scoped backup of `strategy_candidates`, `research_experiments` and the ledger (`applied_rows=13`, no historical migration re-run); 89 strategies numbered 1–89 and 45 experiments 1–45, both counters at their maximum; API switched to `133854e` (main with #363) through Deploy VPS `deploy-api`.
 
+**Migration status note (2026-10-25):** the per-migration "applied / not yet applied" lines above are snapshots from when each note was written. The read-only inventory of 2026-10-22 verified migrations 079–105 as applied (ledger checksums equal to `main`); 106–112 were applied afterwards (106/107 on 2026-10-22, 108–112 on 2026-10-24), all with `--apply-explicit … --acknowledge-legacy-ledger`. Current per-migration evidence: `docs/multi-venue-inventory.md`, section 1. The futures migrations 107–112 are described in [OKX X-Perps FUTURES LONG/SHORT](#okx-x-perps-futures-longshort-phases-b-and-c-merged-not-activated-default-off).
+
 **Migration/rollback discipline:** The legacy production migration ledger has older unrecorded manifest entries. Migrations 086/087 were applied **by exact filename** using `deploy/apply-postgres-migrations.sh --apply-explicit ... --acknowledge-legacy-ledger`, after scoped backups. **Never run blanket `--apply` on the legacy database**, auto-baseline its missing ledger history, or replay either migration. Scoped `pg_dump -Fc` backups covered Learning outcomes plus migration ledger ahead of 086 and PAPER positions/accounts plus migration ledger ahead of 087; **these are not full-database recovery backups**. Migration 086 changes existing metric semantics, so reverting to an old Learning worker is **not automatically safe**. Confirm database/code compatibility, maintain a reversible entry pause, and verify all workers before a rollback.
 
-**Follow-up:** Observe decisions and score reachability across all five agents, track the queued strategy candidate through prospective parent provenance and bounded independent evidence gates, and evaluate *new* after-fee/slippage trading P&L, losses and drawdown. Neither a successful deploy nor a queued candidate proves profitable autonomous learning. LIVE remains locked and OKX trading requires its own reviewed activation.
+**Follow-up (as written 2026-10-19):** Observe decisions and score reachability across all five agents, track the queued strategy candidate through prospective parent provenance and bounded independent evidence gates, and evaluate *new* after-fee/slippage trading P&L, losses and drawdown. Neither a successful deploy nor a queued candidate proves profitable autonomous learning. LIVE remains locked and OKX trading requires its own reviewed activation.
 
 ### Opt-in deterministic historical candidate proposals (PR #300)
 
@@ -354,9 +404,9 @@ Discovery requires >=20 fully evaluated, chronological, non-overlapping test win
 
 Rollout: apply migration 083 before enabling the flag, confirm Learning logs `historical_research_discovery`, inspect `public.historical_research_hypotheses` as *unvalidated* research questions, and leave PAPER/LIVE/Risk Guard unchanged. The default-off flag means merging code alone does not activate discovery. Test file: `backend/tests/test_historical_research_discovery.py`.
 
-## Operational checkpoint: 2026-10-11 (API release and Advisor)
+## Historical checkpoint: 2026-10-11 (API release and Advisor)
 
-**Confirmed complete on the VPS (2026-10-11):**
+**Historical checkpoint, confirmed on the VPS on 2026-10-11.** The API release `7518f22` and its rollback pointers below are long superseded (current releases: [Current state](#current-state-as-of-2026-10-25)).
 
 | Area | Verified result | Scope / limitation |
 | --- | --- | --- |
@@ -370,7 +420,7 @@ Rollout: apply migration 083 before enabling the flag, confirm Learning logs `hi
 
 **Temporary operational implementation (complete for this one cutover, not a reusable deployment solution):** the VPS-only `/var/lib/tradingcenter-release/api-safe-cutover.sh` performed a guarded switch, health checks and a rollback attempt on failure. The deployed override is `/etc/systemd/system/tradingcenter-api.service.d/90-tradingcenter-release.conf`. These VPS-local files are **not** a replacement for a tested, version-controlled release manager in the repository. This deployment did **not** change PAPER/LIVE modes, Risk Guard policy, database migrations or trading-worker services.
 
-**Planned next work (not yet implemented):**
+**Planned next work as of 2026-10-11 (historical list).** Status 2026-10-25: items 1–5 have since been delivered in the repository: `deploy/api_release_switch.py` replaces existing managed drop-ins, pins rollback to the previous verified release, verifies before promoting `api-verified`, and has `recover` and `adopt` (PR #428); see `docs/api-release-operations.md`. The VPS-local `api-safe-cutover.sh` above is no longer the procedure. Item 6 (end-to-end Advisor learning) is still open.
 
 1. **Harden the existing release manager**, `deploy/api_release_switch.py`, rather than adding a second framework. The current repository rollback removes the override and falls back to the mutable `/opt/tradingcenter/app`, which can point to newer code and is not a pinned rollback. The current activation also refuses an existing managed drop-in, so it does not support the now-normal persistent-release state.
 2. **Introduce explicit verified-release transitions**: determine the last verified detached API SHA, validate both release directories and executable dependencies, allow a controlled replacement of an existing managed drop-in, use an atomic state/override update and locking, and pin rollback to the previous known-good isolated version. Preserve recoverable state if rollback itself fails.
@@ -379,7 +429,7 @@ Rollout: apply migration 083 before enabling the flag, confirm Learning logs `hi
 5. **Implement through a reviewed PR**, update operator documentation and merge only after approval. Do not modify the already-running `7518f22` service merely to deliver documentation or unit-test changes.
 6. **Verify Advisor learning end-to-end** from a genuinely admissible cold/loss-only hypothesis through bounded research queue, persisted result and evidence gate. Inspect actual skip reasons and the 24-hour admission budget. Do not fabricate original entry genomes, relax sample gates, rerun the entire 2019–2026 backtest without new evidence, or confuse research generation with profitable strategy learning.
 
-**Unverified production detail:** the prior prospective parent-epoch feature's migration `082_paper_learning_parent_epochs.sql` and eligible cohort enrollment still require a dedicated read-only VPS/database audit; repository implementation and restarted Learning Worker alone do not establish successful migration or cohort eligibility.
+**Unverified production detail (as of 2026-10-11):** the prior prospective parent-epoch feature's migration `082_paper_learning_parent_epochs.sql` and eligible cohort enrollment still required a dedicated read-only VPS/database audit; repository implementation and restarted Learning Worker alone do not establish successful migration or cohort eligibility. Status 2026-10-25: migration 082 is in the ledger (the 2026-10-22 inventory verified 079–105); eligible cohort enrollment is still not verified.
 
 ## Prospective PAPER learning parent recovery (repository implementation; production epoch eligibility not yet verified)
 
@@ -389,9 +439,11 @@ When existing historical PAPER research is blocked by missing or incompatible or
 
 A structurally incomplete BUY decision can freeze a **new future** epoch, leaving earlier epochs intact and excluded from the new cohort. The ordinary immutable analysis, candidate deduplication, admission quotas, research/validation and promotion gates remain mandatory; the recovery path has **no execution, Risk Guard, PAPER mutation or LIVE authority**. A minimum of 15 observations is only the separate loss-only *research* trigger; ordinary statistically supported evolution still requires its original evidence floors.
 
-**Rollout requirement:** apply migration `082_paper_learning_parent_epochs.sql` through the reviewed migration runner **before** updating/restarting the Learning Worker. Do not replay older migrations against a legacy VPS or switch execution modes. The implementation was tested against a disposable PostgreSQL database; code in the repository and passing tests do not establish that migration 082 has been applied or that a production epoch has enough faithful evidence.
+**Rollout requirement:** apply migration `082_paper_learning_parent_epochs.sql` through the reviewed migration runner **before** updating/restarting the Learning Worker. Do not replay older migrations against a legacy VPS or switch execution modes. The implementation was tested against a disposable PostgreSQL database; code in the repository and passing tests do not establish that a production epoch has enough faithful evidence. (Migration 082 itself is applied: inventory 2026-10-22.)
 
-## Current status
+## Self-learning chain and execution-provenance status
+
+This section describes what the self-learning chain implements. Its "VPS-verified" remarks are from the dates of the respective rollouts; the current release and migration state is in [Current state (as of 2026-10-25)](#current-state-as-of-2026-10-25).
 
 The controlled self-learning chain is implemented through **Champion PAPER Activation v1**:
 
@@ -432,9 +484,9 @@ Current execution/provenance hardening rollout status:
 
 Automatic Champion rollback v1 is implemented behind a default-off flag and may only restore the previous Champion registry version plus a PENDING rollback activation after the exact ACTIVE Champion agent has `execution_halted=true`. The persisted halt reason is audit provenance, not a second trigger filter. Automatic ACTIVE authority remains locked; regime-controlled Champion routing and LIVE exchange execution remain locked.
 
-## Operational checkpoint: 2026-10-10 (VPS and autonomous learning)
+## Historical checkpoint: 2026-10-10 (VPS and autonomous learning)
 
-**Snapshot, not proof of profitability.** PRs #285–#291 have been merged. VPS was updated to `0f2b271` (PR #291), and `tradingcenter-learning.service` restarted with `active` status. The last inspected Learning cycle persisted **8 PAPER analyses**, reported **0 analysis/evolution errors**, skipped all **8 strategy evolution attempts** and queued **0 autonomous research runs**. Infrastructure completion is not evidence that any strategy improves or makes positive net returns.
+**Historical checkpoint (2026-10-10). Snapshot, not proof of profitability.** PRs #285–#291 have been merged. VPS was updated to `0f2b271` (PR #291), and `tradingcenter-learning.service` restarted with `active` status. The last inspected Learning cycle persisted **8 PAPER analyses**, reported **0 analysis/evolution errors**, skipped all **8 strategy evolution attempts** and queued **0 autonomous research runs**. Infrastructure completion is not evidence that any strategy improves or makes positive net returns.
 
 | System | Verified status and remaining limitation |
 | --- | --- |
@@ -445,7 +497,7 @@ Automatic Champion rollback v1 is implemented behind a default-off flag and may 
 | Walk-forward/discovery/holdout, Strategy Version, Challenger, PAPER Shadow and Promotion Gate | Implemented, not proven to complete an autonomous improvement cycle with the latest loss-only evidence. |
 | Champion activation and LIVE | Champion ACTIVE still requires operator approval and execution kill-switch permission. LIVE exchange execution is **not implemented**. |
 
-### Blocking historical parent evidence (verified on VPS)
+### Blocking historical parent evidence (verified on VPS, 2026-10-10)
 
 | `momentum-day` | BTC/USD | ETH/USD |
 | --- | ---: | ---: |
@@ -471,7 +523,7 @@ Known cohorts differ from the seed by legacy `entry_cash_pct` sizing semantics. 
 | Quant | Deterministic 1m / 5m / 15m / 60m Quant plus 4h / 1d market-structure context; Recursive Indicator Stability v1 compares identical cutoffs across multiple history lengths without execution authority |
 | Market structure | Confirmed pivots, clustered support/resistance zones and point-in-time regime metadata |
 | Shared AI intelligence | DeepSeek Quant interpretation, DeepSeek Flash Macro (thinking disabled) with optional point-in-time FRED grounding, Claude Critic, optional Gemini news classification, optional OpenAI synthesis |
-| PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score. Since 2026-10-20 `conservative-day` and `news-reactive-day` are operator-paused (`status = 'paused'`, see `docs/agent-lifecycle-policy-v1.md`); `balanced-day` and `macro-swing` remain active. Colony-wide guards were `max_daily_loss_pct=0.10` and `max_exposure_pct=0.60` on the VPS (2026-10-20 colony log) and were switched off (`0`) on 2026-10-20 at 18:41 CEST for per-agent risk, see `docs/architecture.md` "Per-agent risk" |
+| PAPER colony | Seed agents, genomes, deterministic strategy requests, lifecycle, reproduction and mutation; `balanced-day`, `conservative-day` and `macro-swing` use versioned 4h/1d higher-timeframe entry filters without adding 4h/1d to the weighted short-horizon score. On 2026-10-20 `conservative-day` and `news-reactive-day` were operator-paused (`status = 'paused'`, see `docs/agent-lifecycle-policy-v1.md`); on 2026-10-22 the pause was lifted for Agent #1 only (`conservative-day`, `agent_number` 1, `docs/agent1-autonomous-trader.md`), while `news-reactive-day` stays paused; `balanced-day` and `macro-swing` remain active. Colony-wide guards were `max_daily_loss_pct=0.10` and `max_exposure_pct=0.60` on the VPS (2026-10-20 colony log) and were switched off (`0`) on 2026-10-20 at 18:41 CEST for per-agent risk, see `docs/architecture.md` "Per-agent risk" |
 | Risk Guard | Per-trade sizing, drawdown/lifecycle caps, cooldowns, total exposure and daily-loss controls; audit records preserve requested notional separately from approved notional. Portfolio Heat Evidence v1 records current/projected stop-risk observationally with no Risk Guard effect. Confidence Calibration v1 measures Brier/reliability evidence from closed PAPER episodes but has no authority to change thresholds |
 | Post-trade learning | Forward labels, MFE/MAE, barrier outcomes and canonical `position_episode_id` linkage across PAPER fills and learning outcomes, plus deterministic raw/benchmark/excess-return attribution, descriptive cost-drag attribution (market reference → slippage → fees → AI cost → economic return) and AI-shadow outcomes |
 | Alternative venue shadow | Non-executing OKX EEA PAPER venue economics for the same closed PAPER episodes; persists simulated fee/slippage/economic return against the reconstructed source-market path without changing Risk Guard, PAPER fills or LIVE authority |
@@ -585,7 +637,7 @@ No research step may bypass the activation boundary, Risk Guard or PAPER executi
 - `backend/app/services/economic_surprise.py` — deterministic actual-vs-consensus surprise normalization; no directional market inference.
 - `backend/app/services/ai_contamination_probe.py` — diagnostic contamination probing.
 
-Current VPS rollout status for Market Intelligence Snapshots:
+VPS rollout status for Market Intelligence Snapshots (historical checkpoint, as last documented with the 2026-10-07 E2E verification; not re-inventoried since):
 
 - `MARKET_INTEL_SNAPSHOT_ENABLED=true`;
 - `tradingcenter-market-intel.service` is `enabled` and `active`;
@@ -613,7 +665,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/lifecycle.py` / `lifecycle_v2.py` — legacy and versioned lifecycle policy.
 - `backend/app/services/paper_activation.py` — Champion PAPER activation and runtime compatibility.
 - `backend/app/services/paper_experiments.py` / `paper_experiment_repository.py` — observation-only controlled PAPER experiment assignment, exposure tracking and outcome comparison.
-- `backend/app/services/autonomous_trader.py` (+ `_risk_policy`, `_repository`, `_learning`, `_validation`) — Agent #1 Autonomous Trader v1: one agent (by id and number) decides on her own `autonomous_trader_v1` strategy without News/Macro/Chief/Critic, under a fixed external risk policy (≤ 1 % planned loss incl. costs, ≤ 15 % cash per entry, ≤ 15 % position, stop 0.5–4 %, 10 % drawdown pause, PAPER only), keeps a reference-only memory and develops validated generations G0, G1 …; activation/rollback are operator commands. All flags default off; in production since 2026-10-22 with the main flag only (learning/validation off). Contract: `docs/agent1-autonomous-trader.md`.
+- `backend/app/services/autonomous_trader.py` (+ `_risk_policy`, `_repository`, `_learning`, `_validation`) — Agent #1 Autonomous Trader v1: one agent (by id and number) decides on her own `autonomous_trader_v1` strategy without News/Macro/Chief/Critic, under a fixed external risk policy (≤ 1 % planned loss incl. costs, ≤ 15 % cash per entry, ≤ 15 % position, stop 0.5–4 %, 10 % drawdown pause, PAPER only), keeps a reference-only memory and develops validated generations G0, G1 …; activation/rollback are operator commands. All flags default off; in production since 2026-10-22 with the main flag on. Her learning/validation flags: the area document records them as off at activation, while the read-only inventory later on 2026-10-22 lists `AGENT1_AUTONOMOUS_LEARNING_ENABLED` and `AGENT1_AUTONOMOUS_VALIDATION_ENABLED` as `true`; her current generation state is UNKNOWN until checked read-only (`scripts/autonomous_trader_generation.py`). Contract: `docs/agent1-autonomous-trader.md`.
 
 ### Research Learning
 
@@ -860,6 +912,47 @@ Legacy `finalized_feature_history_candles` data is retained for historical repro
 
 PAPER is the operational execution mode. Research, Shadow and promotion components have no direct exchange authority.
 
+## OKX: the old global cutover versus the multi-venue architecture
+
+Two different OKX designs exist in this repository. Do not confuse them.
+
+**1. The old global OKX cutover: implemented, not active, must not be activated.**
+`MARKET_DATA_PROVIDER=okx` together with `OKX_PAPER_CUTOVER_ENABLED=true`
+(`backend/app/config.py`, `market_data/paper_usdc_fx.py`) switches the
+**whole colony's** price feed to OKX `BTC/USDC` and `ETH/USDC` and normalizes
+the OKX USDC prices with Kraken's USDC/USD rate *inside the order price*.
+It also requires `PAPER_FEE_BPS` and `PAPER_SLIPPAGE_BPS` to equal the frozen
+OKX shadow taker fee and slippage (20 / 5 bps by default). In the current USD
+PAPER ledger `MARKET_DATA_PROVIDER=okx` without the cutover flag fails closed
+by design. Both settings are unset on the VPS (Kraken is the active venue).
+The masterplan (sections 2, 17 and 18) records this path as a known deviation
+from the venue-integrity rule and from the owner's decision 2 of 2026-10-22:
+it must not be activated, and it will be replaced by the FX model of
+section 17 before OKX Spot PAPER is built. Details and the AI-cost separation
+that came with it: [`docs/okx-cutover-and-ai-trading-pnl.md`](docs/okx-cutover-and-ai-trading-pnl.md).
+
+**2. The new multi-venue architecture: the governing plan, being built step by step.**
+Per [`docs/multi-venue-masterplan.md`](docs/multi-venue-masterplan.md) and
+[`docs/multi-venue-inventory.md`](docs/multi-venue-inventory.md):
+
+- every executable decision carries its own venue identity (venue, market
+  type, instrument, protocol version, source and receive time): P1
+  `ExecutionContext` (PR #429) and P2 (PR #438, migration 109), deployed for
+  SPOT;
+- a Kraken price never prices an OKX order and spot never prices futures;
+  a missing venue price refuses the order (fail closed, no cross-venue
+  fallback);
+- FX (e.g. USDC/USD, stored in `fx_observations`) is used only for aggregated
+  capital valuation, risk and reporting (masterplan section 17), never as an
+  order price; the final FX source and fallback await the owner's decision;
+- OKX Spot PAPER is to be built as its **own per-agent order chain**
+  (masterplan section 18; depends on P11 venue per agent and the FX source).
+  It does not exist yet;
+- OKX futures go through the phase C futures PAPER engine (with P3–P5),
+  which is deployed **without a caller**: the colony creates no futures
+  orders, the futures worker is not started, and no agent has a futures or
+  SHORT permission (see the futures section below).
+
 ## OKX public venue observer
 
 The alternative-venue cost shadow is complemented by a separate public OKX EEA market-quality observer. It subscribes to `bbo-tbt` and `books5`, defaults to `BTC-USDT,ETH-USDT`, and persists at most one observation per instrument every 10 seconds.
@@ -874,9 +967,9 @@ Persisted observations retain best bid/ask, spread bps, top-level size, five-lev
 
 TradingCenter is being extended from long-only spot to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps, in four reviewed phases. Phase B adds the domain model (`app/domain/trading.py`: market type, position side, order side derived from position effect), migration `107_futures_market_type_and_trading_permissions.sql` (additive: legacy rows stay SPOT/LONG; futures symbols such as `BTC/USD:XPERP` are kept apart from spot symbols; `paper_accounts.reserved_margin_usd`), operator-owned agent trading permissions outside the genome (`agent_trading_permissions`, audited, no row = SPOT/LONG only, leverage ceiling 3), the OKX futures read-only adapter (`app/services/market_data/okx_futures.py`: instrument metadata from OKX, mark/index/funding/order book/position tiers, signed GET-only account reads, configurable `OKX_HTTP_USER_AGENT`), and a standalone read-only VPS verification script for the X-Perps contract terms.
 
-Phase B is merged (PR #421); migration 107 is applied on the VPS (verified by the read-only inventory run 39838169618, 2026-10-22; `docs/multi-venue-inventory.md`); migrations 108 and 109 were applied on 2026-10-24 and the API and every worker run `a154e01d`.
+Phase B is merged (PR #421); migration 107 is applied on the VPS (verified by the read-only inventory run 39838169618, 2026-10-22; `docs/multi-venue-inventory.md`). Historical checkpoint (2026-10-24, morning): after migrations 108 and 109 the API and every worker ran `a154e01d`. **Status 2026-10-25:** migrations 106–112 are applied (latest 112); workers and watchdog run `c5e6802f`, the API and Test-Robot units `445395f7`; the futures worker has no systemd unit and is not started; all futures flags are off and no agent has a futures or SHORT permission. Step order and per-step status: masterplan section 23 and `docs/multi-venue-inventory.md`, section 6.
 
-Phase C (merged in PR #424, `0f0ec8b7`; deployed 2026-10-24 without a caller) adds the futures PAPER execution engine: a pure model (book-walk fills with slippage and tick rounding against the trader, IOC partial fills, taker fees, average entry, realized/unrealized PnL, isolated margin, maintenance-margin tiers, informational liquidation price), a futures Risk Guard (caps on notional, never margin; leverage `min(3, permission, instrument, tier)`; combined SPOT + FUTURES exposure cap), a transactional PostgreSQL repository with idempotent orders, funding accrual and liquidation, and SPOT isolation (SPOT readers filter `market_type = 'SPOT'`; SPOT entries, protective exits and reproduction use free cash = cash − reserved margin; equity adds futures unrealized PnL at mark and subtracts any insolvency deficit). Since P3 one free-capital function (`app/services/paper_capital.py`) serves SPOT and FUTURES and also subtracts an unrealized futures loss; SPOT entries see futures on the same underlying asset and the agent's combined cap; futures adds pass the SPOT entry protections (daily loss, drawdown, cooldown incl. futures fills, lifecycle/PROBATION, colony exposure) and Agent #1's are refused (`docs/multi-venue-inventory.md`, "Gemensamt kapital och skydd (P3)"). Since P4 a futures add also needs spread <= 10 bps, planned slippage <= 20 bps against the mid, a paying funding rate <= 0.1 % per period and a liquidation price at least 15 % from mark (`PAPER_FUTURES_MAX_SPREAD_BPS`, `PAPER_FUTURES_MAX_SLIPPAGE_BPS`, `PAPER_FUTURES_MAX_PAYING_FUNDING_RATE`, `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT`, each only tightenable) and a fresh order book (the top-of-book fallback is for reduces only); the approved Risk Guard decision is stored on the order (`docs/multi-venue-inventory.md`, "Marknadsrisk på futures-ökningar (P4)"). Since P5 (migration `110_futures_protective_exits.sql`, not yet applied) a futures OPEN must carry a stop-loss between its liquidation price and mark (take-profit optional), the levels are stored on the position, and the worker's stop-loss/take-profit monitor closes on mark before the liquidation check (`origin = 'protective_exit'`, no flag, permission or decision needed); each futures fill records the `futures_market_snapshots.id` it was priced from (`docs/multi-venue-inventory.md`, "Stop-loss och take-profit för futures (P5)"). Since P6 SPOT learning, replay, dashboards and reports read only `market_type = 'SPOT'` rows of `trades`, `position_episodes` and `execution_fills`; a test keeps every new reader explicit (`docs/multi-venue-inventory.md`, "Marknadstypsfilter för läsare (P6)"). Since P7 OKX history (SPOT trade candles; FUTURES trade, mark and index candles; funding) can be imported into the new tables `venue_historical_candles` and `venue_funding_history` (migration 111) with `backend/scripts/import_okx_history.py`, dry-run by default and limited to 31 days without the owner's `--long-range-approved`; Kraken's `historical_candles` and research checkpoints are unchanged (`docs/multi-venue-inventory.md`, "OKX-historik (P7)"). Since P8a (migration 112) strategy versions carry a venue and market type (NULL = an existing Kraken SPOT version), and the Promotion Gate plus a `champion_history` trigger refuse a futures Champion and any Champion change across venues or market types (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)"). Since P8b research backtests take their fee from one owner per venue and market type (`app/services/backtest_fees.py`): Kraken SPOT keeps `PAPER_FEE_BPS` byte-identically, OKX SPOT needs `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` and OKX FUTURES `PAPER_FUTURES_TAKER_FEE_RATE` (both unset by default), and an unset rate refuses the backtest (`docs/multi-venue-inventory.md`, "Avgifter per börs i backtest (P8b)"). Since P8c1 a pure futures LONG/SHORT backtest engine (`app/services/futures_backtest.py`) replays signals on closed OKX FUTURES candles with the futures PAPER contract math: SHORT only for an explicit `direction = short` strategy, leverage 1x by default and at most 3, fills at the signal close with adverse slippage, stop-loss/take-profit/liquidation on mark candles, and a refusal for any missing mark candle or published funding rate; it is not yet wired into candidate validation (P8c2) (`docs/multi-venue-inventory.md`, "Futures- och SHORT-backtest (P8c1)"). Migration `108_futures_paper_execution.sql` was applied on 2026-10-24; on the VPS it is applied only with `--apply-explicit 108_futures_paper_execution.sql --acknowledge-legacy-ledger`. The maintenance worker `python -m app.workers.futures_paper` (snapshots, funding, liquidation monitor) has no systemd unit in phase C; `scripts/futures_paper_reconcile.py [--agent-id ID]` is a read-only reconciliation that exits 1 on discrepancies.
+Phase C (merged in PR #424, `0f0ec8b7`; deployed 2026-10-24 without a caller) adds the futures PAPER execution engine: a pure model (book-walk fills with slippage and tick rounding against the trader, IOC partial fills, taker fees, average entry, realized/unrealized PnL, isolated margin, maintenance-margin tiers, informational liquidation price), a futures Risk Guard (caps on notional, never margin; leverage `min(3, permission, instrument, tier)`; combined SPOT + FUTURES exposure cap), a transactional PostgreSQL repository with idempotent orders, funding accrual and liquidation, and SPOT isolation (SPOT readers filter `market_type = 'SPOT'`; SPOT entries, protective exits and reproduction use free cash = cash − reserved margin; equity adds futures unrealized PnL at mark and subtracts any insolvency deficit). Since P3 one free-capital function (`app/services/paper_capital.py`) serves SPOT and FUTURES and also subtracts an unrealized futures loss; SPOT entries see futures on the same underlying asset and the agent's combined cap; futures adds pass the SPOT entry protections (daily loss, drawdown, cooldown incl. futures fills, lifecycle/PROBATION, colony exposure) and Agent #1's are refused (`docs/multi-venue-inventory.md`, "Gemensamt kapital och skydd (P3)"). Since P4 a futures add also needs spread <= 10 bps, planned slippage <= 20 bps against the mid, a paying funding rate <= 0.1 % per period and a liquidation price at least 15 % from mark (`PAPER_FUTURES_MAX_SPREAD_BPS`, `PAPER_FUTURES_MAX_SLIPPAGE_BPS`, `PAPER_FUTURES_MAX_PAYING_FUNDING_RATE`, `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT`, each only tightenable) and a fresh order book (the top-of-book fallback is for reduces only); the approved Risk Guard decision is stored on the order (`docs/multi-venue-inventory.md`, "Marknadsrisk på futures-ökningar (P4)"). Since P5 (migration `110_futures_protective_exits.sql`, applied 2026-10-24) a futures OPEN must carry a stop-loss between its liquidation price and mark (take-profit optional), the levels are stored on the position, and the worker's stop-loss/take-profit monitor closes on mark before the liquidation check (`origin = 'protective_exit'`, no flag, permission or decision needed); each futures fill records the `futures_market_snapshots.id` it was priced from (`docs/multi-venue-inventory.md`, "Stop-loss och take-profit för futures (P5)"). Since P6 SPOT learning, replay, dashboards and reports read only `market_type = 'SPOT'` rows of `trades`, `position_episodes` and `execution_fills`; a test keeps every new reader explicit (`docs/multi-venue-inventory.md`, "Marknadstypsfilter för läsare (P6)"). Since P7 OKX history (SPOT trade candles; FUTURES trade, mark and index candles; funding) can be imported into the new tables `venue_historical_candles` and `venue_funding_history` (migration 111) with `backend/scripts/import_okx_history.py`, dry-run by default and limited to 31 days without the owner's `--long-range-approved`; Kraken's `historical_candles` and research checkpoints are unchanged (`docs/multi-venue-inventory.md`, "OKX-historik (P7)"). Since P8a (migration 112) strategy versions carry a venue and market type (NULL = an existing Kraken SPOT version), and the Promotion Gate plus a `champion_history` trigger refuse a futures Champion and any Champion change across venues or market types (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)"). Since P8b research backtests take their fee from one owner per venue and market type (`app/services/backtest_fees.py`): Kraken SPOT keeps `PAPER_FEE_BPS` byte-identically, OKX SPOT needs `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` and OKX FUTURES `PAPER_FUTURES_TAKER_FEE_RATE` (both unset by default), and an unset rate refuses the backtest (`docs/multi-venue-inventory.md`, "Avgifter per börs i backtest (P8b)"). Since P8c1 a pure futures LONG/SHORT backtest engine (`app/services/futures_backtest.py`) replays signals on closed OKX FUTURES candles with the futures PAPER contract math: SHORT only for an explicit `direction = short` strategy, leverage 1x by default and at most 3, fills at the signal close with adverse slippage, stop-loss/take-profit/liquidation on mark candles, and a refusal for any missing mark candle or published funding rate; it is not yet wired into candidate validation: that is P8c2 (PR #451, open, not merged) (`docs/multi-venue-inventory.md`, "Futures- och SHORT-backtest (P8c1)"). Migrations 108 (`108_futures_paper_execution.sql`), 110, 111 and 112 were applied on 2026-10-24 after the owner's approval, each only with `--apply-explicit <file> --acknowledge-legacy-ledger`. The OKX history tables of P7 exist but are empty (no import has been run). The maintenance worker `python -m app.workers.futures_paper` (snapshots, funding, liquidation and stop-loss/take-profit monitor) has no systemd unit and is not started; its unit and watchdog are planned as P10; `scripts/futures_paper_reconcile.py [--agent-id ID]` is a read-only reconciliation that exits 1 on discrepancies.
 
 `PAPER_FUTURES_EXECUTION_ENABLED` (default `false`) is now accepted only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false` and `OKX_FUTURES_MARKET_DATA_ENABLED=true`, and gates OPEN/INCREASE only; reduces, closes, funding and liquidation of existing positions never depend on it. Fee rates (`PAPER_FUTURES_MAKER_FEE_RATE`, `PAPER_FUTURES_TAKER_FEE_RATE`) are unset by default, which blocks every futures fill. Even with the flag on nothing trades futures: agent decisions cannot produce a futures order, no agent has a futures permission, nothing is activated automatically, the SPOT PAPER venue still refuses FUTURES orders, and LIVE stays locked. Contract: `docs/okx-futures-long-short.md`.
 
@@ -884,11 +977,18 @@ Phase C (merged in PR #424, `0f0ec8b7`; deployed 2026-10-24 without a caller) ad
 
 TradingCenter can compare the economics of the same closed PAPER episodes against a frozen alternative-venue profile without changing the actual PAPER execution path.
 
-The first profile is `okx-eea-spot-regular-2026-09-25-v1`:
+Shadow fee profiles are **research/observation evidence frozen by
+`OKX_SHADOW_PROFILE_VERSION`, not execution prices**. No PAPER fill, Risk
+Guard decision or backtest uses them (only the inactive global cutover above
+compares `PAPER_FEE_BPS` with the shadow taker fee).
 
-- regular EEA spot-only maker fee: 10 bps;
-- regular EEA spot-only taker fee: 20 bps;
-- provisional shadow slippage: 5 bps per side until OKX BBO/depth evidence is collected;
+The first and current default profile is `okx-eea-spot-regular-2026-09-25-v1`
+(frozen values from OKX's EEA fee schedule effective 2026-09-25; historical
+inputs, not re-verified against the account since):
+
+- regular EEA spot-only maker fee: 10 bps (`OKX_SHADOW_MAKER_FEE_BPS`, default 10);
+- regular EEA spot-only taker fee: 20 bps (`OKX_SHADOW_TAKER_FEE_BPS`, default 20);
+- provisional shadow slippage: 5 bps per side until OKX BBO/depth evidence is collected (`OKX_SHADOW_SLIPPAGE_BPS`, default 5);
 - OKX Spot default `feeType=0` semantics are modeled: buy fees reduce the received base asset and sell fees reduce sale proceeds;
 - the source market path is reconstructed from persisted PAPER fills and their recorded slippage, so this is a **same-signal / same-market-path cost shadow**, not a claim that OKX historical prices or order-book depth were replayed;
 - every persisted row is descriptive only and has no execution, Risk Guard, promotion or LIVE authority.
@@ -898,6 +998,23 @@ Runtime is opt-in with `PAPER_VENUE_SHADOW_ENABLED=true`. Changing any frozen fe
 The default EEA REST/WebSocket configuration uses `https://eea.okx.com` and portless `wss://wseea.okx.com/ws/v5/public` / `wss://wseeapap.okx.com/ws/v5/public`, avoiding the OKX port-8443 shutdown scheduled for 2026-10-31. No private OKX credentials or order submission are implemented by this shadow layer.
 
 Official fee source: OKX Europe, “Important Notice — Upcoming Spot Fee Adjustment EEA”, effective 2026-09-25. API fee semantics: OKX API v5 / Trading Fee Rules FAQ.
+
+### Fee settings: current values versus historical profiles (2026-10-25)
+
+| Setting | Code default (`backend/app/config.py`) | Production | Used for |
+| --- | --- | --- | --- |
+| `PAPER_FEE_BPS` | 40 | Whatever `/etc/tradingcenter/.env` sets; the VPS reported **10** on 2026-10-24 (also 10 in the 2026-10-22 inventory) | Kraken Spot PAPER fills, and Kraken Spot research backtests through `app/services/backtest_fees.py` (byte-identical to before P8b) |
+| `PAPER_SLIPPAGE_BPS` | 5 | 5 (inventory 2026-10-22) | PAPER fill slippage |
+| `OKX_SHADOW_MAKER_FEE_BPS` / `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` | 10 / 20 / 5 | not separately recorded | Frozen shadow profile `okx-eea-spot-regular-2026-09-25-v1` (`OKX_SHADOW_PROFILE_VERSION`); observation evidence only |
+| `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (P8b) | unset | unset | OKX SPOT research backtests; unset means an OKX SPOT backtest is refused |
+| `PAPER_FUTURES_TAKER_FEE_RATE` / `PAPER_FUTURES_MAKER_FEE_RATE` | unset | unset | OKX FUTURES PAPER fills and futures backtests; unset blocks every futures fill and refuses a futures backtest |
+
+The three values are therefore not interchangeable: 10 bps is the current
+production Kraken PAPER fee, 20 bps is the frozen OKX shadow taker fee (and
+what the inactive global cutover would require `PAPER_FEE_BPS` to equal), and
+40 bps is only the code default when `.env` sets nothing. An OKX fee for
+research or futures needs a verified value set by the owner; it is never
+guessed or borrowed from Kraken.
 
 ## Safety boundaries
 
@@ -913,7 +1030,8 @@ Already enforced in code:
 - Risk Guard remains between strategy intent and PAPER execution;
 - Autonomous Strategy Evolution never mutates seed genomes, Risk Guard or capital-risk parameters, and every new artifact carries `execution_authority=false` / `live_authority=false`; research SUCCESS only reaches the existing Challenger → Shadow → Promotion Gate → PENDING chain;
 - risk-reducing exits are not trapped by entry-only restrictions;
-- futures trading permissions are operator-owned rows outside the genome (no row = SPOT/LONG only); the PAPER venue refuses FUTURES orders until futures PAPER execution exists;
+- futures trading permissions are operator-owned rows outside the genome (no row = SPOT/LONG only), written only by `backend/scripts/agent_trading_permissions.py --operator-approved`; the SPOT PAPER venue refuses FUTURES orders, and the futures PAPER engine (phase C) has no caller: the colony produces no futures orders;
+- venue integrity: a Kraken price never prices an OKX order and spot never prices futures; a missing venue price refuses the order (`docs/multi-venue-masterplan.md`, section 2);
 - the Agent #1 autonomous trader (default off) can change only her own bounded genome; her capital limits are a fixed code policy outside it, she is PAPER-only, and generation activation/rollback require an operator command.
 
 Detailed lifecycle and Risk Guard policy: `docs/agent-lifecycle-policy-v1.md`.
@@ -937,7 +1055,7 @@ supabase/migrations/         Supabase schema history
 docs/                        Architecture and policy documents
 ```
 
-The repository currently contains **208 backend test modules** plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
+The repository contains **408 backend test modules** (`backend/tests/test_*.py`, counted 2026-10-25) plus CI configuration in `.github/workflows/backend-tests.yml`. Their presence documents coverage breadth; this README does not claim a test run unless one has actually been executed.
 
 ## Authentication and data backend
 
@@ -1063,9 +1181,15 @@ The CI PostgreSQL job uses the same canonical migration runner on a fresh Postgr
 
 ## Detailed documentation
 
-Use the root README for system orientation and current boundaries. Detailed contracts belong in dedicated documents:
+Use the root README for system orientation and current boundaries. Detailed contracts belong in dedicated documents (hierarchy: [Documentation map](#documentation-map-where-to-start)):
 
-- `docs/architecture.md` — architecture, current status and broader roadmap.
+- `AGENTS.md` — mandatory working and safety rules for every code agent, plus the "Where to look before touching these areas" table.
+- `docs/multi-venue-masterplan.md` — the governing development plan (Kraken + OKX, Spot, Futures, LONG/SHORT); verified current state in sections 16, 17, 18, 21 and 23.
+- `docs/multi-venue-inventory.md` — verified inventory, owner decisions, file ownership, the actual P-step/PR order and per-PR, migration and service status.
+- `docs/architecture.md` — system architecture and broader roadmap.
+- `docs/okx-cutover-and-ai-trading-pnl.md` — the old global OKX cutover (implemented, not active) and the separation of AI cost from trading PnL.
+- `docs/migration-ledger-legacy.md` / `docs/migration-evidence-audit.md` / `docs/manual-vps-deploy.md` — migrations on the legacy ledger and the "Deploy VPS" workflow.
+- `docs/backend-tests.md` — parallel/sharded backend test runs and rules for heavy tests.
 - `docs/agent-lifecycle-policy-v1.md` — lifecycle and Risk Guard policy.
 - `docs/staged-backend-release.md` — how every service runs from a pinned release directory.
 - `docs/worker-release-operations.md` — per-service worker release switch and rollback (`deploy/worker_release_switch.py`, manual fallback).
@@ -1074,12 +1198,11 @@ Use the root README for system orientation and current boundaries. Detailed cont
 - `docs/ai-contamination-probe.md` — contamination probe design and interpretation.
 - `docs/research-robustness.md` — Volatility Intelligence v1 and Monte Carlo Stress Testing v1 of stored research results.
 - `docs/agent1-autonomous-trader.md` — Agent #1 Autonomous Trader v1: flags, independence from shared AI, fixed risk policy, memory, generations, activation and rollback.
-- `docs/okx-futures-long-short.md` — OKX X-Perps FUTURES LONG/SHORT: phases, domain model, migration 107, agent trading permissions, OKX futures adapter, flags and VPS verification.
-- `AGENTS.md` — operational rules for automated coding/research work.
+- `docs/okx-futures-long-short.md` — OKX X-Perps FUTURES LONG/SHORT: phases, domain model, migrations 107, 108 and 110, agent trading permissions, OKX futures adapter, futures PAPER execution, flags and VPS verification.
 
 ## Current plans and research order
 
-These sections describe the current remaining work. Completed infrastructure should not remain listed as future work.
+These sections describe the remaining research and learning work. Completed infrastructure should not remain listed as future work. The multi-venue work (OKX Spot, Futures, LONG/SHORT, FX, venue per agent) follows its own order: P-steps P1–P11 and the not yet numbered items in `docs/multi-venue-masterplan.md`, section 23, with status in `docs/multi-venue-inventory.md`, section 6. One PR at a time, each approved by the owner before the next.
 
 #### Remaining work and deferred backlog
 
@@ -1087,7 +1210,7 @@ Completed capabilities are intentionally excluded from this list. The verified V
 
 **Current research execution order (updated 2026-10-19; retained as the research backlog)**
 
-The API's pinned release manager has now been exercised in the verified 2026-10-19 cutover. An atomic, health-gated **worker-wide deploy/rollback manager is still outstanding**, as are end-to-end Advisor research validation and independent profitability evidence.
+Historical note (2026-10-19): the API's pinned release manager had then been exercised in the verified cutover, and a worker release manager was still outstanding. **Status 2026-10-25:** the per-service `deploy/worker_release_switch.py` exists since `a154e01d` and has been used in production for the worker switches since 2026-10-24 (the Test-Robot units go through `deploy/setup-research-orchestrator.sh`; `docs/worker-release-operations.md`); a futures-worker unit and watchdog remain open as P10. End-to-end Advisor research validation and independent profitability evidence are still outstanding.
 
 The frozen Profit Protection Historical Adapter comparison is complete. The `+1.0% activation / 0.5% trail` hypothesis is `RULE_TESTED_NOT_BENEFICIAL`, remains research-only and is closed for this research cycle. Finish the existing self-learning loop before adding more subsystems:
 
