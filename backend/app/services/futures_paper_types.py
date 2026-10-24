@@ -35,6 +35,7 @@ from app.domain.trading import (
     PositionEffect,
     PositionSide,
 )
+from app.services.paper_capital import free_cash_usd
 from app.services.market_data.okx_futures import (
     FundingModel,
     FuturesInstrumentSpec,
@@ -91,6 +92,10 @@ class RejectCode(StrEnum):
     REDUCE_PRICE_UNAVAILABLE = "reduce_price_unavailable"
     STALE_STATE = "stale_position_state"
     IDEMPOTENCY_CONFLICT = "idempotency_key_reused_with_different_request"
+    # P3: an add needs the agent's entry protections (risk.py); a missing
+    # context fails closed. Agent #1's fixed policy has no futures sizing.
+    ENTRY_PROTECTIONS_MISSING = "entry_protections_missing"
+    AUTONOMOUS_POLICY_FUTURES = "autonomous_policy_futures_unsupported"
 
 
 class LiquidityRole(StrEnum):
@@ -228,12 +233,12 @@ class FuturesAccountState:
     def free_cash_usd(self) -> Decimal:
         # After an insolvency cash is pinned at the reserved margin and the
         # uncovered loss is carried as a deficit; later cash (e.g. a SPOT
-        # sale) repays it before it can back new exposure.
-        return max(
-            ZERO,
-            self.cash_balance_usd
-            - self.reserved_margin_usd
-            - self.insolvency_deficit_usd,
+        # sale) repays it before it can back new exposure. One rule for
+        # SPOT and FUTURES (app.services.paper_capital).
+        return free_cash_usd(
+            cash_balance_usd=self.cash_balance_usd,
+            reserved_margin_usd=self.reserved_margin_usd,
+            insolvency_deficit_usd=self.insolvency_deficit_usd,
         )
 
 
@@ -267,6 +272,9 @@ class SpotExposure:
 
     gross_notional_usd: Decimal
     valued_at: datetime | None = None
+    # Gross notional per underlying asset (paper_capital.underlying_asset):
+    # max_position_pct applies per asset across SPOT and FUTURES (P3).
+    by_underlying: Mapping[str, Decimal] = field(default_factory=dict)
 
 
 # Requests, plans and results -------------------------------------------------

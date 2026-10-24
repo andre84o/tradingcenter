@@ -21,6 +21,7 @@ from app.services.execution_context import (
     spot_symbol_venue_compatible,
 )
 from app.services.historical_data import HistoricalDataRepositoryError, _utc
+from app.services.paper_capital import underlying_asset
 from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.execution_order_state import (
     validate_execution_order_status_transition,
@@ -2650,15 +2651,21 @@ class PostgresColonyRepository(_PostgresBase):
     ) -> SpotExposure:
         """Open SPOT positions of one agent at the latest SPOT price."""
         total = Decimal("0")
+        by_underlying: dict[str, Decimal] = {}
         for position in await self.get_open_positions(agent_id):
+            symbol = str(position["symbol"])
             price = await self.get_latest_market_price(
                 exchange=exchange,
-                symbol=str(position["symbol"]),
+                symbol=symbol,
             )
-            total += Decimal(str(position["quantity"])) * price
+            notional = Decimal(str(position["quantity"])) * price
+            total += notional
+            asset = underlying_asset(symbol)
+            by_underlying[asset] = by_underlying.get(asset, Decimal("0")) + notional
         return SpotExposure(
             gross_notional_usd=total,
             valued_at=datetime.now(timezone.utc),
+            by_underlying=by_underlying,
         )
 
     async def get_futures_agent_facts(
@@ -3178,15 +3185,21 @@ class PostgresColonyRepository(_PostgresBase):
         agent_id: UUID | str,
     ) -> datetime | None:
         try:
+            # The cooldown is per agent: a FUTURES fill (which writes no
+            # ``trades`` row) counts as a trade too (P3).
             row = await self._fetchone(
                 """
-                select created_at
-                  from public.trades
-                 where agent_id = %s
-                 order by created_at desc
-                 limit 1
+                select greatest(
+                    (select max(created_at)
+                       from public.trades
+                      where agent_id = %s),
+                    (select max(filled_at)
+                       from public.execution_fills
+                      where agent_id = %s
+                        and market_type = 'FUTURES')
+                ) as created_at
                 """,
-                (agent_id,),
+                (agent_id, agent_id),
             )
             return row["created_at"] if row else None
         except Exception as exc:

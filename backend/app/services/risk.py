@@ -73,6 +73,32 @@ class RiskContext:
     autonomous_risk_adaptation: dict[str, Any] = field(
         default_factory=dict
     )
+    # P3 common capital (docs/multi-venue-inventory.md, "Gemensamt kapital
+    # och skydd (P3)"). All neutral for an agent without futures positions.
+    # An open futures position whose loss cannot be valued blocks entries.
+    futures_valuation_unavailable: bool = False
+    # |notional| of the agent's futures positions on this symbol's underlying
+    # asset: max_position_pct applies per underlying asset.
+    same_underlying_futures_notional_usd: Decimal = ZERO
+    # SPOT gross + futures notional of the agent, and the combined cap
+    # (PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT); 0 = not evaluated, which the
+    # colony uses only when the agent has no futures position.
+    agent_combined_exposure_usd: Decimal = ZERO
+    agent_max_combined_exposure_pct: Decimal = ZERO
+
+
+@dataclass(frozen=True)
+class EntryProtection:
+    """Outcome of the entry protections shared by SPOT and FUTURES adds."""
+
+    reason: str | None
+    drawdown_pct: Decimal
+    sizing_cap: Decimal
+    audit: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def allowed(self) -> bool:
+        return self.reason is None
 
 
 @dataclass(frozen=True)
@@ -221,6 +247,197 @@ def _recovery_audit(
     }
 
 
+def peak_drawdown(context: RiskContext) -> Decimal:
+    peak = max(context.peak_net_equity_usd, ZERO)
+    return (
+        ZERO
+        if peak <= ZERO
+        else max(ZERO, (peak - context.net_equity_usd) / peak)
+    )
+
+
+def _lifecycle_reject(context: RiskContext) -> str | None:
+    """Recovery policy: halted agent, terminal or unknown lifecycle state."""
+    if context.risk_policy_version != RECOVERY_RISK_POLICY_VERSION:
+        return None
+    if context.execution_halted:
+        return "execution_halted"
+    lifecycle_state = context.lifecycle_state.strip().upper()
+    if lifecycle_state in {"RETIRED", "DEAD"}:
+        return "lifecycle_no_new_entry"
+    if lifecycle_state not in {"ACTIVE", "PROBATION"}:
+        return "unsupported_lifecycle_state"
+    return None
+
+
+def _colony_daily_loss_breached(context: RiskContext) -> bool:
+    colony_start = max(ZERO, context.colony_starting_net_equity_usd)
+    colony_current = max(ZERO, context.colony_current_net_equity_usd)
+    colony_daily_loss = max(ZERO, colony_start - colony_current)
+    colony_daily_loss_pct = (
+        ZERO if colony_start <= ZERO else colony_daily_loss / colony_start
+    )
+    max_colony_daily_loss = max(ZERO, context.colony_max_daily_loss_pct)
+    return (
+        max_colony_daily_loss > ZERO
+        and colony_daily_loss_pct >= max_colony_daily_loss
+    )
+
+
+def _drawdown_reject(
+    context: RiskContext, drawdown: Decimal, autonomous: bool
+) -> str | None:
+    if autonomous:
+        if drawdown >= drawdown_pause_limit(context.genome):
+            return "autonomous_policy_drawdown_pause"
+    elif context.risk_policy_version != RECOVERY_RISK_POLICY_VERSION:
+        max_drawdown = _decimal(context.genome, "max_drawdown_pct", "0.20")
+        if drawdown >= max_drawdown:
+            return "max_drawdown_guard"
+    return None
+
+
+def _cooldown_reject(context: RiskContext, now: datetime) -> str | None:
+    cooldown_minutes = int(context.genome.get("cooldown_minutes", 30))
+    if _cooldown_active(context.last_trade_at, cooldown_minutes, now):
+        return "trade_cooldown"
+    return None
+
+
+def _colony_exposure_reject(
+    context: RiskContext, added_notional_usd: Decimal
+) -> tuple[str | None, dict[str, Any]]:
+    """Colony total exposure cap (and its P2 price-age gate) for an add."""
+    max_colony_exposure = max(ZERO, context.colony_max_total_exposure_pct)
+    if max_colony_exposure <= ZERO:
+        return None, {}
+    if context.colony_exposure_stale_symbols:
+        return "colony_exposure_price_stale", {
+            "colony_exposure_stale_symbols": list(
+                context.colony_exposure_stale_symbols
+            ),
+        }
+    colony_current = max(ZERO, context.colony_current_net_equity_usd)
+    current_exposure = max(ZERO, context.colony_total_exposure_usd)
+    allowed_exposure = colony_current * max_colony_exposure
+    projected_exposure = current_exposure + added_notional_usd
+    if colony_current <= ZERO or projected_exposure > allowed_exposure:
+        return "colony_total_exposure_guard", {}
+    return None, {}
+
+
+def _agent_combined_exposure_reject(
+    context: RiskContext, added_notional_usd: Decimal
+) -> tuple[str | None, dict[str, Any]]:
+    """The agent's own SPOT + FUTURES cap (P3); off without futures."""
+    cap_pct = max(ZERO, context.agent_max_combined_exposure_pct)
+    if cap_pct <= ZERO:
+        return None, {}
+    allowed = max(ZERO, context.net_equity_usd) * cap_pct
+    projected = max(ZERO, context.agent_combined_exposure_usd) + added_notional_usd
+    audit = {
+        "agent_combined_exposure": {
+            "current_usd": str(context.agent_combined_exposure_usd),
+            "projected_usd": str(projected),
+            "cap_usd": str(allowed),
+            "max_combined_exposure_pct": str(cap_pct),
+        }
+    }
+    if projected > allowed:
+        return "agent_combined_exposure_cap", audit
+    return None, audit
+
+
+def recovery_sizing_caps(
+    context: RiskContext, drawdown: Decimal
+) -> dict[str, Any]:
+    """Recovery policy sizing caps (PROBATION, drawdown, reactivation)."""
+    lifecycle_cap = _lifecycle_cap(context.lifecycle_state)
+    drawdown_cap = _drawdown_cap(drawdown)
+    reactivation_cap, reactivation_stage = _reactivation_cap(
+        context.reactivation_completed_episodes
+    )
+    return {
+        "lifecycle_cap": lifecycle_cap,
+        "drawdown_cap": drawdown_cap,
+        "reactivation_cap": reactivation_cap,
+        "reactivation_stage": reactivation_stage,
+    }
+
+
+def evaluate_entry_protections(
+    *,
+    context: RiskContext,
+    added_notional_usd: Decimal,
+    now: datetime | None = None,
+) -> EntryProtection:
+    """The existing entry protections, for a FUTURES add (P3).
+
+    The same helpers ``evaluate_risk`` applies to a SPOT BUY, in the same
+    order: agent state, recovery lifecycle, colony daily loss, drawdown,
+    cooldown, colony exposure (with the P2 price-age gate) and the agent's
+    combined SPOT + FUTURES cap. Critic, News event risk and the signal
+    confidence gate belong to a decision's inputs and are not repeated here.
+    ``sizing_cap`` is the recovery policy's multiplier (PROBATION 0.25,
+    drawdown and reactivation caps), applied by the caller to its position
+    cap; 1 under the legacy policy. Nothing here is ever raised for futures.
+    """
+    current_time = now or utc_now()
+    drawdown = peak_drawdown(context)
+    audit: dict[str, Any] = {
+        "risk_policy_version": context.risk_policy_version,
+        "lifecycle_state": context.lifecycle_state.strip().upper(),
+        "peak_drawdown_pct": str(drawdown),
+    }
+
+    def blocked(reason: str, **extra: Any) -> EntryProtection:
+        return EntryProtection(reason, drawdown, ZERO, {**audit, **extra})
+
+    if context.agent_status != "active":
+        return blocked("agent_not_active")
+    if context.net_equity_usd <= ZERO:
+        return blocked("no_net_equity")
+    if context.futures_valuation_unavailable:
+        return blocked("futures_valuation_unavailable")
+    lifecycle_reject = _lifecycle_reject(context)
+    if lifecycle_reject is not None:
+        return blocked(lifecycle_reject)
+    if _colony_daily_loss_breached(context):
+        return blocked("colony_daily_loss_guard")
+    drawdown_reject = _drawdown_reject(
+        context, drawdown, autonomous_policy_applies(context)
+    )
+    if drawdown_reject is not None:
+        return blocked(drawdown_reject)
+    cooldown_reject = _cooldown_reject(context, current_time)
+    if cooldown_reject is not None:
+        return blocked(cooldown_reject)
+    exposure_reject, exposure_audit = _colony_exposure_reject(
+        context, added_notional_usd
+    )
+    if exposure_reject is not None:
+        return blocked(exposure_reject, **exposure_audit)
+    combined_reject, combined_audit = _agent_combined_exposure_reject(
+        context, added_notional_usd
+    )
+    audit.update(combined_audit)
+    if combined_reject is not None:
+        return blocked(combined_reject)
+
+    sizing_cap = ONE
+    if context.risk_policy_version == RECOVERY_RISK_POLICY_VERSION:
+        caps = recovery_sizing_caps(context, drawdown)
+        sizing_cap = min(
+            caps["lifecycle_cap"], caps["drawdown_cap"], caps["reactivation_cap"]
+        )
+        audit.update({
+            key: (str(value) if isinstance(value, Decimal) else value)
+            for key, value in caps.items()
+        })
+    audit["sizing_cap"] = str(sizing_cap)
+    return EntryProtection(None, drawdown, sizing_cap, audit)
+
+
 def autonomous_policy_applies(context: RiskContext) -> bool:
     return bool(context.autonomous_trader) or (
         isinstance(context.genome, dict)
@@ -241,12 +458,7 @@ def evaluate_risk(
 ) -> RiskApproval:
     current_time = now or utc_now()
     autonomous = autonomous_policy_applies(context)
-    peak = max(context.peak_net_equity_usd, ZERO)
-    drawdown = (
-        ZERO
-        if peak <= ZERO
-        else max(ZERO, (peak - context.net_equity_usd) / peak)
-    )
+    drawdown = peak_drawdown(context)
 
     def reject(
         reason: str,
@@ -353,40 +565,11 @@ def evaluate_risk(
         context.risk_policy_version == RECOVERY_RISK_POLICY_VERSION
     )
 
-    if recovery_policy:
-        if context.execution_halted:
-            return reject("execution_halted")
-        lifecycle_state = context.lifecycle_state.strip().upper()
-        if lifecycle_state in {"RETIRED", "DEAD"}:
-            return reject("lifecycle_no_new_entry")
-        if lifecycle_state not in {"ACTIVE", "PROBATION"}:
-            return reject("unsupported_lifecycle_state")
+    lifecycle_reject = _lifecycle_reject(context)
+    if lifecycle_reject is not None:
+        return reject(lifecycle_reject)
 
-    colony_start = max(
-        ZERO,
-        context.colony_starting_net_equity_usd,
-    )
-    colony_current = max(
-        ZERO,
-        context.colony_current_net_equity_usd,
-    )
-    colony_daily_loss = max(
-        ZERO,
-        colony_start - colony_current,
-    )
-    colony_daily_loss_pct = (
-        ZERO
-        if colony_start <= ZERO
-        else colony_daily_loss / colony_start
-    )
-    max_colony_daily_loss = max(
-        ZERO,
-        context.colony_max_daily_loss_pct,
-    )
-    if (
-        max_colony_daily_loss > ZERO
-        and colony_daily_loss_pct >= max_colony_daily_loss
-    ):
+    if _colony_daily_loss_breached(context):
         return reject("colony_daily_loss_guard")
 
     # Critic and News event risk are shared AI/News inputs; the autonomous
@@ -412,30 +595,21 @@ def evaluate_risk(
     if confidence < min_confidence and not autonomous:
         return reject("confidence_below_threshold")
 
-    if autonomous:
-        if drawdown >= drawdown_pause_limit(context.genome):
-            return reject("autonomous_policy_drawdown_pause")
-    elif not recovery_policy:
-        max_drawdown = _decimal(
-            context.genome,
-            "max_drawdown_pct",
-            "0.20",
-        )
-        if drawdown >= max_drawdown:
-            return reject("max_drawdown_guard")
+    drawdown_reject = _drawdown_reject(context, drawdown, autonomous)
+    if drawdown_reject is not None:
+        return reject(drawdown_reject)
 
-    cooldown_minutes = int(
-        context.genome.get("cooldown_minutes", 30)
-    )
-    if _cooldown_active(
-        context.last_trade_at,
-        cooldown_minutes,
-        current_time,
-    ):
-        return reject("trade_cooldown")
+    cooldown_reject = _cooldown_reject(context, current_time)
+    if cooldown_reject is not None:
+        return reject(cooldown_reject)
 
     if action != TradeAction.BUY:
         return reject("unsupported_action")
+
+    # P3: an open futures position whose loss cannot be valued would make
+    # the free cash below unknown; a SPOT entry waits (exits never do).
+    if context.futures_valuation_unavailable:
+        return reject("futures_valuation_unavailable")
 
     # A rule-spec genome PAPER runs with its validated exits never adds to an
     # open position: replay enters only when flat, and an add-on would reset
@@ -521,8 +695,11 @@ def evaluate_risk(
     if stop_loss_pct <= ZERO:
         return reject("invalid_stop_loss")
 
+    # max_position_pct applies per underlying asset (P3): the agent's
+    # futures notional on the same asset counts as existing exposure.
     existing_notional = (
         context.position_quantity * context.market_price_usd
+        + max(ZERO, context.same_underlying_futures_notional_usd)
     )
     autonomous_audit: dict[str, Any] | None = None
     if autonomous:
@@ -605,11 +782,11 @@ def evaluate_risk(
         critic_reduced = critic_cap < ONE
 
     if recovery_policy:
-        lifecycle_cap = _lifecycle_cap(context.lifecycle_state)
-        drawdown_cap = _drawdown_cap(drawdown)
-        reactivation_cap, reactivation_stage = _reactivation_cap(
-            context.reactivation_completed_episodes
-        )
+        caps = recovery_sizing_caps(context, drawdown)
+        lifecycle_cap = caps["lifecycle_cap"]
+        drawdown_cap = caps["drawdown_cap"]
+        reactivation_cap = caps["reactivation_cap"]
+        reactivation_stage = caps["reactivation_stage"]
         effective_multiplier = min(
             lifecycle_cap,
             drawdown_cap,
@@ -708,41 +885,25 @@ def evaluate_risk(
             audit_snapshot=audit_snapshot,
         )
 
-    max_colony_exposure = max(
-        ZERO,
-        context.colony_max_total_exposure_pct,
+    exposure_reject, exposure_audit = _colony_exposure_reject(
+        context, approved_notional
     )
-    if max_colony_exposure > ZERO and context.colony_exposure_stale_symbols:
+    if exposure_reject is not None:
         return reject(
-            "colony_exposure_price_stale",
+            exposure_reject,
             requested_notional_usd=base_notional,
-            audit_snapshot={
-                **audit_snapshot,
-                "colony_exposure_stale_symbols": list(
-                    context.colony_exposure_stale_symbols
-                ),
-            },
+            audit_snapshot={**audit_snapshot, **exposure_audit},
         )
-    if max_colony_exposure > ZERO:
-        current_exposure = max(
-            ZERO,
-            context.colony_total_exposure_usd,
+    combined_reject, combined_audit = _agent_combined_exposure_reject(
+        context, approved_notional
+    )
+    audit_snapshot.update(combined_audit)
+    if combined_reject is not None:
+        return reject(
+            combined_reject,
+            requested_notional_usd=base_notional,
+            audit_snapshot=audit_snapshot,
         )
-        allowed_exposure = (
-            colony_current * max_colony_exposure
-        )
-        projected_exposure = (
-            current_exposure + approved_notional
-        )
-        if (
-            colony_current <= ZERO
-            or projected_exposure > allowed_exposure
-        ):
-            return reject(
-                "colony_total_exposure_guard",
-                requested_notional_usd=base_notional,
-                audit_snapshot=audit_snapshot,
-            )
 
     stop_loss_price = (
         context.market_price_usd * (ONE - stop_loss_pct)

@@ -48,6 +48,7 @@ from app.services.learning_analysis_repository import (
     PostgresLearningAnalysisRepository,
 )
 from app.services.paper_activation import paper_action_authorized
+from app.services.paper_capital import account_free_cash_usd, underlying_asset
 from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
     PostgresPaperExperimentRepository,
@@ -550,13 +551,62 @@ def _free_cash_usd(account: dict[str, Any]) -> Decimal:
     reproduction may only use the free part. Without reserved margin this is
     exactly ``cash_balance_usd``.
     """
-    cash = _d(account["cash_balance_usd"])
-    reserved = _d(account.get("reserved_margin_usd"))
-    deficit = _d(account.get("insolvency_deficit_usd"))
-    if reserved > Decimal("0") or deficit > Decimal("0"):
-        # An insolvency deficit is owed before cash backs a new entry.
-        return max(Decimal("0"), cash - reserved - deficit)
-    return cash
+    # One rule for SPOT and FUTURES (app.services.paper_capital); an
+    # insolvency deficit is owed before cash backs a new entry.
+    return account_free_cash_usd(account)
+
+
+async def _agent_futures_capital(
+    *,
+    repository: Any,
+    agent_id: Any,
+    symbol: str,
+    exchange: str,
+) -> dict[str, Any]:
+    """The agent's futures positions as seen by a SPOT entry (P3).
+
+    docs/multi-venue-inventory.md, "Gemensamt kapital och skydd (P3)".
+    Empty (every RiskContext field neutral) for an agent without futures
+    positions, so SPOT is unchanged. An unrealized futures loss reduces the
+    free cash, a gain never adds; a position whose loss cannot be valued
+    blocks the entry; its notional counts toward the same underlying asset's
+    ``max_position_pct`` and toward the agent's SPOT + FUTURES cap.
+    """
+    if not hasattr(repository, "get_futures_position_valuations"):
+        return {}
+    valuations = await repository.get_futures_position_valuations(agent_id)
+    if not valuations:
+        return {}
+    unrealized = Decimal("0")
+    unavailable = False
+    futures_notional = Decimal("0")
+    same_underlying = Decimal("0")
+    asset = underlying_asset(symbol)
+    for valuation in valuations:
+        if valuation.unrealized_pnl_usd is None:
+            unavailable = True
+        else:
+            unrealized += valuation.unrealized_pnl_usd
+        notional = abs(
+            valuation.notional_usd
+            if valuation.notional_usd is not None
+            else valuation.conservative_notional_usd
+        )
+        futures_notional += notional
+        if underlying_asset(valuation.symbol) == asset:
+            same_underlying += notional
+    spot = await repository.get_agent_spot_exposure(agent_id, exchange=exchange)
+    return {
+        "futures_unrealized_pnl_usd": unrealized,
+        "futures_valuation_unavailable": unavailable,
+        "same_underlying_futures_notional_usd": same_underlying,
+        "agent_combined_exposure_usd": (
+            max(Decimal("0"), spot.gross_notional_usd) + futures_notional
+        ),
+        "agent_max_combined_exposure_pct": _d(
+            get_settings().paper_futures_max_combined_exposure_pct
+        ),
+    }
 
 
 async def _risk_context(
@@ -572,8 +622,20 @@ async def _risk_context(
     critic_block_entry: bool = False,
     colony_risk: dict[str, Any] | None = None,
     genome_override: dict[str, Any] | None = None,
+    exchange: str | None = None,
 ) -> tuple[RiskContext, dict[str, Any] | None]:
     account = await repository.get_account(agent["id"])
+    # Entries pass the SPOT exchange; exits never need the futures view.
+    futures_capital = (
+        await _agent_futures_capital(
+            repository=repository,
+            agent_id=agent["id"],
+            symbol=symbol,
+            exchange=exchange,
+        )
+        if exchange is not None
+        else {}
+    )
     position = await repository.get_position(
         agent_id=agent["id"],
         symbol=symbol,
@@ -625,7 +687,12 @@ async def _risk_context(
             peak_net_equity_usd=_d(
                 agent["peak_net_equity_usd"]
             ),
-            cash_balance_usd=_free_cash_usd(account),
+            cash_balance_usd=account_free_cash_usd(
+                account,
+                futures_unrealized_pnl_usd=futures_capital.get(
+                    "futures_unrealized_pnl_usd"
+                ),
+            ),
             position_quantity=quantity,
             market_price_usd=price,
             last_trade_at=last_trade,
@@ -687,6 +754,18 @@ async def _risk_context(
             ),
             market_reference_source=str(
                 (market_reference or {}).get("source") or ""
+            ),
+            futures_valuation_unavailable=bool(
+                futures_capital.get("futures_valuation_unavailable")
+            ),
+            same_underlying_futures_notional_usd=_d(
+                futures_capital.get("same_underlying_futures_notional_usd")
+            ),
+            agent_combined_exposure_usd=_d(
+                futures_capital.get("agent_combined_exposure_usd")
+            ),
+            agent_max_combined_exposure_pct=_d(
+                futures_capital.get("agent_max_combined_exposure_pct")
             ),
         ),
         position,
@@ -1992,6 +2071,7 @@ async def run_once() -> None:
                     agent=agent,
                     symbol=symbol,
                     price=price,
+                    exchange=exchange,
                     market_reference=market_reference,
                     entry_market_reference_max_age_seconds=(
                         settings.entry_market_reference_max_age_seconds

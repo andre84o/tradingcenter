@@ -92,6 +92,11 @@ def settings(**overrides) -> SimpleNamespace:
         okx_futures_max_market_age_seconds=10,
         okx_futures_verified_settle_currency_set=frozenset({"USD", "USDC"}),
         okx_futures_funding_model="periodic",
+        # The colony guards (off in production) and the P2 price-age limit;
+        # the futures add reads the same colony risk snapshot as a SPOT BUY.
+        colony_max_daily_loss_pct=D("0"),
+        colony_max_total_exposure_pct=D("0"),
+        spot_valuation_max_price_age_seconds=120,
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -214,7 +219,12 @@ async def _all(statement: str, params=()) -> list[dict]:
         return await (await conn.execute(statement, params)).fetchall()
 
 
-async def _create_agent(cash: str, net_equity: str, genome: str = "{}") -> str:
+# No cooldown by default: most tests open and add within one fixed clock;
+# the cooldown itself is covered by its own test (P3).
+NO_COOLDOWN = '{"cooldown_minutes": 0}'
+
+
+async def _create_agent(cash: str, net_equity: str, genome: str = NO_COOLDOWN) -> str:
     agent_id = str(uuid4())
     async with await _connect() as conn:
         await conn.execute(
