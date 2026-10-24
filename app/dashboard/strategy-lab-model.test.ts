@@ -23,7 +23,6 @@ import {
   strategyIdeasPath,
   type StrategyIdea,
   archiveSuggested,
-  hasActiveTest,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -207,19 +206,3 @@ test("archiveSuggested: red strategies (not eligible or a red Hub result) that m
   assert.equal(strategiesPath(0, false, 20, true), "/v1/research/strategies?limit=20&offset=0&archived=true");
 });
 
-
-test("hasActiveTest: Strategy Lab polls faster while a test waits or runs", () => {
-  const base = strategy();
-  const withJobs = (statuses: string[], entry: { id: string; status: string } | null = null) => ({
-    ...base,
-    research_hub: { ...base.research_hub, jobs: statuses.map((status, i) => ({
-      id: `j${i}`, status, step: 0, symbols: ["BTC/USD"], test_period: null,
-    })) as typeof base.research_hub.jobs },
-    promotion: { full_validation_offered: false, full_validation_refusals: [], full_validation_entry: entry },
-  });
-  assert.equal(hasActiveTest([withJobs(["completed", "rejected"])]), false);
-  assert.equal(hasActiveTest([withJobs(["completed"]), withJobs(["running"])]), true);
-  assert.equal(hasActiveTest([withJobs(["pending"])]), true);
-  assert.equal(hasActiveTest([withJobs([], { id: "fv", status: "pending" })]), true);
-  assert.equal(hasActiveTest([]), false);
-});

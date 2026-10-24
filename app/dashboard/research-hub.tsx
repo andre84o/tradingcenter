@@ -51,6 +51,7 @@ import {
   profileTests,
   bothTested,
   testTone,
+  startStatus,
   type SymbolTest,
   resetPath,
   resetRequest,
@@ -63,6 +64,9 @@ import {
   HUB_POLL_MS,
   selectedProfile,
   testSymbols,
+  activeJobIds,
+  someJobFinished,
+  notifyTestFinished,
   archiveLineagePath,
   archiveLineageRequest,
   failedCard,
@@ -289,7 +293,11 @@ function StrategyPicker({
                                         {test.symbol.replace("/USD", "")}:{" "}
                                         {test.state === "completed"
                                           ? (short[test.classification ?? ""] ?? test.classification ?? "—")
-                                          : tr.testRunning}
+                                          : test.state === "failed"
+                                            ? tr.testFailed
+                                            : test.state === "pending"
+                                              ? tr.testQueued
+                                              : tr.testRunning}
                                       </Chip>
                                     ))}
                                   </span>
@@ -426,6 +434,15 @@ export function ResearchHub({
     },
     pollMs,
   );
+  // Tell Strategy Lab when a test finished, so it re-reads its library then
+  // (it does not poll). No change to the hub itself.
+  const activeBefore = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!queue.data) return;
+    const now = activeJobIds(queue.data.jobs);
+    if (activeBefore.current && someJobFinished(activeBefore.current, now)) notifyTestFinished();
+    activeBefore.current = now;
+  }, [queue.data]);
   const requestedIds = useMemo(() => {
     const ids = requestedRunNowIds(queue.data?.jobs ?? []);
     askedRunNow.forEach((id) => ids.add(id));
@@ -493,6 +510,8 @@ export function ResearchHub({
     setLinkedProfile(null);
   }, [linkedProfile, profiles.data, tr.link.selected, tr.link.missing]);
   const symbols = testSymbols(profile);
+  // Already started (or partly): no second "Starta test" by mistake.
+  const startCheck = startStatus(profile ? profileTests(queue.data?.batches ?? [], profile.key) : [], symbols);
   // Header notification: built Strategy Lab strategies with no started test.
   const newToTest = useMemo(
     () => newLabStrategies(profiles.data ?? [], jobs.data ?? []),
@@ -640,12 +659,19 @@ export function ResearchHub({
         </div>
         <button
           type="submit"
-          disabled={!profile || symbols.length === 0 || starting}
+          disabled={!profile || symbols.length === 0 || starting || startCheck.state === "started"}
           className="col-span-2 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60 @2xl:col-span-1"
           style={{ background: SAGE.ACCENT }}
         >
-          {starting ? tr.form.starting : tr.form.start}
+          {starting ? tr.form.starting : startCheck.state === "started" ? tr.form.alreadyStarted : tr.form.start}
         </button>
+        {startCheck.state !== "ready" && (
+          <p data-testid="research-hub-started" className="col-span-2 text-xs font-medium @2xl:col-span-4" style={{ color: SAGE.AMBER }}>
+            {startCheck.state === "started"
+              ? fill(tr.form.alreadyStartedHint, { symbols: startCheck.started.join(", ") })
+              : fill(tr.form.partialHint, { started: startCheck.started.join(", "), remaining: startCheck.remaining.join(", ") })}
+          </p>
+        )}
         <p data-testid="research-hub-rules" className="col-span-2 text-xs text-slate-500 @2xl:col-span-4">
           {profile && firstStep
             ? fill(profile.source === "strategy_lab" ? tr.form.labRules : tr.form.rules, {

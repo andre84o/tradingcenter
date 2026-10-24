@@ -392,16 +392,3 @@ export function archiveSuggested(s: Pick<LabStrategy, "archive" | "reusability" 
   return hubOutcomes(s).some((b) => hubOutcomeTone(b.classification) === "neg");
 }
 
-
-/** Strategy Lab re-reads its library by itself (2026-10-24): every minute,
- *  every 20 s while a strategy on the page has a test waiting or running. */
-export const STRATEGY_LAB_POLL_MS = 60_000;
-export const STRATEGY_LAB_POLL_ACTIVE_MS = 20_000;
-
-export function hasActiveTest(strategies: readonly Pick<LabStrategy, "research_hub" | "promotion">[]): boolean {
-  return strategies.some(
-    (s) =>
-      s.research_hub.jobs.some((j) => j.status === "pending" || j.status === "running") ||
-      Boolean(s.promotion?.full_validation_entry),
-  );
-}

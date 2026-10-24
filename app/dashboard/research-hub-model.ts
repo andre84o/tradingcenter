@@ -339,8 +339,31 @@ export function bothTested(tests: readonly SymbolTest[]): boolean {
   return STANDARD_TEST_SYMBOLS.every((s) => tests.some((t) => t.symbol === s && t.state === "completed"));
 }
 
+/** Waiting, running or between blocks: not finished, not failed. */
+export function testActive(test: Pick<SymbolTest, "state">): boolean {
+  return test.state !== "completed" && test.state !== "failed";
+}
+
+/**
+ * What "Starta test" would do for a profile (2026-10-24): every standard
+ * symbol already has an original test that is not failed ("started": the
+ * button is disabled so it is not pressed again by mistake), some do
+ * ("partial": only the others are queued), or none ("ready"). A failed test
+ * may be queued again; the backend decides.
+ */
+export function startStatus(
+  tests: readonly SymbolTest[],
+  symbols: readonly string[],
+): { state: "ready" | "partial" | "started"; started: string[]; remaining: string[] } {
+  const started = symbols.filter((s) => tests.some((t) => t.symbol === s && t.state !== "failed"));
+  const remaining = symbols.filter((s) => !started.includes(s));
+  const state = symbols.length > 0 && remaining.length === 0 ? "started" : started.length > 0 ? "partial" : "ready";
+  return { state, started, remaining };
+}
+
 export function testTone(test: SymbolTest): "pos" | "neg" | "warn" | "neutral" {
-  if (test.state !== "completed") return "neutral";
+  if (test.state === "failed") return "neg";
+  if (testActive(test)) return "warn";
   if (test.classification === "passed") return "pos";
   if (test.classification === "failed" || test.classification === "blocked") return "neg";
   if (test.classification === "incomplete" || !test.classification) return "neutral";
@@ -519,6 +542,27 @@ export const STRATEGY_LAB_BUILT_EVENT = "strategy-lab:built";
 
 export function notifyStrategyLabBuilt(): void {
   window.dispatchEvent(new Event(STRATEGY_LAB_BUILT_EVENT));
+}
+
+/** A queue job finished (the Research Hub saw it leave pending/running):
+ *  Strategy Lab re-reads its library then, instead of polling. */
+export const TEST_FINISHED_EVENT = "research-hub:test-finished";
+
+export function notifyTestFinished(): void {
+  window.dispatchEvent(new Event(TEST_FINISHED_EVENT));
+}
+
+const ACTIVE_JOB = new Set(["pending", "running"]);
+
+/** Ids of the jobs that are waiting or running now. */
+export function activeJobIds(jobs: readonly Pick<HubJob, "id" | "status">[]): Set<string> {
+  return new Set(jobs.filter((j) => ACTIVE_JOB.has(j.status)).map((j) => j.id));
+}
+
+/** Whether a job that was waiting or running before has finished (or gone). */
+export function someJobFinished(before: ReadonlySet<string>, now: ReadonlySet<string>): boolean {
+  for (const id of before) if (!now.has(id)) return true;
+  return false;
 }
 
 export function openInResearchHub(target: HubTarget): void {

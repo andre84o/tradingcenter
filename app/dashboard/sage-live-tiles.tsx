@@ -24,9 +24,6 @@ import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
-  hasActiveTest,
-  STRATEGY_LAB_POLL_ACTIVE_MS,
-  STRATEGY_LAB_POLL_MS,
   archivePath,
   archiveSuggested,
   unarchivePath,
@@ -57,7 +54,7 @@ import {
   type LabRun,
   type LabStrategy,
 } from "./strategy-lab-model";
-import { openInResearchHub } from "./research-hub-model";
+import { TEST_FINISHED_EVENT, openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
@@ -1627,25 +1624,24 @@ export function StrategyLabTile({
   // The library lists tested strategies only; never-tested research ideas
   // have their own view (GET /v1/research/strategy-ideas).
   const [labView, setLabView] = useState<"tested" | "ideas" | "archived">("tested");
-  // Re-read by itself, so finished tests show their new figures, graph and
-  // Research Hub outcome without a page reload; faster while a test runs.
-  const [labPollMs, setLabPollMs] = useState(STRATEGY_LAB_POLL_MS);
-  const strategies = useLoad(
-    [apiUrl, labOffset, labView],
-    async (getToken, force) => {
-      const token = await getToken();
-      return apiGet<LabPage>(
-        apiUrl,
-        strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived"),
-        token,
-        force,
-      );
-    },
-    labView === "ideas" ? undefined : labPollMs,
-  );
+  const strategies = useLoad([apiUrl, labOffset, labView], async (getToken, force) => {
+    const token = await getToken();
+    return apiGet<LabPage>(
+      apiUrl,
+      strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived"),
+      token,
+      force,
+    );
+  });
+  // No polling: re-read when the Research Hub sees a test finish, so its
+  // new figures, graph and outcome show up then.
+  const reloadStrategies = useRef(strategies.reload);
+  reloadStrategies.current = strategies.reload;
   useEffect(() => {
-    setLabPollMs(hasActiveTest(strategies.data?.strategies ?? []) ? STRATEGY_LAB_POLL_ACTIVE_MS : STRATEGY_LAB_POLL_MS);
-  }, [strategies.data]);
+    const reload = () => reloadStrategies.current();
+    window.addEventListener(TEST_FINISHED_EVENT, reload);
+    return () => window.removeEventListener(TEST_FINISHED_EVENT, reload);
+  }, []);
   const archiveToken = useToken();
   const [archiveDialog, askArchive] = useDialog();
   const [archiveMessage, setArchiveMessage] = useState<string | null>(null);

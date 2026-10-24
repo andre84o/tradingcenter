@@ -1834,7 +1834,11 @@ the semi-automatic test loop:
   and those names. Each row also shows the original (generation-0) BTC/USD
   and ETH/USD test of that profile as chips with their outcome, and "✓ BTC
   och ETH testade" once both finished (`profileTests`, `bothTested`, from the
-  batches the hub already loads; 2026-10-24). Batch cards and their popup show the profile key under
+  batches the hub already loads; 2026-10-24). A waiting test shows "i kön", a
+  running one "pågår" (yellow), a failed one "misslyckades" (red). Once every
+  standard symbol of the chosen strategy has an original test that is not
+  failed, "Starta test" is disabled as "Redan startad" with a hint; when only
+  one is, the form says that only the other is queued (`startStatus`). Batch cards and their popup show the profile key under
   the label, so the same strategy can be found by any of its three names;
   Escape or a click outside closes it), since the
   list and the Strategy Lab names are long. The
@@ -2714,7 +2718,7 @@ forskning", from `GET /v1/research/strategy-ideas?limit=100&offset=0`
 newest first, with their research source, status, rejection reason and
 required features, and the same `deletion` field as the library). The
 dashboard groups them by source (`ideasBySource`) and says why each is not
-tested (`ideaReason`). The library re-reads itself (2026-10-24): every 60 s, every 20 s while a strategy on the page has a Research Hub job waiting or running or a full validation queued (`hasActiveTest`), so a finished test shows its new figures, graph and outcome without a page reload; the ideas view does not poll.
+tested (`ideaReason`). The library does not poll: it re-reads when the Research Hub (which already polls the queue) sees a job leave pending/running (`someJobFinished`, window event `research-hub:test-finished`, 2026-10-24), so a finished test shows its new figures, graph and outcome without a page reload.
 One request returns the page's strategies, all their runs and windows in
 four SQL queries whatever the page size (identities, candidates with their
 research source, latest Challenger, Promotion Gate decision, PAPER

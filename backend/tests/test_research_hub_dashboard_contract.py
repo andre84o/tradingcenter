@@ -54,7 +54,7 @@ def test_start_only_appends_to_the_queue():
     main = _read("backend/app/main.py")
     assert 'HUB_QUEUE_PATH = "/v1/research/queue"' in model
     assert "startRequest(profile.key, await requireAccessToken(supabase))" in hub
-    assert re.search(r'<button\s+type="submit"\s+disabled=\{!profile \|\| symbols.length === 0 \|\| starting\}', hub)
+    assert re.search(r'<button\s+type="submit"\s+disabled=\{!profile \|\| symbols.length === 0 \|\| starting \|\| startCheck.state === "started"\}', hub)
     assert '@protected_api.post("/research/queue")' in main
     assert '@protected_api.get("/research/queue")' in main
     assert '@protected_api.get("/research/profiles")' in main
@@ -112,7 +112,8 @@ def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
     # Approving closes the modal and shows the queued entry.
     assert "closeDetail();\n            setToast(" in hub
     assert hub.count("fetch(") == 1
-    assert hub.count("await send(") == 4
+    # start, run-now, approve, delete and "Arkivera alla underkända" (2026-10-24).
+    assert hub.count("await send(") == 5
 
 
 def test_failed_or_skipped_jobs_can_run_again_or_be_removed():
