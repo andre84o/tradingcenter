@@ -2713,7 +2713,13 @@ newest generation (`fullValidationOffer`: that candidate's newest generation
 loaded; "queued" while a `candidate_validation` job waits or runs, from the
 `kind` and `candidate_id` that `GET /v1/research/queue` now returns per
 job). It calls the same API, so the backend refuses what Strategy Lab
-refuses (for example `paper_incompatible:*`), shown as text.
+refuses (for example `paper_incompatible:*`). The queue cannot know that
+refusal in advance, so the 409 is shown in the full-validation box itself,
+where the button was (2026-10-25; before, it only reached the error line at
+the bottom of the popup, off screen on a phone, and the button seemed to do
+nothing): "Stöds inte i PAPER än" with what PAPER lacks written out when
+`paper_incompatible:*` codes are the only refusals, otherwise the list of
+reasons.
 
 When `paper_incompatible:*` codes are the only refusals (the Research Hub
 tests passed, only PAPER support is missing), Strategy Lab shows in place of

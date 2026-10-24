@@ -30,7 +30,7 @@ import {
   ResearchAnalysisPanel,
 } from "./research-analysis";
 import { analysisState } from "./research-analysis-model";
-import { challengerReasonText, fullValidationPath } from "./strategy-lab-model";
+import { challengerReasonText, fullValidationPath, paperOnlyBlockers } from "./strategy-lab-model";
 import {
   approvePath,
   approveRequest,
@@ -267,6 +267,10 @@ export function BatchDetail({
   const b = card.batches.find((x) => x.batch_id === batchId) ?? card.latest;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The API's refusal of "Kör full validering", shown in the box itself:
+  // the queue cannot tell that PAPER will refuse the strategy, and the
+  // general error line at the bottom of the popup is off screen on a phone.
+  const [fvRefusals, setFvRefusals] = useState<string[] | null>(null);
   const date = (v: string) => new Date(v).toLocaleDateString(locale);
   const parent = card.batches.find((x) => x.batch_id === b.parent_batch_id) ?? null;
 
@@ -376,20 +380,59 @@ export function BatchDetail({
             style={{ borderColor: SAGE.BORDER, background: "#f2f7f3" }}
           >
             <Label>{cp.title}</Label>
-            {offer.state === "offered" && (
+            {offer.state === "offered" && fvRefusals === null && (
               <button
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  void act(fullValidationPath(offer.candidateId), fullValidationRequest, (res) =>
-                    fill(cp.queuedNow, { entry: (res as { entry: { id: string } }).entry.id }),
-                  )
-                }
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const res = (await send(
+                      `${apiUrl}${fullValidationPath(offer.candidateId)}`,
+                      fullValidationRequest(await requireAccessToken(supabase)),
+                    )) as { entry: { id: string } };
+                    onChanged(fill(cp.queuedNow, { entry: res.entry.id }));
+                  } catch (err) {
+                    if (err instanceof Refused) setFvRefusals(err.refusals);
+                    else setError(err instanceof Error ? err.message : String(err));
+                    setBusy(false);
+                  }
+                }}
                 className="mt-1 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
                 style={{ background: SAGE.ACCENT }}
               >
                 {busy ? cp.running : cp.runFull}
               </button>
+            )}
+            {offer.state === "offered" && fvRefusals !== null && paperOnlyBlockers(fvRefusals) !== null && (
+              // Only PAPER stops it (as in Strategy Lab); what it lacks is
+              // written out too, since a phone has no tooltip.
+              <div className="mt-1">
+                <span
+                  className="inline-block rounded-lg px-3 py-1.5 text-sm font-medium"
+                  style={{ background: "#f7f0df", color: SAGE.AMBER }}
+                >
+                  {cp.paperBlocked}
+                </span>
+                {paperOnlyBlockers(fvRefusals)!.length > 0 && (
+                  <p className="mt-1 break-words text-xs text-slate-600">
+                    {fill(cp.paperMissing, { v: paperOnlyBlockers(fvRefusals)!.join(", ") })}
+                  </p>
+                )}
+              </div>
+            )}
+            {offer.state === "offered" && fvRefusals !== null && paperOnlyBlockers(fvRefusals) === null && (
+              <div className="mt-1 text-xs text-slate-600">
+                <p>{cp.notOffered}</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {fvRefusals.map((code) => (
+                    <li key={code} title={code}>
+                      {challengerReasonText(code, cp.reasons as Record<string, string>, outcome)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {offer.state === "queued" && (
               <p className="mt-1 text-slate-700">
