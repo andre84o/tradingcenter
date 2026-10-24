@@ -19,6 +19,10 @@ from app.services import agent_advisor_issue_sync as sync_module
 from app.services.agent_advisor_issue_sync import refresh_pull_request, run_advisor_issue_sync_once
 
 from test_agent_advisor_issue_api import _client, _issue, _settings, _store
+# _client overrides authentication; its module's autouse fixture clears the
+# override after each test and must run here too, or the override leaks into
+# later tests on the same xdist worker (test_api_auth).
+from test_agent_advisor_issue_api import _clear_overrides  # noqa: F401
 from test_agent_advisor_issues import UNHEALTHY, WORKER, _finding, _report
 
 T0 = datetime.now(timezone.utc).replace(microsecond=0)
