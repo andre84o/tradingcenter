@@ -15,7 +15,10 @@ cursor the caller passes in. Two stages:
   (``risk.evaluate_entry_protections``: daily loss, drawdown, cooldown,
   PROBATION and the recovery sizing caps, colony exposure) plus
   ``max_position_pct`` per underlying asset across SPOT and FUTURES. Agent
-  #1's fixed policy has no futures sizing, so her adds are refused.
+  #1's fixed policy has no futures sizing, so her adds are refused. P4 adds
+  the market-risk caps (``FuturesMarketLimits``): spread, slippage of the
+  planned fills against the mid, the funding rate the position's side would
+  pay, and the distance from mark to the liquidation price.
 
 Risk-reducing operations (REDUCE, CLOSE, liquidation) always pass both
 stages: a revoked permission, a disabled flag, a halted or paused agent
@@ -36,7 +39,9 @@ from typing import Any, Mapping, Sequence
 from app.domain.trading import (
     ADDING_EFFECTS,
     MarketType,
+    OrderSide,
     PositionEffect,
+    PositionSide,
 )
 from app.services.futures_paper_types import (
     ExecutionPlan,
@@ -71,6 +76,138 @@ ONE = Decimal("1")
 # Same genome key and default as the SPOT Risk Guard (app.services.risk).
 MAX_POSITION_PCT_KEY = "max_position_pct"
 MAX_POSITION_PCT_DEFAULT = "0.20"
+
+
+BPS = Decimal("10000")
+
+
+@dataclass(frozen=True)
+class FuturesMarketLimits:
+    """P4 market-risk caps on a futures add (owner's decision 2026-10-24).
+
+    The defaults are the decided values; settings may only tighten them
+    (``Settings`` validation).
+    """
+
+    max_spread_bps: Decimal = Decimal("10")
+    max_slippage_bps: Decimal = Decimal("20")
+    max_paying_funding_rate: Decimal = Decimal("0.001")
+    min_liquidation_distance_pct: Decimal = Decimal("0.15")
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> "FuturesMarketLimits":
+        defaults = cls()
+
+        def dec(name: str, default: Decimal) -> Decimal:
+            value = getattr(settings, name, None)
+            return default if value is None else Decimal(str(value))
+
+        return cls(
+            max_spread_bps=dec(
+                "paper_futures_max_spread_bps", defaults.max_spread_bps
+            ),
+            max_slippage_bps=dec(
+                "paper_futures_max_slippage_bps", defaults.max_slippage_bps
+            ),
+            max_paying_funding_rate=dec(
+                "paper_futures_max_paying_funding_rate",
+                defaults.max_paying_funding_rate,
+            ),
+            min_liquidation_distance_pct=dec(
+                "paper_futures_min_liquidation_distance_pct",
+                defaults.min_liquidation_distance_pct,
+            ),
+        )
+
+    def snapshot(self) -> dict[str, str]:
+        return {
+            "max_spread_bps": str(self.max_spread_bps),
+            "max_slippage_bps": str(self.max_slippage_bps),
+            "max_paying_funding_rate": str(self.max_paying_funding_rate),
+            "min_liquidation_distance_pct": str(
+                self.min_liquidation_distance_pct
+            ),
+        }
+
+
+def evaluate_market_risk(
+    *,
+    plan: ExecutionPlan,
+    inputs: FuturesMarketInputs | None,
+    limits: FuturesMarketLimits,
+) -> tuple[str | None, dict[str, Any]]:
+    """Spread, slippage, funding and liquidation distance of an add (P4).
+
+    Returns ``(reject_code, audit)``. Every value comes from the same market
+    inputs and fills the plan was computed from; a missing value fails the
+    add closed, nothing is assumed.
+    """
+    audit: dict[str, Any] = {"limits": limits.snapshot()}
+    market = inputs.market if inputs is not None else None
+    if market is None or market.bid_price is None or market.ask_price is None:
+        return RejectCode.MARKET_MISSING, audit
+    bid, ask = market.bid_price, market.ask_price
+    mid = (bid + ask) / 2
+    if bid <= ZERO or ask < bid or mid <= ZERO:
+        return RejectCode.MARKET_MISSING, audit
+    spread_bps = (ask - bid) / mid * BPS
+    audit["spread_bps"] = str(spread_bps)
+    if spread_bps > limits.max_spread_bps:
+        return RejectCode.SPREAD_CAP, audit
+
+    filled = sum((fill.contracts for fill in plan.fills), ZERO)
+    if filled <= ZERO:
+        return RejectCode.NO_LIQUIDITY, audit
+    vwap = (
+        sum((fill.price_native * fill.contracts for fill in plan.fills), ZERO)
+        / filled
+    )
+    buys = OrderSide(plan.order_side) is OrderSide.BUY
+    slippage_bps = ((vwap - mid) if buys else (mid - vwap)) / mid * BPS
+    audit["average_fill_price_native"] = str(vwap)
+    audit["slippage_bps"] = str(slippage_bps)
+    if slippage_bps > limits.max_slippage_bps:
+        return RejectCode.SLIPPAGE_CAP, audit
+
+    side = PositionSide(plan.position_after.side)
+    if inputs.funding_model is FundingModel.PERIODIC_VERIFIED:
+        rate = market.funding.rate
+        audit["funding_rate"] = str(rate) if rate is not None else None
+        if rate is None:
+            # no_rate_published is not "no funding".
+            return RejectCode.FUNDING_RATE_UNKNOWN, audit
+        pays = rate > ZERO if side is PositionSide.LONG else rate < ZERO
+        audit["funding_paid_by_side"] = pays
+        if pays and abs(rate) > limits.max_paying_funding_rate:
+            return RejectCode.FUNDING_RATE_CAP, audit
+
+    mark = market.mark_price
+    liquidation = plan.position_after.liquidation_price_native
+    audit["mark_price"] = str(mark)
+    audit["liquidation_price_native"] = (
+        str(liquidation) if liquidation is not None else None
+    )
+    if mark is None or mark <= ZERO:
+        return RejectCode.LIQUIDATION_PENDING, audit
+    if liquidation is None:
+        # The model leaves no price only for a LONG whose margin covers the
+        # whole notional (leverage <= 1: it cannot be liquidated). Anything
+        # else is an unknown distance and fails closed.
+        if not (
+            side is PositionSide.LONG and plan.position_after.leverage <= ONE
+        ):
+            return RejectCode.LIQUIDATION_PENDING, audit
+        distance = ONE
+    else:
+        distance = (
+            (mark - liquidation) / mark
+            if side is PositionSide.LONG
+            else (liquidation - mark) / mark
+        )
+    audit["liquidation_distance_pct"] = str(distance)
+    if distance < limits.min_liquidation_distance_pct:
+        return RejectCode.LIQUIDATION_PENDING, audit
+    return None, audit
 
 
 def genome_max_position_pct(genome: Mapping[str, Any] | None) -> Decimal:
@@ -381,6 +518,7 @@ def evaluate_futures_plan(
     futures_unrealized_pnl_usd: Decimal | None = None,
     entry_context: RiskContext | None = None,
     now: datetime | None = None,
+    market_limits: FuturesMarketLimits | None = None,
 ) -> RiskDecision:
     """Caps on a computed plan, from the locked account and positions.
 
@@ -473,6 +611,16 @@ def evaluate_futures_plan(
     snapshot["entry_protections"] = protection.audit
     if not protection.allowed:
         return decide(False, str(protection.reason))
+
+    # P4: market-risk caps on the planned fills.
+    if market_limits is None:
+        return decide(False, RejectCode.MARKET_LIMITS_MISSING)
+    market_reject, market_audit = evaluate_market_risk(
+        plan=plan, inputs=inputs, limits=market_limits
+    )
+    snapshot["market_risk"] = market_audit
+    if market_reject is not None:
+        return decide(False, str(market_reject))
 
     permission = evaluate_trading_permission(
         permissions,

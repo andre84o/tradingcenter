@@ -729,6 +729,35 @@ def test_futures_add_waits_for_the_agents_cooldown():
     run(body)
 
 
+def test_approved_risk_evaluation_is_stored_with_the_order():
+    """P4: the approved Risk Guard decision (pre-trade, plan caps, entry
+    protections and market risk) is stored on the order's submitted event."""
+
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        result = await world.run(inst, LONG, OPEN, "20", leverage="2")
+        assert result.status == "filled"
+        event = await _one(
+            """
+            select e.details as payload
+              from public.execution_order_events e
+              join public.execution_orders o on o.id = e.order_id
+             where o.agent_id = %s and e.status = 'submitted'
+            """,
+            (world.agent_id,),
+        )
+        guard = event["payload"]["risk"]["risk_guard"]
+        assert guard["approved"] is True
+        assert guard["pre_trade"]["stage"] == "pre_trade"
+        assert guard["plan"]["stage"] == "plan"
+        assert "limits" in guard["plan"]["market_risk"]
+        assert "sizing_cap" in guard["plan"]["entry_protections"]
+        await world.clean()
+
+    run(body)
+
+
 # 4. Margin and exposure caps -------------------------------------------------------
 
 

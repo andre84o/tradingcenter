@@ -427,6 +427,12 @@ class Settings(BaseSettings):
     # Gross SPOT + FUTURES notional (at mark) <= net equity x this. It can
     # only tighten today's 100 %; leverage never enlarges exposure.
     paper_futures_max_combined_exposure_pct: Decimal = Decimal("1.0")
+    # P4 market-risk caps on futures adds (owner's decision 2026-10-24); each
+    # can only be tightened by the environment, never loosened.
+    paper_futures_max_spread_bps: Decimal = Decimal("10")
+    paper_futures_max_slippage_bps: Decimal = Decimal("20")
+    paper_futures_max_paying_funding_rate: Decimal = Decimal("0.001")
+    paper_futures_min_liquidation_distance_pct: Decimal = Decimal("0.15")
 
     def ai_provider_budget_limits(
         self,
@@ -1710,6 +1716,29 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT must be > 0 and <= 1"
+            )
+        # P4 caps: the decided value is the loosest allowed.
+        for name, low, high in (
+            ("paper_futures_max_spread_bps", Decimal("0"), Decimal("10")),
+            ("paper_futures_max_slippage_bps", Decimal("0"), Decimal("20")),
+        ):
+            if not low < getattr(self, name) <= high:
+                raise ValueError(f"{name.upper()} must be > {low} and <= {high}")
+        if not (
+            Decimal("0")
+            <= self.paper_futures_max_paying_funding_rate
+            <= Decimal("0.001")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MAX_PAYING_FUNDING_RATE must be between 0 and 0.001"
+            )
+        if not (
+            Decimal("0.15")
+            <= self.paper_futures_min_liquidation_distance_pct
+            < Decimal("1")
+        ):
+            raise ValueError(
+                "PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT must be >= 0.15 and < 1"
             )
         if self.paper_futures_execution_enabled:
             if (

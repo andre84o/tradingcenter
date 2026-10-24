@@ -560,9 +560,11 @@ These intentionally still count futures rows:
 - **IOC partial fills**: what the book cannot fill is cancelled, never left
   resting. The order goes `submitted -> partially_filled -> cancelled`
   (`ioc_remainder_not_filled`); a full fill goes `submitted -> filled`.
-- **Top-of-book fallback**: with no order book, one fill at the fresh ask/bid
-  with slippage, for the full size, when `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL`
-  is true; otherwise `no_liquidity`.
+- **Top-of-book fallback**: for a REDUCE or CLOSE with no usable order book,
+  one fill at the fresh ask/bid with slippage, for the full size, when
+  `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL` is true. Since P4 (owner's decision
+  2026-10-24) an add never uses it: without a fresh order book an add is
+  `no_liquidity`.
 - **`LIMIT_IOC`**: fills only at levels at or better than the limit (on the
   tick), never worse than the limit; a non-marketable limit is refused
   (`resting_limit_orders_not_simulated`).
@@ -571,8 +573,8 @@ These intentionally still count futures rows:
   `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS` (120 s) with
   `PAPER_FUTURES_REDUCE_FALLBACK_SLIPPAGE_BPS` (25 bps), else
   `reduce_price_unavailable`. A price is never invented.
-- **Adds** need a usable market (`assess_market_quality`) and a fresh book
-  or, when allowed, the fresh top of book.
+- **Adds** need a usable market (`assess_market_quality`) and a fresh order
+  book with depth.
 - **Fees**: every simulated fill is a taker fill. The fee math supports maker
   fills and a negative maker rate (rebate), but the simulator never produces
   one (no resting orders). Fees are required for **every** fill, reduces
@@ -639,6 +641,20 @@ account and positions), in this order:
 9. combined gross exposure: SPOT notional + |other futures notional at mark|
    + resulting position notional <= net equity x
    `PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT` (`combined_exposure_cap`).
+
+Since P4 the plan stage also applies the market-risk caps
+(`FuturesMarketLimits`, `evaluate_market_risk`, right after the entry
+protections; `market_limits_missing` without them): spread <= 10 bps
+(`spread_above_cap`), planned average fill vs mid <= 20 bps
+(`slippage_above_cap`), the funding rate the position's side pays <= 0.1 %
+per period (`funding_rate_above_cap`; a `periodic_verified` model without a
+published rate is `funding_rate_unknown`) and the liquidation price at least
+15 % from mark (`position_below_maintenance_margin`; an unknown price fails
+closed except for a LONG at leverage <= 1, which cannot be liquidated). The
+approved decision (pre-trade, plan, entry protections, market risk) is
+stored on the order's `submitted` event under `risk.risk_guard`. Contract and
+values: `docs/multi-venue-inventory.md`, "Marknadsrisk på futures-ökningar
+(P4)".
 
 The combined cap is checked on futures adds. A SPOT buy is bounded by the
 existing colony total-exposure cap, whose `colony_total_exposure_usd` now
@@ -823,7 +839,11 @@ by this change. Validated at startup (`Settings._validate_paper_futures_executio
 | `PAPER_FUTURES_FX_MAX_AGE_SECONDS` | `30` | > 0, <= 86400. FX age for adds and funding. |
 | `PAPER_FUTURES_FUNDING_MARK_MAX_GAP_SECONDS` | `300` | > 0, <= 86400. |
 | `PAPER_FUTURES_LIQUIDATION_FEE_RATE` | `0` | 0..0.05. |
-| `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL` | `true` | Top-of-book fill when no order book is available. |
+| `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL` | `true` | Top-of-book fill for a reduce or close when no order book is available. Adds always need a book (P4). |
+| `PAPER_FUTURES_MAX_SPREAD_BPS` | `10` | > 0, <= 10 (P4; can only tighten). |
+| `PAPER_FUTURES_MAX_SLIPPAGE_BPS` | `20` | > 0, <= 20: planned average fill vs mid, against the trader. |
+| `PAPER_FUTURES_MAX_PAYING_FUNDING_RATE` | `0.001` | 0..0.001 per funding period, for the side that pays. |
+| `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT` | `0.15` | >= 0.15, < 1: liquidation price vs mark after the add. |
 | `PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT` | `1.0` | > 0, <= 1. Can only tighten; leverage never enlarges exposure. |
 
 Enabling the flag does not let any agent trade futures: that also needs an
@@ -849,8 +869,8 @@ funding model and settle currency, and a caller, which phase C does not have.
   close only within 7 days of it (`FUNDING_SETTLEMENT_LOOKBACK_DAYS`).
 - No resting orders: every simulated fill is taker; `LIMIT_IOC` only.
 - Book depth is the 5-level snapshot the worker/provider reads; size beyond
-  it is not filled. The top-of-book fallback fills the full size at one
-  price.
+  it is not filled. The top-of-book fallback (reduces only) fills the full
+  size at one price.
 - Fee rates are operator settings, not read per order from OKX; no VIP
   tiers.
 - Maintenance-margin tiers, contract terms and leverage limits come from the
