@@ -64,6 +64,16 @@ All of this lives in `backend/tests/conftest.py`:
    not depend on the length (rule 5), and caching only where the result is
    identical (rule 3).
 
+## VPS
+
+Nothing to do on the VPS for this. The parallel run, the shards and the
+test helpers change only CI and test code. Releases install the backend
+without the dev extras (`pip install "$BACKEND"` in
+`deploy/tradingcenter-deploy`, `pip install -e "$BACKEND_DIR"` in
+`deploy/bootstrap-vps.sh`), so `pytest-xdist` never reaches a release.
+`deploy/setup-research-learning.sh` installs `.[dev]` and would add it to
+that venv on a rerun, which is harmless.
+
 ## Other workflows
 
 The Capability Center repair workflow (`capability-repair-agent.yml`,

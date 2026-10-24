@@ -32,6 +32,14 @@ after diagnosing blockers. This only guards database position increases. It
 does not pause calculations, signal generation, external venues, or any
 unverified write path bypassing `paper_positions`.
 
+An entry refused by the pause is not retried. The colony cycle that
+tried to write it fails (`agent_cycles.status = 'failed'`,
+`ColonyRepositoryError: … PAPER_ENTRY_PAUSED`), and no `execution_orders`
+or `trades` row is written even though Risk Guard approved it; the signal
+is gone when the pause is lifted. Observed 2026-10-22 16:06 and 16:08 CEST
+for `balanced-day` (two approved ETH/USD entries during the release pause,
+lifted 16:30:45). Keep the pause as short as the release allows.
+
 To resume, only after the release is healthy:
 
 ```sql
