@@ -80,6 +80,9 @@ export type HubJob = {
   finished_at?: string | null;
   current_step?: string | null;
   error?: { step?: string | null; reason?: string | null; returncode?: number | null } | null;
+  /** "candidate_validation": a full candidate validation (absent otherwise). */
+  kind?: string | null;
+  candidate_id?: string | null;
   missing_data?: string[] | null;
   parameter_overrides?: Record<string, string> | null;
   /** The job whose approved AI proposal queued this one (next test step). */
@@ -267,6 +270,45 @@ export function selectedProfile(profiles: HubProfile[], key: string): HubProfile
  */
 export const STANDARD_TEST_SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
 
+/**
+ * "Kör full validering" on a Research Hub test (same API and rules as
+ * Strategy Lab's "Vägen till Challenger"; the backend re-checks, e.g. that
+ * PAPER can run the strategy): offered when the candidate's newest
+ * generation finished and passed on BTC/USD and ETH/USD, "queued" while a
+ * full validation of it waits or runs.
+ */
+export type FullValidationOffer =
+  | { state: "none" }
+  | { state: "queued"; entry: { id: string; status: string } }
+  | { state: "offered"; candidateId: string }
+  | { state: "not_passed"; results: { symbol: string; classification: string | null; state: string }[] };
+
+export function fullValidationOffer(
+  batches: readonly Pick<HubBatch, "candidate_id" | "generation" | "symbol" | "state" | "development">[],
+  jobs: readonly { kind?: string | null; candidate_id?: string | null; status: string; id: string }[],
+  candidateId: string | null | undefined,
+): FullValidationOffer {
+  if (!candidateId) return { state: "none" };
+  const active = jobs.find(
+    (j) => j.kind === "candidate_validation" && j.candidate_id === candidateId && (j.status === "pending" || j.status === "running"),
+  );
+  if (active) return { state: "queued", entry: { id: active.id, status: active.status } };
+  const mine = batches.filter((b) => b.candidate_id === candidateId);
+  if (mine.length === 0) return { state: "none" };
+  const newest = Math.max(...mine.map((b) => b.generation));
+  const results = STANDARD_TEST_SYMBOLS.map((symbol) => {
+    const batch = mine.filter((b) => b.generation === newest && b.symbol === symbol).at(-1);
+    return {
+      symbol,
+      state: batch?.state ?? "missing",
+      classification: batch?.development?.evidence?.classification ?? null,
+    };
+  });
+  return results.every((r) => r.state === "completed" && r.classification === "passed")
+    ? { state: "offered", candidateId }
+    : { state: "not_passed", results };
+}
+
 /** One symbol's original (generation 0) Research Hub test of a profile. */
 export type SymbolTest = { symbol: string; state: string; classification: string | null };
 
@@ -439,6 +481,11 @@ export function runNowRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
 
+/** POST …/strategies/{id}/full-validation (it only queues; the Test-Robot runs it). */
+export function fullValidationRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
+}
+
 export function approveRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
@@ -569,6 +616,8 @@ export type BatchGeneration = {
 
 export type HubBatch = {
   batch_id: string;
+  /** The candidate the batch tested (its generation's version); absent on older APIs. */
+  candidate_id?: string | null;
   generation: number;
   lineage_root: string;
   parent_batch_id: string | null;

@@ -29,6 +29,7 @@ import {
   ResearchAnalysisPanel,
 } from "./research-analysis";
 import { analysisState } from "./research-analysis-model";
+import { challengerReasonText, fullValidationPath } from "./strategy-lab-model";
 import {
   approvePath,
   approveRequest,
@@ -40,6 +41,8 @@ import {
   classificationTone,
   declinePath,
   declineRequest,
+  fullValidationOffer,
+  fullValidationRequest,
   resetPath,
   resetRequest,
   runNowPath,
@@ -48,6 +51,7 @@ import {
   resettableBlocks,
   type BatchBlockMetrics,
   type HubBatch,
+  type HubJob,
   type JobTone,
   type LineageCard,
   type RunNowView,
@@ -55,11 +59,22 @@ import {
 
 const DOT: Record<JobTone, string> = { warn: SAGE.AMBER, pos: SAGE.POS, neg: SAGE.NEG, neutral: "#94a3b8" };
 
+/** A refusal list from the backend (409 {detail: {refusals}}), kept as codes. */
+class Refused extends Error {
+  constructor(readonly refusals: string[]) {
+    super(refusals.join(", "));
+  }
+}
+
 async function send(url: string, init: RequestInit): Promise<unknown> {
   const res = await fetch(url, init);
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new Error(body?.detail ? String(body.detail) : `HTTP ${res.status}`);
+    const detail = body?.detail;
+    if (detail && typeof detail === "object" && Array.isArray(detail.refusals)) {
+      throw new Refused(detail.refusals.map(String));
+    }
+    throw new Error(detail ? String(detail) : `HTTP ${res.status}`);
   }
   return res.json();
 }
@@ -220,15 +235,22 @@ export function BatchDetail({
   initialBatchId,
   onChanged,
   onClose,
+  allBatches = [],
+  jobs = [],
 }: {
   apiUrl: string;
   card: LineageCard;
   initialBatchId: string | null;
   onChanged: (message: string) => void;
   onClose: () => void;
+  /** Every batch of the queue: the other symbol's test lives on another card. */
+  allBatches?: HubBatch[];
+  jobs?: HubJob[];
 }) {
   const t = useT();
   const tr = t.researchHub;
+  const cp = t.lab.strategy.challengerPath;
+  const outcome = t.lab.strategy.hubOutcome.short as Record<string, string>;
   const locale = useDateLocale();
   const supabase = useMemo(() => createClient(), []);
   const [batchId, setBatchId] = useState<string | null>(initialBatchId);
@@ -245,10 +267,20 @@ export function BatchDetail({
       const res = await send(`${apiUrl}${url}`, init(await requireAccessToken(supabase)));
       onChanged(message(res));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(
+        err instanceof Refused
+          ? err.refusals.map((code) => challengerReasonText(code, cp.reasons as Record<string, string>, outcome)).join(" · ")
+          : err instanceof Error
+            ? err.message
+            : String(err),
+      );
       setBusy(false);
     }
   };
+  // "Kör full validering" from the Research Hub (same API and rules as
+  // Strategy Lab's "Vägen till Challenger"); only on the newest generation.
+  const isNewest = b.batch_id === card.latest.batch_id;
+  const offer = isNewest ? fullValidationOffer(allBatches, jobs, b.candidate_id) : { state: "none" as const };
 
   const dev = b.development;
   const devBlocks = dev.blocks.join("–");
@@ -302,6 +334,52 @@ export function BatchDetail({
       )}
 
       <div className="sage-scroll mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto">
+        {/* Vägen till Challenger: the next step once BTC and ETH both passed. */}
+        {offer.state !== "none" && (
+          <div
+            data-testid="research-hub-full-validation"
+            className="rounded-xl border p-3 text-sm"
+            style={{ borderColor: SAGE.BORDER, background: "#f2f7f3" }}
+          >
+            <Label>{cp.title}</Label>
+            {offer.state === "offered" && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void act(fullValidationPath(offer.candidateId), fullValidationRequest, (res) =>
+                    fill(cp.queuedNow, { entry: (res as { entry: { id: string } }).entry.id }),
+                  )
+                }
+                className="mt-1 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {busy ? cp.running : cp.runFull}
+              </button>
+            )}
+            {offer.state === "queued" && (
+              <p className="mt-1 text-slate-700">
+                {fill(cp.queued, { status: offer.entry.status, entry: offer.entry.id })}
+              </p>
+            )}
+            {offer.state === "not_passed" && (
+              <p className="mt-1 text-xs text-slate-600">
+                {cp.notOffered}{" "}
+                {offer.results
+                  .map((r) =>
+                    challengerReasonText(
+                      `${r.symbol.replace("/", "_").toLowerCase()}_${
+                        r.state === "missing" ? "not_tested" : r.state !== "completed" ? "test_not_finished" : (r.classification ?? "incomplete")
+                      }`,
+                      cp.reasons as Record<string, string>,
+                      outcome,
+                    ),
+                  )
+                  .join(" · ")}
+              </p>
+            )}
+          </div>
+        )}
         <p className="text-xs text-slate-500">{fill(tr.batch.intro, { n: b.blocks.length })}</p>
         <p className="text-xs text-slate-600">
           {tr.batch.testVersion}: {changesText(b.parameter_overrides) || tr.batch.unchanged}

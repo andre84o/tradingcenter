@@ -175,3 +175,17 @@ def test_promotion_needs_the_owner_and_the_previewed_evidence(api, monkeypatch):
     response = api.client.post(f"/v1/research/strategies/{CANDIDATE}/promote-challenger", json=body)
     assert response.status_code == 200, response.text
     assert calls[0]["operator_approved"] is True and calls[0]["operator_id"] == "owner@example.com"
+
+
+def test_the_queue_api_exposes_a_full_validation_job(tmp_path):
+    # The Research Hub shows "queued" on the test popup from these fields.
+    from app.services.research_hub_queue import add_full_validation, queue_jobs
+
+    queue = Queue(tmp_path / "queue.json")
+    entry = full_validation_entry(
+        candidate_id=CANDIDATE, batches=PASSED, existing_ids=set(),
+        start="2019-01-01", end="2026-07-01", requested_by="owner@example.com", now="t",
+    )
+    add_full_validation(queue, entry)
+    [job] = queue_jobs(queue.load())
+    assert job["kind"] == KIND and job["candidate_id"] == CANDIDATE and job["status"] == "pending"

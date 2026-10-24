@@ -38,6 +38,7 @@ import {
   bothTested,
   profileTests,
   testTone,
+  fullValidationOffer,
 } from "./research-hub-model.ts";
 
 test("profileStrategyNames: the queue's human names per profile key, once each", () => {
@@ -455,4 +456,21 @@ test("profileTests: the original BTC/ETH test per profile for the Strategi picke
     { symbol: "ETH/USD", state: "running", classification: "incomplete" }]), false);
   assert.deepEqual(tests.map(testTone), ["pos", "warn"]);
   assert.equal(testTone({ symbol: "BTC/USD", state: "running", classification: null }), "neutral");
+});
+
+
+test("fullValidationOffer: offered only when the newest generation passed on BTC and ETH", () => {
+  const batch = (symbol: string, generation: number, classification: string, state = "completed") => ({
+    candidate_id: "c", generation, symbol, state,
+    development: { evidence: { classification, reasons: [] } },
+  }) as unknown as HubBatch;
+  const passed = [batch("BTC/USD", 0, "passed"), batch("ETH/USD", 0, "passed")];
+  assert.deepEqual(fullValidationOffer(passed, [], "c"), { state: "offered", candidateId: "c" });
+  assert.deepEqual(fullValidationOffer(passed, [], null), { state: "none" });
+  const one = fullValidationOffer([batch("BTC/USD", 0, "passed"), batch("ETH/USD", 0, "insufficient_trades")], [], "c");
+  assert.equal(one.state, "not_passed");
+  // A newer generation decides.
+  assert.equal(fullValidationOffer([...passed, batch("BTC/USD", 1, "failed")], [], "c").state, "not_passed");
+  const queued = fullValidationOffer(passed, [{ id: "fv", kind: "candidate_validation", candidate_id: "c", status: "pending" }], "c");
+  assert.deepEqual(queued, { state: "queued", entry: { id: "fv", status: "pending" } });
 });

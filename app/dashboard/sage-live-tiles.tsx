@@ -25,6 +25,7 @@ import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
   challengerPreviewPath,
+  challengerReasonText,
   challengerStep,
   fullValidationPath,
   promoteChallengerPath,
@@ -1073,13 +1074,7 @@ function ChallengerPath({
   if (step === "none" || s.candidate_id === null) return null;
   const id = s.candidate_id;
 
-  const reasonText = (code: string) => {
-    const known = (cp.reasons as Record<string, string>)[code];
-    if (known) return known;
-    const symbol = /^(btc|eth)_usd_(.+)$/.exec(code);
-    if (symbol) return `${symbol[1].toUpperCase()}/USD: ${short[symbol[2]] ?? humanize(symbol[2])}`;
-    return humanize(code);
-  };
+  const reasonText = (code: string) => challengerReasonText(code, cp.reasons as Record<string, string>, short);
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setMessage(null);

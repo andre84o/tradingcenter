@@ -299,3 +299,20 @@ export function challengerStep(
   if (p.full_validation_offered) return "offered";
   return "refused";
 }
+
+
+/**
+ * A readable reason for a full-validation or promotion refusal code
+ * (full_candidate_validation / manual_promotion_refusals): a known code's
+ * text, "<SYMBOL>/USD: <outcome>" for a per-symbol code, else the code.
+ */
+export function challengerReasonText(
+  code: string,
+  reasons: Record<string, string>,
+  outcome: Record<string, string>,
+): string {
+  if (reasons[code]) return reasons[code];
+  const symbol = /^(btc|eth)_usd_(.+)$/.exec(code);
+  if (symbol) return `${symbol[1].toUpperCase()}/USD: ${outcome[symbol[2]] ?? symbol[2].replace(/_/g, " ")}`;
+  return code.replace(/_/g, " ");
+}

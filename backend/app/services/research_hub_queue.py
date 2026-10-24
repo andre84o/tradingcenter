@@ -336,6 +336,9 @@ def queue_jobs(
                 "holdout": _is_holdout_job(entry, lab),
                 # Research Validation v2: the block of a validation batch.
                 "validation_model": entry.get("validation_model"),
+                # A full candidate validation (full_candidate_validation).
+                "kind": entry.get("kind"),
+                "candidate_id": entry.get("candidate_id"),
                 "batch_id": entry.get("batch_id"),
                 "block": entry.get("block"),
                 "generation": entry.get("generation"),

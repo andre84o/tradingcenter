@@ -772,6 +772,8 @@ export function ResearchHub({
             jobs.reload();
           }}
           onClose={closeDetail}
+          allBatches={queue.data?.batches ?? []}
+          jobs={queue.data?.jobs ?? []}
         />
       )}
       {open && !openCard && (

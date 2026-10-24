@@ -2673,6 +2673,14 @@ by `lineage` and shown with an unknown origin.
    path unchanged (`promote(operator_approved=True)`), so PAPER Shadow and
    Promotion Gate follow as for any Challenger.
 
+The Research Hub test popup offers the same "Kör full validering" on the
+newest generation (`fullValidationOffer`: that candidate's newest generation
+`completed` and `passed` on BTC/USD and ETH/USD, from every batch the hub
+loaded; "queued" while a `candidate_validation` job waits or runs, from the
+`kind` and `candidate_id` that `GET /v1/research/queue` now returns per
+job). It calls the same API, so the backend refuses what Strategy Lab
+refuses (for example `paper_incompatible:*`), shown as text.
+
 No migration and no lowered gate. Tests: `backend/tests/test_full_candidate_validation.py`,
 the full-validation cases in `test_research_orchestrator.py`,
 `test_breakout_trend_candidates.py` and `test_strategy_lab.py`,
