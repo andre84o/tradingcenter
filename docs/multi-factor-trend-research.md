@@ -275,3 +275,66 @@ Start: after an approved, verified research-service deployment, select
 `multi-factor-trend-v1-1-4h` in the Research Hub once for BTC/USD and
 once for ETH/USD. Preview without `--apply`:
 `python scripts/run_multi_factor_trend_candidates.py plan --spec v4`.
+
+## multi_factor_trend_v1.2_4h (v5, BTC/USD and ETH/USD)
+
+Operator-specified on 2026-10-24 as a loosening of v1.1, aimed at more
+trades (purpose 15–35 over blocks 1–4) so the result can be compared
+with the frozen 4h A (`multi-factor-trend-a-4h`, v2). Research Hub
+profile `multi-factor-trend-v1-2-4h`, lineage
+`multi-factor-trend-v1-2-4h`, label `V12`, spec
+`multi-factor-trend-candidates-v5`, provenance
+`strategy = "multi_factor_trend_v1.2_4h"`. It copies the frozen v2
+candidate's risk sizing (1% risk per trade, 50% cash/position caps),
+markets, cost model and LONG-only research authority. v1, v2, v3 and v4
+are unchanged. There is no comparison field: `derived_from` records the
+v1.1 parent (`multi-factor-trend-v1-1-4h`, spec v4). Compare with v2
+by hand on the same blocks; `strategy_comparison.py` queues nothing.
+
+Entry, all on closed 4h candles, all must hold:
+
+| Group | Rule |
+| --- | --- |
+| Trend | EMA20 > EMA50 and close > EMA20 (`mft_ema_bullish_240`, `close_price`) |
+| Strength | ADX(14) > 18 and +DI > -DI (`mft_plus_di_dominant_240`). No rising-ADX rule |
+| Momentum | 40 < RSI(14) < 70 |
+| Volume | `volume_ratio_20` >= 1.0 (volume / mean of the 20 previous candles) |
+| Room | `nearest_resistance_distance_atr` >= 1.5 (confirmed pivot; missing level rejects) |
+| Regime | No Choppiness filter and no three-bar EMA50 rule |
+
+Stop: the same `structure-20-atr-research-v1` as v1.1. `reference = low_20`,
+buffer 0.35 ATR(14), `cap_distance_atr = 2.3`: stop = max(low_20 − 0.35 ATR,
+entry − 2.3 ATR). A stop closer than 1.1 ATR rejects the entry
+(`structure_stop_outside_atr_bounds`). A stop farther than 2.3 ATR is
+capped, not rejected. **Open question:** dropping `cap_distance_atr`
+would make `max_distance_atr = 2.3` reject those entries instead, and
+would change the fingerprint. This spec keeps v1.1's cap.
+
+Exit (`research-exit-policy-v2`, `exit_rules = []`, `exit_logic = any`):
+
+- 45% scale-out at +1.4R; the rest's stop moves to +0.2R.
+- 2.0 x 4h ATR trail from the highest high since entry, only upwards,
+  active from +1.4R.
+- Maximum hold 30 closed 4h bars (7200 minutes, five days).
+- Risk sizing as v2; the replay holds at most one position per symbol.
+  There is no position-count field.
+- **Open question:** v1.1's "two consecutive closes below EMA20" exit is
+  not in the owner's rule list, so it is not in this spec. Adding
+  `mft_two_closes_below_ema20_240` would be a new frozen spec.
+
+Not implemented, deliberately: a 0–100 quality score, a numeric trade-count
+gate, and any schema field naming the v2 comparison. 15–35 trades is the
+reason for the looser gates, not an execution or promotion rule.
+
+Holdout: v1.2 was specified after v1.1 and after the 4h A's 2020–2026
+results, including the BTC/USD 2025–2026 holdout. The profile is a new
+family, so `chain_saw_holdout` would not skip block 5 on its own. It is
+therefore `development_only`: the Research Hub queues blocks 1–4
+(2020–2024) per symbol and refuses block 5. An independent holdout needs
+data from after 2026-10-24.
+
+Start: after an approved, verified research-service deployment, select
+`multi-factor-trend-v1-2-4h` and BTC/USD in the Research Hub (ETH/USD is
+the same profile, queued separately). Preview without `--apply`:
+`python scripts/run_multi_factor_trend_candidates.py plan --spec v5`.
+`--spec v1` through `v4` stay supported. Installing the code queues nothing.

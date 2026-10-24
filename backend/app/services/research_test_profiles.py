@@ -301,6 +301,18 @@ PROFILES: dict[str, dict[str, Any]] = {
         # Specified after the 4h A's holdout had been seen.
         "development_only": True,
     },
+    "multi-factor-trend-v1-2-4h": {
+        "label": "Multi-factor trend v1.2 · ADX / Volume / Room (4h)",
+        "added_at": "2026-10-24T14:37:40+00:00",
+        "strategy_family": "multi-factor-trend-v1-2-4h",
+        "spec_version": "v5",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        # New family: without this flag the Hub would queue block 5.
+        # Specified after v1.1 and the 4h A's holdout had been seen.
+        "development_only": True,
+    },
     "breakout-trend-v2": {
         "label": "Breakout trend v2 (1h)",
         "added_at": "2026-10-21T11:35:03+00:00",

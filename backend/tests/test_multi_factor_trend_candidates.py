@@ -546,3 +546,168 @@ def test_v1_1_4h_hub_profile_queues_development_blocks_on_btc_and_eth(tmp_path):
         entries = queue.load()["entries"]
         assert [entry["block"] for entry in entries] == [1, 2, 3, 4]
         assert {entry["status"] for entry in entries} == {"pending"}
+
+
+V1_2_FINGERPRINT = (
+    "d5b617f14c0eb58e1c23608eaaa04b68487a21f478dbeb125d5a3184b23f26d9"
+)
+V1_2_ID = "31136346-5ce5-52f0-bbba-913fedf914e0"
+
+
+def test_v1_2_4h_candidate_is_frozen_research_only_and_fully_specified():
+    from app.services.strategy_registry import (
+        normalize_research_entry_risk,
+        normalize_research_exit_policy,
+        research_max_hold_minutes_for_genome,
+    )
+
+    assert multi.SPEC_VERSIONS[multi.V1_2_SPEC_VERSION] == {"frozen": True}
+    # Earlier frozen specs are untouched.
+    assert multi.build_candidates(multi.V1_1_SPEC_VERSION)[0]["fingerprint"] == (
+        "7ddae4f8321a33ae2a9e1155c9d2443dfb18570b8cd3553e22353ba834f3e27b"
+    )
+    assert multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)[0]["fingerprint"] == (
+        "415a209b4accb6d26d387107c6e5a34c19d7a16130915af69664c226ff29e930"
+    )
+    baseline = multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)[0]
+    parent = multi.build_candidates(multi.V1_1_SPEC_VERSION)[0]
+    candidate = multi.build_candidates(multi.V1_2_SPEC_VERSION)[0]
+    assert candidate == multi.build_candidates(multi.V1_2_SPEC_VERSION)[0]
+    genome = candidate["genome"]
+    provenance = candidate["evidence"]["provenance"]
+    assert candidate["label"] == "V12"
+    assert candidate["lineage"] == genome["lineage"] == "multi-factor-trend-v1-2-4h"
+    assert candidate["fingerprint"] == V1_2_FINGERPRINT
+    assert str(candidate["id"]) == V1_2_ID
+    assert candidate["fingerprint"] != parent["fingerprint"]
+    assert candidate["id"] != baseline["id"]
+    assert candidate["evidence"]["manual_design_fingerprint"] == V1_2_FINGERPRINT
+    assert candidate["evidence"]["design_version"] == multi.V1_2_SPEC_VERSION
+    assert provenance["strategy"] == "multi_factor_trend_v1.2_4h"
+    assert provenance["spec_version"] == multi.V1_2_SPEC_VERSION
+    assert provenance["derived_from"] == {
+        "lineage": "multi-factor-trend-v1-1-4h",
+        "spec_version": multi.V1_1_SPEC_VERSION,
+    }
+    assert "compared_against" not in provenance
+    assert provenance["execution_authority"] is False
+    assert genome["research_only"] is True
+    assert genome["rule_spec"]["direction"] == "long"
+    assert genome["rule_spec"]["exit_logic"] == "any"
+    for key in ("risk_per_trade_pct", "entry_cash_pct", "max_position_pct"):
+        assert genome[key] == baseline["genome"][key] == {
+            "risk_per_trade_pct": 0.01,
+            "entry_cash_pct": 0.5,
+            "max_position_pct": 0.5,
+        }[key]
+
+    rules = genome["rule_spec"]["entry_rules"]
+    assert all(rule["timeframe_minutes"] == 240 for rule in rules)
+    assert [(r["feature"], r["operator"], r["value"]) for r in rules] == [
+        ("rsi_14", "gt", 40),
+        ("rsi_14", "lt", 70),
+        ("mft_ema_bullish_240", "eq", True),
+        ("adx_14", "gt", 18),
+        ("mft_plus_di_dominant_240", "eq", True),
+        ("volume_ratio_20", "gte", 1.0),
+        ("nearest_resistance_distance_atr", "gte", 1.5),
+    ]
+    for feature in ("rsi_14", "adx_14", "volume_ratio_20", "nearest_resistance_distance_atr"):
+        assert feature in SUPPORTED_FEATURES
+    adapters = genome["rule_spec"]["feature_adapters"]
+    assert verify_feature_spec(adapters["mft_ema_bullish_240"])["verification"]["auto_implementable"]
+    assert verify_feature_spec(adapters["mft_plus_di_dominant_240"])["verification"]["auto_implementable"]
+    assert adapters["mft_ema_bullish_240"]["expression"] == {
+        "op": "and",
+        "args": [
+            {"op": "gt", "args": [{"field": "ema_20"}, {"field": "ema_50"}]},
+            {"op": "gt", "args": [{"field": "close_price"}, {"field": "ema_20"}]},
+        ],
+    }
+    assert adapters["mft_plus_di_dominant_240"]["expression"] == {
+        "op": "gt",
+        "args": [{"field": "plus_di_14"}, {"field": "minus_di_14"}],
+    }
+    # v1.1-only gates are not part of this spec. The unused 60m DI adapter
+    # is inherited from the 4h A copy, as in v1.1, and no rule references it.
+    for absent in (
+        "mft_adx_14_rising_2_240",
+        "mft_close_not_below_ema50_3_240",
+        "mft_two_closes_below_ema20_240",
+        "choppiness_14",
+    ):
+        assert absent not in adapters
+        assert all(rule["feature"] != absent for rule in rules)
+    assert "mft_plus_di_dominant_60" in adapters
+    assert genome["rule_spec"]["exit_rules"] == []
+    assert normalize_research_entry_risk(genome["research_entry_risk"]) == {
+        "policy_version": "structure-20-atr-research-v1",
+        "atr_timeframe_minutes": 240,
+        "reference": "low_20",
+        "buffer_atr_multiple": "0.35",
+        "min_distance_atr": "1.1",
+        "max_distance_atr": "2.3",
+        "cap_distance_atr": "2.3",
+        "take_profit_rr": None,
+    }
+    assert normalize_research_exit_policy(genome["research_exit_policy"]) == {
+        "policy_version": "research-exit-policy-v2",
+        "partial_exit": {"trigger_r": "1.4", "fraction": "0.45"},
+        "breakeven": {"trigger_r": "1.4", "offset_r": "0.2"},
+        "atr_trail": {"atr_multiple": "2.0", "atr_timeframe": 240, "activation_r": "1.4"},
+    }
+    assert genome["research_max_hold_minutes"] == 7200
+    assert research_max_hold_minutes_for_genome(genome, default=0) == 7200
+
+
+def test_v1_2_4h_hub_profile_queues_development_blocks_and_refuses_holdout(tmp_path):
+    from app.services.research_queue import Queue
+    from app.services.research_hub_queue import add_profile_test
+    from app.services.research_test_profiles import ResearchProfileError, validate_profile_entry
+
+    orchestrator_spec = importlib.util.spec_from_file_location(
+        "run_research_orchestrator_v1_2", SCRIPTS / "run_research_orchestrator.py"
+    )
+    orchestrator = importlib.util.module_from_spec(orchestrator_spec)
+    orchestrator_spec.loader.exec_module(orchestrator)
+
+    key = "multi-factor-trend-v1-2-4h"
+    profile = PROFILES[key]
+    assert profile["development_only"] is True
+    assert profile["symbols"] == ("BTC/USD", "ETH/USD")
+    assert profile["spec_version"] == "v5"
+    assert profile["timeframe_minutes"] == 240
+    assert profile["intelligence_poll_seconds"] == 14400
+    runner = orchestrator.resolve_runner(profile["strategy_family"], "v5")
+    assert runner["label"] == "V12"
+    assert runner["script"] == "run_multi_factor_trend_candidates.py"
+    assert runner["signal_interval_minutes"] == 240
+    assert runner["fingerprint"] == V1_2_FINGERPRINT
+    assert runner["candidate_id"] == V1_2_ID
+    listed = {p["key"]: p for p in describe_profiles()}
+    assert listed[key]["timeframe"] == "4h"
+    assert listed[key]["label"] == profile["label"]
+    periods = [
+        (1, {"start": "2020-01-01", "end": "2021-03-31"}),
+        (2, {"start": "2021-04-01", "end": "2022-06-30"}),
+        (3, {"start": "2022-07-01", "end": "2023-09-30"}),
+        (4, {"start": "2023-10-01", "end": "2024-12-31"}),
+    ]
+    for symbol in profile["symbols"]:
+        queue = Queue(tmp_path / f"{symbol.replace('/', '-')}.json")
+        add_profile_test(queue, profile=key, symbol=symbol)
+        entries = queue.load()["entries"]
+        assert [(entry["block"], entry["test_period"]) for entry in entries] == periods
+        assert {entry["status"] for entry in entries} == {"pending"}
+        assert {entry["holdout_skipped"] for entry in entries} == {"chain_already_saw_holdout"}
+        assert all(entry["walk_forward"]["anchor"] == "test_start" for entry in entries)
+        assert all(entry["block"] != 5 for entry in entries)
+        holdout = {
+            **entries[0],
+            "id": "forbidden-b5",
+            "block": 5,
+            "step": 4,
+            "test_period": {"start": "2025-01-01", "end": "2026-06-30"},
+        }
+        with pytest.raises(ResearchProfileError, match="forbids reused holdout"):
+            validate_profile_entry(holdout)
