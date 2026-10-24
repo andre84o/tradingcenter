@@ -101,7 +101,10 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         "research_proposal",
         "deepseek",
         "deepseek-flash",
-        700,
+        # 2026-10-24: 700 cut the whole-batch analysis (explanation, risks
+        # and proposals in one JSON answer) off mid-answer; the batch
+        # analysis then showed the raw, unparsed JSON and no risks.
+        2000,
         None,
         deepseek_thinking="disabled",
     ),

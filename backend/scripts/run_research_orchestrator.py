@@ -819,7 +819,9 @@ def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[st
     if not analysis_ready(entries):
         return None
     stored = analysis_of(entries) or {}
-    if stored.get("status") in ("completed", "skipped") or int(stored.get("attempts") or 0) >= 2:
+    if (
+        stored.get("status") in ("completed", "skipped") and not cut_off_analysis(stored)
+    ) or int(stored.get("attempts") or 0) >= 2:
         return None
     anchor = analysis_anchor(entries)
 
@@ -929,6 +931,18 @@ def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[st
         })
     except Exception as exc:  # noqa: BLE001 - the test results stand
         return store({**attempt, "status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:500]})
+
+
+def cut_off_analysis(stored: dict[str, Any]) -> bool:
+    """A batch analysis stored as "completed" before 2026-10-24 whose AI
+    answer was cut off at the 700-token limit: its explanation is the raw,
+    unparsed JSON and it has no risks. It gets one more attempt (within the
+    usual two and the daily budget)."""
+    return (
+        stored.get("status") == "completed"
+        and str(stored.get("explanation") or "").lstrip().startswith("{")
+        and not stored.get("risks")
+    )
 
 
 def evidence_blocks(evidence: dict[str, Any]) -> list[int]:

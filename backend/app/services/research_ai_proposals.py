@@ -179,9 +179,15 @@ def batch_prompt_parameters(genome: dict[str, Any]) -> dict[str, Any]:
 
 
 def parse_batch_answer(raw: Any) -> dict[str, Any]:
-    """The explanation and the raw changes of a batch analysis answer."""
-    payload = answer_json(raw) or {}
-    explanation = str(payload.get("forklaring") or "").strip() or str(raw or "").strip()
+    """The explanation and the raw changes of a batch analysis answer. An
+    answer that is not a JSON object (cut off, or not JSON mode) fails
+    closed instead of being shown as raw text."""
+    payload = answer_json(raw)
+    if payload is None:
+        raise ResearchProposalError(
+            "AI answer is not a complete JSON object (cut off?)"
+        )
+    explanation = str(payload.get("forklaring") or "").strip()
     if not explanation:
         raise ResearchProposalError("AI returned an empty analysis")
     changes = payload.get("forslag")
@@ -220,6 +226,10 @@ async def analyze_batch(
     )
     if database_url:
         await _record_usage(database_url, answer, AI_USAGE_PURPOSE)
+    if getattr(answer, "finish_reason", None) == "length":
+        raise ResearchProposalError(
+            "AI answer was cut off at the output limit (finish_reason=length)"
+        )
     return {
         "version": BATCH_PROPOSAL_VERSION,
         **parse_batch_answer(answer.text),

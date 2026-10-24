@@ -631,3 +631,40 @@ def test_a_malformed_stored_analysis_never_hides_the_batch(tmp_path):
     summary = batches.batch_summary(batch(queue), settings=SETTINGS)
     assert summary["development"]["analysis"]["status"] == "unavailable"
     assert summary["development"]["evidence"]["classification"]  # the verdict is still there
+
+
+def test_a_cut_off_batch_analysis_fails_closed_and_is_retried():
+    # 2026-10-24: at 700 output tokens the answer stopped mid-JSON and the
+    # raw text was shown as the explanation, with no risks.
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.services.research_ai_proposals import ResearchProposalError, analyze_batch
+
+    cut = '{"forklaring": "Strategin har bara 9 affärer", "risker": [{"risk": "Likviditetsstress'
+    with pytest.raises(ResearchProposalError):
+        parse_batch_answer(cut)
+
+    class Providers:
+        def __init__(self, finish_reason):
+            self.finish_reason = finish_reason
+
+        async def call(self, **_):
+            return SimpleNamespace(
+                text=json.dumps({"forklaring": "x"}), finish_reason=self.finish_reason,
+                provider="deepseek", model="deepseek-flash", input_tokens=1,
+                output_tokens=2000, estimated_cost_usd=0,
+            )
+
+    with pytest.raises(ResearchProposalError, match="finish_reason=length"):
+        asyncio.run(analyze_batch(payload={}, providers=Providers("length"),
+                                  database_url=None, max_count=1))
+    done = asyncio.run(analyze_batch(payload={}, providers=Providers("stop"),
+                                     database_url=None, max_count=1))
+    assert done["explanation"] == "x"
+
+    stored_cut = {"status": "completed", "explanation": cut, "risks": [], "attempts": 1}
+    assert orchestrator.cut_off_analysis(stored_cut) is True
+    assert orchestrator.cut_off_analysis({**stored_cut, "explanation": "Strategin har…"}) is False
+    assert orchestrator.cut_off_analysis({**stored_cut, "risks": [{"risk": "r"}]}) is False
+    assert orchestrator.cut_off_analysis({**stored_cut, "status": "unavailable"}) is False
