@@ -52,11 +52,12 @@ i avsnittet "ExecutionContext (P1)" nedan. Raderna i avsnitt 1–3 beskriver
 | Funktion | Märkning | Belägg |
 | --- | --- | --- |
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
-| API | **VERIFIED RUNNING** på `b1bca989` (2026-10-22 19:13Z) | Inventory run 39838169618: drop-in och MainPID-cwd pekar på `b1bca989`. `api-verified` säger fortfarande `dd6b6f13` (Deploy VPS run 39761493599); API:et har alltså bytts utanför `deploy-api` efter 10:14Z. Se "Avvikelser". |
+| API | **På `a154e01d`** sedan 2026-10-24 via `api_release_switch.py` (`API_RELEASE_VERIFIED`, rapporterat av VPS-sessionen). Tidigare **VERIFIED RUNNING** på `b1bca989` (2026-10-22 19:13Z) | Inventory run 39838169618: drop-in och MainPID-cwd pekar på `b1bca989`. `api-verified` säger fortfarande `dd6b6f13` (Deploy VPS run 39761493599); API:et har alltså bytts utanför `deploy-api` efter 10:14Z. Se "Avvikelser". |
 | Migrationer 079–105 | **VERIFIED** | Ledgern: 29 rader, alla `applied`, checksumma = filen på `main`, inga olösta rader |
 | Migration 106 och 107 | **VERIFIED** applicerade | Ledger `applied` 2026-10-22 12:33Z resp. 13:52Z, och schemabevis (`agent_cycles.intelligence_run_id` nullable; `paper_positions.market_type` + `agent_trading_permissions` finns) |
-| Migration 108 | **Inte körd** (verifierat) | Ingen ledgerrad; `futures_paper_ledger_entries`, `…_funding_events`, `…_liquidations` saknas. Kräver ägarens separata godkännande |
-| Worker-tjänsternas releaser | **VERIFIED RUNNING** (blandade releaser) | Se "Verifierad driftbild"; ingen tjänst kör Fas C (`0f0ec8b7`) eller senare |
+| Migration 108 | **Körd 2026-10-24** (ägarens godkännande; rapporterat av VPS-sessionen, ej bekräftat av `inventory`) | Ledger `applied` 16:17:10, `--apply-explicit … --acknowledge-legacy-ledger`; `futures_paper_ledger_entries`, `…_funding_events`, `…_liquidations` och de nya `paper_accounts`-kolumnerna finns. Före dess: ingen ledgerrad, tabellerna saknades |
+| Migration 109 | **Körd 2026-10-24** (samma sätt, direkt efter 108) | Ledger `applied` 16:18:11; `fx_observations`, börskolumnerna på `agent_decisions` och `risk_evaluations`, `execution_orders.risk_evaluation_id`, `market_snapshots.source/received_at`, `realtime_market_observations.received_at` finns. Beslut sedan 16:24 har `venue=kraken`, `market_type=SPOT` |
+| Worker-tjänsternas releaser | **Alla på `a154e01d`** sedan 2026-10-24 (rapporterat av VPS-sessionen) | API och alla workers flyttade med `api_release_switch.py` respektive `worker_release_switch.py`, Test-Robot-enheterna med setup-skriptet; watchdog (root) kör fortfarande `7def6fcd`. Tidigare: blandade releaser, se "Verifierad driftbild" |
 | Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** | `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` är osatta (standard: Kraken, ingen OKX-omställning); alla futures-flaggor osatta (av); se "Verifierad driftbild" |
 | Kraken Spot PAPER: REST/WebSocket → beslut → Risk Guard → fill | IMPLEMENTED | `workers/colony.py:1384`, `postgres_repositories.py:2684` (prisuppslag), `services/execution.py:110` |
 | OKX Spot via global omställning (bara BTC/USDC, ETH/USDC; USDC→USD via Kraken) | IMPLEMENTED; **inte aktiv** (verifierat: flaggorna osatta) | `config.py:904-946`, `market_data/paper_usdc_fx.py` |
@@ -104,7 +105,7 @@ osatta**; `AGENT1_AUTONOMOUS_TRADER/LEARNING/VALIDATION_ENABLED=true`,
 **Databas** (läsläge bekräftat, PostgreSQL 17.11): ledger 29 rader, alla
 `applied`, inga olösta eller okända; 70 manifestposter oregistrerade (de 69
 historiska enligt `docs/migration-ledger-legacy.md` plus 108). 105, 106, 107
-`applied`; 108 inte körd.
+`applied`; 108 inte körd (2026-10-22; körd 2026-10-24, se "Nuläge").
 
 **PAPER-läge**: 0 öppna positioner, 0 ofärdiga ordrar, 0 rader i
 `agent_trading_permissions` (ingen futures-behörighet), reserverad marginal 0.
@@ -484,7 +485,8 @@ eller LIVE. Migration 109 körs på VPS:en först efter ägarens godkännande
 (`--apply-explicit 109_venue_identity_and_provenance.sql
 --acknowledge-legacy-ledger`, efter 108). Koden fungerar inte mot en databas
 utan 109 (nya kolumner i inserts), så 109 måste köras före releasen som
-innehåller P2.
+innehåller P2. Gjort 2026-10-24: 108 och 109 kördes före releasen
+`a154e01d` (P2 mergad i PR #438).
 
 Tester: `backend/tests/test_venue_identity_provenance.py` (migrationens
 kontrakt, kolumner ur kontexten, ingen gissad börs, åldersspärren och att den
@@ -503,7 +505,7 @@ tester; inget mergas utan ägarens godkännande.
 | 0 | **P0** | A + F | Den här rapporten; rättade statusrader; skrivskyddat `inventory`-läge i "Deploy VPS". | — |
 | 0b | (ägaren) | — | **Klart 2026-10-22**: `inventory` installerat och kört (run 39838169618); resultatet finns i "Verifierad driftbild". | P0 |
 | 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. **IMPLEMENTED (PR #429)**, se "ExecutionContext (P1)". | 0b |
-| 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED (PR öppen, ej mergad; migration 109 ej körd)**, se "Börsidentitet och proveniens (P2)". | P1 |
+| 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED, mergad (PR #438), migration 109 körd och driftsatt på `a154e01d` (2026-10-24)**, se "Börsidentitet och proveniens (P2)". | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. | P1 |
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. | P3 |
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. | P2, P4 |
@@ -523,7 +525,8 @@ aktivering):
 - kapitalreservation, likvidation (inkl. tunn orderbok och insolvens) och
   funding (inkl. efter stängning) verifierade mot PostgreSQL;
 - futures-workern körs under watchdog (P10) och avstämningen är ren;
-- migration 108 körs först efter ägarens separata godkännande.
+- migration 108 körs först efter ägarens separata godkännande (gjort
+  2026-10-24).
 
 ## 7. Databasplan
 
