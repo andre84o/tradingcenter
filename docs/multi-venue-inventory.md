@@ -185,17 +185,16 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
 - Risk Guard saknar tak för spread, slippage/djup och funding-ränta, och
   minsta avstånd till likvidationspriset (`RejectCode.LIQUIDATION_PENDING`
   används aldrig).
-- Kolonins dagliga förlust, drawdown, cooldown, PROBATION och Agent #1-policyn
-  gäller inte futures-ökningar (de finns bara i `risk.py:362-428`).
+- ~~Kolonins dagliga förlust, drawdown, cooldown, PROBATION och Agent #1-policyn
+  gäller inte futures-ökningar.~~ Åtgärdat i P3, se "Gemensamt kapital och
+  skydd (P3)".
 - Den godkända riskbedömningen sparas inte, bara avslag.
 
 **Kapital**
 
-- Regeln för fritt kapital finns i tre kopior (`futures_paper_types.py:228`,
-  `colony.py:500`, `execution.py:139-158`).
-- Ett SPOT-köp ser inte orealiserad futures-förlust eller agentens gemensamma
-  SPOT+FUTURES-tak; `max_position_pct` gäller per instrument, inte per
-  underliggande tillgång.
+- ~~Regeln för fritt kapital finns i tre kopior.~~ ~~Ett SPOT-köp ser inte
+  orealiserad futures-förlust eller agentens gemensamma SPOT+FUTURES-tak;
+  `max_position_pct` gäller per instrument.~~ Åtgärdat i P3.
 - `paper_accounts` är ett USD-konto per agent; det finns ingen kassa per börs
   eller i USDC.
 
@@ -494,6 +493,64 @@ aldrig blockerar stängning, colony-snapshoten, PostgreSQL: beslut och
 riskbedömning får samma börskolumner, FX-kurs sparas idempotent, okänd börs
 avvisas av CHECK).
 
+### Gemensamt kapital och skydd (P3)
+
+Ingen migration, inga höjda gränser, inget aktiveras. Utan futures-positioner
+ser en SPOT-agent exakt samma siffror som före P3.
+
+**En regel för fritt kapital** (`backend/app/services/paper_capital.py`,
+`free_cash_usd`): `kassa − reserverad margin − insolvensunderskott +
+min(0, orealiserad futures-PnL)`, aldrig under 0; utan reserverat, underskott
+eller futures-förlust exakt `cash_balance_usd`. Används av
+`FuturesAccountState.free_cash_usd`, colonyns `_free_cash_usd` och
+`_risk_context` och av `PaperExecutionVenue` (spärren vid SPOT-köp). Den
+gamla kopian i varje fil är borta.
+
+**Ett SPOT-köp ser agentens futures** (colonyns `_agent_futures_capital`,
+bara på inträdesvägen; stängningar läser inget av detta):
+
+- en orealiserad futures-förlust minskar den kassa Risk Guard storleksätter
+  mot, en vinst räknas aldrig;
+- en futures-position vars förlust inte kan värderas (gammalt mark eller FX)
+  nekar köpet med `futures_valuation_unavailable`; säljer och stänger aldrig;
+- `max_position_pct` gäller per **underliggande tillgång**
+  (`underlying_asset`: `BTC/USD`, `BTC/USDC`, `XBT/USD` och `BTC/USD:XPERP`
+  är BTC): futures-notional på samma tillgång räknas som befintlig position;
+- agentens eget tak för SPOT + FUTURES
+  (`PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT`, standard 1,0) gäller köpet med
+  `agent_combined_exposure_cap`, bara när agenten har futures-positioner.
+
+**Alla befintliga skydd på en futures-ökning** (OPEN/INCREASE):
+`evaluate_futures_plan` kräver agentens SPOT Risk Guard-kontext, byggd exakt
+som colonyn bygger den (`_risk_context` med kolonins risksnapshot, inne i
+agentlåset), och kör `risk.evaluate_entry_protections`, samma hjälpfunktioner
+som `evaluate_risk` använder för ett SPOT-köp: agentstatus, recovery-policyns
+livscykel (`execution_halted`, `lifecycle_no_new_entry`), kolonins dagliga
+förlust (`colony_daily_loss_guard`), drawdown (`max_drawdown_guard`), cooldown
+(`trade_cooldown`), kolonins exponeringstak med P2-åldersspärren
+(`colony_total_exposure_guard`, `colony_exposure_price_stale`). Under
+recovery-policyn krymper PROBATION (0,25), drawdown- och
+återaktiveringstaken agentens positionstak precis som för SPOT. Taket gäller
+per underliggande tillgång: `resulterande futures-notional + SPOT-notional på
+samma tillgång <= nettokapital x max_position_pct x storlekstak`
+(`position_notional_cap`). Saknas kontexten nekas ökningen
+(`entry_protections_missing`). Agent #1:s fasta policy har ingen
+storleksättning för futures, så hennes ökningar nekas
+(`autonomous_policy_futures_unsupported`); hon har ingen futures-behörighet.
+Critic, News-händelserisk och signalens konfidens hör till ett besluts
+indata och upprepas inte här. Minskning, stängning och likvidation läser
+inga av skydden.
+
+**Cooldown per agent**: `get_last_trade_at` tar det senaste av `trades` och
+FUTURES-fyllnader i `execution_fills`, så både en SPOT- och en
+futures-ökning väntar efter en futures-fyllnad.
+
+Tester: `backend/tests/test_common_capital_protections.py` (regeln för fritt
+kapital, tillgångsnyckeln, SPOT-köp med futures, varje skydd, PROBATION,
+futures-ökningar, Agent #1, att inget fångar en position, colonyns
+futures-vy) och `test_futures_add_waits_for_the_agents_cooldown` i
+`backend/tests/test_futures_paper_engine_postgres.py` (PostgreSQL).
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -506,7 +563,7 @@ tester; inget mergas utan ägarens godkännande.
 | 0b | (ägaren) | — | **Klart 2026-10-22**: `inventory` installerat och kört (run 39838169618); resultatet finns i "Verifierad driftbild". | P0 |
 | 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. **IMPLEMENTED (PR #429)**, se "ExecutionContext (P1)". | 0b |
 | 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED, mergad (PR #438), migration 109 körd och driftsatt på `a154e01d` (2026-10-24)**, se "Börsidentitet och proveniens (P2)". | P1 |
-| 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. | P1 |
+| 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. **IMPLEMENTED (PR öppen, ej mergad)**, se "Gemensamt kapital och skydd (P3)". | P1 |
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. | P3 |
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. | P1 |

@@ -701,6 +701,34 @@ def test_leverage_above_hard_cap_and_above_permission_rejected():
     run(body)
 
 
+def test_futures_add_waits_for_the_agents_cooldown():
+    """P3: a futures fill counts as the agent's last trade; an add within
+    the genome's cooldown is refused, a reduce never is."""
+
+    async def body():
+        inst = Instrument()
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        agent_id = await _create_agent(
+            "10000", "10000", genome='{"cooldown_minutes": 30}'
+        )
+        await _grant(agent_id, [inst.symbol])
+        world = World(agent_id, now, inst)
+
+        opened = await world.run(inst, LONG, OPEN, "20", leverage="2")
+        assert opened.status == "filled"
+        assert await world.colony.get_last_trade_at(agent_id) is not None
+
+        added = await world.run(inst, LONG, INCREASE, "10")
+        assert added.reject_code == "trade_cooldown"
+        assert (await _positions(agent_id))[inst.symbol]["contract_quantity"] == D("20")
+
+        reduced = await world.run(inst, LONG, REDUCE, "10")
+        assert reduced.status == "filled"
+        await world.clean()
+
+    run(body)
+
+
 # 4. Margin and exposure caps -------------------------------------------------------
 
 
