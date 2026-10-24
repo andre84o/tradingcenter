@@ -18,8 +18,15 @@ permissions:
   contents: read
 
 jobs:
-  pytest:
+  shard:
+    name: pytest (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # tests/conftest.py splits the suite by PYTEST_SHARD; each test runs
+        # in exactly one shard. Keep the 4 in PYTEST_SHARD below in sync.
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         # ECR public mirror returned HTTP 429 on hosted runners (Oct 2026).
@@ -76,9 +83,20 @@ jobs:
         env:
           TEST_DATABASE_URL: >-
             postgresql://tradingcenter:tradingcenter@127.0.0.1:5432/tradingcenter
+          PYTEST_SHARD: ${{ matrix.shard }}/4
         # One xdist worker per CPU; tests/conftest.py gives each worker its
         # own clone of the migrated database. loadgroup keeps modules that
         # share a cached backtest fixture (xdist_group) on one worker.
         run: |
           echo "cpus=$(nproc)"
-          pytest -q -n auto --dist loadgroup --durations=25
+          pytest -q -n auto --dist loadgroup --durations=10
+
+  # The single check that branch protection and reviewers look at: green
+  # only when every shard passed.
+  pytest:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All shards passed
+        run: test "${{ needs.shard.result }}" = success

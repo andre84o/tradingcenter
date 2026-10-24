@@ -1028,6 +1028,8 @@ pytest                                  # or, in parallel as CI: pytest -q -n au
 
 With `TEST_DATABASE_URL` set, the parallel run clones the migrated test
 database once per worker (`<db>_gw0`, `<db>_gw1`, …; needs CREATEDB rights).
+CI runs the suite as 4 parallel shards (`PYTEST_SHARD=1/4` … `4/4`, split in
+`backend/tests/conftest.py`); the `pytest` check passes only when all shards pass.
 
 ### Windows desktop
 
