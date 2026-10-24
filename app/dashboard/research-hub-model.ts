@@ -267,6 +267,44 @@ export function selectedProfile(profiles: HubProfile[], key: string): HubProfile
  */
 export const STANDARD_TEST_SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
 
+/** One symbol's original (generation 0) Research Hub test of a profile. */
+export type SymbolTest = { symbol: string; state: string; classification: string | null };
+
+/**
+ * The original test of a profile per standard symbol (the newest
+ * generation-0 batch wins when one was queued again), for the Strategi
+ * picker: so the operator sees at a glance which strategies have been
+ * tested on BTC/USD and ETH/USD, and how it went.
+ */
+export function profileTests(
+  batches: readonly Pick<HubBatch, "profile" | "generation" | "symbol" | "state" | "development">[],
+  profileKey: string,
+): SymbolTest[] {
+  const latest = new Map<string, SymbolTest>();
+  for (const batch of batches) {
+    if (batch.profile !== profileKey || batch.generation !== 0 || !batch.symbol) continue;
+    latest.set(batch.symbol, {
+      symbol: batch.symbol,
+      state: batch.state,
+      classification: batch.development?.evidence?.classification ?? null,
+    });
+  }
+  return STANDARD_TEST_SYMBOLS.flatMap((s) => (latest.has(s) ? [latest.get(s)!] : []));
+}
+
+/** Both BTC/USD and ETH/USD have a finished original test. */
+export function bothTested(tests: readonly SymbolTest[]): boolean {
+  return STANDARD_TEST_SYMBOLS.every((s) => tests.some((t) => t.symbol === s && t.state === "completed"));
+}
+
+export function testTone(test: SymbolTest): "pos" | "neg" | "warn" | "neutral" {
+  if (test.state !== "completed") return "neutral";
+  if (test.classification === "passed") return "pos";
+  if (test.classification === "failed" || test.classification === "blocked") return "neg";
+  if (test.classification === "incomplete" || !test.classification) return "neutral";
+  return "warn";
+}
+
 export function testSymbols(profile: Pick<HubProfile, "symbols"> | null): string[] {
   if (!profile) return [];
   return STANDARD_TEST_SYMBOLS.filter((s) => profile.symbols.includes(s));

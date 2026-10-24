@@ -83,6 +83,8 @@ export const research = {
     form: {
       strategy: "Strategi",
       symbols: "Symboler (testas tillsammans)",
+      testedBoth: "BTC och ETH testade",
+      testRunning: "pågår",
       start: "Starta test",
       starting: "Lägger i kön…",
       rules: "Tidsram {timeframe} (bestäms av backend). Testet kör {n} block i ordning, {start} – {end}; det sista är låst holdout.",
@@ -284,6 +286,8 @@ export const research = {
     form: {
       strategy: "Strategy",
       symbols: "Symbols (tested together)",
+      testedBoth: "BTC and ETH tested",
+      testRunning: "running",
       start: "Start test",
       starting: "Queueing…",
       rules: "Timeframe {timeframe} (set by the backend). The test runs {n} blocks in order, {start} – {end}; the last one is the locked holdout.",

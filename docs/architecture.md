@@ -1831,7 +1831,10 @@ the semi-automatic test loop:
   key and the human strategy names the queue already carries for that key
   (`profileStrategyNames`, e.g. `multi-factor-trend-a-4h-adx` · "Lisa
   Jönsson"); the search matches the key, the label, the timeframe/symbols
-  and those names. Batch cards and their popup show the profile key under
+  and those names. Each row also shows the original (generation-0) BTC/USD
+  and ETH/USD test of that profile as chips with their outcome, and "✓ BTC
+  och ETH testade" once both finished (`profileTests`, `bothTested`, from the
+  batches the hub already loads; 2026-10-24). Batch cards and their popup show the profile key under
   the label, so the same strategy can be found by any of its three names;
   Escape or a click outside closes it), since the
   list and the Strategy Lab names are long. The

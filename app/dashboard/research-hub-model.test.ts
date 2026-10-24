@@ -35,6 +35,9 @@ import {
   nextStepRequest,
   profileOptionLabel,
   profileStrategyNames,
+  bothTested,
+  profileTests,
+  testTone,
 } from "./research-hub-model.ts";
 
 test("profileStrategyNames: the queue's human names per profile key, once each", () => {
@@ -426,4 +429,30 @@ test("figures, changes and the decline call", () => {
   assert.equal(changesText({}), "");
   assert.equal(declinePath("a b"), "/v1/research/proposals/a%20b/decline");
   assert.equal(declineRequest("tok").method, "POST");
+});
+
+
+test("profileTests: the original BTC/ETH test per profile for the Strategi picker", () => {
+  const batch = (symbol: string, generation: number, state: string, classification: string, profile = "p") => ({
+    profile, generation, symbol, state,
+    development: { evidence: { classification, reasons: [] } },
+  }) as unknown as HubBatch;
+  const batches = [
+    batch("ETH/USD", 0, "failed", "incomplete"),
+    batch("BTC/USD", 0, "completed", "passed"),
+    batch("ETH/USD", 0, "completed", "insufficient_trades"), // queued again: the newer wins
+    batch("BTC/USD", 1, "completed", "failed"), // a later generation is not the original test
+    batch("BTC/USD", 0, "completed", "failed", "other"),
+  ];
+  const tests = profileTests(batches, "p");
+  assert.deepEqual(tests.map((t) => [t.symbol, t.state, t.classification]), [
+    ["BTC/USD", "completed", "passed"],
+    ["ETH/USD", "completed", "insufficient_trades"],
+  ]);
+  assert.equal(bothTested(tests), true);
+  assert.equal(bothTested(tests.slice(0, 1)), false);
+  assert.equal(bothTested([{ symbol: "BTC/USD", state: "completed", classification: "passed" },
+    { symbol: "ETH/USD", state: "running", classification: "incomplete" }]), false);
+  assert.deepEqual(tests.map(testTone), ["pos", "warn"]);
+  assert.equal(testTone({ symbol: "BTC/USD", state: "running", classification: null }), "neutral");
 });

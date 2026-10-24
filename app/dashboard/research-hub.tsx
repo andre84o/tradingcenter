@@ -47,6 +47,10 @@ import {
   nextStepRequest,
   profileOptionLabel,
   profileStrategyNames,
+  profileTests,
+  bothTested,
+  testTone,
+  type SymbolTest,
   resetPath,
   resetRequest,
   runNowPath,
@@ -90,6 +94,8 @@ type StrategyOption = {
   createdAt?: string | null;
   /** Human strategy names from the queue (e.g. "Lisa Jönsson"), shown and searched. */
   names?: string[];
+  /** The original BTC/USD and ETH/USD tests (profileTests), shown as chips. */
+  tests?: SymbolTest[];
 };
 
 function StrategyPicker({
@@ -109,7 +115,9 @@ function StrategyPicker({
   // popup in the middle of the page (with a search field) instead of a
   // dropdown under the trigger. Fixed profiles and Strategy Lab strategies
   // are listed in their own groups.
-  const tr = useT().researchHub.form;
+  const t = useT();
+  const tr = t.researchHub.form;
+  const short = t.lab.strategy.hubOutcome.short as Record<string, string>;
   const locale = useDateLocale();
   const created = (iso: string) => {
     const d = new Date(iso);
@@ -260,6 +268,27 @@ function StrategyPicker({
                                   <code className="font-mono">{o.value}</code>
                                   {o.names?.length ? ` · ${o.names.join(", ")}` : null}
                                 </span>
+                                {/* Tested on BTC/USD and ETH/USD? No need to look it up elsewhere. */}
+                                {o.tests && o.tests.length > 0 && (
+                                  <span className="mt-1 flex flex-wrap items-center gap-1">
+                                    {bothTested(o.tests) && (
+                                      <span
+                                        className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                                        style={{ background: SAGE.ACCENT }}
+                                      >
+                                        ✓ {tr.testedBoth}
+                                      </span>
+                                    )}
+                                    {o.tests.map((test) => (
+                                      <Chip key={test.symbol} tone={testTone(test)}>
+                                        {test.symbol.replace("/USD", "")}:{" "}
+                                        {test.state === "completed"
+                                          ? (short[test.classification ?? ""] ?? test.classification ?? "—")
+                                          : tr.testRunning}
+                                      </Chip>
+                                    ))}
+                                  </span>
+                                )}
                               </span>
                               {selected && <CheckIcon className="size-4 shrink-0" style={{ color: SAGE.ACCENT }} />}
                             </button>
@@ -564,6 +593,7 @@ export function ResearchHub({
             createdAt: p.built_at,
             // A lab label already ends with its strategy name.
             names: (strategyNames.get(p.key) ?? []).filter((n) => !p.label.includes(n)),
+            tests: profileTests(queue.data?.batches ?? [], p.key),
           }))}
         />
         {/* No symbol choice: BTC/USD and ETH/USD are tested together. */}
