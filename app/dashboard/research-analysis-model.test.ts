@@ -189,9 +189,14 @@ test("Strategy Lab lists the original before its improved versions", () => {
   assert.deepEqual(validationAnalyses({ tests: undefined }), []);
 });
 
-test("the analysis texts are English in both languages and share every key", () => {
-  assert.deepEqual(researchAnalysis.sv, researchAnalysis.en);
+test("the analysis texts are Swedish and English with the same keys", () => {
+  const keys = (o: unknown, prefix = ""): string[] =>
+    o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => keys(v, `${prefix}${k}.`)) : [prefix];
+  assert.deepEqual(keys(researchAnalysis.sv).sort(), keys(researchAnalysis.en).sort());
+  assert.notEqual(researchAnalysis.sv.title, researchAnalysis.en.title);
+  // Trading terms stay English in both.
   assert.equal(researchAnalysis.en.insufficientEvidence, "Insufficient Evidence");
+  assert.equal(researchAnalysis.sv.insufficientEvidence, "Insufficient Evidence");
   // No text calls a strategy safe.
   assert.ok(!/\bis safe\b|\bsafe strategy\b/i.test(JSON.stringify(researchAnalysis.en)));
 });

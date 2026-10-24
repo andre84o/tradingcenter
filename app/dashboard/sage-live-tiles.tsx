@@ -1318,8 +1318,7 @@ function ChallengerPath({
       {step === "challenger" && <p className="text-sm text-slate-700">{cp.isChallenger}</p>}
       {step === "queued" && s.promotion?.full_validation_entry && (
         <p className="text-sm text-slate-700">
-          {fill(cp.queued, {
-            status: s.promotion.full_validation_entry.status,
+          {fill(s.promotion.full_validation_entry.status === "running" ? cp.validating : cp.queued, {
             entry: s.promotion.full_validation_entry.id,
           })}
         </p>

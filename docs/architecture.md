@@ -1641,8 +1641,10 @@ windows are finished". The Strategy Advisor shows "Research strategies by
 market regime" (best and worst regimes with why, tail risk, liquidity, the
 AI's risks and proposal basis, comparable strategies per regime). Historical
 evidence, stressed simulations and Insufficient Evidence are labelled apart;
-insufficient evidence shows no figure. Texts are English in both languages
-(`t.researchAnalysis`, docs/dashboard-i18n.md).
+insufficient evidence shows no figure. Texts are Swedish and English, with
+trading terms and the section titles English in both (`t.researchAnalysis`,
+docs/dashboard-i18n.md); clicking a figure or a column heading opens its
+explanation (`info-popover.tsx`).
 
 **Tests.** `backend/tests/test_research_risk_analysis.py` (CVaR figures,
 small, dependent and flat samples, daily observations, stress baseline,

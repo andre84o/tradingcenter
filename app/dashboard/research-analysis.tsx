@@ -184,12 +184,14 @@ function StressSection({ analysis }: { analysis: ResearchAnalysis }) {
         <table className="w-full min-w-[34rem] text-left text-xs tabular-nums">
           <thead className="text-slate-500">
             <tr>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.scenario}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.executable}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.netPnl}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.change}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.maxDd}</th>
-              <th className="py-0.5 font-medium">{a.stress.costs}</th>
+              {/* Click a heading for its explanation. */}
+              {(["scenario", "executable", "netPnl", "change", "maxDd", "costs"] as const).map((k, i, all) => (
+                <th key={k} className={`py-0.5 font-medium ${i < all.length - 1 ? "pr-2" : ""}`}>
+                  <InfoPopover title={a.stress[k]} text={a.stress.info[k]} className="hover:underline">
+                    {a.stress[k]}
+                  </InfoPopover>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody className="text-slate-700">
