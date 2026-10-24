@@ -410,10 +410,22 @@ async def _colony_risk_snapshot(
         )
 
     exposure = Decimal("0")
+    stale_exposure_symbols: list[str] = []
     if max_exposure > 0:
         exposure = await repository.get_colony_total_exposure_usd(
             exchange=exchange,
         )
+        # P2 age gate: exposure valued at a stale SPOT price blocks entries
+        # (risk.py ``colony_exposure_price_stale``); exits are unaffected.
+        if hasattr(repository, "get_stale_spot_exposure_symbols"):
+            stale_exposure_symbols = (
+                await repository.get_stale_spot_exposure_symbols(
+                    exchange=exchange,
+                    max_age_seconds=int(
+                        settings.spot_valuation_max_price_age_seconds
+                    ),
+                )
+            )
 
     correlated_exposure: dict[str, Any] = {
         "version": "correlated-exposure-context-v1",
@@ -526,6 +538,7 @@ async def _colony_risk_snapshot(
         "max_daily_loss_pct": max_daily_loss,
         "max_total_exposure_pct": max_exposure,
         "correlated_exposure": correlated_exposure,
+        "stale_exposure_symbols": stale_exposure_symbols,
     }
 
 
@@ -653,6 +666,9 @@ async def _risk_context(
             ),
             colony_max_total_exposure_pct=_d(
                 (colony_risk or {}).get("max_total_exposure_pct")
+            ),
+            colony_exposure_stale_symbols=tuple(
+                (colony_risk or {}).get("stale_exposure_symbols") or ()
             ),
             risk_policy_version=risk_policy_version,
             lifecycle_policy_version=lifecycle_policy_version,
