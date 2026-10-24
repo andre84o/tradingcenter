@@ -11,8 +11,10 @@ in `docs/multi-venue-inventory.md`):
 - `AGENT1_AUTONOMOUS_TRADER_ENABLED=true` (agent number 1),
   `AGENT1_AUTONOMOUS_LEARNING_ENABLED=true` and
   `AGENT1_AUTONOMOUS_VALIDATION_ENABLED=true`. When learning and validation
-  were switched on is not recorded (UNKNOWN); the 2026-10-22 record below
-  still shows both unset.
+  were switched on is not recorded (UNKNOWN); the 2026-10-22 13:10 CEST
+  record below shows both unset, and the inventory run 39838169618
+  (2026-10-22 19:13Z, `docs/multi-venue-inventory.md`) already listed both
+  as `true`.
 - agent `5ce75ba8-…`, `status = active`, active generation 0 (G0), last
   activation event `ACTIVATED` 2026-10-22, 2 genome versions;
   `validation_runs`: one `failed` (the single validation of G1 failed and was
