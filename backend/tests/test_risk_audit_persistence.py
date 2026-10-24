@@ -79,9 +79,10 @@ def test_postgres_risk_evaluation_merges_approval_audit_snapshot() -> None:
 
     repository._execute = fake_execute  # type: ignore[method-assign]
 
+    decision_id = uuid4()
     asyncio.run(
         repository.save_risk_evaluation(
-            decision_id=uuid4(),
+            decision_id=decision_id,
             agent_id=uuid4(),
             symbol="ETH/USD",
             approval=_approval(),
@@ -91,7 +92,10 @@ def test_postgres_risk_evaluation_merges_approval_audit_snapshot() -> None:
 
     assert captured["params"][9] == Decimal("80")
     assert captured["params"][10] == Decimal("20")
-    persisted_json = captured["params"][-1]
+    persisted_json = captured["params"][-2]
+    # The last parameter joins the decision, whose venue identity the risk
+    # evaluation copies (migration 109).
+    assert captured["params"][-1] == decision_id
     assert persisted_json.obj["caller_field"] == "kept"
     assert (
         persisted_json.obj["risk_policy_version"]

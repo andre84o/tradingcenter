@@ -44,6 +44,9 @@ class RiskContext:
     colony_starting_net_equity_usd: Decimal = ZERO
     colony_current_net_equity_usd: Decimal = ZERO
     colony_total_exposure_usd: Decimal = ZERO
+    # P2 age gate: open SPOT symbols whose price was too old to value the
+    # colony exposure. Non-empty blocks entries when the exposure guard is on.
+    colony_exposure_stale_symbols: tuple[str, ...] = ()
     colony_stop_risk_usd: Decimal = ZERO
     colony_portfolio_heat_pct: Decimal = ZERO
     correlated_exposure_context: dict[str, Any] = field(
@@ -709,6 +712,17 @@ def evaluate_risk(
         ZERO,
         context.colony_max_total_exposure_pct,
     )
+    if max_colony_exposure > ZERO and context.colony_exposure_stale_symbols:
+        return reject(
+            "colony_exposure_price_stale",
+            requested_notional_usd=base_notional,
+            audit_snapshot={
+                **audit_snapshot,
+                "colony_exposure_stale_symbols": list(
+                    context.colony_exposure_stale_symbols
+                ),
+            },
+        )
     if max_colony_exposure > ZERO:
         current_exposure = max(
             ZERO,

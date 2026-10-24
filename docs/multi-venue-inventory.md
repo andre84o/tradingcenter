@@ -439,9 +439,58 @@ Kraken WS- och REST-källa ger exakt samma `PaperFill` som före P1 genom
 colonyns väg, realtime-stängning, preflight åt båda hållen, PostgreSQL-test att
 OKX-spärren ignorerar FUTURES-rader).
 
-Kvar till P2: börskolumner och protokollversion i schemat, `risk_evaluation_id`
-på order, mottagningstid och åldersspärr i prisuppslaget, egna
-växlingsobservationer.
+### Börsidentitet och proveniens (P2)
+
+Migration 109 (`109_venue_identity_and_provenance.sql`, additiv, ingen
+backfill; äldre rader behåller NULL = "sparad före börsidentitet", aldrig en
+gissad börs):
+
+- `agent_decisions` och `risk_evaluations` får `venue`, `market_type`,
+  `instrument_id` och `execution_protocol_version`. Antingen är alla NULL
+  eller så är `venue` `kraken`/`okx`, marknadstypen satt och protokollet
+  satt (CHECK). Beslutet läser dem ur sin egen `ExecutionContext`
+  (`decision_venue_columns`); saknas eller är kontexten oläsbar blir alla
+  NULL (beslutet nekas då vid exekvering enligt P1). `instrument_id` är
+  börsens egen spot-id (`XBTUSD`, `BTC-USDC`; `venue_instrument_id`).
+  Riskbedömningen kopierar beslutets kolumner i samma insert.
+- `execution_orders.risk_evaluation_id` (FK) pekar på den riskbedömning som
+  godkände ordern (senaste för beslutet).
+- SPOT-CHECK:arna på positioner, episoder, order, fills och trades tillåter
+  `venue in ('kraken','okx')` (NULL som tidigare); P2 skriver inte `venue` på
+  dem än (P11). FUTURES-formen är oförändrad.
+- `market_snapshots.source` och `received_at`, samt
+  `realtime_market_observations.received_at`: när processen tog emot
+  observationen, skilt från börsens `observed_at`.
+- `fx_observations`: varje växelkurs som används för att värdera ett
+  icke-USD-pris (i dag USDC→USD för OKX) sparas en gång per källa, par och
+  tid (bid, ask, `observed_at`, `received_at`, källa, kvalitet).
+  `normalize_paper_market_reference` lägger `fx_observation_id` i
+  referensen, och därmed i beslutets `execution_context`. Kan kursen inte
+  sparas misslyckas uppslaget (fail closed).
+
+Åldersspärr på kolonins exponering: när kolonins exponeringstak är på
+(`COLONY_MAX_TOTAL_EXPOSURE_PCT > 0`) läser `_colony_risk_snapshot`
+`get_stale_spot_exposure_symbols`, alltså öppna SPOT-symboler utan pris eller
+med ett pris äldre än `SPOT_VALUATION_MAX_PRICE_AGE_SECONDS` (standard 120,
+10–3600). Finns någon nekar Risk Guard nya köp med
+`colony_exposure_price_stale` (symbolerna i audit-snapshoten). Stängningar
+påverkas aldrig. Futures värderas redan konservativt (fas C). I produktion är
+taket 0 (architecture.md, "Per-agent risk"), så spärren är inaktiv där tills
+taket slås på. Prisuppslaget för själva ordern hade redan åldersspärren
+`REALTIME_PRICE_STALE_SECONDS` (P1-kontexten), den är oförändrad.
+
+Ingen ändring av PAPER-fyllnader, Risk Guard-gränser, futures, behörigheter
+eller LIVE. Migration 109 körs på VPS:en först efter ägarens godkännande
+(`--apply-explicit 109_venue_identity_and_provenance.sql
+--acknowledge-legacy-ledger`, efter 108). Koden fungerar inte mot en databas
+utan 109 (nya kolumner i inserts), så 109 måste köras före releasen som
+innehåller P2.
+
+Tester: `backend/tests/test_venue_identity_provenance.py` (migrationens
+kontrakt, kolumner ur kontexten, ingen gissad börs, åldersspärren och att den
+aldrig blockerar stängning, colony-snapshoten, PostgreSQL: beslut och
+riskbedömning får samma börskolumner, FX-kurs sparas idempotent, okänd börs
+avvisas av CHECK).
 
 ## 6. Integrationsordning
 
@@ -454,7 +503,7 @@ tester; inget mergas utan ägarens godkännande.
 | 0 | **P0** | A + F | Den här rapporten; rättade statusrader; skrivskyddat `inventory`-läge i "Deploy VPS". | — |
 | 0b | (ägaren) | — | **Klart 2026-10-22**: `inventory` installerat och kört (run 39838169618); resultatet finns i "Verifierad driftbild". | P0 |
 | 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. **IMPLEMENTED (PR #429)**, se "ExecutionContext (P1)". | 0b |
-| 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. | P1 |
+| 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED (PR öppen, ej mergad; migration 109 ej körd)**, se "Börsidentitet och proveniens (P2)". | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. | P1 |
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. | P3 |
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. | P2, P4 |
