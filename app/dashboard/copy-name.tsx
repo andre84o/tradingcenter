@@ -14,6 +14,7 @@ export function CopyName({
   hint,
   copiedLabel,
   className = "",
+  wrap = false,
   children,
 }: {
   /** What is copied. */
@@ -22,6 +23,9 @@ export function CopyName({
   hint: string;
   copiedLabel: string;
   className?: string;
+  /** Break a long name over lines instead of cutting it with "…" (narrow
+   *  screens, where the name shares its row with chips and buttons). */
+  wrap?: boolean;
   children: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
@@ -51,7 +55,7 @@ export function CopyName({
         }
       }}
       title={`${hint}: ${text}`}
-      className={`min-w-0 cursor-copy truncate hover:underline ${className}`}
+      className={`min-w-0 cursor-copy hover:underline ${wrap ? "break-words" : "truncate"} ${className}`}
     >
       {children}
       {copied && (

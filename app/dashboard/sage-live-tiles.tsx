@@ -1003,22 +1003,26 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
       surface={SURFACE_ALT}
       accent={ret === null || run?.metrics.trade_count === 0 ? BORDER : toneColor(ret)}
       title={
-        // Three fixed rows so the card stays compact at any tile width:
-        // identity + status, one truncated meta line, then the run metrics.
+        // Three rows so the card stays compact at any tile width: identity +
+        // status (the name wraps when narrow), one truncated meta line, then
+        // the run metrics.
         <span className="flex w-full min-w-0 flex-col gap-1.5">
           <span className="flex min-w-0 items-center gap-2">
             <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
             {/* Clicking the name copies name, number and strategy (lineage);
                 it does not open the card (CopyName). */}
+            {/* The full name wraps instead of being cut on narrow (mobile)
+                cards; chips and buttons keep their size beside it. */}
             <CopyName
               text={strategyCopyText(s)}
               hint={ls.copyName}
               copiedLabel={ls.copied}
+              wrap
               className="text-sm font-semibold text-slate-800"
             >
               {labStrategyName(s)}
               {s.strategy_number ? (
-                <span className="ml-1.5 font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
+                <span className="ml-1.5 whitespace-nowrap font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
               ) : null}
             </CopyName>
             {/* Only the name copies; the free space beside it opens the card. */}
