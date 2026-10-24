@@ -587,6 +587,6 @@ export const research = {
       resetBlock: "Run block {n} again",
       removeBatch: "Remove the run",
     },
-    robustness,
+    robustness: robustness,
   },
 } as const;

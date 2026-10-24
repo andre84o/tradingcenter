@@ -304,7 +304,10 @@ def test_api_approve_build_test_in_research_hub(monkeypatch, tmp_path):
         assert key in {p["key"] for p in profiles["profiles"]}
         started = client.post("/v1/research/queue", json={"profile": key, "symbol": "BTC/USD"})
         assert started.status_code == 200, started.text
-        assert client.post("/v1/research/queue", json={"profile": key, "symbol": "ETH/USD"}).status_code == 400
+        # A BTC-only proposal is tested on ETH/USD too (lab_profile); a
+        # symbol outside BTC/ETH and the proposal is still refused.
+        assert client.post("/v1/research/queue", json={"profile": key, "symbol": "ETH/USD"}).status_code == 200
+        assert client.post("/v1/research/queue", json={"profile": key, "symbol": "XRP/USD"}).status_code == 400
         jobs = client.get("/v1/research/queue").json()["jobs"]
         assert jobs[0]["source"] == "strategy_lab" and jobs[0]["status"] == "pending"
         # Nothing ran: approval and "Run Test" only build and queue.
@@ -365,3 +368,26 @@ def test_an_approved_ai_parameter_proposal_reruns_a_lab_test_on_the_next_step(tm
     assert entry["parameter_overrides"] == {"atr_stop_multiple": "2.5"}
     assert entry["strategy_lab_proposal_id"] == str(row["id"])
     validate_entry(entry)
+
+
+def test_the_robot_allows_btc_and_eth_on_a_lab_entry_but_no_other_symbol(monkeypatch):
+    import app.config as config_module
+    import app.services.strategy_lab_proposals as proposals_module
+
+    monkeypatch.setattr(
+        config_module, "get_settings",
+        lambda: SimpleNamespace(database_backend="postgres", database_url="postgresql://test"),
+    )
+
+    class Repo:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def get(self, *, proposal_id):
+            return {"id": proposal_id, "status": "ready_for_test", "symbols": ["BTC/USD"]}
+
+    monkeypatch.setattr(proposals_module, "PostgresStrategyLabRepository", Repo)
+    for symbol in ("BTC/USD", "ETH/USD"):
+        orchestrator.check_lab_symbols({"id": "e", "strategy_lab_proposal_id": "p", "symbols": [symbol]})
+    with pytest.raises(QueueError, match="XRP/USD not in the Strategy Lab proposal"):
+        orchestrator.check_lab_symbols({"id": "e", "strategy_lab_proposal_id": "p", "symbols": ["XRP/USD"]})

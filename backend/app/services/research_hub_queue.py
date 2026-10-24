@@ -486,9 +486,9 @@ def holdout_allowed(
     )
 
 
-# "Starta test" tests a strategy on these symbols together (operator
-# decision 2026-10-24: both, never a choice), as far as the profile has them.
-STANDARD_TEST_SYMBOLS = ("BTC/USD", "ETH/USD")
+# "Starta test" tests a strategy on these symbols together (defined with the
+# profiles: research_test_profiles.STANDARD_TEST_SYMBOLS).
+from app.services.research_test_profiles import STANDARD_TEST_SYMBOLS  # noqa: E402
 
 
 def standard_test_symbols(profile: dict[str, Any]) -> list[str]:

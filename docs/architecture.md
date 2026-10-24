@@ -1821,7 +1821,9 @@ the semi-automatic test loop:
   (`holdout_allowed`), so the second symbol never skips it because the first
   one's holdout is already queued. A symbol already tested or queued is
   skipped and reported; a profile's XRP/USD or DOGE/USD is not tested from
-  the form. `POST /v1/research/queue` with only `profile` does this; an older
+  the form. A Strategy Lab profile always has BTC/USD and ETH/USD (unless
+  the build found no data for one), even when its AI proposal named only
+  one of them (`research_test_profiles.lab_profile`, 2026-10-25). `POST /v1/research/queue` with only `profile` does this; an older
   client that still sends `symbol` queues that one symbol.
   *Strategi* opens as a popup in the middle of the page (`StrategyPicker`,
   with a search field, the fixed research profiles and the Strategy Lab

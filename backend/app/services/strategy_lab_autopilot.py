@@ -48,9 +48,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.services.research_evidence_status import entry_is_holdout, lab_chains
-from app.services.research_hub_queue import HubQueueConflict, add_next_step, add_profile_test
+from app.services.research_hub_queue import HubQueueConflict, add_next_step, add_profile_test, holdout_allowed
 from app.services.research_queue import Queue, QueueError, now_iso
-from app.services.research_test_profiles import ResearchProfileError, is_batch_entry, is_lab_profile
+from app.services.research_test_profiles import ResearchProfileError, get_profile, is_batch_entry, is_lab_profile
 from app.services.strategy_lab_spec import SPEC_VERSION
 
 AUTOPILOT_VERSION = "strategy-lab-autopilot-v1"
@@ -180,6 +180,24 @@ async def queue_first_tests(
     for key in sorted(profiles):
         profile = profiles[key]
         pid = str(profile.get("strategy_lab_proposal_id"))
+        # One look at the holdout for all symbols of the first test, as
+        # "Starta test" decides it (add_profile_tests): this profile's own
+        # first test still waiting in the queue is that same test, so
+        # queueing BTC/USD is no reason for ETH/USD to skip it. A first test
+        # that already ran (or runs) counts as a look.
+        current = queue.load()
+        holdout = holdout_allowed(
+            {**current, "entries": [
+                e for e in current["entries"]
+                if not (
+                    e.get("profile") == key and e.get("status") == "pending"
+                    and not e.get("parameter_overrides")
+                    and (e.get("step") == 0 or (is_batch_entry(e) and e.get("generation") == 0))
+                )
+            ]},
+            get_profile(key, profiles),
+            chains,
+        )
         for symbol in profile["symbols"]:
             if (pid, key, symbol) in done:
                 continue
@@ -188,7 +206,7 @@ async def queue_first_tests(
                 continue
             try:
                 entry = add_profile_test(queue, profile=key, symbol=symbol, lab_profiles=profiles,
-                                         added_by=ACTOR, chains=chains)
+                                         added_by=ACTOR, chains=chains, include_holdout=holdout)
             except HubQueueConflict:
                 continue  # already queued or tested
             except (ResearchProfileError, QueueError, OSError) as exc:

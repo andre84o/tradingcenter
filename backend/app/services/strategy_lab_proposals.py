@@ -895,7 +895,12 @@ async def _build(
     if problems:
         raise StrategySpecError("not_runnable", "; ".join(problems)[:400])
 
-    coverage = await data_check(list(proposal["symbols"]), [c["timeframe_minutes"] for c in candidates]) if data_check else None
+    # The standard symbols are checked too: the Research Hub tests every
+    # Strategy Lab strategy on BTC/USD and ETH/USD (lab_profile).
+    from app.services.research_test_profiles import STANDARD_TEST_SYMBOLS
+
+    checked = list(dict.fromkeys([*proposal["symbols"], *STANDARD_TEST_SYMBOLS]))
+    coverage = await data_check(checked, [c["timeframe_minutes"] for c in candidates]) if data_check else None
     built = []
     for candidate in candidates:
         row, created = await candidate_repository.create_manual_research_candidate(
@@ -921,7 +926,10 @@ async def _build(
             "fingerprint": candidate["fingerprint"],
             "strategy_full_name": row.get("full_name"),
             "strategy_number": row.get("strategy_number"),
-            "testable_symbols": (cov or {}).get("testable", list(proposal["symbols"])) if cov is not None else list(proposal["symbols"]),
+            "testable_symbols": (
+                [s for s in (cov or {}).get("testable", checked) if s in proposal["symbols"]]
+                if cov is not None else list(proposal["symbols"])
+            ),
             "missing_data": (cov or {}).get("missing", []) if cov is not None else [],
             "missing_data_reasons": (cov or {}).get("reasons", {}) if cov is not None else {},
             "data_checked": cov is not None,

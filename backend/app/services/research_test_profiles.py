@@ -378,11 +378,30 @@ def parse_lab_profile_key(key: str) -> dict[str, Any]:
     }
 
 
+# "Starta test" tests a strategy on these symbols together (operator
+# decision 2026-10-24: both, never a choice), as far as the profile has them.
+STANDARD_TEST_SYMBOLS = ("BTC/USD", "ETH/USD")
+
+
 def lab_profile(proposal: dict[str, Any], built: dict[str, Any]) -> dict[str, Any]:
-    """The profile of one built timeframe of a Strategy Lab proposal."""
+    """The profile of one built timeframe of a Strategy Lab proposal.
+
+    Its symbols are the proposal's testable ones plus every standard symbol
+    (BTC/USD and ETH/USD, operator decision 2026-10-25): the same frozen
+    rules are tested on both, so a strategy proposed for one of them can
+    still reach the BTC+ETH Challenger path. A standard symbol the build's
+    data check found without data for this timeframe stays out; on an older
+    build that never checked it, the robot's own data check skips the test
+    with its reason instead of running it on missing candles.
+    """
     key = built["profile_key"]
     parsed = parse_lab_profile_key(key)
     symbols = tuple(built.get("testable_symbols") or proposal.get("symbols") or ())
+    missing = set(built.get("missing_data") or [])
+    label = timeframe_label(parsed["timeframe_minutes"])
+    symbols += tuple(
+        s for s in STANDARD_TEST_SYMBOLS if s not in symbols and f"{s} {label}" not in missing
+    )
     name = built.get("strategy_full_name")
     return {
         **parsed,

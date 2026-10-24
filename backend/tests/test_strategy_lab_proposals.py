@@ -219,7 +219,8 @@ def test_lab_profiles_and_test_results_for_the_research_hub():
     profiles = lab_profiles_from([built])
     key = built["build"]["candidates"][0]["profile_key"]
     assert list(profiles) == [key]
-    assert profiles[key]["symbols"] == ("BTC/USD",)
+    # A BTC-only proposal is tested on ETH/USD as well (lab_profile).
+    assert profiles[key]["symbols"] == ("BTC/USD", "ETH/USD")
     assert profiles[key]["intelligence_poll_seconds"] == 900
     assert "Ada Lind" in profiles[key]["label"]
     costs = {"fee_bps_per_side": 10.0, "slippage_bps_per_side": 5.0}
@@ -240,3 +241,17 @@ def test_lab_profiles_and_test_results_for_the_research_hub():
     by_job = {t["job_id"]: t for t in results["tests"]}
     assert by_job["a"]["tested_on_same_data"] == 2  # two strategies on the same data
     assert by_job["c"]["comparable"] is False  # unknown costs: not compared
+
+
+def test_a_lab_profile_adds_the_standard_symbols_unless_their_data_is_missing():
+    from app.services.research_test_profiles import lab_profile
+
+    proposal = {"id": "p", "name": "BTC idea", "symbols": ["BTC/USD"]}
+    built = {"profile_key": "strategy-lab-b0845eb68bd2-v1-4h", "testable_symbols": ["BTC/USD"]}
+    assert lab_profile(proposal, built)["symbols"] == ("BTC/USD", "ETH/USD")
+    no_eth = {**built, "missing_data": ["ETH/USD 4h"]}
+    assert lab_profile(proposal, no_eth)["symbols"] == ("BTC/USD",)
+    other = {"id": "p", "name": "XRP idea", "symbols": ["XRP/USD"]}
+    assert lab_profile(other, {**built, "testable_symbols": ["XRP/USD"]})["symbols"] == (
+        "XRP/USD", "BTC/USD", "ETH/USD",
+    )
