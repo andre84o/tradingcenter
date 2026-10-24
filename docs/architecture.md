@@ -1289,8 +1289,19 @@ Now:
   row: it raises `CandidateValidationFrozen` (fail closed) and leaves the
   row as it was. Promotion Gate already reads the frozen
   `strategy_versions.provenance.candidate_validation_summary`.
-- Rows already overwritten before the change are not repaired by it; that
-  is a separate operator step.
+- Rows overwritten before the change: `backend/scripts/restore_promoted_candidate_validation.py`
+  (`app/services/candidate_validation_restore.py`). Dry run by default: one
+  decision per candidate with a Strategy Version. Only a candidate with a
+  Challenger and a frozen `provenance.candidate_validation_summary` is
+  restored, to `challenger` with that summary; the replaced status and
+  summary are kept under `validation_summary.restored` (operator, reason,
+  time, Strategy Version). Others are skipped (`no_challenger`,
+  `no_frozen_validation_summary`, `already_intact`). `--operator-approved
+  --operator <id> --reason "..."` writes all restores in one transaction and
+  only for rows unchanged since they were read. It changes no Challenger,
+  Strategy Version, PAPER Shadow, Risk Guard or LIVE state. Robot-only
+  candidates without a Challenger (a generation-0 holdout status such as
+  "Kerstin Nyström") are not touched by it.
 
 Development evidence (`classify_development`): `passed` / `failed` (the
 gate), or insufficient evidence — `insufficient_data` (a block skipped for
