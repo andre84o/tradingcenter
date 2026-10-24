@@ -221,6 +221,8 @@ class Settings(BaseSettings):
     realtime_position_refresh_seconds: float = 1.0
     realtime_price_stale_seconds: int = 5
     entry_market_reference_max_age_seconds: int = 10
+    # P2: oldest SPOT price the colony exposure guard may value a position at.
+    spot_valuation_max_price_age_seconds: int = 120
 
     quant_poll_seconds: int = 60
     quant_history_candles: int = 120
@@ -959,6 +961,10 @@ class Settings(BaseSettings):
         if not 2 <= self.entry_market_reference_max_age_seconds <= 300:
             raise ValueError(
                 "ENTRY_MARKET_REFERENCE_MAX_AGE_SECONDS must be between 2 and 300"
+            )
+        if not 10 <= self.spot_valuation_max_price_age_seconds <= 3600:
+            raise ValueError(
+                "SPOT_VALUATION_MAX_PRICE_AGE_SECONDS must be between 10 and 3600"
             )
         if self.realtime_execution_enabled:
             if backend != "postgres":

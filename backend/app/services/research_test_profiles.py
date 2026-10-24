@@ -179,9 +179,13 @@ def walk_forward_for(timeframe_minutes: Any = None) -> dict[str, int] | None:
 # 900 is the runtime cadence the validated trend-following v3 and
 # mean-reversion v6 runs used (v6 sets research_evaluation_interval_minutes
 # = 15, which may not exceed the poll).
+# added_at: when the profile was added to this file (its first commit, UTC);
+# the Research Hub shows it as the profile's creation time. Set it for a
+# new profile from its commit, never from a later edit.
 PROFILES: dict[str, dict[str, Any]] = {
     "multi-factor-trend-a": {
         "label": "Multi-factor A · RSI / EMA / Structure (1h)",
+        "added_at": "2026-10-22T18:58:09+00:00",
         "strategy_family": "multi-factor-trend-a-1h",
         "spec_version": "v1",
         "timeframe_minutes": 60,
@@ -190,6 +194,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-b": {
         "label": "Multi-factor B · RSI / EMA / ADX / Volume (1h)",
+        "added_at": "2026-10-22T18:58:09+00:00",
         "strategy_family": "multi-factor-trend-b-1h",
         "spec_version": "v1",
         "timeframe_minutes": 60,
@@ -198,6 +203,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-c": {
         "label": "Multi-factor C · Trend / Structure / 4h Regime (1h)",
+        "added_at": "2026-10-22T18:58:09+00:00",
         "strategy_family": "multi-factor-trend-c-1h",
         "spec_version": "v1",
         "timeframe_minutes": 60,
@@ -206,6 +212,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h": {
         "label": "Multi-factor A · RSI / EMA / Structure (4h)",
+        "added_at": "2026-10-22T21:37:50+00:00",
         "strategy_family": "multi-factor-trend-a-4h",
         "spec_version": "v2",
         "timeframe_minutes": 240,
@@ -215,6 +222,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-adx": {
         "label": "Multi-factor A 4h · ADX rising > 25 [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-adx",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -224,6 +232,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-partial": {
         "label": "Multi-factor A 4h · 50% partial at +1.5R [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-partial",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -233,6 +242,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-trail": {
         "label": "Multi-factor A 4h · 1.9 ATR trailing [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-trail",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -242,6 +252,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-time": {
         "label": "Multi-factor A 4h · 96h max hold [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-time",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -251,6 +262,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-room": {
         "label": "Multi-factor A 4h · 3 ATR resistance room [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-room",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -260,6 +272,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-stop": {
         "label": "Multi-factor A 4h · 2.2 ATR initial stop [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-stop",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -269,6 +282,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-a-4h-health": {
         "label": "Multi-factor A 4h · Two closes below EMA20 exit [isolated]",
+        "added_at": "2026-10-22T22:49:34+00:00",
         "strategy_family": "multi-factor-trend-a-4h-health",
         "spec_version": "v3",
         "timeframe_minutes": 240,
@@ -278,6 +292,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "multi-factor-trend-v1-1-4h": {
         "label": "Multi-factor trend v1.1 · ADX / Volume / Chop / Regime (4h)",
+        "added_at": "2026-10-24T13:06:58+00:00",
         "strategy_family": "multi-factor-trend-v1-1-4h",
         "spec_version": "v4",
         "timeframe_minutes": 240,
@@ -288,6 +303,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "breakout-trend-v2": {
         "label": "Breakout trend v2 (1h)",
+        "added_at": "2026-10-21T11:35:03+00:00",
         "strategy_family": "breakout-trend-v2-1h",
         "spec_version": "v2",
         "timeframe_minutes": 60,
@@ -296,6 +312,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "trend-following": {
         "label": "Trend following v3 (1d)",
+        "added_at": "2026-10-21T11:35:03+00:00",
         "strategy_family": "trend-following-1d",
         "spec_version": "v3",
         "timeframe_minutes": 1440,
@@ -304,6 +321,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
     "mean-reversion": {
         "label": "Mean reversion v6 (1h)",
+        "added_at": "2026-10-21T11:35:03+00:00",
         "strategy_family": "mean-reversion-60m",
         "spec_version": "v6",
         "timeframe_minutes": 60,
@@ -366,6 +384,8 @@ def lab_profile(proposal: dict[str, Any], built: dict[str, Any]) -> dict[str, An
         "strategy_full_name": name,
         "strategy_number": built.get("strategy_number"),
         "version": (proposal.get("build") or {}).get("version"),
+        # When the strategy was built (approve and build); None if not stored.
+        "built_at": (proposal.get("build") or {}).get("built_at"),
         "missing_data": list(built.get("missing_data") or []),
     }
 
@@ -421,6 +441,9 @@ def describe_profiles(
             "steps": [dict(step) for step in TEST_STEPS],
             "validation_model": BLOCK_MODEL,
             "blocks": [dict(b) for b in blocks_for(profile["timeframe_minutes"])],
+            # Fixed profiles live in code: when the profile was added
+            # (its first commit, UTC), shown like a lab strategy's build time.
+            "built_at": profile.get("added_at"),
         }
         for key, profile in PROFILES.items()
     ]
@@ -444,6 +467,7 @@ def describe_profiles(
                 "candidate_id": profile.get("candidate_id"),
                 "strategy_full_name": profile.get("strategy_full_name"),
                 "version": profile.get("version"),
+                "built_at": profile.get("built_at"),
                 "missing_data": profile.get("missing_data") or [],
             }
         )

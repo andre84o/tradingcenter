@@ -140,8 +140,11 @@ def test_decision_repository_persists_strategy_identity() -> None:
         assert result == decision_id
         assert "strategy_version_id" in captured["query"]
         assert "genome_fingerprint" in captured["query"]
-        assert captured["params"][-3] == strategy_version_id
-        assert captured["params"][-2] == "a" * 64
-        assert captured["params"][-1] is None
+        # The last four params are the venue columns (migration 109); this
+        # snapshot has no execution context, so they are all NULL.
+        assert captured["params"][-4:] == (None, None, None, None)
+        assert captured["params"][-7] == strategy_version_id
+        assert captured["params"][-6] == "a" * 64
+        assert captured["params"][-5] is None
 
     asyncio.run(exercise())
