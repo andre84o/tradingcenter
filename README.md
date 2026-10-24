@@ -105,6 +105,14 @@ BTC/USD block-5 result stays readable as an archival record, but new 4h
 research batches remain blocks 1–4 only. Research only; see the
 multi-factor document for the per-variant contract and limits.
 
+`multi_factor_trend_v1.1_4h` (Research Hub profile
+`multi-factor-trend-v1-1-4h`, runner `--spec v4`, BTC/USD and ETH/USD) is
+a separately frozen successor of the 4h A with looser trend gates plus
+ADX/DI, relative volume, Choppiness(14) and EMA50 regime filters, a
+structure stop capped at 2.3 ATR, a 45% scale-out at +1.4R and a 2 ATR
+trail. It is `development_only` (blocks 1–4) like the other 4h profiles
+and is not queued by installation.
+
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 
 The existing Quant Engine exposes two research-only numeric snapshot

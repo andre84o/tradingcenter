@@ -276,6 +276,16 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD",),
         "development_only": True,
     },
+    "multi-factor-trend-v1-1-4h": {
+        "label": "Multi-factor trend v1.1 · ADX / Volume / Chop / Regime (4h)",
+        "strategy_family": "multi-factor-trend-v1-1-4h",
+        "spec_version": "v4",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        # Specified after the 4h A's holdout had been seen.
+        "development_only": True,
+    },
     "breakout-trend-v2": {
         "label": "Breakout trend v2 (1h)",
         "strategy_family": "breakout-trend-v2-1h",

@@ -17,6 +17,11 @@ after the research services have been deployed and checked.
   resistance distance expressed in ATR(14) units on the **same closed
   timeframe**. Missing pivot/ATR/market structure yields `None` and a
   rejected entry, never synthetic resistance.
+- `choppiness_14`, Choppiness Index(14): `100 * log10(sum of the last 14
+  true ranges / (14-bar highest high - 14-bar lowest low)) / log10(14)`,
+  0..100, on the same closed timeframe and from the same true range as
+  ATR(14). First value on the 15th candle; a flat 14-bar range yields
+  `None` (fails closed). Research only; not part of the Quant score.
 - Existing `volume_ratio_20`, `adx_14`, `atr_14`, support/resistance
   and higher-timeframe EMA200 are reused.
 
@@ -198,3 +203,75 @@ in the isolated TradingCenter research checkout, with runtime preflight,
 without `--apply`. `--spec v1`/`v2` remain supported. The Research Hub
 API/robot discover v3 through the existing runner registry. A code merge
 alone does not make a card appear on an already pinned VPS backend.
+
+## multi_factor_trend_v1.1_4h (v4, BTC/USD and ETH/USD)
+
+Operator-specified on 2026-10-24 as the successor of the 4h A (v2),
+aimed at more trades (target 30–45 over the same blocks) at a low
+drawdown. Research Hub profile `multi-factor-trend-v1-1-4h`, lineage
+`multi-factor-trend-v1-1-4h`, label `V11`, spec
+`multi-factor-trend-candidates-v4`, provenance
+`strategy = "multi_factor_trend_v1.1_4h"`. It copies the frozen v2
+candidate's risk sizing (1% risk per trade, 50% cash/position caps),
+markets, cost model and LONG-only research authority; v1, v2 and v3 are
+unchanged. Unlike v3 it changes several mechanisms at once, so it is
+compared with v2 as a whole strategy and says nothing about any single
+change.
+
+Entry, all on closed 4h candles, all must hold:
+
+| Group | Rule |
+| --- | --- |
+| Trend | EMA20 > EMA50 and close > EMA20 (`mft_ema_bullish_240`) |
+| Strength | ADX(14) > 18, +DI > -DI, ADX higher than two closed bars earlier (`mft_adx_14_rising_2_240`) |
+| Momentum | 40 < RSI(14) < 70 |
+| Volume | `volume_ratio_20` >= 1.25 (volume / mean of the 20 previous candles) |
+| Room | `nearest_resistance_distance_atr` >= 2.2 (confirmed pivot; missing level rejects) |
+| Regime | `choppiness_14` < 61.8 and no close below its bar's EMA50 on the last three closed bars (`mft_close_not_below_ema50_3_240`) |
+
+Stop: `structure-20-atr-research-v1` with `reference = low_20` (lowest
+low of the last 20 closed 4h candles), buffer 0.35 ATR(14) and
+`cap_distance_atr = 2.3`: stop = max(low_20 - 0.35 ATR, entry - 2.3 ATR),
+i.e. the tighter one. A stop closer than 1.1 ATR rejects the entry
+(`structure_stop_outside_atr_bounds`). The supplied formula wrote
+`min(...)`, which as prices would always pick the wider stop and make the
+1.1 ATR floor unreachable; the heading "structural + cap" was followed.
+
+Exit (`research-exit-policy-v2`, `exit_logic = any`):
+
+- 45% scale-out at +1.4R; the rest's stop moves to +0.2R (breakeven
+  block, trigger 1.4R, offset 0.2R).
+- 2.0 x 4h ATR trail from the highest high since entry, only upwards,
+  active from +1.4R (the scale-out level).
+- Close the rest after two consecutive closed 4h closes below EMA20
+  (`mft_two_closes_below_ema20_240`, same expression as the v3 `health`
+  variant).
+- Maximum hold 30 closed 4h bars (7200 minutes, five days).
+- Risk Guard sizing as v2; the replay holds at most one position per
+  symbol.
+
+Not implemented, deliberately: the 0–100 signal quality score and its
+`score >= 65` BUY_CANDIDATE / HOLD split. It would be an execution gate,
+and no existing score implementation matches "the same logic as before";
+every hard rule decides and the replay keeps its normal rejection
+evidence. "Swing high 15–40 bars" uses the existing confirmed-pivot
+resistance and "swing low 12–20 bars" the 20-bar low, not new
+look-back windows.
+
+Holdout: v1.1 was specified after the 4h A's 2020–2026 results,
+including the BTC/USD 2025–2026 holdout, were seen. The profile is
+therefore `development_only`: the Research Hub queues blocks 1–4
+(2020–2024) per symbol and refuses block 5. The requested criterion
+"holdout not worse than -3%" cannot be evaluated honestly on that
+period; it needs data from after 2026-10-24. Compare v1.1 with the 4h A
+on blocks 1–4 under identical windows: trade count, net and Sharpe,
+max drawdown, fees as a share of gross profit and the 4h Transition
+share from the existing research risk analysis. Meeting the operator's
+PAPER Shadow criteria (>= 28 trades, net > 12% over blocks 1–4, max DD
+<= 4%, fees <= 25% of gross) does not itself promote anything; the
+existing Challenger/Promotion gates still apply.
+
+Start: after an approved, verified research-service deployment, select
+`multi-factor-trend-v1-1-4h` in the Research Hub once for BTC/USD and
+once for ETH/USD. Preview without `--apply`:
+`python scripts/run_multi_factor_trend_candidates.py plan --spec v4`.

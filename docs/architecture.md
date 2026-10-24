@@ -126,7 +126,10 @@ with no custom AI scoring or automatic activation. The 4h A v2 clone
 and seven isolated BTC/USD-only 4h v3 follow-ups use the same runner
 and Research Hub profile registry. New `development_only` profiles
 refuse the previously observed 2025–2026 holdout at both queue
-construction and entry validation; no new PAPER/LIVE rights. See
+construction and entry validation; no new PAPER/LIVE rights. The same
+applies to `multi_factor_trend_v1.1_4h` (profile
+`multi-factor-trend-v1-1-4h`, spec v4, BTC/USD and ETH/USD), which also
+uses the research-only Quant `choppiness_14`. See
 [`multi-factor-trend-research.md`](multi-factor-trend-research.md).
 
 ## Market data
@@ -209,6 +212,11 @@ with the Quant `resistance_20` (`high_20`) or `support_20`
 (`low_20`) and `atr_14`. Stop =
 `reference - buffer_atr_multiple * ATR`; require a positive stop below
 long entry and `min_distance_atr <= (entry-stop)/ATR <= max_distance_atr`.
+Optional `cap_distance_atr` (added for `multi_factor_trend_v1.1_4h`,
+2026-10-24; `min_distance_atr <= cap <= max_distance_atr`): a stop farther
+than `cap x ATR` is raised to `entry - cap x ATR` before the range check
+instead of being rejected, and the plan records `structure_stop_capped`.
+Specs without the key validate, fingerprint and replay exactly as before.
 No missing/invalid references are repaired. The suggested high20
 minus half ATR cannot meet a minimum 1 ATR stop distance for a long
 entry at or below high20, hence fails closed. Low20 may be tested

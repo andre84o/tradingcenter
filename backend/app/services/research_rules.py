@@ -56,6 +56,7 @@ SUPPORTED_FEATURES = {
     "adx_14",
     "plus_di_14",
     "minus_di_14",
+    "choppiness_14",
     "ema_200_warmup_complete",
     "bollinger_middle_20",
     "bollinger_upper_20",

@@ -94,14 +94,13 @@ def _bollinger_bands(
     return middle, middle + std * 2.0, middle - std * 2.0
 
 
-def _atr_14_series(
+def _true_range_series(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
 ) -> pd.Series:
-    """Wilder-style ATR(14) on closed candles (EWM alpha 1/14)."""
     previous_close = close.shift(1)
-    true_range = pd.concat(
+    return pd.concat(
         [
             high - low,
             (high - previous_close).abs(),
@@ -109,6 +108,15 @@ def _atr_14_series(
         ],
         axis=1,
     ).max(axis=1)
+
+
+def _atr_14_series(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+) -> pd.Series:
+    """Wilder-style ATR(14) on closed candles (EWM alpha 1/14)."""
+    true_range = _true_range_series(high, low, close)
     return true_range.ewm(
         alpha=1 / 14,
         adjust=False,
@@ -182,6 +190,29 @@ def _adx_14_series(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Seri
     return _dmi_14_series(high, low, close)[0]
 
 
+def _choppiness_14_series(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+) -> pd.Series:
+    """Choppiness Index(14) on closed candles, 0..100.
+
+    100 * log10(sum of the last 14 true ranges / (14-bar highest high -
+    14-bar lowest low)) / log10(14). The first true range needs a previous
+    close, so the first value is at the 15th candle; a flat 14-bar range
+    has no defined value (NaN), never a synthetic one.
+    """
+    true_range = _true_range_series(high, low, close)
+    true_range.iloc[:1] = np.nan
+    tr_sum = true_range.rolling(window=14, min_periods=14).sum()
+    span = (
+        high.rolling(window=14, min_periods=14).max()
+        - low.rolling(window=14, min_periods=14).min()
+    )
+    ratio = tr_sum / span.where(span > 0)
+    return 100.0 * np.log10(ratio) / np.log10(14)
+
+
 QUANT_RESEARCH_FEATURE_WARMUPS = {
     "bollinger_bandwidth_pct": 20,
     "ema_50_distance_pct": 50,
@@ -194,6 +225,7 @@ QUANT_RESEARCH_FEATURE_WARMUPS = {
     "rsi_9": 10,
     "rsi_10": 11,
     "rsi_12": 13,
+    "choppiness_14": 15,
 }
 
 
@@ -233,8 +265,11 @@ def quant_research_feature_series(
         low = pd.to_numeric(
             pd.Series([row.get("low") for row in candles]), errors="coerce"
         )
-        adx, plus_di, minus_di = _dmi_14_series(high, low, close)
-        result = {"adx_14": adx, "plus_di_14": plus_di, "minus_di_14": minus_di}[feature]
+        if feature == "choppiness_14":
+            result = _choppiness_14_series(high, low, close)
+        else:
+            adx, plus_di, minus_di = _dmi_14_series(high, low, close)
+            result = {"adx_14": adx, "plus_di_14": plus_di, "minus_di_14": minus_di}[feature]
     result.iloc[:warmup - 1] = np.nan
     return [
         float(value) if pd.notna(value) and np.isfinite(value) else None
@@ -468,6 +503,7 @@ def _compute_quant_snapshot_from_frame(
         else 0.0
     )
     adx_series, plus_di_series, minus_di_series = _dmi_14_series(high, low, close)
+    choppiness_series = _choppiness_14_series(high, low, close)
     adx_14 = adx_series.iloc[-1]
     rsi_series = _rsi_14_series(close)
     rsi_14 = float(rsi_series.iloc[-1])
@@ -651,6 +687,11 @@ def _compute_quant_snapshot_from_frame(
         "minus_di_14": (
             float(minus_di_series.iloc[-1])
             if len(frame) >= 15 and pd.notna(minus_di_series.iloc[-1]) else None
+        ),
+        "choppiness_14": (
+            float(choppiness_series.iloc[-1])
+            if len(frame) >= 15 and pd.notna(choppiness_series.iloc[-1])
+            and np.isfinite(choppiness_series.iloc[-1]) else None
         ),
         **{
             f"rsi_{period}": (

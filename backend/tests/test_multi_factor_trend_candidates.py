@@ -362,3 +362,187 @@ def test_preexisting_completed_4h_a_holdout_is_readable_but_not_runnable(tmp_pat
         with pytest.raises(QueueError, match="forbids reused holdout"):
             queue.update(lambda payload: payload["entries"].append(other))
     assert queue.load()["entries"] == entries
+
+
+def test_choppiness_index_is_point_in_time_and_bounded():
+    candles = make_candles(count=240)
+    assert "choppiness_14" in SUPPORTED_FEATURES
+    history = quant_research_feature_series(candles, "choppiness_14")
+    assert all(value is None for value in history[:14])
+    assert all(0 <= value <= 100 for value in history[14:])
+    assert history[:130] == quant_research_feature_series(candles[:130], "choppiness_14")
+    snapshot = compute_quant_snapshot(
+        candles=candles, order_book_imbalance=0,
+        exchange="kraken", symbol="BTC/USD", interval_minutes=240,
+        include_market_structure=True,
+    )
+    assert snapshot["choppiness_14"] == pytest.approx(history[-1])
+
+
+def test_choppiness_index_matches_definition():
+    import math
+
+    # Steady 1-unit trend: true range 2 per bar (gap 1 + range 1).
+    candles = [
+        {"open": i, "high": i + 1, "low": i, "close": i + 1}
+        for i in range(0, 30, 2)
+    ]
+    value = quant_research_feature_series(candles, "choppiness_14")[-1]
+    # 14 true ranges of 2 over a 14-bar span from low 2 to high 29.
+    assert value == pytest.approx(100 * math.log10(28 / 27) / math.log10(14))
+    flat = [{"open": 1, "high": 1, "low": 1, "close": 1} for _ in range(20)]
+    assert quant_research_feature_series(flat, "choppiness_14")[-1] is None
+
+
+def test_structure_stop_cap_tightens_far_stops_and_rejects_close_ones():
+    from decimal import Decimal
+    from app.services.backtest_analysis import build_research_entry_risk_plan
+    from app.services.strategy_registry import normalize_research_entry_risk
+
+    spec = {
+        "policy_version": "structure-20-atr-research-v1",
+        "atr_timeframe_minutes": 240,
+        "reference": "low_20",
+        "buffer_atr_multiple": 0.35,
+        "min_distance_atr": 1.10,
+        "max_distance_atr": 2.30,
+        "cap_distance_atr": 2.30,
+        "take_profit_rr": None,
+    }
+    assert normalize_research_entry_risk(spec)["cap_distance_atr"] == "2.3"
+    without = {k: v for k, v in spec.items() if k != "cap_distance_atr"}
+    assert "cap_distance_atr" not in normalize_research_entry_risk(without)
+    with pytest.raises(ValueError, match="cap"):
+        normalize_research_entry_risk({**spec, "cap_distance_atr": 1.0})
+    plan = build_research_entry_risk_plan(spec)
+
+    def context(support):
+        return {"price": "100", "snapshots": {240: {"atr_14": 2, "support_20": support}}}
+
+    # Swing low 90 - 0.7 = 89.3 is 5.35 ATR away: capped to 100 - 4.6.
+    far = plan(context(90))
+    assert far["approved"] is True and far["structure_stop_capped"] is True
+    assert far["stop_loss_price_usd"] == Decimal("95.4")
+    # Swing low 97 - 0.7 = 96.3 is 1.85 ATR away: the structure stop holds.
+    near = plan(context(97))
+    assert near["approved"] is True and near["structure_stop_capped"] is False
+    assert near["stop_loss_price_usd"] == Decimal("96.3")
+    # 98.5 - 0.7 = 97.8 is 1.1 ATR away: still allowed; closer rejects.
+    assert plan(context(98.5))["approved"] is True
+    assert plan(context(99))["reason"] == "structure_stop_outside_atr_bounds"
+    assert plan(context(None))["reason"] == "missing_structure_atr_reference"
+    # Without the cap the far stop still rejects exactly as before.
+    assert build_research_entry_risk_plan(without)(context(90))["reason"] == (
+        "structure_stop_outside_atr_bounds"
+    )
+
+
+def test_v1_1_4h_candidate_is_frozen_research_only_and_fully_specified():
+    from app.services.research_feature_engine import verify_history_feature_spec
+    from app.services.strategy_registry import (
+        normalize_research_entry_risk,
+        normalize_research_exit_policy,
+    )
+
+    baseline = multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)[0]
+    candidate = multi.build_candidates(multi.V1_1_SPEC_VERSION)[0]
+    assert candidate == multi.build_candidates(multi.V1_1_SPEC_VERSION)[0]
+    assert baseline == multi.build_candidates(multi.FOUR_HOUR_SPEC_VERSION)[0]
+    genome = candidate["genome"]
+    provenance = candidate["evidence"]["provenance"]
+    assert candidate["label"] == "V11"
+    assert candidate["lineage"] == genome["lineage"] == "multi-factor-trend-v1-1-4h"
+    assert candidate["id"] != baseline["id"]
+    assert provenance["strategy"] == "multi_factor_trend_v1.1_4h"
+    assert provenance["execution_authority"] is False
+    assert genome["research_only"] is True
+    assert genome["rule_spec"]["direction"] == "long"
+    for key in ("risk_per_trade_pct", "entry_cash_pct", "max_position_pct"):
+        assert genome[key] == baseline["genome"][key]
+
+    rules = genome["rule_spec"]["entry_rules"]
+    assert all(rule["timeframe_minutes"] == 240 for rule in rules)
+    assert [(r["feature"], r["operator"], r["value"]) for r in rules] == [
+        ("rsi_14", "gt", 40),
+        ("rsi_14", "lt", 70),
+        ("mft_ema_bullish_240", "eq", True),
+        ("adx_14", "gt", 18),
+        ("mft_plus_di_dominant_240", "eq", True),
+        ("mft_adx_14_rising_2_240", "eq", True),
+        ("volume_ratio_20", "gte", 1.25),
+        ("nearest_resistance_distance_atr", "gte", 2.2),
+        ("choppiness_14", "lt", 61.8),
+        ("mft_close_not_below_ema50_3_240", "eq", True),
+    ]
+    adapters = genome["rule_spec"]["feature_adapters"]
+    for key in (
+        "mft_adx_14_rising_2_240",
+        "mft_close_not_below_ema50_3_240",
+        "mft_two_closes_below_ema20_240",
+    ):
+        assert verify_history_feature_spec(adapters[key])["auto_implementable"]
+    assert genome["rule_spec"]["exit_rules"] == [
+        multi._rule(240, "mft_two_closes_below_ema20_240", "eq", True)
+    ]
+    assert normalize_research_entry_risk(genome["research_entry_risk"]) == {
+        "policy_version": "structure-20-atr-research-v1",
+        "atr_timeframe_minutes": 240,
+        "reference": "low_20",
+        "buffer_atr_multiple": "0.35",
+        "min_distance_atr": "1.1",
+        "max_distance_atr": "2.3",
+        "cap_distance_atr": "2.3",
+        "take_profit_rr": None,
+    }
+    assert normalize_research_exit_policy(genome["research_exit_policy"]) == {
+        "policy_version": "research-exit-policy-v2",
+        "partial_exit": {"trigger_r": "1.4", "fraction": "0.45"},
+        "breakeven": {"trigger_r": "1.4", "offset_r": "0.2"},
+        "atr_trail": {"atr_multiple": "2.0", "atr_timeframe": 240, "activation_r": "1.4"},
+    }
+    assert genome["research_max_hold_minutes"] == 30 * 240
+
+
+def test_v1_1_4h_history_gates_use_closed_bars_only():
+    from app.services.research_feature_engine import evaluate_history_feature
+
+    adapters = multi.build_candidates(multi.V1_1_SPEC_VERSION)[0]["genome"][
+        "rule_spec"
+    ]["feature_adapters"]
+    ema50 = adapters["mft_close_not_below_ema50_3_240"]
+    flat = [{"close": "100"} for _ in range(117)]
+    assert evaluate_history_feature(ema50, candles=flat + [
+        {"close": "101"}, {"close": "102"}, {"close": "103"},
+    ]) is True
+    assert evaluate_history_feature(ema50, candles=flat + [
+        {"close": "90"}, {"close": "102"}, {"close": "103"},
+    ]) is False
+    assert evaluate_history_feature(ema50, candles=flat[:20]) is None
+
+
+def test_v1_1_4h_hub_profile_queues_development_blocks_on_btc_and_eth(tmp_path):
+    from app.services.research_queue import Queue
+    from app.services.research_hub_queue import add_profile_test
+
+    orchestrator_spec = importlib.util.spec_from_file_location(
+        "run_research_orchestrator_v1_1", SCRIPTS / "run_research_orchestrator.py"
+    )
+    orchestrator = importlib.util.module_from_spec(orchestrator_spec)
+    orchestrator_spec.loader.exec_module(orchestrator)
+
+    key = "multi-factor-trend-v1-1-4h"
+    profile = PROFILES[key]
+    assert profile["development_only"] is True
+    assert profile["symbols"] == ("BTC/USD", "ETH/USD")
+    assert profile["intelligence_poll_seconds"] == 14400
+    runner = orchestrator.resolve_runner(profile["strategy_family"], "v4")
+    assert runner["label"] == "V11"
+    assert runner["signal_interval_minutes"] == 240
+    listed = {p["key"]: p for p in describe_profiles()}
+    assert listed[key]["timeframe"] == "4h"
+    for symbol in profile["symbols"]:
+        queue = Queue(tmp_path / f"{symbol.replace('/', '-')}.json")
+        add_profile_test(queue, profile=key, symbol=symbol)
+        entries = queue.load()["entries"]
+        assert [entry["block"] for entry in entries] == [1, 2, 3, 4]
+        assert {entry["status"] for entry in entries} == {"pending"}
