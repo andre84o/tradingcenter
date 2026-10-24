@@ -125,7 +125,7 @@ holdout. A new 4h test over the same historical range is exploratory
 comparison, **not a new independent holdout**. Independent confirmation
 requires prospective data from after the variation was specified.
 
-## Multi-factor A: isolated 4h follow-up experiments (v3, BTC/USD)
+## Multi-factor A: isolated 4h follow-up experiments (v3, BTC/USD and ETH/USD)
 
 The previously frozen 1h A v1 and the identical-timeframe-port 4h A v2
 are **unchanged**. The new fixed profiles below copy the frozen 4h v2
@@ -156,7 +156,9 @@ still fails queue validation. An
 independent holdout requires genuinely unseen future data. Results on
 blocks 1–4 are exploratory and must not be sold as independent validation.
 
-These profiles are limited to **Kraken Spot BTC/USD LONG research**, 4h
+These profiles are limited to **Kraken Spot BTC/USD and ETH/USD LONG
+research** (ETH/USD opened on 2026-10-24 by the operator's decision; until
+then BTC/USD only), 4h
 closed candles, a 14400-second decision cadence and the existing research
 cost model (no new fees or slippage assumptions). No futures, SHORT,
 PAPER/LIVE permission, promotion, agent change, or new VPS service is
@@ -165,9 +167,11 @@ introduced. No tests are enqueued by merge or deploy.
 ### Research Hub workflow
 
 After an approved, verified backend research-service deployment, start
-**one profile at a time** in Research Hub for BTC/USD. Compare each
-completed batch's blocks 1–4 to the frozen 4h v2 baseline under identical
-historical windows and execution assumptions. Use the existing replay,
+**one profile at a time** in Research Hub for BTC/USD or ETH/USD. Compare
+each completed batch's blocks 1–4 to the frozen 4h v2 baseline **on the same
+symbol** under identical historical windows and execution assumptions; an
+ETH/USD experiment needs a completed ETH/USD batch of `multi-factor-trend-a-4h`
+first, since it has nothing to be compared with otherwise. Use the existing replay,
 purged walk-forward, regime safety, liquidity stress and checkpoint
 reports. Only after individual effects are understood should a separately
 frozen *combined* hypothesis be considered.
