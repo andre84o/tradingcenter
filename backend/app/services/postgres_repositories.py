@@ -623,6 +623,56 @@ class PostgresVenueHistoryRepository(_PostgresBase):
         )
         return dict(row or {})
 
+    async def get_candles_between(
+        self,
+        *,
+        internal_symbol: str,
+        price_kind: str,
+        interval_minutes: int,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        """Stored closed candles with ``start <= open_time < end``, ascending
+        (P8c2). Gaps stay gaps; nothing is filled."""
+        rows = await self._fetchall(
+            """
+            select open_time, open, high, low, close, volume_base,
+                   price_currency, instrument_id, source
+              from public.venue_historical_candles
+             where venue = 'okx'
+               and internal_symbol = %s
+               and price_kind = %s
+               and interval_minutes = %s
+               and open_time >= %s
+               and open_time < %s
+             order by open_time
+            """,
+            (internal_symbol, price_kind, interval_minutes, start, end),
+        )
+        return [dict(row) for row in rows]
+
+    async def get_funding_between(
+        self,
+        *,
+        internal_symbol: str,
+        start: datetime,
+        end: datetime,
+    ) -> list[dict[str, Any]]:
+        """Published funding rates with ``start <= funding_time <= end``."""
+        rows = await self._fetchall(
+            """
+            select funding_time, funding_rate, instrument_id, source
+              from public.venue_funding_history
+             where venue = 'okx'
+               and internal_symbol = %s
+               and funding_time >= %s
+               and funding_time <= %s
+             order by funding_time
+            """,
+            (internal_symbol, start, end),
+        )
+        return [dict(row) for row in rows]
+
 
 class PostgresQuantRepository(_PostgresBase):
     async def get_candles(
