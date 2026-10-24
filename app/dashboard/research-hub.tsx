@@ -53,6 +53,7 @@ import {
   nextStepPath,
   nextStepRequest,
   profileOptionLabel,
+  profileStrategyNames,
   resetPath,
   resetRequest,
   runNowPath,
@@ -147,6 +148,8 @@ type StrategyOption = {
   meta: string;
   /** When it was built, or added to the code for a fixed profile (ISO). */
   createdAt?: string | null;
+  /** Human strategy names from the queue (e.g. "Lisa Jönsson"), shown and searched. */
+  names?: string[];
 };
 
 function StrategyPicker({
@@ -178,8 +181,12 @@ function StrategyPicker({
   const [query, setQuery] = useState("");
   const current = options.find((o) => o.value === value);
   const q = query.trim().toLowerCase();
+  // The key, the label and the human names all identify a strategy somewhere
+  // in the UI, so the search matches each of them.
   const shown = q
-    ? options.filter((o) => o.label.toLowerCase().includes(q) || o.meta.toLowerCase().includes(q))
+    ? options.filter((o) =>
+        [o.value, o.label, o.meta, ...(o.names ?? [])].some((text) => text.toLowerCase().includes(q)),
+      )
     : options;
   const groups = (
     [
@@ -309,6 +316,10 @@ function StrategyPicker({
                                     {[o.meta, o.createdAt ? created(o.createdAt) : null].filter(Boolean).join(" · ")}
                                   </span>
                                 )}
+                                <span className="mt-0.5 block text-[11px] break-all text-slate-500">
+                                  <code className="font-mono">{o.value}</code>
+                                  {o.names?.length ? ` · ${o.names.join(", ")}` : null}
+                                </span>
                               </span>
                               {selected && <CheckIcon className="size-4 shrink-0" style={{ color: SAGE.ACCENT }} />}
                             </button>
@@ -461,6 +472,10 @@ export function ResearchHub({
   const batchCards = useMemo(() => lineageCards(queue.data?.batches ?? []), [queue.data]);
   const [openBatch, setOpenBatch] = useState<string | null>(null);
   const profile = selectedProfile(profiles.data ?? [], profileKey);
+  const strategyNames = useMemo(
+    () => profileStrategyNames(queue.data?.jobs ?? [], queue.data?.batches ?? []),
+    [queue.data],
+  );
 
   // Feedback for a Strategy Lab "run test" link once the profiles are loaded:
   // either the strategy is preselected, or it is not a Research Hub profile
@@ -596,6 +611,8 @@ export function ResearchHub({
             group: p.source === "strategy_lab" ? "lab" : "profile",
             meta: [p.timeframe, p.symbols.join(", ")].filter(Boolean).join(" · "),
             createdAt: p.built_at,
+            // A lab label already ends with its strategy name.
+            names: (strategyNames.get(p.key) ?? []).filter((n) => !p.label.includes(n)),
           }))}
         />
         <Select

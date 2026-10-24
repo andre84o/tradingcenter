@@ -124,6 +124,10 @@ export function BatchCard({
           {b.profile_label ?? b.profile} · {b.symbol} ·{" "}
           {b.generation === 0 ? tr.batch.original : fill(tr.batch.generation, { n: b.generation })}
         </span>
+        {/* The profile key, as the Strategi picker shows and searches it. */}
+        <code className="truncate font-mono text-[11px] text-slate-500" title={b.profile}>
+          {b.profile}
+        </code>
         {/* One segment per block: progress and status at a glance. */}
         <span className="flex gap-1" aria-label={fill(tr.batch.progress, b.progress)}>
           {b.blocks.map((block) => (
@@ -261,6 +265,7 @@ export function BatchDetail({
             {b.profile_label ?? b.profile} · {b.symbol} ·{" "}
             {b.generation === 0 ? tr.batch.original : fill(tr.batch.generation, { n: b.generation })}
           </p>
+          <code className="block break-all font-mono text-[11px] text-slate-500">{b.profile}</code>
         </div>
         <span className="flex items-center gap-2">
           <Chip tone={batchTone(b.state)}>{(tr.batch.state as Record<string, string>)[b.state] ?? b.state}</Chip>

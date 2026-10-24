@@ -34,7 +34,23 @@ import {
   nextStepPath,
   nextStepRequest,
   profileOptionLabel,
+  profileStrategyNames,
 } from "./research-hub-model.ts";
+
+test("profileStrategyNames: the queue's human names per profile key, once each", () => {
+  const names = profileStrategyNames(
+    [
+      { profile: "multi-factor-trend-a-4h-adx", strategy_full_name: "Lisa Jönsson" },
+      { profile: "multi-factor-trend-a-4h-adx", strategy_full_name: " Lisa Jönsson " },
+      { profile: null, strategy_full_name: "Nobody" },
+      { profile: "trend-following", strategy_full_name: null },
+    ],
+    [{ profile: "multi-factor-trend-a-4h", strategy_full_name: "Kerstin Nyström" }],
+  );
+  assert.deepEqual(names.get("multi-factor-trend-a-4h-adx"), ["Lisa Jönsson"]);
+  assert.deepEqual(names.get("multi-factor-trend-a-4h"), ["Kerstin Nyström"]);
+  assert.equal(names.has("trend-following"), false);
+});
 
 const profiles: HubProfile[] = [
   {
