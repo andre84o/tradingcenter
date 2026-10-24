@@ -1321,7 +1321,12 @@ timeframe). Fixed profiles explicitly marked `development_only=True` (the 4h
 Multi-factor A v2 and its post-holdout v3 isolated hypotheses) suppress
 block 5 even in generation 0. `validation_batch_entries` and
 `validate_profile_entry` both enforce this; manually constructing a
-block-5 entry cannot bypass it. This is separate from the existing
+block-5 entry cannot bypass it. The one *already completed* 2026-10-22
+BTC/USD Multi-factor A 4h baseline block-5 record is readable via a narrow
+archival exception (known ID, generation 0, completed status and pre-policy
+timestamps). It cannot be reset, requeued, rerun or newly created. This
+prevents existing Research Hub queue data from failing validation after a
+new development-only rule is deployed. This is separate from the existing
 same-family `chain_saw_holdout` guard, which does not by itself detect
 related lineages with different family names.
 

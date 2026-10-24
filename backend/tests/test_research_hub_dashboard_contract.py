@@ -164,5 +164,6 @@ def test_job_form_and_approve_logic_node_suite():
         text=True,
         timeout=120,
     )
+    # Node's default test reporter varies by version (TAP "# fail 0"
+    # versus spec "ℹ fail 0"). The process exit code is authoritative.
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "# fail 0" in result.stdout
