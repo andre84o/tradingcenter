@@ -197,9 +197,22 @@ def test_percent_stop_and_unresolved_capability():
 
 
 def test_a_research_genome_gets_no_paper_authority():
+    # Since 2026-10-24 PAPER can run the compiled exit (an ATR trail with
+    # activation_r), so PAPER runtime compatibility is no longer what keeps a
+    # Strategy Lab strategy out of PAPER. The genome is research-only and a
+    # candidate only reaches PAPER through the operator Challenger path,
+    # which refuses anything not fully validated (then PAPER Shadow and
+    # Promotion Gate as for any Challenger).
+    from app.services.operator_manual_challenger import manual_promotion_refusals
+
     genome = compile_candidates(_proposal())[0]["genome"]
-    compatible, reasons = paper_runtime_compatibility(genome=genome, strategy_type="research_rule_spec_v1")
-    assert compatible is False and reasons
+    assert genome["research_only"] is True
+    assert paper_runtime_compatibility(genome=genome, strategy_type="research_rule_spec_v1") == (True, [])
+    refusals = manual_promotion_refusals({
+        "origin_type": "manual", "status": "draft", "strategy_type": "research_rule_spec_v1",
+        "genome": genome, "lineage": "strategy-lab-x", "validation_summary": {},
+    })
+    assert "status_draft_not_validated" in refusals and "challenger_eligibility_not_eligible" in refusals
 
 
 START = datetime(2024, 1, 1, tzinfo=timezone.utc)
