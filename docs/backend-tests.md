@@ -34,6 +34,14 @@ All of this lives in `backend/tests/conftest.py`:
    own clone and modules run in a different order and shard than serially.
    Create what a test needs; a module that leaves rows that colony-wide
    readers count must clean them up (see `_flatten_futures_test_positions`).
+   Modules on one xdist worker share its database clone, so a DB test that
+   opens a position removes it again (e9c2568f, 2026-10-24).
+   Clean up what you create in process state too: a module that uses a
+   shared helper which sets `app.dependency_overrides` (for example
+   `_client` from `test_agent_advisor_issue_api`) also imports that
+   module's autouse fixture that clears them (`_clear_overrides`), or the
+   override leaks into later tests on the same worker (c1569e0a). Both leaks
+   showed up as order-dependent CI failures after a shard reshuffle.
 2. **Shared session caches need one `xdist_group`.** Modules that share a
    session-cached fixture (for example `tests/robustness_fixtures.walk_forward`)
    carry `pytestmark = pytest.mark.xdist_group("<name>")`, so the fixture is

@@ -1,14 +1,34 @@
 # Staged backend release architecture
 
-Status (2026-10-20): **in use for every service.** All eleven TradingCenter
-systemd services run from immutable per-commit release directories under
-`/opt/tradingcenter/releases/<40-hex-sha>/backend`, each with its own
-`.venv`. Nothing runs from `/opt/tradingcenter/app` any more; that checkout
-is the staging source and the place `git pull` lands, not the running code.
+Status: **in use for every service.** Every TradingCenter systemd service
+(13 active `tradingcenter-*` services, plus the Research Test-Robot oneshots
+and the root worker watchdog) runs from an immutable per-commit release
+directory under `/opt/tradingcenter/releases/<40-hex-sha>/backend`, each
+with its own `.venv`. Nothing runs from `/opt/tradingcenter/app` any more;
+that checkout stays on `main` with a clean tree and is the staging source
+and the place `git pull` lands, not the running code. The futures worker
+has no systemd unit yet (planned, P10).
+
+Current state (reported 2026-10-25): all active workers and the worker
+watchdog run `c5e6802f`; the API and the Test-Robot units
+(research-orchestrator, research-orchestrator-now, strategy-lab-discovery)
+run `445395f7`. Each release was staged under `/opt/tradingcenter/releases`
+and locked (root-owned, not writable by `andre`, with the operator's
+`tc-release-lock` helper, see `docs/worker-release-operations.md` section 1)
+before activation; workers were switched with `worker_release_switch.py`
+(`WORKER_RELEASE_VERIFIED`), the API with `api_release_switch.py`
+(`API_RELEASE_VERIFIED`, which also pins `api-verified`), the Test-Robot
+units with `deploy/setup-research-orchestrator.sh`. The latest applied
+migration is `112_strategy_venue_identity.sql`
+(`docs/migration-ledger-legacy.md`). Verify against the VPS before relying
+on this; it is a snapshot.
+
+## History (2026-10-20, eleven services)
 
 Verified on the VPS on 2026-10-20 (after PRs #343–#349: risk-adjusted
 Promotion Gate paths, PAPER research exits, research history, daily Shadow,
-operator path for manual candidates): every service runs release `d09157f`.
+operator path for manual candidates): every service then running (eleven at
+the time) ran release `d09157f`.
 
 | Service | Release |
 | --- | --- |
@@ -71,12 +91,14 @@ Consequences:
   **not** change what runs. The restart relaunches the pinned release.
 - A release must be staged (worktree + venv + compileall) before any drop-in
   may point at it. See `docs/worker-release-operations.md`.
-- Services may legitimately sit on different SHAs for a while (Intelligence is
-  one commit ahead today), but a full rollout should move every service.
+- Services may legitimately sit on different SHAs for a while (on
+  2026-10-20 Intelligence was one commit ahead; on 2026-10-25 the workers
+  ran `c5e6802f` and the API and Test-Robot `445395f7`), but a full rollout
+  should move every service that the change affects.
 
 ## Tooling
 
-- `deploy/api_release_switch.py` — the only apply tool. API-only: stages
+- `deploy/api_release_switch.py` — the API apply tool. API-only: stages
   nothing, switches the API drop-in, verifies health and 401, pins
   `api-verified` and keeps a rollback pointer. Its `adopt` action only
   re-pins `api-verified` to a release the API already runs after the API
@@ -84,23 +106,38 @@ Consequences:
   `docs/api-release-operations.md`.
 - `deploy/tradingcenter-deploy` — the VPS entrypoint for the GitHub
   "Deploy VPS" workflow. `deploy-api` stages the release directory for the
-  SHA if needed and then calls the switch tool. It must be installed to
-  `/usr/local/sbin` by hand; see `docs/manual-vps-deploy.md`.
+  SHA if needed and then calls the switch tool; `migrate` applies one named
+  manifest migration with `--apply-explicit <file> --acknowledge-legacy-ledger`
+  and restarts nothing. It must be installed to `/usr/local/sbin` by hand;
+  see `docs/manual-vps-deploy.md`. When `deploy-api` stages a release itself
+  it does so as `andre` and does not lock it; stage and lock first
+  (`docs/worker-release-operations.md` section 1) and `deploy-api` reports
+  `RELEASE_ALREADY_STAGED`.
+- `deploy/worker_release_switch.py` (since 2026-10-24) — the worker apply
+  tool. One allow-listed worker per call: plan, switch the drop-in's SHA,
+  restart, verify active + cwd + stable MainPID, roll back by itself on
+  failure (`WORKER_RELEASE_VERIFIED`). It stages nothing and does not cover
+  the API, the Test-Robot units (pinned by
+  `deploy/setup-research-orchestrator.sh`) or the root worker watchdog
+  (manual, section 2b). See `docs/worker-release-operations.md`.
 - `deploy/backend_release_plan.py` and `deploy/backend_release_cutover.py` —
   read-only planners. They print the intended per-service layout and never
   create directories or write drop-ins.
-- Worker drop-ins are written by hand today. There is no repository tool that
-  stages a release and switches a worker; the manual procedure and its
-  rollback are documented in `docs/worker-release-operations.md`.
 
 ## Still open
 
 1. A locked dependency set with hashes for the release venvs. Today each
    release venv is built with `pip install <release>/backend`, which resolves
    dependencies at build time.
-2. A reviewed apply tool for worker cutover with the same guarantees the API
-   tool has: locking, pinned rollback, health gates beyond "unit is active".
+2. Worker cutover: `deploy/worker_release_switch.py` now gives a lock, a
+   drop-in backup with automatic rollback and an active/cwd/stable-PID gate.
+   Still open: a worker health gate beyond the process (for example one
+   clean work cycle; today the operator watches the journal), a tool that
+   stages and locks a release, and tool coverage for the watchdog.
 3. In-flight PAPER order handling across worker restarts remains untested as a
    release step; restarts have so far been done between cycles.
-4. Database migrations are not part of any release tool and stay on the
-   `--apply-explicit` ledger procedure in `docs/migration-ledger-legacy.md`.
+4. Database migrations are not part of any release switch and stay on the
+   `--apply-explicit` ledger procedure in `docs/migration-ledger-legacy.md`
+   (by hand, or one file at a time through the Deploy VPS `migrate` mode).
+   Apply the migration and verify it before moving any service that reads
+   it.

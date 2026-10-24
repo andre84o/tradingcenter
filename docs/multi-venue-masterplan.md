@@ -1,18 +1,62 @@
-# Multi-venue-plan: Kraken + OKX, Spot, Futures, LONG/SHORT
+# TradingCenter – Masterplan för Multi-Venue, Spot, Futures, LONG/SHORT och autonom AI
 
-Status: **styrande plan, antagen av ägaren 2026-10-22.** Alla som arbetar i
-TradingCenter, människor som kodagenter, ska läsa hela dokumentet innan de
-börjar koda eller ändra något. Det gäller särskilt marknadsdata, exekvering,
-Risk Guard, kapital, futures, agenternas behörigheter, research och
-driftsättning.
+**Status:** Styrande masterplan, ursprungligen antagen av ägaren 2026-10-22.
+Kompletterad 2026-10-25 med integrationskrav, säkerhetskontroller och
+acceptanskriterier (avsnitt 17–24) och med verifierat nuläge per avsnitt.
 
-Commits, faser, migreringsnummer och releaser i dokumentet är
-ögonblicksbilder från när planen skrevs, inte verifierad driftstatus.
-Kontrollera aktuell `main`, `docs/okx-futures-long-short.md` och VPS:en innan
-du drar slutsatser.
+**Repository:** `andre84o/tradingcenter`
+**Huvudbranch:** `main`
+**Main-commit när ursprungsplanen skrevs:** `533777a562d23d96dd3e4913ebbed48e0097f20c` (historisk)
+**Main-commit när kompletteringen skrevs:** `445395f7` (2026-10-24)
 
-Repository: `andre84o/tradingcenter`, huvudbranch `main`. Senast verifierade
-main-commit när planen skrevs: `533777a562d23d96dd3e4913ebbed48e0097f20c`.
+## Så läses dokumentet: historiskt och aktuellt läge
+
+Dokumentet har två slags uppgifter, och de hålls isär:
+
+- **Plan, principer och regler** gäller tills ägaren beslutar något annat.
+- **Statusuppgifter** (commits, migrationsnummer, releaser, faser) är
+  ögonblicksbilder. De är märkta antingen **Historiskt (datum)**, när de
+  återger läget när en text skrevs, eller **Aktuellt läge (verifierat
+  datum)**, när de återger senast verifierade läge.
+
+Det detaljerade, löpande verifierade läget per PR, migration och tjänst står i
+`docs/multi-venue-inventory.md`. Vid motstridiga statusuppgifter gäller
+inventeringen, och den gäller bara så långt dess belägg räcker.
+
+## Viktig instruktion till samtliga kodagenter
+
+Alla som arbetar i TradingCenter, människor som AI-kodagenter, ska läsa hela
+dokumentet innan de börjar implementera eller ändra något.
+
+Det gäller särskilt:
+
+- Marknadsdata och börsintegrationer.
+- Orderexekvering.
+- Risk Guard och kapital.
+- Spot och Futures.
+- Agenternas handelsbehörigheter.
+- Research, Strategy Lab och Learning.
+- Databasmigreringar.
+- CI/CD och VPS-driftsättning.
+
+Masterplanen beskriver slutmålet, arkitekturprinciperna, säkerhetskraven och
+arbetsordningen. Den ersätter inte behovet av att kontrollera aktuell kod och
+verifierad driftstatus.
+
+**Commits, migrationsnummer, tjänsteversioner och tidigare statusuppgifter är
+historiska ögonblicksbilder, inte automatiskt verifierat nuläge.**
+
+Kontrollera alltid:
+
+- Aktuell `main`.
+- `docs/okx-futures-long-short.md`.
+- `docs/multi-venue-inventory.md`.
+- Relevanta öppna PR:er.
+- VPS:ens faktiskt aktiva tjänster och versioner.
+- Installerade databasmigreringar.
+
+Ingen kodagent får tolka ett tidigare dokumenterat statusvärde som bevis för
+att en funktion är aktiv i produktion.
 
 ## Innehåll
 
@@ -31,92 +75,177 @@ main-commit när planen skrevs: `533777a562d23d96dd3e4913ebbed48e0097f20c`.
 13. VPS-regler
 14. Det här får inte göras
 15. Etapper
-16. Första leverans: inventeringsrapport
+16. Inventeringsrapport och verifierad status
+17. Valutahantering och USDC/USD
+18. OKX Spot PAPER-exekvering
+19. Gemensamma integrationskontrakt
+20. Acceptanskriterier och säkerhetstester
+21. Driftsättning, rollback och aktivering
+22. Strategy Lab, Advisor, Learning och långsiktig autonomi
+23. Samlad PR- och integrationsordning
+24. Slutliga principer och målbild
 
 Planen har en samordnare (Lead Architect, Technical Coordinator och
 Integration Owner) som fördelar arbetet, äger integrationsspecifikationen och
-kontrollerar konflikter mellan kodagenternas PR:er. Ingen implementation
-påbörjas förrän systemet är inventerat och planen i avsnitt 16 är godkänd av
-ägaren.
+kontrollerar konflikter mellan kodagenternas PR:er.
 
 ---
 
 ## 1. Mål
 
 TradingCenter utvecklas till ett autonomt multi-venue-system för handel och
-forskning med stöd för:
+forskning.
+
+### Handelsmarknader
+
+Systemet ska stödja:
 
 - Kraken Spot, LONG.
 - OKX Spot, LONG.
 - OKX Futures/X-Perps, LONG.
 - OKX Futures/X-Perps, SHORT.
+
+### Teknisk infrastruktur
+
+Systemet ska ha:
+
 - Oberoende WebSocket-prisflöden från respektive börs.
-- Börsspecifika handelsbeslut och orderexekvering.
-- Gemensam AI-, research- och lärandeinfrastruktur.
+- Börsspecifika handelsbeslut.
+- Börsspecifik orderexekvering.
+- Gemensamma men tydligt separerade marknadsdatakontrakt.
+- Gemensam kapitalbas med korrekt exponering.
 - Separat riskhantering för Spot och Futures.
-- Automatisk strategiutveckling och evidensbaserad promotion.
-- PAPER Shadow innan någon strategi får utökad handelsbehörighet.
+- Gemensam AI-, research- och lärandeinfrastruktur.
+- Automatisk strategiutveckling.
+- Evidensbaserad strategivalidering.
+- PAPER Shadow innan utökade handelsbehörigheter.
 - Kontrollerad och verifierbar driftsättning.
+- Spårbarhet från marknadsobservation till beslut, order, fill och resultat.
 
-**Ingen LIVE-handel aktiveras.**
+### AI och autonomi
 
-Vi vidareutvecklar den befintliga arkitekturen. Inget parallellt
-handelssystem byggs.
+TradingCenters AI-agenter ska på sikt kunna:
+
+1. Analysera marknader.
+2. Identifiera handelsmöjligheter.
+3. Föreslå nya strategier.
+4. Bygga testbara strategier.
+5. Genomföra historiska tester.
+6. Utvärdera risk och lönsamhet.
+7. Lära sig av resultat.
+8. Föreslå strategiförbättringar.
+9. Jämföra strategier mellan marknader.
+10. Genomföra PAPER-handel enligt operatörens behörigheter.
+
+**AI får utveckla strategier autonomt, men får aldrig själv utöka sina
+handelsbehörigheter eller ändra globala säkerhetsgränser.**
+
+### Grundprinciper
+
+- Ingen LIVE-handel aktiveras.
+- Befintlig Kraken Spot PAPER ska fortsätta fungera.
+- Ingen fungerande arkitektur ersätts utan dokumenterad anledning.
+- Ingen parallell handelsplattform byggs; vi vidareutvecklar den befintliga.
+- Befintliga agenter och deras historik bevaras.
+- Futureshandel aktiveras endast efter ett separat ägarbeslut.
+- PAPER Shadow och produktionslik PAPER-exekvering är skilda lägen och får
+  inte blandas ihop.
+
+**Slutmålet är ett självlärande handelssystem som kan arbeta över flera börser
+utan att förlora säkerhet, spårbarhet eller kontroll över kapitalet.**
+
+---
 
 ## 2. Venue-integritet: Kraken-priser används aldrig för OKX-order
 
-Den största risken i en multi-venue-arkitektur är att en agent analyserar
-BTC/USD via Kraken och sedan lägger en order på OKX, där pris, spread,
-orderbok och handelsvillkor skiljer sig. Det får aldrig ske utan uttrycklig
-och korrekt modellering.
+Den största integrationsrisken är att TradingCenter analyserar en marknad via
+Kraken och därefter använder fel pris eller marknadsvillkor när en order ska
+exekveras på OKX. Det får aldrig ske.
 
 ### Krav
 
-Varje exekverbart handelsbeslut är kopplat till:
+Varje exekverbart handelsbeslut ska kunna kopplas till:
 
 - `venue`
 - `market_type`
 - `instrument_id`
 - `position_side`
 - `position_effect`
-- datakällans identitet och observationstid
-- relevant bid/ask/marknadspris
-- version av execution protocol
+- datakällans identitet
+- observationstid
+- mottagningstid
+- relevant bid/ask eller marknadspris
+- execution protocol-version
 - riskbedömning
-- eventuell order- och fill-proveniens
+- orderproveniens
+- fill-proveniens
 
-Ett OKX-beslut använder OKX:s egna marknadsdata för exekverbara prisnivåer och
-riskbedömning. En Kraken-signal kan användas som kompletterande
-marknadsevidens, aldrig som orderpris på OKX. Saknas ett korrekt OKX-pris nekas
-ordern; systemet faller aldrig tillbaka till Kraken.
+En order på OKX använder OKX:s egna exekverbara marknadsdata. En Kraken-signal
+får användas som kompletterande analys eller marknadsevidens, men aldrig
+direkt som OKX-orderpris. Saknas ett korrekt OKX-pris nekas ordern; systemet
+faller aldrig tillbaka till Kraken.
 
-### Kontroller
+### Kontroller före exekvering
 
 1. Datakällans venue matchar orderns venue.
 2. Market type matchar.
 3. Instrument-ID matchar.
-4. Priset är inte för gammalt.
-5. Bid/ask är giltiga.
-6. Spread och likviditet kontrolleras.
-7. Risk Guard använder samma exekveringskontext.
-8. Ingen automatisk fallback mellan börser.
-9. Spot-priser ersätter aldrig futures-priser.
-10. Inkonsekvent eller saknad proveniens avvisas.
+4. Marknadspriset är tillräckligt färskt.
+5. Bid och ask är giltiga.
+6. Spread kontrolleras.
+7. Likviditet kontrolleras.
+8. Risk Guard får samma exekveringskontext.
+9. Ingen automatisk fallback mellan börser.
+10. Spot-priser ersätter aldrig futures-priser.
+11. Inkonsekvent eller saknad proveniens leder till avvisning.
+12. Ordern valideras på nytt om relevant marknadsdata förändrats sedan
+    beslutet.
+13. Ingen order får exekveras efter att dess tillåtna giltighetstid har
+    passerat.
 
-Kontrollerna gäller även automatiska strategier, AI-genererade beslut och
+Kontrollerna gäller också AI-genererade beslut, automatiska strategier och
 återstartade orderflöden.
+
+### Särskild regel för valutavärdering
+
+Extern valutadata, exempelvis en verifierad USDC/USD-kurs, får användas för
+omräkning av kapitalvärde. Det är inte samma sak som att använda Kraken som
+exekveringspriskälla. De två användningsområdena ska vara tekniskt separerade
+(avsnitt 17).
+
+**Exempel:**
+
+- OKX BTC-futures får sitt exekveringspris från OKX.
+- Positionens marginal och PnL bokförs i verifierad settlement currency.
+- Kontovärdet kan räknas om till USD med en separat godkänd FX-kurs.
+- FX-kursen får aldrig ersätta orderpriset.
+
+### Aktuellt läge (verifierat 2026-10-25)
+
+- P1 (`ExecutionContext` och spärren mellan beslut och exekvering för SPOT,
+  PR #429) och P2 (börs, marknadstyp, instrument och protokollversion på
+  beslut, riskbedömning och order; mottagningstid och källa på observationer;
+  `fx_observations`; migration 109, PR #438) är mergade och driftsatta.
+- **Känd avvikelse från avsnittets regel:** den globala OKX-omställningen för
+  Spot (`OKX_PAPER_CUTOVER_ENABLED`, inte aktiv) normaliserar fortfarande OKX:s
+  USDC-priser med Krakens USDC/USD-kurs i orderpriset. Det strider mot regeln
+  ovan och mot ägarens beslut 2 (2026-10-22). Vägen får inte aktiveras; den
+  ersätts av valutamodellen i avsnitt 17 innan OKX Spot PAPER byggs
+  (avsnitt 18).
+
+---
 
 ## 3. Befintlig arkitektur som bevaras
 
 ### Kraken
 
-Kraken WebSocket används för TradingCenters befintliga spotmarknadsdata och
-PAPER-exekvering. Det behålls. Krakens aktiva exekveringsflöde ändras inte i
-onödan, och gemensamma gränssnitt införs bakåtkompatibelt.
+Kraken WebSocket används för befintliga Spot-marknadsdata och
+PAPER-exekvering. Det behålls. Befintliga Kraken-flöden ändras inte i onödan;
+gemensamma gränssnitt införs bakåtkompatibelt.
 
 ### OKX
 
-Moduler i huvudreleasen:
+Befintliga moduler som inventeras och återanvänds:
 
 - `backend/app/services/market_data/okx.py`
 - `backend/app/services/market_data/okx_futures.py`
@@ -125,44 +254,96 @@ Moduler i huvudreleasen:
 - `backend/app/services/okx_adapter.py`
 - `backend/app/workers/okx_venue_observer.py`
 
-VPS-inställningar verifierade när planen skrevs:
+Sedan kompletteringen finns också `market_data/okx_history.py` (OKX-historik,
+P7), `futures_paper_*` (Fas C), `paper_capital.py` (gemensamt kapital, P3),
+`backtest_fees.py` (P8b) och `futures_backtest.py` (P8c1).
+
+### Historiskt (2026-10-22): VPS-inställningar och releaser
+
+Dokumenterade när ursprungsplanen skrevs:
 
 - `OKX_VENUE_OBSERVER_ENABLED=true`
 - `OKX_VENUE_OBSERVER_INSTRUMENTS=BTC-USDT,ETH-USDT`
 - `OKX_VENUE_OBSERVER_PERSIST_SECONDS=10`
 
-Avgifts-, slippage- och Shadow-inställningar är också konfigurerade.
+Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
 
-Releaser när planen skrevs:
-
-| Tjänst | Release |
+| Tjänst | Dokumenterad release 2026-10-22 |
 | --- | --- |
 | OKX Observer | `7def6fcdb1c1e8f9bd9eec3f58be73390919561f` |
 | Realtime Execution | `b1bca989c04a40d380396437804fd5c6af38072d` |
 | Research Runner | `533777a562d23d96dd3e4913ebbed48e0097f20c` |
 
-Tjänsterna kör medvetet olika releaser; anta inte att alla ska ligga på samma
-commit. Kontrollera den faktiska driftsituationen.
+### Aktuellt läge (verifierat 2026-10-25, rapporterat av VPS-sessionen)
+
+- Alla aktiva workers och worker-watchdogen kör `c5e6802f`.
+- API:t och Test-Robot-enheterna kör `445395f7`.
+- Varje release är förberedd och låst före aktivering
+  (`docs/staged-backend-release.md`).
+
+Tjänsterna kan avsiktligt köra olika releaser. **Ingen kodagent får anta att
+samtliga tjänster måste uppdateras till samma commit.** Kontrollera
+tjänsternas faktiska beroenden och vilka komponenter som påverkas av
+respektive ändring.
+
+---
 
 ## 4. OKX Futures-planen är styrande
 
-`docs/okx-futures-long-short.md` är den godkända arkitekturen för OKX EEA
-X-Perps och ska läsas i sin helhet. Dokumenterad status när planen skrevs:
+`docs/okx-futures-long-short.md` innehåller den godkända futures-arkitekturen
+och ska läsas i sin helhet.
 
-| Fas | Innehåll | Dokumenterad status |
+### Historiskt (2026-10-22): fasstatus när planen skrevs
+
+| Fas | Innehåll | Status då |
 | --- | --- | --- |
 | A | Arkitektur och beslut | Klar |
-| B | Domänmodell, migrationsschema, agentbehörigheter, read-only futures-adapter | Mergad och driftsatt |
-| C | Futures PAPER-exekvering, margin, PnL, funding, liquidation, Risk Guard | Implementerad på separat branch (`claude/brave-ritchie-gheoyr`), under granskning |
-| D | LONG/SHORT research, backtest, walk-forward och learning | Inte påbörjad |
+| B | Domänmodell, migrationer, behörigheter, read-only adapter | Mergad och driftsatt |
+| C | Futures PAPER, margin, PnL, funding, liquidation, Risk Guard | Implementerad på branch `claude/brave-ritchie-gheoyr`, under granskning |
+| D | LONG/SHORT research, backtesting och learning | Inte påbörjad |
 | E | UI, regressionstester och deployment | Inte påbörjad |
 
-Migration 107 är rapporterad som installerad; migration 108 var inte
-installerad.
+Då var migration 106 och 107 installerade och migration 108 inte installerad.
 
-**Verifiera detta mot aktuell GitHub- och VPS-status innan du beslutar vad som
-återstår.** Dokumenterad status är inte verifierad driftstatus. Befintlig kod
-och fattade beslut återanvänds.
+### Aktuellt läge (verifierat 2026-10-25)
+
+| Fas | Aktuellt läge |
+| --- | --- |
+| A | Klar |
+| B | Mergad och driftsatt |
+| C | Mergad (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 körd 2026-10-24 efter ägarens godkännande. Kompletterad av P3 (gemensamt kapital), P4 (marknadsrisk på ökningar) och P5 (stop-loss/take-profit, migration 110). Driftsatt **utan anropare**: inga futures-order skapas, futures-workern har ingen systemd-enhet och alla futures-flaggor är av. |
+| D | Pågår: P6 (marknadstypsfilter), P7 (OKX-historik, migration 111), P8a (börs och marknadstyp på strategier, migration 112), P8b (avgift per börs) och P8c1 (futures-backtestmotor) är mergade och driftsatta. P8c2 (futures-validering) är PR #451, inte mergad. Ingen OKX-historik är importerad. |
+| E | Inte påbörjad (P9 UI-fält, P10 systemd-enhet och watchdog för futures-workern). |
+
+Branchen `claude/brave-ritchie-gheoyr` behöver inte längre granskas: Fas C
+kom in i `main` med PR #424.
+
+### Migrationer
+
+Installation av en migration kräver:
+
+1. Kodgranskning.
+2. Schemakontroll.
+3. Bekräftat migrationsberoende.
+4. Säkerhetskopiering.
+5. Recovery-plan.
+6. Ägarens godkännande.
+
+På VPS:en körs en migration bara med `--apply-explicit <fil>
+--acknowledge-legacy-ledger`, aldrig `--apply`
+(`docs/migration-ledger-legacy.md`). Ingen migration får köras enbart för att
+dess fil finns i repositoryt.
+
+### Viktigt
+
+Fas C granskas och färdigställs, den byggs inte om utan anledning. Befintlig
+kod och tidigare arkitekturbeslut återanvänds.
+
+Vid konflikt mellan masterplanen och en teknisk detalj i futures-dokumentet
+ska samordnaren identifiera konflikten och begära ett uttryckligt beslut innan
+motstridig implementation påbörjas.
+
+---
 
 ## 5. Datamodell och handelslogik
 
@@ -173,7 +354,7 @@ Den befintliga domänmodellen behålls:
 - `OrderSide = BUY | SELL`
 - `PositionEffect = OPEN | INCREASE | REDUCE | CLOSE`
 
-Orderriktningen härleds från positionens riktning och effekt:
+### Orderriktning
 
 | Position | OPEN / INCREASE | REDUCE / CLOSE |
 | --- | --- | --- |
@@ -182,333 +363,573 @@ Orderriktningen härleds från positionens riktning och effekt:
 
 `reduce_only` används för REDUCE och CLOSE enligt befintligt kontrakt.
 
-Skyddsregler som gäller:
+### Säkerhetsregler
 
 - Inga SHORT-positioner på Spot.
 - Ingen implicit positionsvändning.
-- Ingen motstående position öppnas utan att den förra först stängts.
+- Ingen motstående position öppnas utan att den tidigare först stängts, enligt
+  systemets stödda positionsmodell.
 - Ingen reducering större än aktuell position.
 - Ingen sammanblandning av marknadstyper.
-- Ingen automatisk vändning från LONG till SHORT.
+- Ingen automatisk LONG-till-SHORT-vändning.
 - SHORT representeras aldrig med negativa kontraktskvantiteter.
+- En order får inte ändra positionens sida genom ett bokföringsfel.
+- Partial fills måste bokföras korrekt.
+- Samtidiga order måste vara transaktionssäkra.
+- Ett upprepat exekveringsförsök får inte skapa en dubbel position.
 
-Symbolmodell:
+### Symbolmodell
 
-| Symbol | Betyder |
+| Symbol | Betydelse |
 | --- | --- |
-| `BTC/USD` | Kraken Spot |
-| `BTC/USDC` | OKX Spot, enligt instrumentmappningen |
-| `BTC/USD:XPERP` | intern futures-identitet |
-| `ETH/USD:XPERP` | intern futures-identitet |
+| `BTC/USD` | Kraken Spot inom befintlig mappning |
+| `BTC/USDC` | OKX Spot enligt verifierad instrumentmappning |
+| `BTC/USD:XPERP` | Intern futures-identitet |
+| `ETH/USD:XPERP` | Intern futures-identitet |
 
-Verkliga OKX-instrument-ID och kontraktsvillkor hämtas från OKX, aldrig
-hårdkodade antaganden.
+Interna symboler är inte bevis för att instrumentet finns tillgängligt för
+handel. Faktiska OKX-instrument-ID, kontraktsstorlekar, quote currencies,
+settlement currencies och handelsvillkor verifieras genom OKX:s egna data.
+Ingen kod får härleda kontraktsvillkor genom att enbart tolka symboltext.
+
+Aktuellt (verifierat 2026-10-22, se `docs/okx-futures-long-short.md`): för det
+här kontot säger OKX:s publika instrumentlista att X-Perps avräknas i `USD`,
+men kontovyn säger `USDC`. Kontovyn gäller.
+
+---
 
 ## 6. Gemensam marknadsdatamodell
 
-Kraken och OKX använder ett gemensamt, tydligt gränssnitt för marknadsdata.
-Varje observation identifieras med:
+Kraken och OKX ska använda ett gemensamt, tydligt definierat
+marknadsdatakontrakt (avsnitt 19.1).
 
-- venue
-- market type
-- instrument
-- datakälla
-- observationstid
-- mottagningstid
-- bid
-- ask
-- last/mark/index när de finns
-- tillgänglig orderboksinformation
-- datakvalitet och giltighetsstatus
+Varje observation ska kunna identifieras med:
 
-Befintliga tabeller och observationer behålls där det går. Inventera först:
+- Venue.
+- Market type.
+- Instrument.
+- Datakälla.
+- Observationstid.
+- Mottagningstid.
+- Bid.
+- Ask.
+- Last/mark/index när de finns.
+- Orderboksinformation när den behövs.
+- Datakvalitet.
+- Giltighetsstatus.
+- Relevant instrumentmetadata.
+- Versionsidentifierare för kontraktet.
 
-- Kraken WebSocket-pipeline
-- OKX Spot WebSocket-pipeline
-- OKX Venue Observer
-- OKX Futures marknadsdata
-- lagring av realtidsobservationer
-- agenternas market snapshots
-- exekveringsmotorns prisuppslagning
+### Befintliga flöden att utgå från
 
-Inga nya tabeller skapas innan det är kontrollerat att motsvarande funktion
-inte redan finns.
+- Kraken WebSocket.
+- OKX Spot WebSocket.
+- OKX Venue Observer.
+- OKX Futures market data.
+- Lagring av realtidsobservationer.
+- Agenternas market snapshots.
+- Exekveringsmotorns prisuppslagning.
+- Risk Guards pris- och likviditetsunderlag.
+
+Befintliga tabeller återanvänds där det är lämpligt. Inga nya tabeller skapas
+innan motsvarande befintlig funktion har kontrollerats.
 
 ### Fail-closed
 
-| Läge | Utfall |
+| Situation | Obligatoriskt beteende |
 | --- | --- |
-| En agent ska handla på OKX och giltig OKX-data saknas | `NO_EXECUTION`, ingen Kraken-fallback |
-| Futures mark/index-pris saknas och behövs för risk eller likvidation | `NO_NEW_FUTURES_ENTRY` |
+| OKX-order saknar giltigt OKX-pris | `NO_EXECUTION` |
+| Futures saknar nödvändig aktuell riskdata | `NO_NEW_FUTURES_ENTRY` |
+| Datakällans venue matchar inte orderns venue | Avvisa |
+| Instrument-ID matchar inte | Avvisa |
+| Spot-data försöker användas som futures-exekveringspris | Avvisa |
+| Exekveringspris är för gammalt | Avvisa riskökande order |
+| Nödvändig valutavärdering saknas | Blockera riskökande operation enligt FX-policyn |
 
-Skyddande stängning av befintliga positioner följer en separat
-fail-safe-policy. En position räknas aldrig som stängd bara för att
-datakällan är otillgänglig.
+Skyddande avslut av befintliga positioner följer en separat, dokumenterad
+fail-safe-policy. En position får aldrig markeras som stängd bara för att
+marknadsdata saknas. Ingen exekvering får bokföras med ett påhittat fill-pris.
+
+---
 
 ## 7. Futures LONG/SHORT i PAPER
 
-Fas C granskas innan något nytt implementeras.
+Fas C är granskad och mergad (avsnitt 4). Ny implementation bygger på den.
 
-### Positioner
+### Positionsoperationer
 
 PAPER ska stödja:
 
-- OPEN LONG och OPEN SHORT
-- INCREASE, REDUCE och CLOSE
-- stängning vid stop-loss och take-profit
-- margin och likvidation
-- funding där det är relevant och verifierat
+- OPEN LONG.
+- OPEN SHORT.
+- INCREASE LONG.
+- INCREASE SHORT.
+- REDUCE LONG.
+- REDUCE SHORT.
+- CLOSE LONG.
+- CLOSE SHORT.
+- Stop-loss.
+- Take-profit.
+- Margin.
+- Funding, där det är relevant och verifierat.
+- Likvidation.
+- Realiserad och orealiserad PnL.
 
 ### Kapital
 
-Futures använder agentens befintliga PAPER-kapital. Margin reserveras från
-samma kapitalbas och räknas aldrig som nytt kapital: har agenten 1 000 USD får
-samma 1 000 USD inte både användas för Spot och räknas som fri futures-margin.
+Futures använder agentens befintliga PAPER-kapital enligt systemets
+kontomodell. Margin reserveras från samma kapitalbas och räknas aldrig som nytt
+kapital.
+
+**Samma kapital får inte kunna användas samtidigt som fri Spot-köpkraft och
+fri futures-marginal.**
+
+En förenklad relation är:
 
 ```text
 available_cash = cash_balance - reserved_margin
 ```
 
-Övriga reservationer och öppna positioner räknas in enligt systemets faktiska
-kontomodell.
+Den slutliga beräkningen hanterar dessutom andra kapitalreservationer, öppna
+order och positioner enligt den faktiska kontomodellen. Ingen kodagent får
+anta att den förenklade formeln ensam beskriver tillgängligt kapital.
+
+Aktuellt (P3, PR #442): en enda funktion för fritt kapital,
+`paper_capital.free_cash_usd`, ger kassa − reserverad margin −
+insolvensunderskott + min(0, orealiserad futures-PnL). Den används av både
+SPOT och FUTURES (`docs/multi-venue-inventory.md`, "Gemensamt kapital och
+skydd (P3)").
 
 ### Risk Guard
 
-Futures har egna kontroller för:
+Futures ska ha kontroller för:
 
-- leverage
-- margin utilization
-- position notional
-- liquidation risk
-- funding
-- spread
-- slippage
-- tillgänglig likviditet
-- gemensam kapitalexponering
-- befintliga dagliga och totala förlustgränser
+- Hävstång.
+- Margin utilization.
+- Position notional.
+- Liquidation risk.
+- Funding.
+- Spread.
+- Slippage.
+- Tillgänglig likviditet.
+- Gemensam kapitalexponering.
+- Dagliga förlustgränser.
+- Totala förlustgränser.
 
-**Befintliga riskgränser höjs inte utan ägarens godkännande.** Den hårda
-hävstångsgränsen för futures är 3x enligt Fas B-kontraktet. Det är ett
-tekniskt tak, inte en rekommendation att handla med 3x.
+**Befintliga riskgränser höjs inte utan ägarens godkännande.** Maximal
+futures-hävstång är 3x enligt Fas B-kontraktet. Det är ett tekniskt tak, inte
+en rekommendation att använda 3x.
+
+Aktuellt (P4, PR #444, ägarens beslut 2026-10-24): en futures-ökning kräver
+spread ≤ 10 bps, planerad slippage ≤ 20 bps, betalande funding ≤ 0,1 % per
+period, likvidationspris minst 15 % från mark och en färsk orderbok.
+Inställningarna kan bara skärpas.
+
+### Bokföring och samtidighet
+
+Futuresmotorn ska hantera:
+
+- Transaktionssäkra orderuppdateringar.
+- Marginalreservering.
+- Frisläppning av marginal.
+- Partial fills.
+- Partial closes.
+- Avgifter.
+- Fundinghändelser.
+- Likvidationshändelser.
+- Worker restart.
+- Idempotency keys.
+- Reconciliation.
+
+Ingen ekonomisk händelse får dubbelbokföras efter retry eller återstart.
+
+### Säkerhetsmodell
+
+Nya riskökande operationer blockeras när obligatoriska säkerhetsvillkor inte
+är uppfyllda. Riskreducerande operationer utvärderas separat, så att en säker
+stängning inte blockeras i onödan. Det betyder inte att en stängning får
+simuleras till ett obekräftat pris.
+
+### Aktivering
 
 Futureshandel startar aldrig automatiskt bara för att stödet finns i koden.
+`PAPER_FUTURES_EXECUTION_ENABLED` styr bara ökningar; minskningar,
+stängningar, funding och likvidation hänger aldrig på flaggan eller på en
+behörighet.
+
+---
 
 ## 8. Agenternas handelsbehörigheter
 
-Behörigheter ligger i det befintliga `agent_trading_permissions`, utanför
-agenternas strategigenom.
+Behörigheterna ligger i befintliga `agent_trading_permissions`, utanför
+agenternas strategigenome.
 
-- AI, learning och strategy evolution ändrar aldrig handelsbehörigheter.
+### Regler
+
+- AI får inte ändra handelsbehörigheter.
+- Learning får inte ändra handelsbehörigheter.
+- Strategy Evolution får inte ändra handelsbehörigheter.
+- Strategy Lab får inte ge futures- eller SHORT-behörighet.
+- Befintliga agenter behåller sina nuvarande Spot-behörigheter.
+- Futures är avstängt som standard.
+- Futures LONG kräver uttryckligt tillstånd.
+- Futures SHORT kräver uttryckligt tillstånd.
+- Varje behörighet ska vara versionsstyrd och granskningsbar.
+- Behörigheter ska kunna återkallas.
+- Återkallad entry-behörighet får inte förhindra en säker stängning av en
+  befintlig position.
 - En agent får aldrig automatiskt futures- eller SHORT-behörighet för att den
   hittat en lovande strategi.
-- Befintliga agenter behåller sina nuvarande Spot-behörigheter.
-- Futures är avstängt tills det godkänts separat.
-- LONG och SHORT på futures kräver var sitt uttryckligt tillstånd.
-- Varje tillstånd är versionsstyrt och granskningsbart.
-- En behörighet kan återkallas utan att säker stängning av befintliga
-  positioner hindras.
+
+Behörigheter skrivs bara med
+`backend/scripts/agent_trading_permissions.py --operator-approved`.
+
+### Behörighetsmodell
+
+Varje handelsbehörighet ska kunna begränsas efter relevanta dimensioner:
+
+- Agent.
+- Venue.
+- Market type.
+- Position side.
+- Instrument eller godkänd instrumentgrupp.
+- PAPER/LIVE.
+- Tillämpliga riskbegränsningar.
+
+Befintligt schema används där det redan stöder kraven. Nya fält införs bara om
+en verifierad lucka finns. Börs per agent är planerad som en utökning av
+`agent_trading_permissions` i P11 (ingen ny tabell).
+
+### Separata beslut
+
+Tre beslut får inte sammanblandas:
+
+1. En strategi har klarat forskning och validering.
+2. Strategin får köras i PAPER Shadow.
+3. En agent får verklig PAPER-exekveringsbehörighet på en specifik marknad.
+
+Champion-status ger inte automatiskt futuresbehörighet.
+
+Aktuellt (verifierat 2026-10-25): ingen agent har en futures- eller
+SHORT-behörighet.
+
+---
 
 ## 9. Research, backtesting och lärande
 
-Strategier ska kunna jämföras mellan marknader, men resultaten hålls
-separata.
+Strategier får jämföras över flera marknader, men resultaten behåller sin
+marknadsidentitet.
 
 | Marknad | Evidens |
 | --- | --- |
-| Kraken Spot | befintliga historiska data och exekveringsmodeller |
-| OKX Spot | historisk evidens för rätt OKX-instrument och handelsvillkor |
-| OKX Futures | riktiga OKX-kontraktsspecifikationer och relevant historisk data |
+| Kraken Spot | Befintliga historiska data och exekveringsmodeller |
+| OKX Spot | OKX-specifik historik och handelsvillkor |
+| OKX Futures | Verifierade kontraktsvillkor och relevant futures-historik |
 
-LONG/SHORT-research tar med:
+### LONG/SHORT-research ska hantera
 
-- riktiga spreads eller konservativa, dokumenterade antaganden
-- handelsavgifter
-- slippage
-- funding när det är tillämpligt
-- margin och likvidation
-- positionsstorlek
-- regimer
-- likviditetsbegränsningar
-- walk-forward och holdout
-- realistisk exekveringssimulering
+- Spread.
+- Avgifter.
+- Slippage.
+- Funding.
+- Margin.
+- Likvidationsrisk.
+- Positionsstorlek.
+- Handelsregimer.
+- Likviditetsbegränsningar.
+- Walk-forward.
+- Holdout.
+- Realistisk exekveringssimulering.
+- Valutavärdering vid gemensam USD-redovisning.
 
-En strategi som fungerar på Kraken Spot godkänns inte automatiskt på OKX
-Futures, och en LONG-strategi antas inte fungera för SHORT.
+När historiska orderboksdata saknas ska konservativa antaganden vara
+uttryckliga och dokumenterade. Resultat som bygger på approximativa
+kostnadsmodeller får inte presenteras som faktisk historisk exekverbarhet.
+
+### Regler
+
+- En Kraken-strategi är inte automatiskt godkänd på OKX.
+- En Spot-strategi är inte automatiskt godkänd för Futures.
+- En LONG-strategi är inte automatiskt godkänd för SHORT.
+- Strategiers resultat och riskmått separeras per venue, instrument,
+  timeframe och market type.
+- Ingen strategi får promoveras baserat på felaktigt sammanslagen evidens.
 
 ### Promotionordning
 
 **Replay → Purged Walk-Forward → Regime Safety → PAPER Shadow → Champion**
 
-Futures-strategier blir aldrig automatiskt Champion.
+Promotion innebär validerad strategikvalitet, inte utökad handelsbehörighet.
+Futures-strategier promoveras aldrig automatiskt till aktiv futures-Champion.
+
+### Aktuellt läge (verifierat 2026-10-25)
+
+- P6 (PR #446): SPOT-läsarna av `trades`, `position_episodes` och
+  `execution_fills` läser bara `market_type = 'SPOT'`.
+- P7 (PR #447, migration 111): egna tabeller för OKX-historik och ett
+  importskript. Torrkörning är standard, och mer än 31 dagar kräver ägarens
+  beslut per körning. Ingen data är importerad.
+- P8a (PR #448, migration 112): strategiversioner bär börs och marknadstyp
+  (NULL = Kraken SPOT). Promotion Gate och en trigger på `champion_history`
+  vägrar en futures-Champion och byte av Champion över börs- eller
+  marknadsgränser.
+- P8b (PR #449): backtestavgiften kommer från en enda ägare per börs och
+  marknadstyp. Kraken behåller `PAPER_FEE_BPS` oförändrat; OKX kräver ett
+  verifierat värde, annars vägras backtesten.
+- P8c1 (PR #450): en ren futures-backtestmotor för LONG/SHORT. Den
+  återanvänder futures PAPER-modellens kontraktsmatematik och räknar i
+  priskurrencyn utan avvecklingsväxling.
+- P8c2 (PR #451, öppen): kopplar motorn till walk-forward, checkpoints och den
+  oförändrade challenger-grinden via ett skript med torrkörning som standard.
+- Kraken-valideringen är oförändrad; där parkeras SHORT-strategier fortfarande.
+
+---
 
 ## 10. Agent #1 och autonomt lärande
 
-Agent #1 är `conservative-day`, `autonomous_trader_v1`. Läget när planen
-skrevs:
+Agent #1 är `conservative-day`, modell `autonomous_trader_v1`
+(`docs/agent1-autonomous-trader.md`).
 
-| | |
+### Historiskt (2026-10-22): läget när ursprungsplanen skrevs
+
+| Område | Status då |
 | --- | --- |
 | Aktiv generation | G0 `0264a9f7-5ff3-414c-a81a-2e03e22c237f` |
-| Ovaliderad generation | G1 `170cc0a9-d14f-4907-9423-7061aeaff4e3` (`take_profit_rr: 2.4 → 2.2`) |
+| Ovaliderad generation | G1 `170cc0a9-d14f-4907-9423-7061aeaff4e3` |
+| G1-förändring | `take_profit_rr: 2.4 → 2.2` |
 
-G1:s validering misslyckades på ett tekniskt fel i bastidsramen, som är
-rättat. PR #423 inför begränsade återförsök för vissa tekniska fel före
-historisk exekvering. Den gamla G1-körningen startas inte om automatiskt.
+G1:s validering misslyckades på ett tekniskt fel i bastidsramen, som
+rapporterats rättat. PR #423 (mergad, `533777a5`) inför begränsade återförsök
+för vissa tekniska valideringsfel. Den gamla G1-körningen startas inte om
+automatiskt.
 
-Detta behålls:
+**Aktuellt läge:** inte verifierat på nytt sedan 2026-10-22 (UNKNOWN).
+Kontrollera med `backend/scripts/autonomous_trader_generation.py` i läsläge
+innan något beslut som rör hennes generationer.
 
-- G0 aktiv och G1 ovaliderad
-- befintliga learning-data
-- tidigare erfarenheter och handelshistorik
-- daglig budget
-- Evidence Policy
+### Följande bevaras
 
-Agent #1 raderas inte och hennes lärandehistorik återställs inte. Arbetet med
-Agent #1 ändrar inga OKX- eller futures-behörigheter.
+- Aktiv G0 tills annat är godkänt.
+- G1:s befintliga status.
+- Learning-data.
+- Erfarenhet och handelshistorik.
+- Daglig AI-budget.
+- Evidence Policy.
+- Befintlig strategiidentitet.
+- Befintlig riskprofil.
+
+Ingen kodagent får nollställa Agent #1:s historik för att förenkla
+implementationen. Arbetet med Agent #1 ändrar inte automatiskt OKX- eller
+futuresbehörigheter. Samma princip gäller andra TradingCenter-agenter.
+
+Sedan P3 nekas hennes futures-ökningar enligt hennes fasta riskpolicy
+(`autonomous_trader_risk_policy.py`).
+
+---
 
 ## 11. Ansvarsområden för kodagenterna
 
-Arbetet fördelas efter tydliga ägarskapsgränser. **Ingen kodagent ändrar
-filer som en annan kodagent äger utan samordnarens uttryckliga godkännande.**
+Arbetet fördelas efter tydliga ägarskapsgränser. **Ingen kodagent ändrar filer
+som en annan kodagent äger utan samordnarens uttryckliga godkännande.** Den
+gällande ägarmatrisen per fil och tabell står i
+`docs/multi-venue-inventory.md`, avsnitt 5.
+
+### Samordnare: Lead Architect / Technical Coordinator / Integration Owner
+
+Ansvarar för:
+
+- Gemensam integrationsspecifikation.
+- Prioritering och arbetsordning.
+- Ägarmatris.
+- Konflikter mellan PR:er.
+- Beroenden mellan moduler.
+- Gemensamma säkerhetsinvarianter.
+- Databasmigreringsordning.
+- Teststrategi.
+- Integrationsgranskning.
+- Teknisk rekommendation inför merge och deployment.
+
+Samordnaren får inte själv godkänna sina egna ändringar för merge på ägarens
+vägnar.
 
 ### Agent A: Arkitektur och inventering (skrivskyddad)
 
 Ansvar:
 
-- inventera aktuella versioner på GitHub och VPS
-- jämföra befintliga OKX-grenar
-- kontrollera status för migrering 107 och 108
-- granska befintliga tjänster och beroenden
-- kartlägga kedjan från WebSocket till order/fill
-- hitta gamla kodvägar och integrationsrisker
+- Inventera aktuella versioner på GitHub och VPS.
+- Jämföra befintliga OKX-grenar.
+- Kontrollera migrationer.
+- Granska tjänster och beroenden.
+- Kartlägga kedjan från WebSocket till order/fill.
+- Identifiera gamla kodvägar.
+- Upptäcka integrationsrisker.
 
-Levererar systeminventering, gap-analys, beroendekarta och föreslagen
-PR-ordning. **Ingen implementation.**
+Levererar systeminventering, gap-analys, beroendekarta, ägarmatris och
+föreslagen PR-ordning. **Inventeringsuppdraget är skrivskyddat mot
+produktionssystemet. Ingen implementation.**
 
 ### Agent B: Marknadsdata och venue-integritet
 
 Ansvar:
 
-- Kraken WebSocket, OKX Spot WebSocket och OKX Futures marknadsdata
-- börsspecifik prisidentitet
-- kontroller av för gamla priser
-- bid/ask-integritet
-- instrumentmappning
-- normaliserad marknadsdatakontext
+- Kraken WebSocket.
+- OKX Spot WebSocket.
+- OKX Futures marknadsdata.
+- Prisproveniens.
+- Venue-identifiering.
+- Instrumentmappning.
+- Prisfärskhet.
+- Datakvalitet.
+- Normaliserad marknadskontext.
 
-Ändrar inte orderbokföring, kapitalberäkning eller Risk Guard utan ett
-överenskommet gränssnitt. Levererar ett tydligt venue-kontrakt, nödvändiga
-ändringar i dataadaptrarna och tester som visar att ett Kraken-pris inte kan
+Får inte ändra orderbokföring, kapitalberäkning eller Risk Guard utan godkänt
+integrationskontrakt. Levererar tester som visar att ett Kraken-pris inte kan
 bli exekveringspris på OKX.
 
 ### Agent C: Futures PAPER-exekvering
 
 Ansvar:
 
-- granska och färdigställa befintlig Fas C
-- LONG/SHORT-orderlogik
-- margin, PnL, funding och likvidation
-- futures order/fill och positionsstängning
-- idempotens och återstart
-- reconciliation
+- Granska och färdigställa befintlig Fas C.
+- LONG/SHORT-orderlogik.
+- Order/fill.
+- Positionsstängning.
+- Futures-specifik PnL.
+- Funding och likvidation.
+- Idempotens.
+- Återstart.
+- Reconciliation.
 
-Fortsätter från den befintliga Fas C-grenen efter verifiering, bygger ingen
-konkurrerande implementation och aktiverar inte futureshandel.
+Bygger ingen konkurrerande implementation och aktiverar inte futureshandel.
+Gemensam kapitalbokföring ägs enligt överenskommelse med Agent D.
 
 ### Agent D: Risk Guard och kapitalintegritet
 
 Ansvar:
 
-- gemensam kapitalbas för Spot och Futures
-- marginreservation
-- Risk Guard för futures
-- venue-specifika riskkontroller
-- exponering över marknader
-- skydd mot dubbel kapitalanvändning
-- skydd för befintliga Spot-flöden
+- Gemensam kapitalbas.
+- Marginreservation.
+- Risk Guard.
+- Gemensam exponering.
+- FX-värdering i risk- och kapitalberäkning.
+- Skydd mot dubbel kapitalanvändning.
+- Spot-regressionstester.
 
-Samarbetar med Agent C genom dokumenterade kontrakt. Varje delad kapital- eller
-riskfunktion har exakt en ägare.
+Agent C och D fastställer kontraktet innan parallell implementation. Varje
+delad kapital- eller riskfunktion har exakt en ägare.
 
-### Agent E: Research och lärande
-
-Ansvar:
-
-- replay för futures LONG/SHORT
-- integritet i OKX historiska data
-- walk-forward och holdout
-- regimvalidering
-- PAPER Shadow
-- strategijämförelser per venue och instrument
-- lärande från LONG/SHORT-positioner
-- promotion gate
-
-Ändrar inte handelsbehörigheter och aktiverar inga strategier automatiskt.
-
-### Agent F: UI, observability och driftsättning
+### Agent E: Research och Learning
 
 Ansvar:
 
-- visa venue, instrument, marknadstyp och LONG/SHORT på handelsbeslut
-- visa hur färsk datakällan är
-- visa order- och fill-proveniens
-- visa margin, leverage och likvidation där det är relevant
-- visa status för agenter och research
-- förbättra GitHub Actions
-- en säker, tjänstespecifik driftsättningsrutin med health checks och
-  rollback
+- Futures replay.
+- OKX-historik.
+- Walk-forward.
+- Holdout.
+- Regimvalidering.
+- PAPER Shadow.
+- Strategijämförelser.
+- LONG/SHORT-learning.
+- Promotion gates.
 
-Ändrar aldrig handelslogik för att anpassa UI.
+Ingen autonom ändring av handelsbehörigheter, och inga strategier aktiveras
+automatiskt.
+
+### Agent F: UI, Observability och Deployment
+
+Ansvar:
+
+- Venue i UI.
+- Instrument och market type.
+- LONG/SHORT.
+- Marknadsdatans färskhet.
+- Orderproveniens.
+- Margin och leverage.
+- PnL och likvidation.
+- Agentstatus.
+- Researchstatus.
+- CI/CD.
+- Säkra driftsättningar.
+- Health checks.
+- Rollback.
+
+Agent F får inte ändra handelslogik för att förenkla UI och hittar aldrig på
+databasfält eller statusvärden.
+
+### Kompletterande ansvar
+
+För OKX Spot-exekvering och valutavärdering utser samordnaren exakt en
+kodägare per berörd modul innan arbete påbörjas. Arbetsfördelningen får utökas
+med fler kodagenter, men aldrig så att två agenter samtidigt äger samma
+ändringsområde utan samordning.
+
+---
 
 ## 12. Samarbete och mergeregler
 
-Först tas en **gemensam integrationsspecifikation** fram. Den fastställer:
+En gemensam integrationsspecifikation finns innan beroende implementationer
+påbörjas. Den fastställer:
 
-- datakontrakt och gemensamma gränssnitt
-- versionshantering
-- ägarskap per fil och modul
-- ordning för databasmigreringar
-- risk- och säkerhetsinvarianter
-- testansvar
-- beroenden mellan PR:er
-- mergeordning
-- ordning för driftsättning på VPS:en
+- Datakontrakt.
+- Versionshantering.
+- Ägarskap per fil och modul.
+- Databasmigreringsordning.
+- Riskinvarianter.
+- Testansvar.
+- PR-beroenden.
+- Mergeordning.
+- Driftsättningsordning.
+
+Aktuellt: integrationsspecifikationen består av kontraktsavsnitten i
+`docs/multi-venue-inventory.md` (ExecutionContext P1 till och med
+Futures-validering P8c2), ägarmatrisen (avsnitt 5) och integrationsordningen
+(avsnitt 6). Avsnitt 19 nedan anger vad den ska täcka.
 
 ### Parallellt arbete
 
-- Agent A gör inventeringen först.
-- Agent B och C implementerar mot samma instrumentkontrakt.
-- Agent C och D kommer överens om gränssnittet för kapital och Risk Guard
-  innan de arbetar parallellt.
-- Agent E börjar beroende implementation först när datakontrakt och
-  exekveringssemantik är fastställda.
-- Agent F kan förbereda UI och CI mot godkända gränssnitt men hittar aldrig på
-  databasfält eller statusvärden.
-- Varje agent arbetar i en egen branch och PR.
+- Agent A genomför inventering först.
+- Agent B och C implementerar mot samma godkända instrumentkontrakt.
+- Agent C och D fastställer kapital- och riskkontrakt innan parallellt
+  arbete.
+- Agent E implementerar mot verifierade marknadsdata- och
+  exekveringskontrakt.
+- Agent F arbetar mot godkända API- och datakontrakt.
+- Varje agent använder separat branch.
 - Ingen agent mergar sina egna ändringar.
 - Samordnaren kontrollerar integrationskonflikter.
-- PR:erna är små och begripliga med tydliga beroenden.
+- PR:er hålls avgränsade och begripliga, med tydliga beroenden.
 - Befintlig kod återanvänds före ny implementation.
+- En PR i taget i integrationsordningen, var och en godkänd av ägaren före
+  nästa (ägarens beslut 4 och 5, 2026-10-22).
 
 ### Före merge
 
-Varje PR uppfyller:
+Varje PR ska uppfylla:
 
 1. Relevant CI är grön.
-2. Ingen otillåten ändring av PAPER eller LIVE.
-3. Ingen automatisk aktivering av futures.
+2. Ingen oavsiktlig PAPER/LIVE-förändring.
+3. Ingen automatisk futuresaktivering.
 4. Inga höjda riskgränser.
-5. Inget pris från fel venue används.
-6. Inga regressioner i befintlig Kraken Spot.
-7. Migreringar är additiva och har en rollback- eller recovery-plan.
-8. Alla beroende PR:er är identifierade.
+5. Ingen felaktig venue-prissättning.
+6. Inga kända regressioner i Kraken Spot.
+7. Migrationer är additiva och har en recovery-plan.
+8. PR-beroenden är identifierade.
 9. Ägaren har godkänt mergen.
+
+Dokumentationen uppdateras i samma commit som ändringen (`AGENTS.md`).
+
+### Merge är inte deployment
+
+En mergad funktion är inte automatiskt driftsatt, driftverifierad, aktiverad
+eller godkänd för agenthandel. Dessa tillstånd följs separat (avsnitt 21.7).
+
+---
 
 ## 13. VPS-regler
 
-VPS:en kör flera projekt. Arbete sker **bara** inom TradingCenters
-uttryckligen godkända resurser. Andra projekt läses, ändras, raderas, stoppas
-eller driftsätts aldrig.
+VPS:en innehåller flera projekt. Arbete får endast ske inom TradingCenters
+uttryckligen godkända resurser. Andra projekt får inte läsas, ändras, stoppas,
+raderas eller driftsättas.
 
 TradingCenter använder bland annat:
 
@@ -518,99 +939,1168 @@ TradingCenter använder bland annat:
 - PostgreSQL-databasen `tradingcenter`
 - systemd-tjänsterna `tradingcenter-*`
 
-Listan är ingen generell fullmakt att ändra allt där. Börja alltid med läsning
-och verifiering. Inga breda kommandon som påverkar andra projekt, inga
-globala `pip install`, inga generella systemuppgraderingar och inga ändringar
-i andra systemd-tjänster.
+Listan innebär inte en generell fullmakt att ändra allt på dessa platser.
+
+`/opt/tradingcenter/app` är deploy-checkouten och ska alltid stå på `main` med
+rent träd. Ingen feature-branch checkas ut där; deploy-skriptet och "Deploy
+VPS"-workflowen vägrar annars köra.
+
+### Säkerhetsregler
+
+- Läs och verifiera före ändring.
+- Inga breda kommandon som påverkar andra projekt.
+- Inga globala `pip install`.
+- Inga generella systemuppgraderingar.
+- Inga förändringar av andra systemd-tjänster.
+- Inga ändringar i andra databaser.
+- Inga oplanerade omstarter.
+- Inga automatiska produktionsändringar från kodagenter.
+
+### VPS-kommandon i samarbete med ägaren
+
+När manuella VPS-kommandon behövs:
+
+- Ge ett kommandoblock åt gången.
+- Förklara vad kommandot gör.
+- Invänta resultatet innan nästa steg.
+- Undvik onödiga upprepade kontroller.
+- Kör inga långa historiska jobb utan uttryckligt beslut.
 
 ### Driftsättning
 
-- Uppdatera bara tjänster som påverkas av ändringen.
-- Kontrollera aktiv release före driftsättning.
+- Uppdatera endast berörda tjänster.
+- Kontrollera aktiv release först.
 - Använd separat release/worktree.
-- Säkerhetskopiera berörda systemd-drop-ins.
-- Verifiera Python-beroenden.
-- Kontrollera migreringar innan de tillämpas.
-- Kontrollera om databasen har aktiva positioner eller order.
-- Kör relevanta health checks efteråt.
-- Ha en tydlig rollback-väg.
-- Starta inte flera tjänster samtidigt utan tekniskt skäl.
+- Verifiera beroenden.
+- Kontrollera migrationer.
+- Kontrollera öppna positioner och ofärdiga order.
+- Säkerhetskopiera berörda systemd-konfigurationer.
+- Kör health checks.
+- Säkerställ rollback.
+- Undvik dubbla workers.
+
+Varje tjänst kör från en låst release-katalog; `git pull` följt av
+`systemctl restart` driftsätter ingenting. Se
+`docs/staged-backend-release.md`, `docs/worker-release-operations.md` och
+`docs/api-release-operations.md`.
+
+---
 
 ## 14. Det här får inte göras
 
 - Radera befintliga agenter.
 - Radera eller återställa learning-historik.
+- Återställa agenternas erfarenheter.
 - Ersätta Kraken med OKX.
 - Använda Kraken-priser för OKX-order.
-- Låta OKX Spot-priser bli exekveringspriser för futures.
+- Använda OKX Spot-priser som futures-orderpriser.
+- Använda FX-värderingskurser som handelspriser.
 - Aktivera LIVE.
-- Aktivera futures eller SHORT för någon agent.
+- Aktivera futures utan godkännande.
+- Aktivera SHORT utan godkännande.
 - Höja leverage eller riskgränser.
-- Slå ihop Spot- och futures-positioner i samma odifferentierade beräkning.
-- Köra om stora historiska backtester utan konkret behov och godkännande.
-- Merga kod utan ägarens godkännande.
-- Installera migrering 108 utan verifierad plan och godkännande.
-- Bygga om Fas C utan att först granska den befintliga implementationen.
-- Ändra något i andra VPS-projekt.
-- Låta flera agenter skriva i samma filer parallellt.
-- Starta om befintlig PAPER-exekvering bara för att uppdatera research eller
-  UI.
-
-## 15. Etapper
-
-| Etapp | Innehåll | Villkor |
-| --- | --- | --- |
-| 0. Inventering och arkitekturfrysning | Aktuell kod, brancher, tjänster, migreringar och funktioner. Leverans: systemkarta och skillnaden mellan det som fungerar och det som återstår. | Ingen implementation. |
-| 1. Venue-integritet | Rätt börs, instrument, marknadstyp och pris följer varje handelsbeslut; skydd mot prisblandning först. | Verifierad innan OKX-exekvering aktiveras. |
-| 2. Futures PAPER (Fas C) | Granska Fas C-grenen och integrera bara saknade eller felaktiga delar. Verifiera Spot-isolering, margin, PnL, funding, likvidation, Risk Guard och reconciliation. | Efter ägarens godkännande. |
-| 3. Futures research (Fas D) | Replay och walk-forward för LONG/SHORT med korrekt OKX-evidens. | Ingen full historisk körning innan infrastruktur och datakvalitet är verifierade. |
-| 4. UI och drift (Fas E) | Instrumentidentitet, positioner, risk och lärandestatus; automatiserade installations- och health checks. | |
-| 5. PAPER Shadow | Nya OKX-strategier jämförs i isolerad PAPER Shadow med korrekt exekveringsmodell. | Ingen automatisk Champion-promotion. |
-| 6. Beslut om agentbehörigheter | Först när tekniska kontroller, riskregler, research och PAPER Shadow är godkända diskuteras om någon agent ska få specifika futures-, LONG- eller SHORT-behörigheter. | Nytt ägarbeslut, ingår aldrig i automatisk driftsättning. |
-
-## 16. Första leverans: inventeringsrapport
-
-Levererad som P0 i `docs/multi-venue-inventory.md` (verifierat nuläge,
-ägarens beslut 2026-10-22, växlingsutredning, ägarmatris och
-integrationsordning). Den rapporten gäller före statusuppgifterna i det här
-dokumentet.
-
-Innan någon kod skrivs tar samordnaren fram en samlad rapport med:
-
-1. **Current State:** vad som faktiskt är byggt, mergat och driftsatt.
-2. **Gap Analysis:** vad som saknas för säker Kraken + OKX Spot + Futures
-   LONG/SHORT.
-3. **Critical Risks:** kodvägar där en Kraken-prisström kan påverka en
-   OKX-order.
-4. **Agent Ownership Matrix:** vilka kodagenter som äger vilka filer, tabeller
-   och gränssnitt.
-5. **Dependency Graph:** i vilken ordning arbetet måste göras.
-6. **PR Plan:** planerade PR:er, deras syfte och beroenden.
-7. **Database Plan:** vilka migreringar som finns, vad som återstår och när de
-   tillämpas.
-8. **Deployment Plan:** vilka tjänster som uppdateras och hur befintlig
-   PAPER-handel inte störs.
-9. **Acceptance Criteria:** hur vi bevisar att rätt marknadspris används och
-   att LONG/SHORT fungerar säkert.
-10. **Do Not Touch:** vilka filer, tjänster och konfigurationer som lämnas
-    orörda i respektive etapp.
-
-Varje funktion markeras:
-
-| Märkning | Betyder |
-| --- | --- |
-| **VERIFIED RUNNING** | verifierad i aktiv VPS-drift |
-| **IMPLEMENTED** | finns i kod men är inte driftverifierad |
-| **PLANNED** | bara planerad |
-| **BLOCKED** | kräver en förutsättning eller ett beslut |
-| **UNKNOWN** | kräver ytterligare kontroll |
-
-En gissning blir aldrig ett verifierat faktum. Rapporten avslutas med en
-konkret arbetsordning för kodagenterna, och implementationen börjar först
-efter ägarens godkännande.
+- Dubbelräkna kapital.
+- Blanda samman Spot- och Futures-positioner.
+- Köra stora historiska backtester utan konkret behov och godkännande.
+- Merga utan godkännande.
+- Köra en migration utan granskning, recovery-plan och ägarens godkännande
+  (gällde ursprungligen migration 108; den kördes 2026-10-24 efter
+  godkännande).
+- Bygga om Fas C utan att granska befintlig implementation.
+- Ändra andra VPS-projekt.
+- Låta flera agenter skriva i samma filer utan samordning.
+- Starta om befintlig PAPER-exekvering enbart på grund av UI- eller
+  researchändringar.
+- Promovera en strategi till ny marknad utan separat evidens.
+- Ge en AI-agent rätt att ändra sina egna handelsbehörigheter.
+- Bokföra simulerade fills utan verifierbar exekveringsmodell.
+- Behandla USD, USDC och USDT som automatiskt likvärdiga.
+- Markera en deployment som godkänd enbart för att tjänsten startar.
+- Ändra produktions-ENV utan ägarens uttryckliga godkännande.
+- Importera OKX-historik med `--apply` eller köra en lång futures-validering
+  utan ägarens beslut per körning.
 
 ---
 
-**Slutmål:** ett stabilt, självlärande multi-venue TradingCenter som handlar
-och forskar på Kraken och OKX utan prisförväxlingar, dubbelräknat kapital,
-oavsiktlig futures-aktivering eller konflikter mellan kodagenterna.
+## 15. Etapper
+
+Detta är den övergripande, logiska arbetsordningen. P-stegen i avsnitt 23 och
+i `docs/multi-venue-inventory.md` är dess konkreta PR-ordning.
+
+| Etapp | Innehåll | Villkor | Aktuellt läge (2026-10-25) |
+| --- | --- | --- | --- |
+| 0. Inventering | Kartlägg kod, tjänster, migrationer och risker | Ingen produktionsimplementation | Klar (P0, PR #427; inventory-körning 2026-10-22) |
+| 1. Venue-integritet | Rätt börs och marknadspris genom hela orderkedjan | Måste verifieras innan OKX-exekvering | P1 och P2 driftsatta för SPOT; OKX-exekvering finns inte |
+| 2. Kapital och FX | Gemensam kapitalmodell och korrekt valutavärdering | Godkänt datakontrakt | Kapital: P3 driftsatt. FX: `fx_observations` finns (P2); valet av källa för aggregeringen väntar på ägarens beslut (avsnitt 17) |
+| 3. Futures PAPER, Fas C | Färdigställ befintlig LONG/SHORT-motor | Granskad Fas C och migrationsplan | Fas C, P3, P4 och P5 mergade och driftsatta utan anropare; futures-workern saknar systemd-enhet (P10) |
+| 4. OKX Spot PAPER | Komplett OKX Spot-orderkedja | Venue-, kapital- och riskkontroller verifierade | Inte påbörjad som egen kedja (avsnitt 18) |
+| 5. Futures Research, Fas D | Replay, walk-forward och LONG/SHORT-learning | Validerad historik och testmodell | P6–P8c1 driftsatta, P8c2 öppen; ingen OKX-historik importerad; learning från futures inte påbörjad |
+| 6. UI och drift, Fas E | UI, status, health checks och driftsättning | Godkända API-kontrakt | Release-verktyg för API och workers finns; P9 och P10 inte påbörjade |
+| 7. PAPER Shadow | Isolerad jämförelse av nya OKX-strategier | Godkänd forskning och riskmodell | Inte påbörjad för OKX/futures |
+| 8. Behörighetsbeslut | Eventuell futures-/SHORT-behörighet för enskilda agenter | Nytt uttryckligt ägarbeslut | Inget beslut; inga behörigheter |
+
+### Beroenden
+
+Etapperna är en logisk beroendeordning, inte ett krav att varje arbetsuppgift
+utförs strikt sekventiellt. Oberoende arbeten kan ske parallellt när
+integrationskontrakten är godkända. Exempel:
+
+- UI kan förberedas innan exekveringen är aktiv.
+- Futures Research kan utvecklas mot verifierade historiska kontrakt (så har
+  skett: etapp 5 har påbörjats före etapp 4).
+- Deploymentautomation kan byggas separat.
+- Befintlig Kraken-handel kan fortsätta under utvecklingen.
+
+### Viktig avgränsning
+
+Att Fas C är implementerad i kod betyder inte att den ska deployas eller
+aktiveras automatiskt. Varje större etapp har separata beslut om:
+
+1. Implementation.
+2. Merge.
+3. Deployment.
+4. Aktivering.
+
+---
+
+## 16. Inventeringsrapport och verifierad status
+
+Den första leveransen, P0, är genomförd: `docs/multi-venue-inventory.md`
+(dokumentations-PR #427), verifierad med det skrivskyddade läget `inventory` i
+"Deploy VPS", körning #80 (run 39838169618, `INVENTORY_OK`, 2026-10-22).
+Inventeringen är sedan dess det levande underlaget för verifierad status.
+
+### Historiskt (2026-10-22): inventeringens resultat
+
+| Område | Rapporterat resultat då |
+| --- | --- |
+| Migration 106 | Installerad |
+| Migration 107 | Installerad |
+| Migration 108 | Inte installerad |
+| Handelstjänster | Flera tjänster körde `b1bca989` |
+| Futures-worker | Saknades |
+| Futures-flaggor | Osatta och avstängda |
+| Aktiv Spot-börs | Kraken |
+| Öppna PAPER-positioner | 0 |
+| Ofärdiga order | 0 |
+| Futuresbehörigheter | 0 |
+| Reserverad futuresmargin | 0 |
+| Agent #1 | G0 aktiv, G1 ovaliderad |
+
+Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
+`api-verified` (`dd6b6f13`).
+
+### Aktuellt läge (verifierat 2026-10-25)
+
+| Område | Aktuellt läge | Källa |
+| --- | --- | --- |
+| Migrationer | 106–112 körda; senaste ledgerrad 112 (108–112 körda 2026-10-24, alla med `--apply-explicit … --acknowledge-legacy-ledger`) | Ledgerkontroller rapporterade av VPS-sessionen |
+| Releaser | Workers och watchdog på `c5e6802f`, API och Test-Robot på `445395f7` | `WORKER_RELEASE_VERIFIED` / `API_RELEASE_VERIFIED` |
+| `api-verified` | Avvikelsen är historisk: PR #428 lade till adopt-steget, och varje `API_RELEASE_VERIFIED` sätter pekaren till den nya releasen | `docs/api-release-operations.md` |
+| Futures-worker | Ingen systemd-enhet, inte startad (P10) | Inventeringen |
+| Futures-flaggor och behörigheter | Av; inga futures- eller SHORT-behörigheter | Inventeringen |
+| OKX-historik | Tabellerna finns, ingen data importerad | Migration 111, VPS-rapport |
+| Aktiv Spot-börs | Kraken | `.env` osatt för OKX-omställning |
+| Ny fullständig `inventory`-körning | Inte gjord sedan P3 | — |
+
+Uppgifterna om öppna positioner, ofärdiga order och Agent #1 har inte
+inventerats på nytt (UNKNOWN). De kontrolleras innan en driftsättning eller ett
+beslut som berör dem.
+
+### Obligatoriska rapportdelar
+
+Inventerings- och integrationsunderlaget innehåller:
+
+1. Current State.
+2. Gap Analysis.
+3. Critical Risks.
+4. Agent Ownership Matrix.
+5. Dependency Graph.
+6. PR Plan.
+7. Database Plan.
+8. Deployment Plan.
+9. Acceptance Criteria.
+10. Do Not Touch.
+
+### Statusklassificering
+
+| Status | Betydelse |
+| --- | --- |
+| VERIFIED RUNNING | Verifierad i aktiv VPS-drift |
+| IMPLEMENTED | Finns i kod men är inte driftverifierad |
+| IMPLEMENTED-NOT-WIRED | Koden finns men inget anropar den i drift |
+| PLANNED | Planerad |
+| BLOCKED | Kräver förutsättning eller beslut |
+| UNKNOWN | Kräver ytterligare kontroll |
+
+### Kompletterande statusar
+
+För integrations- och releasearbetet får ytterligare separata statusar
+användas:
+
+- TESTED.
+- MERGED.
+- DEPLOYED.
+- VERIFIED IN PAPER.
+- ENABLED FOR AGENT.
+
+De får inte ersätta eller sammanblandas med verifieringsnivåerna ovan. Ingen
+gissning får presenteras som verifierad driftstatus.
+
+---
+
+## 17. Valutahantering och USDC/USD
+
+Avsnittet kompletterar planen med en uttrycklig valutamodell. Det bygger på
+ägarens beslut 2 (2026-10-22) och utredningen i
+`docs/multi-venue-inventory.md`, avsnitt 4, och ersätter dem inte.
+
+### Grundproblem
+
+TradingCenter använder USD som gemensam redovisnings- och jämförelsevaluta i
+delar av systemet. OKX-instrument kan använda andra quote- och settlement
+currencies. Därför skiljer vi mellan:
+
+1. Marknadspris.
+2. Orderns quote currency.
+3. Positionens settlement currency.
+4. Kontots bokföringsvaluta.
+5. Gemensam redovisningsvaluta.
+
+### Verifierat OKX-läge (2026-10-22)
+
+OKX EEA saknar ett direkt USDC/USD-par men har USDC/EUR och USDC/USDT. Det
+verifieras på nytt när valutaintegrationen implementeras.
+
+### Valutamodell (utredningens alternativ A + C, rekommenderad)
+
+- En order prissätts med det aktuella instrumentets faktiska OKX-marknadspris.
+- Futurespositioner bokförs i den verifierade settlement currency som gäller
+  för instrumentet och kontot. För de aktuella X-Perps är det USDC, enligt
+  kontovyn.
+- Omräkning till USD används för gemensam kapitalvärdering, risk och
+  rapportering, med en sparad, tidsstämplad kurs.
+- Valutakursen får aldrig ersätta det faktiska orderpriset.
+
+### Valutakälla
+
+Kraken är föreslagen primär källa för USDC/USD, eftersom TradingCenter redan
+använder Kraken. Ett direkt och tillförlitligt USDC/USD-par får inte
+förutsättas existera. Innan implementation ska kodagenten:
+
+1. Verifiera vilka valutapar som faktiskt finns.
+2. Bedöma likviditet och prisfärskhet.
+3. Kontrollera om direkt växelkurs är tillräckligt tillförlitlig.
+4. Identifiera en alternativ korsväxling om direkt kurs saknas.
+5. Dokumentera exakta källor och deras felmoder.
+6. Presentera resultatet för ägarens godkännande.
+
+En korsväxling får härledas genom verifierade valutapar, men aldrig genom att
+anta att USDC, USDT och USD alltid har samma värde.
+
+**Slutlig valutakälla och fallback-prioritet godkänns av ägaren innan
+produktionsaktivering.** Beslutet är öppet (2026-10-25).
+
+### Aktuellt läge (verifierat 2026-10-25)
+
+- `fx_observations` (migration 109) sparar varje växelkurs med källa, tider,
+  bid/ask och kvalitet.
+- Futures-värderingen i USD-PAPER-boken använder en fail-closed USDC/USD-väg
+  (`paper_usdc_fx.py`; band 0,985–1,015, spread ≤ 30 bps, ålder ≤ 15 s). Dessa
+  gränser är implementerade men inte godkända som slutlig produktionspolicy.
+- Den globala OKX Spot-omställningen bakar in kursen i orderpriset
+  (alternativ D, avvisad). Den är inte aktiv och får inte aktiveras (avsnitt
+  2).
+- Kassa per valuta (alternativ A) är planerad i P11.
+- Research-backtester på futures räknar i priskurrencyn utan
+  avvecklingsväxling och märker det i resultatet (P8c1).
+
+### Obligatoriska FX-kontroller
+
+Varje FX-observation ska ha:
+
+- Källa.
+- Valutapar.
+- Bid/ask där tillämpligt.
+- Observationstid.
+- Mottagningstid.
+- Omräkningsmetod.
+- Datakvalitetsstatus.
+- Eventuellt använda mellanvalutor.
+- Proveniens.
+
+### Färskhet
+
+FX-kurser ska ha definierade maximala åldersgränser. Gränserna fastställs
+utifrån risk och marknadsdatakällans egenskaper och ska vara dokumenterade och
+testade. Ingen kodagent får godtyckligt välja en åldersgräns och behandla den
+som godkänd produktionspolicy.
+
+### Fail-closed
+
+Om en nödvändig valutaomräkning saknas eller är för gammal:
+
+- Nya riskökande futuresorder blockeras.
+- Kapital får inte övervärderas genom en antagen 1:1-kurs.
+- Risk Guard får inte ignorera exponering som inte kan värderas.
+- Befintliga positioner behåller sitt faktiska settlement-currency-baserade
+  bokföringsunderlag.
+- Riskreducerande operationer följer en separat verifierad fallback-policy.
+- Incidenten registreras och visas i relevant övervakning.
+
+### Redovisning
+
+Följande hålls åtskilda:
+
+- Trading-PnL i settlement currency.
+- Valutavärdering till USD.
+- Avgifter.
+- Funding.
+- AI-kostnader.
+
+FX-omvärdering får inte felaktigt presenteras som vinst från en
+handelsstrategi.
+
+### Tester
+
+Minst följande testfall krävs:
+
+- Direkt USDC/USD-värdering.
+- Korsväxling.
+- Avsaknad av direkt valutapar.
+- För gammal FX-kurs.
+- Saknad mellanvaluta.
+- Avvikelse från 1:1.
+- Samtidig Spot- och Futures-exponering.
+- Korrekt realiserad och orealiserad PnL.
+- Ingen felaktig förändring av orderpris.
+- Ingen dubbel kapitalräkning.
+
+---
+
+## 18. OKX Spot PAPER-exekvering
+
+OKX Spot är ett eget integrationsområde. Det räcker inte att OKX-marknadsdata
+finns eller att Venue Observer fungerar. **Komplett Spot PAPER-exekvering ska
+verifieras från handelsbeslut till bokförd fill.**
+
+### Aktuellt läge (verifierat 2026-10-25)
+
+Det finns ingen egen OKX Spot-orderkedja per agent. Det som finns är den
+globala omställningen `OKX_PAPER_CUTOVER_ENABLED`. Den byter hela kolonins
+prisflöde till OKX, normaliserar priset med Krakens USDC/USD-kurs, är inte
+aktiv och uppfyller inte avsnitt 2 och 17. Arbetet är inte numrerat bland
+P1–P11 (avsnitt 23).
+
+### Målfunktioner
+
+OKX Spot ska stödja:
+
+- LONG genom köp av spotinstrument.
+- Minskning av LONG.
+- Fullständig stängning av LONG.
+- Kapitalreservation.
+- Avgifter.
+- Spread.
+- Slippage.
+- Orderhistorik.
+- Fill-historik.
+- Realiserad och orealiserad PnL.
+- Risk Guard.
+- Agentbehörigheter.
+- Återstart och idempotens.
+
+### Förbjudet
+
+- Ingen Spot SHORT genom att simulera negativa innehav.
+- Ingen implicit hävstång.
+- Ingen margin-funktion som inte hör till godkänd Spot-modell.
+- Ingen automatisk routing från Kraken till OKX.
+- Ingen fallback till Kraken-priser.
+
+### Beslut till order
+
+En fullständig exekveringskedja är:
+
+1. Agenten skapar beslut.
+2. Beslutet identifierar venue och instrument.
+3. Systemet hämtar giltig OKX Spot-marknadsdata.
+4. Handelsbehörighet verifieras.
+5. Risk Guard kontrollerar kapital och exponering.
+6. Ordern skapas med korrekt venue-identitet.
+7. PAPER-fill simuleras enligt OKX:s marknadsförutsättningar.
+8. Kapital och position uppdateras transaktionssäkert.
+9. Avgifter bokförs.
+10. Resultat och proveniens sparas.
+
+### Instrumentmappning
+
+Instrument verifieras mot OKX EEA:s faktiska tillgänglighet. `BTC/USDC` får
+inte antas vara aktivt eller exekverbart enbart för att intern symbolmappning
+finns. Quote currency och precision kommer från verifierad instrumentmetadata.
+
+### Gemensam kapitalmodell
+
+OKX Spot och Kraken Spot får inte använda samma fria kapital två gånger. Om
+konton är logiskt separerade dokumenteras deras kapitalallokering. Om en
+gemensam PAPER-kapitalbas används är reservationer atomiska. Ingen Spot-order
+får kringgå futures-marginalreservationer (`paper_capital.free_cash_usd`, P3).
+
+### Tester
+
+- Köp och fullständig försäljning.
+- Delvis försäljning.
+- Otillräckligt kapital.
+- Felaktig venue.
+- Felaktigt instrument.
+- Saknad OKX-data.
+- Stale price.
+- Partial fill.
+- Retry.
+- Dubbel order.
+- Gemensam kapitalreservation.
+- Regressionskontroll för Kraken Spot.
+
+### Klart när
+
+OKX Spot PAPER är tekniskt färdigt först när:
+
+- Hela kedjan fungerar end-to-end i ett kontrollerat test.
+- Venue-integritet är verifierad.
+- Kapital och PnL stämmer.
+- Risk Guard fungerar.
+- Regressionstester för Kraken är godkända.
+- Inga automatiska handelsbehörigheter har aktiverats.
+
+---
+
+## 19. Gemensamma integrationskontrakt
+
+Avsnittet är obligatoriskt innan parallell implementation mellan
+kodagenterna. Syftet är att förebygga konflikter mellan marknadsdata,
+exekvering, Risk Guard, kapitalbokföring och research.
+
+Befintliga kontrakt återanvänds och utökas versionerat. De står i
+`docs/multi-venue-inventory.md` (ExecutionContext P1, Börsidentitet och
+proveniens P2, Gemensamt kapital och skydd P3, Marknadsrisk P4 med flera) och
+i `docs/okx-futures-long-short.md`. Inga parallella kontrakt skrivs.
+
+### 19.1 Market Data Contract
+
+Kontraktet ska definiera:
+
+- Venue-identitet.
+- Market type.
+- Instrument-ID.
+- Quote och settlement currency där relevant.
+- Observationstid.
+- Mottagningstid.
+- Bid/ask.
+- Mark/index när relevant.
+- Orderboksunderlag.
+- Datakvalitet.
+- Giltighet.
+- Kontraktsversion.
+
+### 19.2 Execution Context Contract
+
+Ett exekverbart beslut innehåller eller refererar till:
+
+- Agent-ID.
+- Besluts-ID.
+- Venue.
+- Market type.
+- Instrument.
+- Position side.
+- Position effect.
+- Order side.
+- Orderstorlek.
+- Prisunderlag.
+- Market data-proveniens.
+- Riskbeslut.
+- Tillämplig permission-version.
+- Execution protocol-version.
+- Idempotency key.
+
+Marknadsdata och riskvalidering har en spårbar koppling till den order som
+faktiskt utförs. För SPOT finns kontraktet som `ExecutionContext` (P1).
+
+### 19.3 Risk Contract
+
+Risk Guard får en verifierbar uppsättning värden:
+
+- Agent och konto.
+- Venue och instrument.
+- Market type.
+- Aktuell exponering.
+- Förväntad ny exponering.
+- Tillgängligt kapital.
+- Reserverat kapital.
+- Marginalbehov.
+- Hävstång.
+- Pris- och FX-proveniens.
+- Marknadsdatans giltighet.
+- Tillämpliga riskgränser.
+
+Risk Guard ska kunna avvisa en order med en tydlig, maskinläsbar anledning.
+
+### 19.4 Capital Contract
+
+En gemensam kapitalmodell definierar uttryckligen:
+
+- Cash balance.
+- Reserverat kapital.
+- Kapital bundet i Spot.
+- Futures initial margin.
+- Futures maintenance margin.
+- Orealiserad PnL.
+- Realiserad PnL.
+- Avgifter.
+- Funding.
+- FX-värdering.
+- Total equity.
+- Available equity.
+- Total exposure.
+
+Modellen bestämmer hur posterna aggregeras utan dubbelräkning.
+
+### 19.5 Ledger och reconciliation
+
+Ekonomiska händelser är spårbara genom:
+
+- Unik händelseidentitet.
+- Order/fill-referens.
+- Konto.
+- Instrument.
+- Valuta.
+- Belopp.
+- Händelsetyp.
+- Tidpunkt.
+- Idempotency key.
+- Bokföringsstatus.
+
+Order, fills, positioner och kontobalanser ska kunna stämmas av, och
+skillnader upptäcks och rapporteras
+(`backend/scripts/futures_paper_reconcile.py` för futures). Ingen dold
+korrigering av balans får användas för att få tester att passera.
+
+### 19.6 Versionshantering
+
+Gemensamma datakontrakt versionshanteras. Om ett kontrakt ändras:
+
+1. Identifiera konsumenterna.
+2. Dokumentera bakåtkompatibilitet.
+3. Uppdatera relevanta tester.
+4. Bestäm PR-beroenden.
+5. Bestäm deploymentordning.
+
+Ingen konsument får anta att ett nytt fält finns i produktion innan dess
+producent är driftsatt. En migration som en release läser körs före releasen
+(som migration 112 före `a97b58cb`).
+
+### 19.7 Ägarskap
+
+Samordnaren anger exakt en ansvarig kodagent för varje delad modul. Vid
+ändringar i ett delat gränssnitt godkänner berörda agenter
+integrationskontraktet före implementation.
+
+---
+
+## 20. Acceptanskriterier och säkerhetstester
+
+Ingen handelsfunktion godkänns enbart för att enskilda unit tests passerar.
+Systemet testas både som komponenter och som sammanhängande handelsflöde.
+
+### 20.1 Venue-integritet
+
+Bevisa att:
+
+- Kraken-data inte kan bli OKX-orderpris.
+- OKX Spot-data inte kan bli futures-orderpris.
+- Fel instrument avvisas.
+- Saknad proveniens avvisas.
+- Stale prices avvisas.
+- Ingen automatisk fallback mellan venues förekommer.
+
+### 20.2 Kapitalintegritet
+
+Bevisa att:
+
+- Samma kapital inte kan reserveras två gånger.
+- Spot och Futures delar kapital enligt godkänd modell.
+- Margin reserveras korrekt.
+- Margin frigörs korrekt.
+- Avgifter påverkar rätt saldo.
+- Funding påverkar rätt saldo.
+- Förluster minskar equity korrekt.
+- FX-värdering inte skapar fiktivt kapital.
+- Samtidiga order inte kan kringgå kapitalgränser.
+
+### 20.3 LONG/SHORT
+
+Bevisa att:
+
+- OPEN LONG fungerar.
+- OPEN SHORT fungerar.
+- INCREASE fungerar.
+- REDUCE fungerar.
+- CLOSE fungerar.
+- Partial fills fungerar.
+- Partial closes fungerar.
+- Ingen implicit positionsvändning sker.
+- Ingen SHORT kan öppnas i Spot.
+- Orderriktning är korrekt.
+
+### 20.4 Futures-risk
+
+Bevisa att:
+
+- Maximal hävstång respekteras.
+- Maintenance margin beräknas enligt dokumenterad modell.
+- Likvidationsvillkor fungerar.
+- Funding inte dubbelbokförs.
+- Otillräcklig marginal blockerar riskökning.
+- Risk Guard räknar in befintlig Spot-exponering.
+- Skyddande stängning inte felaktigt ökar exponeringen.
+- Stale marknadsdata hanteras säkert.
+
+### 20.5 Återstart och idempotens
+
+Bevisa att:
+
+- En omstart inte duplicerar en order.
+- En retry inte duplicerar en fill.
+- Funding inte debiteras två gånger.
+- Likvidation inte sker två gånger.
+- Ofullständiga händelser kan återhämtas.
+- Ledger och positioner kan stämmas av.
+- Dubbla workers inte orsakar dubbel exekvering.
+
+### 20.6 Agentbehörigheter
+
+Bevisa att:
+
+- Futures är avstängt som standard.
+- SHORT kräver uttryckligt tillstånd.
+- AI inte kan utöka egna behörigheter.
+- Strategy Evolution inte kan aktivera futures.
+- Champion-promotion inte ger handelsbehörighet.
+- Återkallad entry-behörighet respekteras.
+- Riskreducerande operationer kan hanteras säkert.
+
+### 20.7 Regressionstester
+
+Befintliga funktioner verifieras:
+
+- Kraken Spot PAPER.
+- Agentcykler.
+- Realtime Execution.
+- Learning.
+- Research.
+- Strategy Lab.
+- Paper Shadow.
+- API-kontrakt.
+
+Testomfattningen är proportionerlig mot ändringen, men kritiska handels- och
+kapitalinvarianter hoppas aldrig över. Ett test skippas, karantänsätts eller
+försvagas aldrig för att få CI grönt (`docs/backend-tests.md`).
+
+### 20.8 Realistisk verifiering
+
+Använd:
+
+- Deterministiska fixtures.
+- Integrationstester.
+- Databastester.
+- Felinjektion.
+- Återstartstester.
+- PAPER end-to-end-tester.
+
+Stora historiska backtester startas inte för att bevisa att exekveringsmotorn
+fungerar.
+
+### 20.9 Acceptansmatris
+
+Varje etapp har en testmatris. Resultat fylls bara i med faktiskt
+testunderlag. **Inget testresultat antas vara godkänt på förhand.** Ett
+testresultat i CI bevisar beteendet i kod, inte i drift.
+
+| Krav | Test | Resultat (2026-10-25) | Evidens |
+| --- | --- | --- | --- |
+| Venue-integritet, SPOT | Fel börs, marknadstyp eller instrument avvisas före exekvering | Godkänt i CI | P1/P2-testerna (`docs/multi-venue-inventory.md`, "ExecutionContext (P1)" och "Börsidentitet och proveniens (P2)") |
+| Venue-integritet, OKX-order | Kraken-pris kan inte bli OKX-orderpris | Ej verifierad: ingen OKX-orderkedja finns | — |
+| Kapital | Ingen dubbelreservation, SPOT ser futures-margin och -förlust | Godkänt i CI | P3-testerna |
+| Risk Guard | Gemensam exponering och futures-marknadsrisk | Godkänt i CI | P3/P4-testerna |
+| Futures | LONG/SHORT-operationer, stop-loss/take-profit utan flagga och behörighet | Godkänt i CI (PostgreSQL) | Fas C- och P5-testerna |
+| Läsare | SPOT-läsare ser aldrig FUTURES-rader | Godkänt i CI | `test_market_type_readers.py` (P6) |
+| Idempotens | Retry utan dubletter | Godkänt i CI för futures-motorn | Fas C-testerna |
+| Kraken Spot | Ingen regression | Godkänt i CI vid varje P-steg; driftsatt utan rapporterade fel | VPS-rapporter per release |
+| Drift | Futures-flödet end-to-end i PAPER | Ej verifierad: futures-workern saknar systemd-enhet | — |
+
+---
+
+## 21. Driftsättning, rollback och aktivering
+
+TradingCenter använder versionsbaserade releases och individuella
+systemd-tjänster. Målet är ett kontrollerat releaseflöde som bara uppdaterar
+berörda komponenter. Den gällande proceduren står i
+`docs/staged-backend-release.md`, `docs/worker-release-operations.md`
+(`deploy/worker_release_switch.py`), `docs/api-release-operations.md`
+(`deploy/api_release_switch.py`) och `docs/manual-vps-deploy.md`.
+
+### 21.1 Före deployment
+
+Kontrollera:
+
+1. Aktuell `main`.
+2. Godkänd PR.
+3. CI-resultat.
+4. Aktiva tjänsteversioner.
+5. Påverkade tjänster.
+6. Python-beroenden.
+7. Databasmigreringar.
+8. Befintliga öppna positioner.
+9. Ofärdiga order.
+10. Pågående workers.
+11. Behörigheter.
+12. Feature flags.
+13. Backupstatus.
+14. Rollback-plan.
+
+### 21.2 Releaseförberedelse
+
+Releaseprocessen ska kunna:
+
+- Skapa versionsbaserad release.
+- Installera beroenden isolerat.
+- Validera konfiguration.
+- Kontrollera migrationer.
+- Köra relevanta tester.
+- Identifiera berörda tjänster.
+- Förhindra dubbla workers.
+- Säkerhetskopiera systemd-drop-ins.
+
+### 21.3 Aktiv deployment
+
+Endast uttryckligen godkända tjänster uppdateras. Om en release kräver att
+PAPER pausas:
+
+- Kontrollera öppna positioner och order först.
+- Säkerställ en plan för skyddande exits.
+- Pausa enbart vad som behövs (`docs/paper-entry-pause.md`).
+- Uppdatera tjänster i korrekt ordning.
+- Starta inte dubbla instanser.
+- Kontrollera tjänsternas hälsa.
+- Återuppta PAPER först efter godkända kontroller.
+
+En lyckad systemd-start räcker inte som verifiering.
+
+### 21.4 Efter deployment
+
+Verifiera:
+
+- Aktiv release.
+- Tjänstehälsa.
+- Databasanslutning.
+- Marknadsdatakvalitet.
+- Risk Guard.
+- Agentcykler.
+- Orderköer.
+- PAPER-status.
+- Feature flags.
+- Fel- och varningsloggar.
+
+Om relevant genomförs en kontrollerad end-to-end-verifiering utan att nya
+handelsbehörigheter aktiveras.
+
+### 21.5 Rollback
+
+Rollback-planen anger:
+
+- Föregående verifierad release.
+- Vilka tjänster som återställs.
+- Hur migrationer påverkar kompatibilitet.
+- Hur aktiva positioner skyddas.
+- Hur orderköer hanteras.
+- Hur workers återstartas utan dubbel exekvering.
+- Hur systemet verifieras efter återställning.
+
+En kodrollback förutsätter aldrig att en genomförd databasändring är
+reversibel. Migrationerna 108–112 är additiva; en release före en migration
+kan köras mot den nya schemat, men inte tvärtom.
+
+### 21.6 API-verified
+
+Historiskt (2026-10-22): inventeringen visade att API:et körde `b1bca989`
+medan `api-verified` sade `dd6b6f13`.
+
+Aktuellt: PR #428 lade till ett adopt-steg för att rätta pekaren till den
+release som faktiskt körs, och `api_release_switch.py` sätter `api-verified`
+vid varje `API_RELEASE_VERIFIED`. Avvikelsen är därmed hanterad i verktyget.
+En ny `inventory`-körning har inte bekräftat pekarens värde i efterhand.
+
+### 21.7 Fyra separata godkännanden
+
+Fyra skilda tillstånd:
+
+**A. Implementation färdig.** Kod och tester finns.
+
+**B. Merge godkänd.** Ägaren har granskat och godkänt sammanslagning till
+`main`.
+
+**C. Deployment godkänd.** Ägaren har godkänt driftsättning på VPS. En
+migration godkänns separat.
+
+**D. Handelsaktivering godkänd.** Ägaren har separat beslutat att specifika
+agenter får använda specifika venues, instrument och positionsriktningar.
+
+Inget tidigare godkännande ger automatiskt rätt till nästa steg.
+
+### 21.8 Feature flags
+
+Alla OKX Futures-flaggor förblir avstängda tills ett separat beslut har
+fattats. Driftsättning får inte aktivera Futures bara för att kod, migrationer
+eller tjänster har installerats.
+
+---
+
+## 22. Strategy Lab, Advisor, Learning och långsiktig autonomi
+
+Multi-venue-utvecklingen integreras med TradingCenters befintliga AI- och
+forskningsfunktioner. Den skapar ingen parallell research- eller
+learningplattform.
+
+### 22.1 Strategy Lab
+
+**Mål:** Strategy Lab ska kunna arbeta med Kraken Spot, OKX Spot, OKX Futures
+LONG och OKX Futures SHORT.
+
+**Aktuellt läge:** Strategy Lab:s förslag valideras som long-only Kraken Spot
+(`strategy_lab_spec.py`, `docs/strategy-lab-ai-discovery.md`) och testas på
+BTC/USD och ETH/USD. Att utöka det till OKX och SHORT är ett eget, ej numrerat
+arbete. Det kräver ägarens beslut och ändras inte av den här planen.
+
+Strategiförslag ska identifiera:
+
+- Venue.
+- Market type.
+- Instrument.
+- Timeframe.
+- Position side.
+- Strategiregler.
+- Riskparametrar.
+- Datakälla.
+- Relevanta kostnadsantaganden.
+
+### Autonom strategiutveckling
+
+Målflödet är:
+
+1. AI identifierar en möjlighet eller ett problem.
+2. AI formulerar en hypotes.
+3. Strategin specificeras i ett validerbart format.
+4. Ägarens godkännande hämtas där arbetsflödet kräver det.
+5. Strategin byggs eller konfigureras.
+6. Research Hub testar.
+7. Resultat analyseras.
+8. Learning får återkoppling.
+9. Ny kandidat kan föreslås.
+10. Promotion sker endast enligt Evidence Policy.
+
+Befintliga implementationssteg och godkännandekrav återanvänds.
+
+### 22.2 Strategy Advisor
+
+Strategy Advisor ska kunna analysera:
+
+- Inaktiva agenter.
+- Förlustdominerade strategier.
+- Felaktiga marknadsantaganden.
+- Bristande likviditet.
+- Spread och slippage.
+- Regimproblem.
+- LONG/SHORT-skillnader.
+- Venue-specifika resultat.
+- Valideringsproblem.
+
+Advisor skiljer mellan problem i strategin, i datakvaliteten, i
+orderexekveringen, i Risk Guard och i infrastrukturen. En strategi får inte
+ändras för att kompensera för ett tekniskt fel som först borde åtgärdas.
+Advisor-vägar som ändrar PAPER/LIVE, Risk Guard, genomer eller Champions får
+inte läggas till (`AGENTS.md`).
+
+### 22.3 Learning Worker
+
+Learning fortsätter använda tidigare erfarenheter. Vid utökning till OKX
+separerar lärandet evidens efter:
+
+- Venue.
+- Market type.
+- Instrument.
+- Position side.
+- Timeframe.
+- Strategigeneration.
+- Marknadsregim.
+- Exekveringsmodell.
+
+Resultat från Kraken Spot får användas som kompletterande forskningsunderlag,
+men räknas inte automatiskt som verifierad OKX-evidens.
+
+Learning får inte ändra:
+
+- Globala Risk Guard-gränser.
+- Handelsbehörigheter.
+- LIVE/PAPER-läge.
+- Futuresaktivering.
+
+Aktuellt: sedan P6 läser learning bara SPOT-rader. Learning från futures är
+inte påbörjad.
+
+### 22.4 Research Hub
+
+Research Hub är fortsatt den centrala valideringsmotorn. Inga dubblerade
+backtesting-system byggs utan verifierat behov. Futures-validering (P8c2)
+återanvänder walk-forward, checkpoints och challenger-grinden. Den
+valideringsordning som gäller:
+
+**Replay → Purged Walk-Forward → Regime Safety → PAPER Shadow → Champion**
+
+### 22.5 PAPER Shadow
+
+PAPER Shadow ska kunna utvärdera nya strategier utan att påverka den aktiva
+handelsmotorn. För varje Shadow-resultat ska det framgå:
+
+- Venue.
+- Instrument.
+- Market type.
+- Position side.
+- Strategigeneration.
+- Kostnadsmodell.
+- Kapitalantaganden.
+- Riskmodell.
+- Testperiod.
+- Evidensstatus.
+
+Shadow får inte skapa verkliga eller operativa futures-order.
+
+### 22.6 Capability Center
+
+Capability Center får identifiera tekniska brister som hindrar forskning och
+exekvering. AI-baserade reparationer får inte kringgå:
+
+- Kodägargränser.
+- Säkerhetsregler.
+- Risk Guard.
+- Mergegodkännande.
+- Behörighetskontroller.
+- VPS-avgränsning.
+
+Större reparationer går genom separata PR:er med tester
+(`docs/capability-center.md`).
+
+### 22.7 AI-kostnader
+
+AI-kostnader hålls separata från handelsresultat. Agenternas trading-PnL
+avspeglar handelsvinster, handelsförluster, handelsavgifter, slippage och, där
+det är relevant, funding. AI-kostnader är driftskostnader och blandas inte in
+i trading-PnL (`docs/okx-cutover-and-ai-trading-pnl.md`).
+
+### 22.8 Strategiers självutveckling
+
+Autonom strategiutveckling får:
+
+- Föreslå parameterändringar.
+- Föreslå nya indikatorer.
+- Identifiera nya regimer.
+- Föreslå nya instrument.
+- Testa LONG- och SHORT-hypoteser.
+- Analysera historiska resultat.
+- Förbättra strategier inom godkända ramar.
+
+Den får inte:
+
+- Aktivera en ny börs.
+- Ändra globala riskgränser.
+- Tilldela sig själv SHORT-behörighet.
+- Aktivera Futures.
+- Ändra LIVE/PAPER.
+- Promovera en strategi utan godkänd evidens.
+- Ändra säkerhetskod utanför godkänt arbetsflöde.
+
+### 22.9 Framtida forskning
+
+När multi-venue-infrastrukturen fungerar ska TradingCenter kunna undersöka:
+
+- Hur en strategi presterar på flera venues.
+- Skillnader mellan Spot och Futures.
+- LONG kontra SHORT i olika marknadsregimer.
+- Kapitalutnyttjande.
+- Likviditetsförändringar.
+- Fundingeffekter.
+- Exekveringskostnader.
+- Strategiers robusthet över tid.
+
+Förbättringarna sker inom befintlig Research-, Advisor- och
+Learning-arkitektur. Ingen storskalig historisk körning startas utan tydligt
+syfte, resursbedömning och godkännande.
+
+---
+
+## 23. Samlad PR- och integrationsordning
+
+**P-numren nedan är de som faktiskt används** i commits, PR:er och
+`docs/multi-venue-inventory.md`, avsnitt 6, sedan 2026-10-22. Den
+kompletterade planens förslag till P-numrering (P1 venue, P2 kapital/FX, P3
+Fas C, P4 OKX Spot, P5 migrationer, P6 end-to-end, P7 research, P8 UI, P9
+deploymentautomation, P10 PAPER Shadow, P11 behörigheter) krockade med de
+redan använda numren. Den har därför inte införts. Dess arbeten är
+inplacerade nedan, och arbeten utan motsvarighet står som ej numrerade.
+P-nummer tilldelar inte GitHub-PR-nummer eller migrationsnummer.
+
+### Genomförda och pågående steg (verifierat 2026-10-25)
+
+| Steg | Innehåll | PR | Migration | Läge |
+| --- | --- | --- | --- | --- |
+| P0 | Inventering och ägarmatris | #427 | — | Klar; inventory-körning 2026-10-22 |
+| P1 | `ExecutionContext`, spärr mellan beslut och order (SPOT) | #429 | — | Mergad och driftsatt |
+| P2 | Börsidentitet och proveniens på beslut, risk och order; `fx_observations` | #438 | 109 | Mergad, migration körd, driftsatt |
+| P3 | Gemensamt fritt kapital och alla befintliga skydd på futures-ökningar | #442 | — | Mergad och driftsatt |
+| P4 | Futures-marknadsrisk (spread, slippage, funding, likvidationsavstånd) | #444 | — | Mergad och driftsatt |
+| P5 | Futures stop-loss/take-profit och fill-koppling till marknadssnapshot | #445 | 110 | Mergad, migration körd, driftsatt |
+| P6 | Marknadstypsfilter i alla läsare av trades, episoder och fills | #446 | — | Mergad och driftsatt |
+| P7 | OKX-historik (tabeller och import) | #447 | 111 | Mergad, migration körd, driftsatt; ingen data importerad |
+| P8a | Börs och marknadstyp på strategier; ingen futures-Champion | #448 | 112 | Mergad, migration körd, driftsatt |
+| P8b | Backtestavgift per börs | #449 | — | Mergad och driftsatt |
+| P8c1 | Futures-backtestmotor LONG/SHORT | #450 | — | Mergad och driftsatt |
+| P8c2 | Futures-validering (walk-forward, checkpoints, grind) | #451 | — | Öppen, inte mergad |
+
+Fas C mergades före P-ordningen (PR #424). Migration 108 kördes 2026-10-24.
+
+### Återstående numrerade steg
+
+| Steg | Innehåll | Beror på | Motsvarar i kompletteringen |
+| --- | --- | --- | --- |
+| P9 | API- och gränssnittsfält: börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder (sv/en) | P2, P5 | "UI och observability" |
+| P10 | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; apt-fixen i `capability-repair-agent.yml`. Verktyget för worker-releaser finns redan (`worker_release_switch.py`). | P5 | "Deploymentautomation och rollback" (delvis) |
+| P11 | Börs per agent via utökning av `agent_trading_permissions`, per-agent-börs i colony, kassa per valuta (FX-alternativ A). Aktiveras inte förrän verifierad. | P1–P3, ägarbeslut | Del av "Kapital- och valutavärderingskontrakt" och förutsättning för "Eventuellt agentbehörighetsbeslut" |
+
+### Arbeten från kompletteringen som ännu inte är numrerade
+
+Numreras först efter ägarens beslut, en i taget, och placeras i ordningen
+efter sina beroenden:
+
+| Arbete | Innehåll | Beror på |
+| --- | --- | --- |
+| FX-källa | Beslut och implementation av USDC/USD-källa och fallback för aggregeringen (avsnitt 17) | Ägarbeslut |
+| OKX Spot PAPER | Egen OKX Spot-orderkedja per agent (avsnitt 18); ersätter den globala omställningens normalisering | P1, P2, P3, P11, FX-källa |
+| End-to-end-verifiering | Futures och OKX Spot från beslut till fill i PAPER, under watchdog, med ren avstämning | P10, OKX Spot PAPER |
+| Futures-learning och PAPER Shadow | LONG/SHORT-learning och Shadow-jämförelse för futures-strategier; promotion-verifiering | P8c2, P10 |
+| Strategy Lab för OKX/SHORT | Förslag och specar med börs, marknadstyp och sida (avsnitt 22.1) | P8c2, ägarbeslut |
+| Behörighetsbeslut | Eventuell futures- eller SHORT-behörighet för en enskild agent | Allt ovan, nytt ägarbeslut |
+
+### Arbetsprinciper
+
+- Samordnaren identifierar befintlig implementation innan en ny PR skapas.
+- Ingen dubbelimplementation av Fas C.
+- Delade kontrakt fastställs innan parallella ändringar.
+- Varje PR har tydlig ägare.
+- Varje PR innehåller relevanta tester.
+- Ägaren godkänner merge.
+- Ägaren godkänner deployment separat.
+- Ägaren godkänner handelsaktivering separat.
+
+### Dokumentation efter varje avslutad etapp
+
+Uppdatera i samma commit som ändringen (`AGENTS.md`):
+
+- Masterplanen, när en plan- eller statusuppgift här slutar stämma.
+- Inventeringsrapporten.
+- Futures-arkitekturdokumentet.
+- Integrationsspecifikationen (kontraktsavsnitten i inventeringen).
+- Relevanta driftinstruktioner.
+
+Rapportera:
+
+1. Vad som ändrades.
+2. Vilka PR:er som skapades.
+3. Vilka tester som kördes.
+4. Vilka migrationer som krävs.
+5. Vad som är mergat.
+6. Vad som är driftsatt.
+7. Vad som är verifierat i aktiv drift.
+8. Vad som fortfarande är avstängt.
+9. Kvarstående risker.
+10. Nästa rekommenderade arbetssteg.
+
+---
+
+## 24. Slutliga principer och målbild
+
+TradingCenter utvecklas stegvis till ett autonomt multi-venue-system utan att
+den befintliga handels- och lärandeplattformen bryts sönder.
+
+### Grundläggande säkerhetsprinciper
+
+1. Rätt venue för varje exekverbar order.
+2. Rätt instrument och marknadstyp.
+3. Rätt marknadspris.
+4. Korrekt kapital- och valutavärdering.
+5. Inget dubbelräknat kapital.
+6. Ingen otillåten hävstång.
+7. Ingen implicit positionsvändning.
+8. Ingen oavsiktlig Futures- eller SHORT-aktivering.
+9. Ingen LIVE-aktivering.
+10. Inga dubbla order eller fundinghändelser.
+11. Ingen manipulation av agenternas historiska evidens.
+12. Ingen autonom ändring av globala riskgränser.
+13. Ingen okontrollerad deployment.
+14. Inga förändringar av andra VPS-projekt.
+15. Ingen merge utan ägarens godkännande.
+
+### Teknisk målbild
+
+När utvecklingsplanen är färdig ska TradingCenter kunna:
+
+- Analysera Kraken och OKX oberoende.
+- Handla Kraken Spot i PAPER.
+- Handla OKX Spot i PAPER.
+- Hantera OKX Futures LONG i PAPER.
+- Hantera OKX Futures SHORT i PAPER.
+- Simulera realistiska handelskostnader.
+- Bokföra margin, funding och likvidation korrekt.
+- Kontrollera gemensam kapitalexponering.
+- Lära av marknadsspecifika resultat.
+- Utveckla nya strategier genom Strategy Lab.
+- Utvärdera dem med Research Hub.
+- Förbättra dem genom Advisor och Learning.
+- Validera dem i PAPER Shadow.
+- Hantera Champion-status enligt Evidence Policy.
+- Visa handelns och forskningens status i UI.
+- Driftsätta förändringar med verifierade säkerhetskontroller och rollback.
+
+### Framgångskriterium
+
+Projektet är inte färdigt bara för att kod finns, PR:er är mergade eller
+tjänster startar. Det är färdigt för en viss funktion när:
+
+- Funktionen är implementerad.
+- Relevanta tester passerar.
+- Integrationskontrakten uppfylls.
+- Befintliga funktioner inte har fått kända regressioner.
+- Migrationer är korrekt hanterade.
+- Funktionen är verifierad i avsedd miljö.
+- Riskkontroller fungerar.
+- Drift och rollback är kontrollerade.
+- Ägaren har fattat de godkännandebeslut som krävs.
+
+**Slutmål:** Ett stabilt, säkert och självlärande TradingCenter som forskar och
+handlar över Kraken och OKX med korrekt prisproveniens, verklighetstrogen
+PAPER-bokföring, kontrollerad risk och tydligt avgränsade AI-behörigheter.
+
+**LIVE förblir avstängt.**
+
+**Ingen ny börs, futuresfunktion eller SHORT-behörighet aktiveras
+automatiskt.**
+
+**Ägaren behåller alltid kontrollen över merge, deployment, riskgränser och
+handelsbehörigheter.**
