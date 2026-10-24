@@ -31,7 +31,11 @@ from app.services.futures_paper_market_data import (
 from app.services.futures_paper_repository import (
     PostgresFuturesPaperRepository,
 )
-from app.services.market_data.okx_futures import OKXFuturesPublicClient
+from app.services.market_data.okx_futures import (
+    OKXFuturesPublicClient,
+    OKXReadOnlyAccountClient,
+    read_only_credentials_from_settings,
+)
 from app.services.market_data.paper_usdc_fx import USDCUSDOracle
 from app.services.postgres_repositories import (
     PostgresColonyRepository,
@@ -91,7 +95,17 @@ async def run_forever() -> None:
         user_agent=settings.okx_http_user_agent,
     )
     oracle = USDCUSDOracle(api_url=settings.kraken_api_url)
+    # Settlement currency and fee group come from the account view; without
+    # it every futures add stays blocked (reduces and liquidation do not).
+    account_client = None
+    if settings.okx_futures_account_read_enabled:
+        account_client = OKXReadOnlyAccountClient(
+            credentials=read_only_credentials_from_settings(settings),
+            base_url=settings.okx_api_url,
+            user_agent=settings.okx_http_user_agent,
+        )
     market_data = OKXFuturesMarketDataProvider(
+        account_client=account_client,
         settings=settings,
         client=client,
         fx_oracle=oracle,

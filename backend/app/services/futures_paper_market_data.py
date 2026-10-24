@@ -5,12 +5,20 @@ docs/okx-futures-long-short.md, "Futures PAPER execution (phase C)".
 Both providers return ``FuturesMarketInputs``. A missing input stays
 ``None`` (or empty) and is never replaced by a default: the model and the
 futures Risk Guard decide what a missing input blocks. The live provider
-only reads public OKX endpoints through the phase B read-only client; it
-never calls a private or write endpoint.
+reads public OKX endpoints through the phase B read-only client and, when
+``OKX_FUTURES_ACCOUNT_READ_ENABLED``, the signed read-only account view
+(GET only). It never calls a write endpoint.
+
+Settlement currency and fee group come from the account view: OKX's public
+list reports X-Perps as settled in USD while this account settles in USDC
+(verified 2026-10-22). Without the account view, or when it disagrees with
+the public contract terms or with the configured fee rates, the instrument
+gets a contract blocker, which refuses OPEN/INCREASE and never a reduce.
 """
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Mapping
 
 from app.services.futures_paper_model import (
@@ -19,6 +27,7 @@ from app.services.futures_paper_model import (
 )
 from app.services.futures_paper_types import (
     BookLevel,
+    FeeSchedule,
     FuturesExecutionError,
     FuturesMarketInputs,
     FxQuote,
@@ -29,8 +38,11 @@ from app.services.market_data.okx_futures import (
     FundingModel,
     OKXFuturesError,
     OKXFuturesPublicClient,
+    OKXReadOnlyAccountClient,
     assess_market_quality,
     contract_model_blockers,
+    fee_bps_for_group,
+    reconcile_account_instrument,
     resolve_funding_model,
 )
 from app.services.market_data.paper_usdc_fx import (
@@ -40,6 +52,7 @@ from app.services.market_data.paper_usdc_fx import (
 
 LEDGER_CURRENCY = "USD"
 USDC = "USDC"
+BPS = Decimal("10000")
 
 
 def order_book_from_okx(book: Mapping[str, Any]) -> OrderBook:
@@ -116,6 +129,7 @@ class OKXFuturesMarketDataProvider:
         fx_oracle: USDCUSDOracle | None = None,
         snapshot_repository: Any | None = None,
         book_levels: int = 5,
+        account_client: OKXReadOnlyAccountClient | None = None,
     ) -> None:
         if not settings.okx_futures_market_data_enabled:
             raise FuturesExecutionError(
@@ -127,6 +141,42 @@ class OKXFuturesMarketDataProvider:
         self.fx_oracle = fx_oracle
         self.snapshot_repository = snapshot_repository
         self.book_levels = book_levels
+        self.account_client = account_client
+
+    async def _account_view(
+        self, public: Any, fees: FeeSchedule | None
+    ) -> tuple[Any, list[str]]:
+        """The account's own instrument view and its blockers.
+
+        Returns the instrument to price with (the account view when it is
+        consistent, else the public one) and the reasons adds are blocked.
+        """
+        if self.account_client is None:
+            return public, ["account_instrument_view_missing"]
+        try:
+            account = await self.account_client.fetch_account_instrument(
+                public
+            )
+        except OKXFuturesError as exc:
+            return public, [f"account_instrument_unavailable:{exc.code}"]
+        try:
+            reconciled = reconcile_account_instrument(public, account)
+        except OKXFuturesError as exc:
+            return public, [exc.code]
+        blockers = list(reconciled["blockers"])
+        if fees is not None and account.fee_group_id is not None:
+            try:
+                rows = await self.account_client.fetch_trade_fee_rows(public)
+                group = fee_bps_for_group(rows, account.fee_group_id)
+            except OKXFuturesError as exc:
+                blockers.append(f"account_fee_unavailable:{exc.code}")
+            else:
+                if (
+                    fees.maker_rate * BPS != group["maker_fee_bps"]
+                    or fees.taker_rate * BPS != group["taker_fee_bps"]
+                ):
+                    blockers.append("fee_rates_differ_from_account")
+        return account, blockers
 
     async def _fx(
         self, currencies: set[str]
@@ -155,6 +205,8 @@ class OKXFuturesMarketDataProvider:
             raise FuturesExecutionError(
                 RejectCode.METADATA_MISSING, exc.code
             ) from exc
+        fees = fees_from_settings(settings)
+        spec, account_blockers = await self._account_view(spec, fees)
         blockers = tuple(
             contract_model_blockers(
                 spec,
@@ -163,7 +215,7 @@ class OKXFuturesMarketDataProvider:
                 ),
                 now=now,
             )
-        )
+        ) + tuple(account_blockers)
         market = None
         funding_model = FundingModel.UNKNOWN
         try:
@@ -211,7 +263,7 @@ class OKXFuturesMarketDataProvider:
             market=market,
             order_book=book,
             tiers=tiers,
-            fees=fees_from_settings(settings),
+            fees=fees,
             funding_model=funding_model,
             fx=await self._fx({spec.price_currency, spec.settle_currency}),
             contract_blockers=blockers,

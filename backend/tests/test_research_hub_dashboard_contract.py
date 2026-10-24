@@ -142,10 +142,13 @@ def test_research_hub_texts_exist_in_both_languages():
 
 def test_run_now_only_asks_the_api_and_systemd_starts_the_robot():
     hub = _read("app/dashboard/research-hub.tsx")
+    # The button and its phases live in their own component since 58bb1f19.
+    control = _read("app/dashboard/research-hub-run-now.tsx")
     main = _read("backend/app/main.py")
     i18n = _read("app/i18n/dashboard/research.ts")
-    assert 'data-testid="research-hub-run-now"' in hub
-    assert '{now === "available" && (' in hub
+    assert 'import { RunNowControl } from "./research-hub-run-now";' in hub
+    assert 'data-testid="research-hub-run-now"' in control
+    assert 'if (view.phase === "available") {' in control
     assert "runNowRequest(await requireAccessToken(supabase))" in hub
     assert 'runNow: "Kör nu"' in i18n
     route = main.split('@protected_api.post("/research/queue/{entry_id}/run-now")', 1)[1]
