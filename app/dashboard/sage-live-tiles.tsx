@@ -1004,56 +1004,58 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
       accent={ret === null || run?.metrics.trade_count === 0 ? BORDER : toneColor(ret)}
       title={
         // Three rows so the card stays compact at any tile width: identity +
-        // status (the name wraps when narrow), one truncated meta line, then
-        // the run metrics.
+        // status, one truncated meta line, then the run metrics. The identity
+        // row wraps as two blocks: sparkline + name keep at least 12rem (the
+        // name breaks over lines inside it), and the status chip with the
+        // archive/delete controls moves to its own line when they do not fit
+        // beside it (mobile), instead of squeezing the name.
         <span className="flex w-full min-w-0 flex-col gap-1.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
-            {/* Clicking the name copies name, number and strategy (lineage);
-                it does not open the card (CopyName). */}
-            {/* The full name wraps instead of being cut on narrow (mobile)
-                cards; chips and buttons keep their size beside it. */}
-            <CopyName
-              text={strategyCopyText(s)}
-              hint={ls.copyName}
-              copiedLabel={ls.copied}
-              wrap
-              className="text-sm font-semibold text-slate-800"
-            >
-              {labStrategyName(s)}
-              {s.strategy_number ? (
-                <span className="ml-1.5 whitespace-nowrap font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
-              ) : null}
-            </CopyName>
-            {/* Only the name copies; the free space beside it opens the card. */}
-            <span className="min-w-0 flex-1" aria-hidden />
-            <span className="shrink-0">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+            {/* Only the name copies; the free space after it opens the card. */}
+            <span className="flex min-w-[12rem] flex-1 items-center gap-2">
+              <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
+              {/* Clicking the name copies name, number and strategy (lineage);
+                  it does not open the card (CopyName). */}
+              <CopyName
+                text={strategyCopyText(s)}
+                hint={ls.copyName}
+                copiedLabel={ls.copied}
+                wrap
+                className="text-sm font-semibold text-slate-800"
+              >
+                {labStrategyName(s)}
+                {s.strategy_number ? (
+                  <span className="ml-1.5 whitespace-nowrap font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
+                ) : null}
+              </CopyName>
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-2">
               <Chip tone={reusabilityTone(s.reusability.status)}>
                 {labelFor(ls.enums.reusability, s.reusability.status)}
               </Chip>
-            </span>
-            {s.archive && s.candidate_id && (s.archive.archived || s.archive.allowed) && (
-              <ArchiveToggle
-                archived={s.archive.archived}
-                onToggle={async () => {
-                  await labPost(
-                    `${apiUrl}${(s.archive?.archived ? unarchivePath : archivePath)(s.candidate_id!)}`,
-                    await getToken(),
-                  );
+              {s.archive && s.candidate_id && (s.archive.archived || s.archive.allowed) && (
+                <ArchiveToggle
+                  archived={s.archive.archived}
+                  onToggle={async () => {
+                    await labPost(
+                      `${apiUrl}${(s.archive?.archived ? unarchivePath : archivePath)(s.candidate_id!)}`,
+                      await getToken(),
+                    );
+                    onDeleted();
+                  }}
+                />
+              )}
+              {/* Inside the Expandable's clickable header: a span trigger, clicks stopped. */}
+              <DeleteControl
+                nested
+                deletion={s.deletion}
+                what={t.common.delete.what.strategy}
+                onDelete={async () => {
+                  await deleteRequest(`${apiUrl}${strategyDeletePath(s.id)}`, await getToken(), t.common.delete);
                   onDeleted();
                 }}
               />
-            )}
-            {/* Inside the Expandable's clickable header: a span trigger, clicks stopped. */}
-            <DeleteControl
-              nested
-              deletion={s.deletion}
-              what={t.common.delete.what.strategy}
-              onDelete={async () => {
-                await deleteRequest(`${apiUrl}${strategyDeletePath(s.id)}`, await getToken(), t.common.delete);
-                onDeleted();
-              }}
-            />
+            </span>
           </span>
           <span className="block truncate text-xs text-slate-500" title={meta}>
             {meta}
