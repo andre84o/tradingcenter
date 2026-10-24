@@ -71,6 +71,9 @@ def test_a_built_strategy_is_a_research_hub_profile_without_hand_written_code():
     lab = [p for p in described if p["source"] == "strategy_lab"]
     assert len(lab) == 1 and lab[0]["timeframe"] == "5m" and lab[0]["steps"][-1]["holdout"] is True
     assert lab[0]["strategy_lab_proposal_id"] == str(row["id"])
+    # The Research Hub shows when it was built; fixed profiles have no stored time.
+    assert lab[0]["built_at"] == row["build"]["built_at"]
+    assert all(p["built_at"] is None for p in described if p["source"] == "profile")
 
 
 def test_lab_queue_entries_are_validated_and_cannot_be_tampered(tmp_path):

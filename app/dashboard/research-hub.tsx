@@ -11,6 +11,8 @@
 // the queue; the Test-Robot runs the tests at 03, 09, 15 and 21.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { CheckIcon, ChevronDownIcon, SearchIcon, XIcon } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -132,6 +134,198 @@ function Select({
           ))}
         </SelectContent>
       </SelectRoot>
+    </div>
+  );
+}
+
+type StrategyOption = {
+  value: string;
+  label: string;
+  /** "lab": built from a Strategy Lab proposal; "profile": a fixed research profile. */
+  group: "profile" | "lab";
+  /** Secondary line, e.g. "1h · BTC/USD, ETH/USD". */
+  meta: string;
+  /** When it was built (ISO); absent for the fixed profiles. */
+  createdAt?: string | null;
+};
+
+function StrategyPicker({
+  label,
+  value,
+  onChange,
+  options,
+  className = "",
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: StrategyOption[];
+  className?: string;
+}) {
+  // The strategy list is long and its names are long, so it opens as a
+  // popup in the middle of the page (with a search field) instead of a
+  // dropdown under the trigger. Fixed profiles and Strategy Lab strategies
+  // are listed in their own groups.
+  const tr = useT().researchHub.form;
+  const locale = useDateLocale();
+  const created = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? null
+      : fill(tr.createdAt, { date: d.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) });
+  };
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const current = options.find((o) => o.value === value);
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? options.filter((o) => o.label.toLowerCase().includes(q) || o.meta.toLowerCase().includes(q))
+    : options;
+  const groups = (
+    [
+      { key: "profile", title: tr.groupProfiles },
+      { key: "lab", title: tr.groupLab },
+    ] as const
+  )
+    .map((g) => ({ ...g, items: shown.filter((o) => o.group === g.key) }))
+    .filter((g) => g.items.length > 0);
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+  };
+  const pick = (v: string) => {
+    onChange(v);
+    close();
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
+
+  return (
+    <div className={`flex min-w-0 flex-col gap-1 text-xs text-slate-500 ${className}`}>
+      <span>{label}</span>
+      <button
+        type="button"
+        aria-label={label}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+        className="flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-lg border bg-white px-2.5 text-left text-sm text-slate-800 transition-colors hover:bg-[#f7faf7]"
+        style={{ borderColor: SAGE.BORDER }}
+      >
+        <span className="truncate">{current?.label ?? tr.pickStrategy}</span>
+        <ChevronDownIcon className="size-4 shrink-0 text-slate-500" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[1000] flex items-center justify-center p-4"
+            style={{ background: "rgba(15, 23, 42, 0.4)", backdropFilter: "blur(2px)" }}
+            onClick={close}
+            role="dialog"
+            aria-modal="true"
+            aria-label={tr.pickStrategy}
+          >
+            {/* Portaled to <body>: repeat .sage-dashboard so the list's
+                .sage-scroll gets the tiles' thin, thumb-only scrollbar. */}
+            <div
+              className="sage-dashboard flex max-h-[min(80vh,640px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border bg-white shadow-2xl"
+              style={{ borderColor: SAGE.BORDER, color: "#1f2937" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="border-b px-5 pb-4 pt-5" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-base font-semibold text-slate-900">{tr.pickStrategy}</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">{fill(tr.strategyCount, { n: options.length })}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={close}
+                    aria-label={tr.closePicker}
+                    className="-mr-1 -mt-1 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-black/[0.06] hover:text-slate-800"
+                  >
+                    <XIcon className="size-4" />
+                  </button>
+                </div>
+                <div className="relative mt-3">
+                  <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    autoFocus
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && shown.length > 0) {
+                        e.preventDefault();
+                        pick(shown[0].value);
+                      }
+                    }}
+                    placeholder={tr.searchStrategy}
+                    aria-label={tr.searchStrategy}
+                    className="h-10 w-full rounded-xl border bg-white pl-9 pr-3 text-sm text-slate-800 outline-none transition-shadow placeholder:text-slate-400 focus:shadow-[0_0_0_3px_rgba(5,150,105,0.15)]"
+                    style={{ borderColor: SAGE.BORDER }}
+                  />
+                </div>
+              </div>
+              <div className="sage-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3">
+                {groups.map((g) => (
+                  <section key={g.key} className="mb-3 last:mb-0">
+                    <h4 className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {g.title} <span className="font-normal tabular-nums">· {g.items.length}</span>
+                    </h4>
+                    <ul className="flex flex-col gap-1">
+                      {g.items.map((o) => {
+                        const selected = o.value === value;
+                        return (
+                          <li key={o.value}>
+                            <button
+                              type="button"
+                              onClick={() => pick(o.value)}
+                              aria-pressed={selected}
+                              className="flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors hover:bg-[#f2f7f3]"
+                              style={{
+                                borderColor: selected ? SAGE.ACCENT : "transparent",
+                                background: selected ? "#e2f1ea" : undefined,
+                              }}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block text-sm break-words ${selected ? "font-semibold text-slate-900" : "font-medium text-slate-800"}`}
+                                >
+                                  {o.label}
+                                </span>
+                                {(o.meta || o.createdAt) && (
+                                  <span className="mt-0.5 block text-xs text-slate-500">
+                                    {[o.meta, o.createdAt ? created(o.createdAt) : null].filter(Boolean).join(" · ")}
+                                  </span>
+                                )}
+                              </span>
+                              {selected && <CheckIcon className="size-4 shrink-0" style={{ color: SAGE.ACCENT }} />}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))}
+                {groups.length === 0 && (
+                  <p className="px-2 py-6 text-center text-sm text-slate-500">{tr.noStrategyMatch}</p>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -391,12 +585,18 @@ export function ResearchHub({
           void start();
         }}
       >
-        <Select
+        <StrategyPicker
           className="col-span-2 @2xl:col-span-1"
           label={tr.form.strategy}
           value={profile?.key ?? ""}
           onChange={setProfileKey}
-          options={(profiles.data ?? []).map((p) => ({ value: p.key, label: profileOptionLabel(p, tr.form.labPrefix) }))}
+          options={(profiles.data ?? []).map((p) => ({
+            value: p.key,
+            label: p.label,
+            group: p.source === "strategy_lab" ? "lab" : "profile",
+            meta: [p.timeframe, p.symbols.join(", ")].filter(Boolean).join(" · "),
+            createdAt: p.built_at,
+          }))}
         />
         <Select
           label={tr.form.symbol}

@@ -366,6 +366,8 @@ def lab_profile(proposal: dict[str, Any], built: dict[str, Any]) -> dict[str, An
         "strategy_full_name": name,
         "strategy_number": built.get("strategy_number"),
         "version": (proposal.get("build") or {}).get("version"),
+        # When the strategy was built (approve and build); None if not stored.
+        "built_at": (proposal.get("build") or {}).get("built_at"),
         "missing_data": list(built.get("missing_data") or []),
     }
 
@@ -421,6 +423,8 @@ def describe_profiles(
             "steps": [dict(step) for step in TEST_STEPS],
             "validation_model": BLOCK_MODEL,
             "blocks": [dict(b) for b in blocks_for(profile["timeframe_minutes"])],
+            # Fixed profiles live in code: no stored creation time.
+            "built_at": None,
         }
         for key, profile in PROFILES.items()
     ]
@@ -444,6 +448,7 @@ def describe_profiles(
                 "candidate_id": profile.get("candidate_id"),
                 "strategy_full_name": profile.get("strategy_full_name"),
                 "version": profile.get("version"),
+                "built_at": profile.get("built_at"),
                 "missing_data": profile.get("missing_data") or [],
             }
         )

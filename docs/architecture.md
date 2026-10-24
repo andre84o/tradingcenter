@@ -1752,7 +1752,15 @@ the semi-automatic test loop:
   the profiles and the queue the hub already loads (the queue every 30 s,
   the profiles again on `strategy-lab:built`), with no new endpoint.
 - **Start form:** only *Strategi* (the profiles from
-  `GET /v1/research/profiles`) and *Symbol* (that profile's symbols). The
+  `GET /v1/research/profiles`) and *Symbol* (that profile's symbols).
+  *Strategi* opens as a popup in the middle of the page (`StrategyPicker`,
+  with a search field, the fixed research profiles and the Strategy Lab
+  strategies in separate groups, each row with its timeframe and symbols
+  and, for a Strategy Lab strategy, when it was built (`built_at` from
+  `GET /v1/research/profiles`, the stored `build.built_at`; the fixed
+  profiles live in code and have no stored time, so they show none);
+  Escape or a click outside closes it), since the
+  list and the Strategy Lab names are long; *Symbol* stays a dropdown. The
   timeframe and the step-0 period are shown as text, never chosen.
   "Starta test" calls `POST /v1/research/queue` and shows "Test köat som
   … Det körs i natt kl. 02:00."; nothing runs from the dashboard.

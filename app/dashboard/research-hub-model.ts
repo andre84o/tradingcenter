@@ -31,6 +31,8 @@ export type HubProfile = {
   steps: { step: number; kind: StepKind; start: string; end: string; holdout?: boolean }[];
   /** Research Validation v2: the blocks a new test runs (the last is the holdout). */
   blocks?: { block: number; kind: BlockKind; start: string; end: string }[];
+  /** When a Strategy Lab strategy was built; null for the fixed profiles (no stored time). */
+  built_at?: string | null;
 };
 
 export type StepKind = "in_sample" | "out_of_sample" | "out_of_sample_2";

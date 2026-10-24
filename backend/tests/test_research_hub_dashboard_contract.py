@@ -34,7 +34,8 @@ def test_form_has_only_strategy_and_symbol_and_backend_owns_the_rules():
     hub = _read("app/dashboard/research-hub.tsx")
     model = _read("app/dashboard/research-hub-model.ts")
     form = hub.split("<form", 1)[1].split("</form>", 1)[0]
-    assert form.count("<Select") == 2
+    # Strategi is a centered popup picker, Symbol a dropdown.
+    assert form.count("<StrategyPicker") == 1 and form.count("<Select") == 1
     assert "label={tr.form.strategy}" in form and "label={tr.form.symbol}" in form
     # No timeframe or period choice in the UI; the profile shows them.
     for removed in ("MultiSelect", "tr.form.timeframe", "tr.form.period", "HUB_TIMEFRAMES", "HUB_PERIODS"):
