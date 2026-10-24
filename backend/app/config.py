@@ -1721,6 +1721,13 @@ class Settings(BaseSettings):
                     "PAPER_FUTURES_EXECUTION_ENABLED requires "
                     "OKX_FUTURES_MARKET_DATA_ENABLED=true"
                 )
+            # Settlement currency and fee group are read from the account
+            # view (the public list reports USD; this account settles USDC).
+            if not self.okx_futures_account_read_enabled:
+                raise ValueError(
+                    "PAPER_FUTURES_EXECUTION_ENABLED requires "
+                    "OKX_FUTURES_ACCOUNT_READ_ENABLED=true"
+                )
 
 
 @lru_cache
