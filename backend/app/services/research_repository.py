@@ -136,6 +136,11 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+class CandidateValidationFrozen(ResearchRepositoryError):
+    """The candidate is a Challenger, promoted or has a strategy version:
+    a new run may not rewrite the validation it was promoted on."""
+
+
 class PostgresResearchRepository:
     def __init__(self, *, database_url: str) -> None:
         if not database_url:
@@ -2402,13 +2407,27 @@ class PostgresResearchRepository:
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
+                    # A promoted strategy keeps the validation it was
+                    # promoted on: a later, shorter or holdout run never
+                    # rewrites a Challenger, a promoted candidate or one with
+                    # a strategy version (docs/architecture.md, "Candidate
+                    # validation is frozen once promoted").
                     await cur.execute(
                         """
-                        update public.strategy_candidates
+                        update public.strategy_candidates c
                            set status = %s,
                                validation_summary = %s,
                                updated_at = now()
-                         where id = %s
+                         where c.id = %s
+                           and c.status not in ('challenger', 'promoted')
+                           and not exists (
+                             select 1 from public.challengers h
+                              where h.source_candidate_id = c.id
+                           )
+                           and not exists (
+                             select 1 from public.strategy_versions sv
+                              where sv.source_candidate_id = c.id
+                           )
                         """,
                         (
                             status,
@@ -2416,6 +2435,18 @@ class PostgresResearchRepository:
                             candidate_id,
                         ),
                     )
+                    if cur.rowcount == 0:
+                        await cur.execute(
+                            "select status from public.strategy_candidates"
+                            " where id = %s",
+                            (candidate_id,),
+                        )
+                        if await cur.fetchone() is not None:
+                            raise CandidateValidationFrozen(
+                                f"Candidate {candidate_id} is promoted "
+                                "(Challenger or strategy version); its "
+                                "validation is frozen"
+                            )
                     gap_params = (
                         _short_side_gap_params(
                             candidate_id, validation_summary
@@ -2429,6 +2460,8 @@ class PostgresResearchRepository:
                             _SHORT_SIDE_GAP_UPSERT_SQL,
                             gap_params,
                         )
+        except CandidateValidationFrozen:
+            raise
         except Exception as exc:
             raise ResearchRepositoryError(
                 f"Research candidate validation save failed: {exc}"

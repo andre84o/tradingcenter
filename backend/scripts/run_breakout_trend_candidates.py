@@ -31,6 +31,7 @@ import argparse
 import asyncio
 import json
 import math
+import os
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
@@ -69,6 +70,13 @@ PROFILE_FAMILY = "breakout_trend"
 RESEARCH_HISTORY_CANDLES = 240
 OR_GAP = "RESEARCH_RULE_LANGUAGE_CANNOT_EXPRESS_OR"
 RUN_SUMMARY_KEY = "breakout_trend_run_v1"
+# Set by the Research Test-Robot for one queue entry (a Research Hub step or
+# validation block): the run's status and summary go to this file in the
+# entry's run directory and the later steps read them from there. The
+# candidate row keeps the full candidate validation; a block, a holdout or a
+# short step never becomes the candidate's status (Research Validation v2:
+# a block's own gate is never the verdict).
+RUN_SUMMARY_ENV = "RESEARCH_RUN_SUMMARY_FILE"
 
 # (label, timeframe, entry feature, entry type): one per _momentum_gate
 # branch.
@@ -468,7 +476,74 @@ async def _repositories(settings):
     )
 
 
-async def _load_candidate(research_repository, spec) -> dict[str, Any]:
+def _run_summary_file() -> Path | None:
+    value = os.environ.get(RUN_SUMMARY_ENV, "").strip()
+    return Path(value) if value else None
+
+
+def _read_run_summaries(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path} is not a run summary file")
+    return data
+
+
+async def _record_validation(
+    research_repository,
+    *,
+    candidate_id: UUID,
+    status: str,
+    validation_summary: dict[str, Any],
+) -> None:
+    """Store a validation result: on the candidate row for a plain run,
+    in the run summary file for a Test-Robot entry."""
+    path = _run_summary_file()
+    if path is None:
+        await research_repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status=status,
+            validation_summary=validation_summary,
+        )
+        return
+    data = _read_run_summaries(path)
+    data[str(candidate_id)] = {
+        "status": status,
+        "validation_summary": validation_summary,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, default=str), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _with_run_summary(candidate: dict[str, Any]) -> dict[str, Any]:
+    """The candidate as this run left it: in a Test-Robot entry its status
+    and summary come from the run summary file (fail closed when `validate`
+    has not written one); otherwise the stored row."""
+    path = _run_summary_file()
+    if path is None:
+        return candidate
+    run = _read_run_summaries(path).get(str(candidate["id"]))
+    if run is None:
+        raise SystemExit(
+            f"Candidate {candidate['id']} has no validation in this run "
+            f"({path}); run `validate` first"
+        )
+    return {
+        **candidate,
+        "status": run["status"],
+        "validation_summary": run["validation_summary"],
+    }
+
+
+async def _load_candidate(
+    research_repository, spec, *, stored: bool = False
+) -> dict[str, Any]:
+    """The frozen candidate. ``stored`` returns the row itself (what
+    `validate` builds on); otherwise the run's view (`_with_run_summary`)."""
     candidate = await research_repository.get_strategy_candidate(
         candidate_id=spec["id"]
     )
@@ -483,7 +558,7 @@ async def _load_candidate(research_repository, spec) -> dict[str, Any]:
         raise SystemExit(
             f"Candidate {spec['label']} genome differs from the frozen spec"
         )
-    return dict(candidate)
+    return dict(candidate) if stored else _with_run_summary(dict(candidate))
 
 
 async def cmd_plan(args, candidates) -> dict[str, Any]:
@@ -557,7 +632,7 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
     )
     outcomes = []
     for spec in candidates:
-        candidate = await _load_candidate(research_repository, spec)
+        candidate = await _load_candidate(research_repository, spec, stored=True)
         label = spec["label"]
 
         async def progress(detail: dict, label: str = label) -> None:
@@ -588,17 +663,20 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
                     flush=True,
                 )
 
-        await research_repository.update_strategy_candidate_validation(
-            candidate_id=spec["id"],
-            status="backtesting",
-            validation_summary={
-                "validation_version": "research-validation-v1",
-                "stage": "historical_preflight",
-                "provider_calls": 0,
-                "paper_promotion_allowed": False,
-                RUN_SUMMARY_KEY: {"spec_version": SPEC_VERSION},
-            },
-        )
+        if _run_summary_file() is None:
+            # A plain run marks the candidate in progress; a Test-Robot
+            # entry leaves the row alone.
+            await research_repository.update_strategy_candidate_validation(
+                candidate_id=spec["id"],
+                status="backtesting",
+                validation_summary={
+                    "validation_version": "research-validation-v1",
+                    "stage": "historical_preflight",
+                    "provider_calls": 0,
+                    "paper_promotion_allowed": False,
+                    RUN_SUMMARY_KEY: {"spec_version": SPEC_VERSION},
+                },
+            )
         status, summary = await validate_strategy_candidate(
             candidate=candidate,
             settings=settings,
@@ -611,7 +689,8 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
             "label": label,
             "origin": "system_hypothesis",
         }
-        await research_repository.update_strategy_candidate_validation(
+        await _record_validation(
+            research_repository,
             candidate_id=spec["id"],
             status=status,
             validation_summary=summary,
@@ -940,7 +1019,8 @@ async def cmd_persist(args, candidates) -> dict[str, Any]:
                 item for item in persisted if item["label"] == spec["label"]
             ],
         }
-        await research_repository.update_strategy_candidate_validation(
+        await _record_validation(
+            research_repository,
             candidate_id=spec["id"],
             status=str(candidate["status"]),
             validation_summary=summary,
@@ -958,6 +1038,8 @@ async def _candidate_history(research_repository, candidates):
         candidate = await research_repository.get_strategy_candidate(
             candidate_id=spec["id"]
         )
+        if candidate is not None:
+            candidate = _with_run_summary(dict(candidate))
         per_symbol = (
             (candidate or {}).get("validation_summary") or {}
         ).get("per_symbol") or {}

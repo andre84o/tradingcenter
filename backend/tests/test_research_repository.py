@@ -162,6 +162,66 @@ async def _exercise_candidate_validation_claim() -> None:
                 )
 
 
+def test_a_promoted_candidates_validation_is_frozen() -> None:
+    asyncio.run(_exercise_frozen_candidate_validation())
+
+
+async def _exercise_frozen_candidate_validation() -> None:
+    # A Challenger keeps the validation it was promoted on: a later, shorter
+    # or holdout run fails closed instead of rewriting it.
+    from app.services.research_repository import CandidateValidationFrozen
+
+    assert DATABASE_URL is not None
+    repository = PostgresResearchRepository(database_url=DATABASE_URL)
+    source_id = uuid4()
+    candidate_id = uuid4()
+    await repository.create_upload_source(
+        source_id=source_id,
+        owner_user_id=uuid4(),
+        original_filename="frozen.mp4",
+        mime_type="video/mp4",
+    )
+    try:
+        await repository.save_strategy_candidates(
+            source_id=source_id,
+            candidates=[_candidate(candidate_id, "Frozen candidate")],
+        )
+        await repository.update_strategy_candidate_validation(
+            candidate_id=candidate_id,
+            status="validated",
+            validation_summary={"final_status": "validated"},
+        )
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "update public.strategy_candidates set status = 'challenger'"
+                    " where id = %s",
+                    (candidate_id,),
+                )
+        with pytest.raises(CandidateValidationFrozen):
+            await repository.update_strategy_candidate_validation(
+                candidate_id=candidate_id,
+                status="rejected",
+                validation_summary={"final_status": "rejected"},
+            )
+        candidates = await repository.get_strategy_candidates(source_id=source_id)
+        assert candidates[0]["status"] == "challenger"
+        assert candidates[0]["validation_summary"] == {"final_status": "validated"}
+        # An unknown candidate is still a silent no-op, as before.
+        await repository.update_strategy_candidate_validation(
+            candidate_id=uuid4(),
+            status="rejected",
+            validation_summary={},
+        )
+    finally:
+        async with repository._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "delete from public.research_sources where id = %s",
+                    (source_id,),
+                )
+
+
 def test_new_extraction_replaces_only_old_draft_candidates() -> None:
     asyncio.run(_exercise_candidate_replacement())
 

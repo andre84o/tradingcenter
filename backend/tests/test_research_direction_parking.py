@@ -354,6 +354,7 @@ def test_validation_safety_net_records_gap_only_for_parked_summary() -> None:
     from app.services.research_direction import short_side_park_summary
 
     repository, cursor = _repository()
+    cursor.rowcount = 1  # the candidate row was updated (not frozen)
     candidate_id = UUID("aaaaaaaa-0000-0000-0000-000000000001")
     asyncio.run(
         repository.update_strategy_candidate_validation(
@@ -365,6 +366,7 @@ def test_validation_safety_net_records_gap_only_for_parked_summary() -> None:
     assert len(cursor.executed) == 2
     assert "insert into public.research_feature_gaps" in cursor.executed[1][0]
     repository, cursor = _repository()
+    cursor.rowcount = 1
     asyncio.run(
         repository.update_strategy_candidate_validation(
             candidate_id=candidate_id,

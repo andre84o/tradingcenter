@@ -276,6 +276,32 @@ def test_run_processes_pending_entries_and_records_outcome(tmp_path, monkeypatch
     assert entry["proposed_verdict"]["costs"] == {"fee_bps_per_side": 10.0}
 
 
+def test_every_step_gets_the_entrys_own_run_summary_file(tmp_path, monkeypatch):
+    # The runner keeps the entry's validation in the run directory, never on
+    # the candidate row; a stale file and an inherited value are not used.
+    seen = []
+
+    def run(command, cwd, env, stdout, stderr, check):
+        seen.append((command[2], env.get(orchestrator.RUN_SUMMARY_ENV)))
+        if command[2] == "persist":
+            _write_outputs(Path(command[command.index("--output") + 1]).parent)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(orchestrator.subprocess, "run", run)
+    monkeypatch.setattr(orchestrator, "_costs", lambda: {"fee_bps_per_side": 10.0})
+    monkeypatch.setenv(orchestrator.RUN_SUMMARY_ENV, "/elsewhere/summary.json")
+    queue = _queue(tmp_path, _entry())
+    stale = tmp_path / "runs" / "bt2-a-2020-2021" / "validation_summary.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("{}", encoding="utf-8")
+    orchestrator.cmd_run(Namespace(queue=str(queue.path), output_dir=str(tmp_path / "runs"),
+                                   limit=None, entry=None))
+    assert {path for _, path in seen} == {str(stale)}
+    assert not stale.exists()
+    env = orchestrator.entry_environment(_entry(), {"signal_interval_minutes": 60})
+    assert orchestrator.RUN_SUMMARY_ENV not in env
+
+
 def test_failed_step_marks_entry_failed_and_reset_requeues(tmp_path, monkeypatch):
     calls = _fake_subprocess(monkeypatch, fail_step="validate")
     queue = _queue(tmp_path, _entry())

@@ -1,4 +1,5 @@
 import importlib.util
+import pytest
 import random
 from decimal import Decimal
 from pathlib import Path
@@ -227,3 +228,44 @@ def test_spec_versions_keep_v2_reproducible_and_v3_risk():
     for key in ("rule_spec", "research_evaluation_interval_minutes",
                 "research_history_candles", "trading_style"):
         assert v3["A"]["genome"][key] == v2["A"]["genome"][key]
+
+
+def test_a_test_robot_run_keeps_its_validation_off_the_candidate(tmp_path, monkeypatch):
+    # Research Hub steps and validation blocks (docs/architecture.md,
+    # "Candidate validation is frozen once promoted"): the run's status and
+    # summary go to the run directory and the later steps read them there.
+    import asyncio
+    from uuid import uuid4
+
+    class Repository:
+        def __init__(self):
+            self.writes = []
+
+        async def update_strategy_candidate_validation(self, **kwargs):
+            self.writes.append(kwargs)
+
+    candidate_id = uuid4()
+    stored = {"id": candidate_id, "status": "challenger",
+              "validation_summary": {"final_status": "validated"}}
+    repository = Repository()
+    path = tmp_path / "run" / "validation_summary.json"
+    monkeypatch.setenv(module.RUN_SUMMARY_ENV, str(path))
+    with pytest.raises(SystemExit):
+        module._with_run_summary(stored)
+    asyncio.run(module._record_validation(
+        repository, candidate_id=candidate_id, status="rejected",
+        validation_summary={"final_status": "rejected"},
+    ))
+    assert repository.writes == []
+    view = module._with_run_summary(stored)
+    assert view["status"] == "rejected"
+    assert view["validation_summary"] == {"final_status": "rejected"}
+    assert stored["status"] == "challenger"
+
+    monkeypatch.delenv(module.RUN_SUMMARY_ENV)
+    assert module._with_run_summary(stored) is stored
+    asyncio.run(module._record_validation(
+        repository, candidate_id=candidate_id, status="validated",
+        validation_summary={"final_status": "validated"},
+    ))
+    assert [w["status"] for w in repository.writes] == ["validated"]

@@ -1263,6 +1263,35 @@ The runner's `validate` output now carries minimal per-window rows
 (`windows`) that the robot stores in the block result. No threshold was
 lowered; a single block never fails for having few windows.
 
+**Candidate validation is frozen once promoted; Test-Robot runs stay off the
+candidate (2026-10-24).** Until 2026-10-24 the runner's `validate` and
+`persist` wrote every Test-Robot run onto `strategy_candidates.status` and
+`validation_summary`: the last legacy step or block won, so a generation-0
+batch left its holdout block (block 5) as the candidate's status, and a
+2020–2021 legacy step on BTC/USD rewrote Challenger "Isak Jonsson"
+(`trend-following-1d`, promoted on 2026-10-20 over 2019–2026) to `rejected`.
+Now:
+
+- The robot sets `RESEARCH_RUN_SUMMARY_FILE` to
+  `<run dir>/validation_summary.json` for each entry
+  (`run_research_orchestrator.run_entry`, never inherited). With it the
+  runner (`run_breakout_trend_candidates._record_validation` /
+  `_with_run_summary`, reused by the trend-following, multi-factor and
+  Strategy Lab runners) stores the entry's status and summary in that file
+  and `report`, `diagnose` and `persist` read them from there; the candidate
+  row is not written. Without a `validate` in the same run they fail closed.
+  The queue entry, `research_experiments` and the batch verdict are
+  unchanged. A plain `validate` run outside the robot still writes the row.
+- A candidate tested only by the robot therefore keeps the status `create`
+  gave it (`draft`); its results are its batches and experiments.
+- `update_strategy_candidate_validation` never rewrites a candidate that is
+  `challenger` or `promoted` or has a `challengers` or `strategy_versions`
+  row: it raises `CandidateValidationFrozen` (fail closed) and leaves the
+  row as it was. Promotion Gate already reads the frozen
+  `strategy_versions.provenance.candidate_validation_summary`.
+- Rows already overwritten before the change are not repaired by it; that
+  is a separate operator step.
+
 Development evidence (`classify_development`): `passed` / `failed` (the
 gate), or insufficient evidence — `insufficient_data` (a block skipped for
 missing candles, or less than half a block tested), `insufficient_trades`
@@ -3771,7 +3800,8 @@ bekräftelse av mekanismen, inte ett oberoende bevis.
 
 **Challenger-kraven** (`research_validation`, ETH-körningens sparade
 `validation_summary`; valideringen sparar bara den senaste körningen på
-kandidaten):
+kandidaten, och sedan 2026-10-24 aldrig en Test-Robot-körning eller en körning
+på en befordrad kandidat, se "Candidate validation is frozen once promoted"):
 
 | Krav | Resultat | Klarar |
 |---|---|---|

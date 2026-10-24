@@ -646,8 +646,11 @@ function metricNum(m: Record<string, unknown> | undefined, key: string) {
 function shadowOf(c: ChallengerDetail) {
   const run = c.paper_shadow_runs?.[0];
   if (!run) return null;
-  const targetRaw = run.config_snapshot?.min_observations;
-  const target = Number(targetRaw ?? 192) || 192;
+  // The run's frozen floor; an older snapshot without it falls back to its
+  // policy's default (daily 60, otherwise 192; backend paper_shadow.py).
+  const snapshot = run.config_snapshot as Record<string, unknown> | null | undefined;
+  const fallback = snapshot?.shadow_policy_version === "paper-shadow-daily-v1" ? 60 : 192;
+  const target = Number(snapshot?.min_observations ?? fallback) || fallback;
   const progress = Math.min(100, Math.max(0, (run.observation_count / Math.max(1, target)) * 100));
   const r = run.latest_result;
   return {

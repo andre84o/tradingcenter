@@ -343,6 +343,8 @@ def entry_environment(
     # Only an entry with approved overrides passes them to the runner; never
     # inherit them from the caller's environment.
     env.pop(OVERRIDES_ENV, None)
+    # Set per entry by run_entry; never inherited either.
+    env.pop(RUN_SUMMARY_ENV, None)
     # A 1m entry validates with its profile's short walk-forward windows
     # (research_test_profiles.ONE_MINUTE_WALK_FORWARD); every other entry
     # keeps the runtime settings.
@@ -357,6 +359,9 @@ def entry_environment(
 
 
 OVERRIDES_ENV = "RESEARCH_PARAMETER_OVERRIDES"
+# The entry's own validation result (run_breakout_trend_candidates):
+RUN_SUMMARY_ENV = "RESEARCH_RUN_SUMMARY_FILE"
+RUN_SUMMARY_NAME = "validation_summary"
 WALK_FORWARD_ENV = {
     "train_days": "RESEARCH_WALK_FORWARD_TRAIN_DAYS",
     "test_days": "RESEARCH_WALK_FORWARD_TEST_DAYS",
@@ -1315,8 +1320,11 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
         )
     run_dir = output_dir / entry["id"]
     run_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("validate", "report", "diagnose", "persist"):
+    for name in ("validate", "report", "diagnose", "persist", RUN_SUMMARY_NAME):
         (run_dir / f"{name}.json").unlink(missing_ok=True)
+    # The runner keeps this entry's validation in the run directory, never
+    # on the candidate row (run_breakout_trend_candidates.RUN_SUMMARY_ENV).
+    env[RUN_SUMMARY_ENV] = str(run_dir / f"{RUN_SUMMARY_NAME}.json")
     queue.update_entry(
         entry["id"],
         {
