@@ -39,6 +39,7 @@ from app.services.trading_permissions import (
     default_permissions,
 )
 from app.domain.trading import MarketType
+from app.services.risk import RiskContext
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 AGENT = "00000000-0000-0000-0000-0000000000a1"
@@ -62,6 +63,22 @@ def permissions(**overrides):
     )
     values.update(overrides)
     return AgentTradingPermissions(**values)
+
+
+def entry_context(**overrides):
+    """A SPOT Risk Guard context with every entry protection passing."""
+    values = dict(
+        agent_status="active",
+        net_equity_usd=D("10000"),
+        peak_net_equity_usd=D("10000"),
+        cash_balance_usd=D("10000"),
+        position_quantity=D("0"),
+        market_price_usd=D("0"),
+        last_trade_at=None,
+        genome={"cooldown_minutes": 30},
+    )
+    values.update(overrides)
+    return RiskContext(**values)
 
 
 def facts(**overrides):
@@ -254,6 +271,8 @@ def check(the_plan, **kwargs):
         spot_exposure=SpotExposure(gross_notional_usd=D("0")),
         agent=facts(),
         params_max_combined_exposure_pct=D("1"),
+        entry_context=entry_context(),
+        now=NOW,
     )
     values.update(kwargs)
     return evaluate_futures_plan(**values)

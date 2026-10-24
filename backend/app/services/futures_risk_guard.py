@@ -10,7 +10,12 @@ cursor the caller passes in. Two stages:
   metadata, fees and funding model).
 * ``evaluate_futures_plan``: the caps on the computed plan, evaluated inside
   the agent lock on the locked account and positions (leverage, notional,
-  margin, margin utilization and the combined SPOT + FUTURES exposure).
+  margin, margin utilization and the combined SPOT + FUTURES exposure), and
+  since P3 every existing SPOT entry protection on the add
+  (``risk.evaluate_entry_protections``: daily loss, drawdown, cooldown,
+  PROBATION and the recovery sizing caps, colony exposure) plus
+  ``max_position_pct`` per underlying asset across SPOT and FUTURES. Agent
+  #1's fixed policy has no futures sizing, so her adds are refused.
 
 Risk-reducing operations (REDUCE, CLOSE, liquidation) always pass both
 stages: a revoked permission, a disabled flag, a halted or paused agent
@@ -47,6 +52,12 @@ from app.services.futures_paper_types import (
 from app.services.market_data.okx_futures import (
     FundingModel,
     assess_market_quality,
+)
+from app.services.paper_capital import underlying_asset
+from app.services.risk import (
+    RiskContext,
+    autonomous_policy_applies,
+    evaluate_entry_protections,
 )
 from app.services.trading_permissions import (
     FUTURES_LEVERAGE_HARD_CAP,
@@ -368,6 +379,8 @@ def evaluate_futures_plan(
     inputs: FuturesMarketInputs | None = None,
     added_notional_usd: Decimal | None = None,
     futures_unrealized_pnl_usd: Decimal | None = None,
+    entry_context: RiskContext | None = None,
+    now: datetime | None = None,
 ) -> RiskDecision:
     """Caps on a computed plan, from the locked account and positions.
 
@@ -377,6 +390,8 @@ def evaluate_futures_plan(
     leverage`` (initial margin = notional at fill / leverage).
     ``futures_unrealized_pnl_usd`` is the agent's summed futures unrealized
     PnL; only a loss reduces the available margin, a gain is never usable.
+    ``entry_context`` is the agent's SPOT Risk Guard context (the colony's
+    ``_risk_context``); an add without it is refused (fail closed).
     """
     request = plan.request
     snapshot = _base_snapshot("plan", request)
@@ -447,6 +462,18 @@ def evaluate_futures_plan(
         )
     resulting_notional = existing_notional + added
 
+    # P3: the agent's existing entry protections apply to a futures add.
+    if entry_context is None:
+        return decide(False, RejectCode.ENTRY_PROTECTIONS_MISSING)
+    if autonomous_policy_applies(entry_context):
+        return decide(False, RejectCode.AUTONOMOUS_POLICY_FUTURES)
+    protection = evaluate_entry_protections(
+        context=entry_context, added_notional_usd=added, now=now
+    )
+    snapshot["entry_protections"] = protection.audit
+    if not protection.allowed:
+        return decide(False, str(protection.reason))
+
     permission = evaluate_trading_permission(
         permissions,
         market_type=MarketType.FUTURES,
@@ -456,7 +483,22 @@ def evaluate_futures_plan(
         leverage=leverage,
         resulting_notional_usd=resulting_notional,
     )
-    max_position_notional = net_equity * max(ZERO, agent.max_position_pct)
+    # max_position_pct per underlying asset (SPOT + FUTURES), reduced by the
+    # recovery policy's sizing cap (PROBATION, drawdown, reactivation).
+    max_position_notional = (
+        net_equity * max(ZERO, agent.max_position_pct) * protection.sizing_cap
+    )
+    same_underlying_spot = max(
+        ZERO,
+        Decimal(
+            str(
+                (spot_exposure.by_underlying or {}).get(
+                    underlying_asset(request.symbol), ZERO
+                )
+            )
+        ),
+    )
+    underlying_notional = resulting_notional + same_underlying_spot
     reserved_after = account.reserved_margin_usd + margin_delta
     utilization_after = reserved_after / net_equity
     combined_cap = net_equity * params_max_combined_exposure_pct
@@ -482,7 +524,10 @@ def evaluate_futures_plan(
             else None
         ),
         "genome_max_position_pct": str(agent.max_position_pct),
+        "entry_sizing_cap": str(protection.sizing_cap),
         "genome_max_position_notional_usd": str(max_position_notional),
+        "same_underlying_spot_notional_usd": str(same_underlying_spot),
+        "underlying_notional_after_usd": str(underlying_notional),
         "reserved_margin_after_usd": str(reserved_after),
         "margin_utilization_after": str(utilization_after),
         "permission_max_margin_utilization_pct": (
@@ -506,7 +551,7 @@ def evaluate_futures_plan(
             _permission_reject(permission.reason),
             permission={"reason": permission.reason},
         )
-    if resulting_notional > max_position_notional:
+    if underlying_notional > max_position_notional:
         return decide(False, RejectCode.POSITION_NOTIONAL_CAP)
     if required > available:
         return decide(False, RejectCode.INSUFFICIENT_MARGIN)

@@ -408,7 +408,10 @@ unchanged and have no futures path.
   `free cash = max(0, cash_balance_usd - reserved_margin_usd -
   insolvency_deficit_usd)`: after an insolvency, later cash (for example a
   SPOT sale) repays the deficit before it can back any SPOT buy, futures
-  margin or reproduction.
+  margin or reproduction. Since P3 this is one function for SPOT and
+  FUTURES (`app/services/paper_capital.py`, `free_cash_usd`), which also
+  takes `min(0, futures unrealized PnL)`; with nothing reserved, no deficit
+  and no futures loss it is exactly `cash_balance_usd`.
 - An add needs `initial margin + taker fee <= free cash + min(0, summed
   futures unrealized PnL)`. Unrealized losses reduce what is available;
   unrealized gains are never usable. A maker rebate is never counted in
@@ -434,7 +437,13 @@ SPOT uses free cash (identical to today while nothing is reserved):
 - the colony Risk Guard context (`colony._risk_context`), the protective-exit
   Risk Guard context (`paper_protective_execution._risk_context`) and
   reproduction (legacy and lifecycle v1: `reproduction_waiting_for_cash`)
-  read `cash - reserved` as cash;
+  read `cash - reserved` as cash; since P3 a colony entry also subtracts the
+  agent's unrealized futures loss, refuses while a futures loss cannot be
+  valued (`futures_valuation_unavailable`), counts futures notional on the
+  same underlying asset toward `max_position_pct` and applies the agent's
+  SPOT + FUTURES cap (`agent_combined_exposure_cap`), all only when the
+  agent has futures positions (`docs/multi-venue-inventory.md`,
+  "Gemensamt kapital och skydd (P3)");
 - `PaperExecutionVenue` refuses a SPOT BUY whose notional plus PAPER fee
   exceeds free cash; with `reserved_margin_usd = 0` the check is skipped;
 - the DB CHECK `reserved_margin_usd <= cash_balance_usd` (migration 107) is
@@ -610,22 +619,32 @@ account and positions), in this order:
 2. leverage between 1 and the effective cap;
 3. the plan and the locked positions agree (`stale_position_state`); every
    open futures position has a mark (`market_data_missing`);
-4. operator permission with the resulting position notional
+4. the agent's existing entry protections (P3): the SPOT Risk Guard
+   context built as the colony builds it (`entry_protections_missing`
+   without it), Agent #1 refused (`autonomous_policy_futures_unsupported`),
+   then `risk.evaluate_entry_protections`: recovery lifecycle, colony daily
+   loss, drawdown, cooldown (a futures fill counts as a trade), colony
+   exposure with its price-age gate, each with the SPOT reason code;
+5. operator permission with the resulting position notional
    (`position_notional_cap`);
-5. genome `max_position_pct` (same key and default `0.20` as the SPOT Risk
-   Guard) x net equity >= the resulting position **notional**;
-6. initial margin + fee <= free cash + min(0, futures unrealized PnL), and
+6. genome `max_position_pct` (same key and default `0.20` as the SPOT Risk
+   Guard) x net equity x the recovery sizing cap (PROBATION 0.25, drawdown,
+   reactivation; 1 under the legacy policy) >= the resulting position
+   **notional** plus the SPOT notional on the same underlying asset
+   (`SpotExposure.by_underlying`);
+7. initial margin + fee <= free cash + min(0, futures unrealized PnL), and
    reserved after <= cash (`insufficient_available_margin`);
-7. margin utilization after (`reserved after / net equity`) <= the
+8. margin utilization after (`reserved after / net equity`) <= the
    permission's `max_margin_utilization_pct` (`margin_utilization_cap`);
-8. combined gross exposure: SPOT notional + |other futures notional at mark|
+9. combined gross exposure: SPOT notional + |other futures notional at mark|
    + resulting position notional <= net equity x
    `PAPER_FUTURES_MAX_COMBINED_EXPOSURE_PCT` (`combined_exposure_cap`).
 
 The combined cap is checked on futures adds. A SPOT buy is bounded by the
 existing colony total-exposure cap, whose `colony_total_exposure_usd` now
-includes the futures notional (see "Futures in equity and exposure"); the
-per-agent combined cap is not re-checked on SPOT buys in phase C.
+includes the futures notional (see "Futures in equity and exposure"), and
+since P3 also by the agent's own combined cap whenever the agent has futures
+positions (`agent_combined_exposure_cap`).
 
 Every cap applies to **notional, never to margin**: leverage never enlarges
 an exposure limit, it only reduces the capital tied up. The effective

@@ -16,6 +16,7 @@ from app.services.execution_context import (
     assert_execution_matches_context,
 )
 from app.services.paper import execute_paper_order
+from app.services.paper_capital import account_free_cash_usd
 
 
 class ExecutionModeError(RuntimeError):
@@ -210,8 +211,9 @@ class PaperExecutionVenue:
                 * _d(settings.paper_fee_bps)
                 / Decimal("10000")
             )
-            # An insolvency deficit is owed before cash backs a new buy.
-            if required_cash > cash_balance - reserved_margin - deficit:
+            # An insolvency deficit is owed before cash backs a new buy
+            # (the one free-capital rule, app.services.paper_capital).
+            if required_cash > account_free_cash_usd(account):
                 return False
 
         fill = execute_paper_order(

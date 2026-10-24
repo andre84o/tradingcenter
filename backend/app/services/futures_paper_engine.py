@@ -148,6 +148,28 @@ class FuturesPaperExecutionEngine:
         except FuturesExecutionError as exc:
             return None, exc.code
 
+    async def _entry_context(self, request: FuturesOrderRequest) -> Any:
+        """The SPOT Risk Guard context of the agent, built exactly as the
+        colony builds it for an entry (``_risk_context`` with the colony risk
+        snapshot), so a futures add sees the same daily-loss, drawdown,
+        cooldown, lifecycle and exposure facts as a SPOT BUY."""
+        from app.workers.colony import _colony_risk_snapshot, _risk_context
+
+        agent_row = await self.colony_repository.get_agent(request.agent_id)
+        colony_risk = await _colony_risk_snapshot(
+            repository=self.colony_repository,
+            settings=self.settings,
+            exchange=self.spot_exchange,
+        )
+        context, _ = await _risk_context(
+            repository=self.colony_repository,
+            agent=agent_row,
+            symbol=request.symbol,
+            price=ZERO,
+            colony_risk=colony_risk,
+        )
+        return context
+
     # Orders ---------------------------------------------------------------
 
     async def execute(self, request: FuturesOrderRequest) -> ExecutionResult:
@@ -199,7 +221,12 @@ class FuturesPaperExecutionEngine:
             # connection and never wait on the locked rows.
             valuations = []
             spot = SpotExposure(gross_notional_usd=ZERO)
+            entry_context = None
             if adds and pre.approved:
+                # The agent's SPOT entry protections (P3), read after the
+                # lock so a fill another request just made counts toward
+                # the cooldown.
+                entry_context = await self._entry_context(request)
                 valuations = await (
                     self.colony_repository.get_futures_position_valuations(
                         request.agent_id,
@@ -292,6 +319,8 @@ class FuturesPaperExecutionEngine:
                         str(plan.risk_snapshot.get("notional_usd", "0"))
                     ),
                     futures_unrealized_pnl_usd=futures_upnl,
+                    entry_context=entry_context,
+                    now=now,
                 )
                 if not decision.approved:
                     return await reject(decision.reason, decision.snapshot)

@@ -92,6 +92,11 @@ def settings(**overrides) -> SimpleNamespace:
         okx_futures_max_market_age_seconds=10,
         okx_futures_verified_settle_currency_set=frozenset({"USD", "USDC"}),
         okx_futures_funding_model="periodic",
+        # The colony guards (off in production) and the P2 price-age limit;
+        # the futures add reads the same colony risk snapshot as a SPOT BUY.
+        colony_max_daily_loss_pct=D("0"),
+        colony_max_total_exposure_pct=D("0"),
+        spot_valuation_max_price_age_seconds=120,
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -214,7 +219,12 @@ async def _all(statement: str, params=()) -> list[dict]:
         return await (await conn.execute(statement, params)).fetchall()
 
 
-async def _create_agent(cash: str, net_equity: str, genome: str = "{}") -> str:
+# No cooldown by default: most tests open and add within one fixed clock;
+# the cooldown itself is covered by its own test (P3).
+NO_COOLDOWN = '{"cooldown_minutes": 0}'
+
+
+async def _create_agent(cash: str, net_equity: str, genome: str = NO_COOLDOWN) -> str:
     agent_id = str(uuid4())
     async with await _connect() as conn:
         await conn.execute(
@@ -686,6 +696,34 @@ def test_leverage_above_hard_cap_and_above_permission_rejected():
         assert (await world.run(inst, LONG, OPEN, "10", leverage="2")).status == "filled"
         counts = await _counts(world.agent_id)
         assert counts["fills"] == 1 and counts["positions"] == 1
+        await world.clean()
+
+    run(body)
+
+
+def test_futures_add_waits_for_the_agents_cooldown():
+    """P3: a futures fill counts as the agent's last trade; an add within
+    the genome's cooldown is refused, a reduce never is."""
+
+    async def body():
+        inst = Instrument()
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        agent_id = await _create_agent(
+            "10000", "10000", genome='{"cooldown_minutes": 30}'
+        )
+        await _grant(agent_id, [inst.symbol])
+        world = World(agent_id, now, inst)
+
+        opened = await world.run(inst, LONG, OPEN, "20", leverage="2")
+        assert opened.status == "filled"
+        assert await world.colony.get_last_trade_at(agent_id) is not None
+
+        added = await world.run(inst, LONG, INCREASE, "10")
+        assert added.reject_code == "trade_cooldown"
+        assert (await _positions(agent_id))[inst.symbol]["contract_quantity"] == D("20")
+
+        reduced = await world.run(inst, LONG, REDUCE, "10")
+        assert reduced.status == "filled"
         await world.clean()
 
     run(body)
