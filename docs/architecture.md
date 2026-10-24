@@ -1756,9 +1756,10 @@ the semi-automatic test loop:
   *Strategi* opens as a popup in the middle of the page (`StrategyPicker`,
   with a search field, the fixed research profiles and the Strategy Lab
   strategies in separate groups, each row with its timeframe and symbols
-  and, for a Strategy Lab strategy, when it was built (`built_at` from
-  `GET /v1/research/profiles`, the stored `build.built_at`; the fixed
-  profiles live in code and have no stored time, so they show none);
+  and when it was created (`built_at` from `GET /v1/research/profiles`: a
+  Strategy Lab strategy's stored `build.built_at`; for a fixed profile its
+  `added_at` in `research_test_profiles.py`, the UTC time of the commit that
+  added it, set from that commit for every new profile);
   Escape or a click outside closes it), since the
   list and the Strategy Lab names are long; *Symbol* stays a dropdown. The
   timeframe and the step-0 period are shown as text, never chosen.

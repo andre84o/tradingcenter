@@ -145,7 +145,7 @@ type StrategyOption = {
   group: "profile" | "lab";
   /** Secondary line, e.g. "1h · BTC/USD, ETH/USD". */
   meta: string;
-  /** When it was built (ISO); absent for the fixed profiles. */
+  /** When it was built, or added to the code for a fixed profile (ISO). */
   createdAt?: string | null;
 };
 
