@@ -96,6 +96,8 @@ class SupabaseDashboardRepository:
                     "realized_pnl_usd,exchange_fee_usd,slippage_cost_usd,"
                     "created_at"
                 ),
+                # P6: the trade list is SPOT-only (futures: P9).
+                "market_type": "eq.SPOT",
                 "order": "created_at.desc",
                 "limit": "20",
             },

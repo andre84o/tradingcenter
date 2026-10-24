@@ -904,6 +904,7 @@ class PostgresAutonomousTraderRepository:
                     select count(*)::integer as entries
                       from public.trades
                      where agent_id = %s and side = 'buy'
+                       and market_type = 'SPOT'
                        and created_at >= %s
                     """,
                     (agent_id, since),

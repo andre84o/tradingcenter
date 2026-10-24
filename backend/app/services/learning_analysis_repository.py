@@ -508,6 +508,7 @@ class PostgresLearningAnalysisRepository:
                         left join public.trade_learning_outcomes t
                             on t.position_episode_id = pe.id
                         where a.lineage = %s and pe.symbol = %s
+                          and pe.market_type = 'SPOT'
                           and pe.opened_at >= %s
                           and pe.closed_at is not null
                         """,
@@ -541,6 +542,7 @@ class PostgresLearningAnalysisRepository:
                           and tr.created_at >= %s
                           and tr.execution_mode::text = 'paper'
                           and tr.simulated = true
+                          and tr.market_type = 'SPOT'
                           and (
                               tr.position_episode_id is null
                               or not exists (

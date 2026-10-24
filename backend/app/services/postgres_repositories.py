@@ -2251,6 +2251,8 @@ class PostgresColonyRepository(_PostgresBase):
                        gross_notional_usd, opened_at
                   from public.trades
                  where execution_mode = 'paper'
+                   -- P6: replay assumes SPOT (a buy opens).
+                   and market_type = 'SPOT'
                    and opened_at <= %s
                  order by opened_at asc, created_at asc
                  limit %s
@@ -4603,6 +4605,8 @@ class PostgresDashboardRepository(_PostgresBase):
                        average_price, realized_pnl_usd,
                        exchange_fee_usd, slippage_cost_usd, created_at
                   from public.trades
+                 -- P6: the dashboard's trade list is SPOT-only (futures: P9).
+                 where market_type = 'SPOT'
                  order by created_at desc
                  limit 20
                 """
@@ -4613,6 +4617,7 @@ class PostgresDashboardRepository(_PostgresBase):
                        agent_id, side, created_at
                   from public.trades
                  where side in ('buy', 'sell')
+                   and market_type = 'SPOT'
                  order by agent_id, created_at desc, id desc
                 """
             )

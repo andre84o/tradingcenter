@@ -206,10 +206,9 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
   avgiften är 40 bps för alla börser.
 - `strategy_versions`, challengers och Champion saknar börs och marknadstyp;
   promotion-grinden kontrollerar inte börs.
-- **Blockerar Fas D:** `learning_repository.get_all_paper_trades` och övriga
-  konsumenter av `trades` filtrerar inte på marknadstyp och antar att köp
-  öppnar (`learning.py:386-414`). En SHORT som öppnas med sell skulle tolkas
-  fel så fort futures skriver `trades`.
+- ~~**Blockerar Fas D:** `learning_repository.get_all_paper_trades` och
+  övriga konsumenter av `trades` filtrerar inte på marknadstyp.~~ Åtgärdat i
+  P6, se "Marknadstypsfilter för läsare (P6)".
 
 **Agentval av börs**: en global börs och symbollista för alla agenter
 (`colony.py:1384, 1693`); `agent_trading_permissions` har ingen börsdimension.
@@ -644,6 +643,49 @@ behörigheten återkallad, origin, observationens id, idempotens),
 `test_open_needs_a_valid_stop_loss_and_increase_keeps_it` och
 `test_callers_cannot_submit_a_protective_exit`.
 
+### Marknadstypsfilter för läsare (P6)
+
+Ingen migration och ingen beteendeändring i dag: futures skriver inga
+`trades`-rader, och alla befintliga rader är SPOT. Varje fråga i `app/` och
+`scripts/` som läser `trades`, `position_episodes` eller `execution_fills` är
+genomgången.
+
+**Filtrerar nu `market_type = 'SPOT'`** (de antar SPOT: ett köp öppnar, bara
+long, spotpris):
+
+| Läsare | Var |
+| --- | --- |
+| `get_all_paper_trades` (all SPOT-inlärning, `learning.py`), venue-shadow-läsningen av köp per id | `learning_repository.py` |
+| `list_paper_trades_until` (återuppspelning av öppen kvantitet), dashboardens senaste 20 affärer och senaste sida per agent | `postgres_repositories.py` (och Supabase-motsvarigheterna i `colony_repository.py`, `dashboard_repository.py`, bara utveckling) |
+| Episod- och fyllnadskvaliteten per lineage och symbol | `learning_analysis_repository.py` |
+| Beslutens affärer i agent-replay (tre `left join`) och affärer per symbol | `agent_replay_repository.py` |
+| Köp och fyllnader per beslut i rådgivarens exekveringsbild (episoderna filtrerades redan) | `agent_advisor_repository.py` |
+| Agent #1:s antal köp | `autonomous_trader_repository.py` |
+| Analysskripten för stegvisa inträden, vinstskydd och uteblivna påfyllnader, och kalibreringen mot spot-orderboken | `scripts/analyze_*.py`, `scripts/report_execution_impact_calibration.py` |
+
+**Avsiktligt marknadsneutrala** (listade med skäl i testet):
+
+- `get_decision_provenance`: ett besluts proveniens visar alla dess affärer
+  och fyllnader;
+- `futures_paper_repository.find_order`: fyllnaderna för en futures-order,
+  per id;
+- läsningar av `trades` per id ur `trade_learning_outcomes`
+  (`knowledge_forward_repository.get_paper_trade_outcomes`,
+  `learning_analysis_repository.get_paper_observations`,
+  `learning_repository.get_pending_paper_venue_shadow_outcomes`): utfallen
+  byggs bara av SPOT-affärer eftersom `get_all_paper_trades` filtrerar;
+- `get_last_trade_at`: cooldown gäller per agent och räknar även
+  FUTURES-fyllnader (P3);
+- vyn `execution_order_aggregates` (migration 072) räknar per order.
+
+`backend/tests/test_market_type_readers.py` går igenom all SQL i `app/` och
+`scripts/` och kräver att varje läsning av tabellerna antingen nämner
+`market_type` eller står i listan med ett skäl, så en ny läsare kan inte
+glömma marknaden. Ett PostgreSQL-test visar att en FUTURES-affär (en SHORT
+öppnad med sell) inte syns för SPOT-inlärningen eller återuppspelningen.
+Futures-inlärning (fas D) läser sina egna rader med `market_type =
+'FUTURES'`.
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -659,7 +701,7 @@ tester; inget mergas utan ägarens godkännande.
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. **IMPLEMENTED, mergad (PR #442), driftsatt på `852e0945` (2026-10-24)**, se "Gemensamt kapital och skydd (P3)". | P1 |
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. **IMPLEMENTED, mergad (PR #444), driftsatt på `3ef6cc71` (2026-10-24)**, se "Marknadsrisk på futures-ökningar (P4)". | P3 |
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED, mergad (PR #445), migration 110 körd och driftsatt på `fdb8f7b5` (2026-10-24)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
-| 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. | P1 |
+| 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. **IMPLEMENTED (PR öppen, ej mergad)**, se "Marknadstypsfilter för läsare (P6)". | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. | P2, P6 |
 | 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |

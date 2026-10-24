@@ -118,6 +118,7 @@ def _load_trades(
                   on r.decision_id = t.decision_id
                 where t.execution_mode = 'paper'
                   and t.simulated is true
+                  and t.market_type = 'SPOT'
                 order by
                     t.agent_id,
                     t.symbol,

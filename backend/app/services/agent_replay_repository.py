@@ -317,6 +317,7 @@ class PostgresAgentReplayRepository:
                             on r.decision_id = d.id
                           left join public.trades x
                             on x.decision_id = d.id
+                           and x.market_type = 'SPOT'
                          where d.agent_id = %s
                            and d.symbol = %s
                            and d.created_at >= %s
@@ -436,6 +437,7 @@ class PostgresAgentReplayRepository:
                           from public.trades t
                           join public.agents a on a.id = t.agent_id
                          where t.symbol = %s
+                           and t.market_type = 'SPOT'
                            and t.opened_at >= %s
                            and t.opened_at < %s
                          order by t.opened_at desc, t.id desc
@@ -495,6 +497,7 @@ class PostgresAgentReplayRepository:
                             on r.decision_id = d.id
                           left join public.trades x
                             on x.decision_id = d.id
+                           and x.market_type = 'SPOT'
                          where d.symbol = %s
                            and d.created_at >= %s
                          order by
@@ -570,6 +573,7 @@ class PostgresAgentReplayRepository:
                 on r.decision_id = d.id
               left join public.trades x
                 on x.decision_id = d.id
+               and x.market_type = 'SPOT'
         """
 
         try:
