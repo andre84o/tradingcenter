@@ -1292,8 +1292,8 @@ def check_profile_timeframe(entry: dict[str, Any], runner: dict[str, Any]) -> No
 
 
 def check_lab_symbols(entry: dict[str, Any]) -> None:
-    """A Strategy Lab entry may only test symbols its proposal names
-    (the queue cannot check that without the database)."""
+    """A Strategy Lab entry may only test symbols its proposal names, or
+    BTC/USD and ETH/USD (the queue cannot check that without the database)."""
     import asyncio
 
     from app.config import get_settings
@@ -1312,7 +1312,13 @@ def check_lab_symbols(entry: dict[str, Any]) -> None:
     )
     if proposal is None or proposal["status"] != "ready_for_test":
         raise QueueError(f"entry {entry['id']}: Strategy Lab proposal is not ready for test")
-    outside = sorted(set(entry["symbols"]) - set(proposal.get("symbols") or []))
+    # BTC/USD and ETH/USD are always testable on a lab profile (lab_profile);
+    # missing candles are the data check's job, never a reason to guess.
+    from app.services.research_test_profiles import STANDARD_TEST_SYMBOLS
+
+    outside = sorted(
+        set(entry["symbols"]) - set(proposal.get("symbols") or []) - set(STANDARD_TEST_SYMBOLS)
+    )
     if outside:
         raise QueueError(
             f"entry {entry['id']}: {', '.join(outside)} not in the Strategy Lab proposal"

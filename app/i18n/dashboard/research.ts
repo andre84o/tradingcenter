@@ -3,8 +3,76 @@
 // out-of-sample, strategy and lineage names) stay English in both languages.
 
 // Research robustness panel (Volatility Intelligence, Monte Carlo stress):
-// English in both languages by the operator's decision (2026-10-22); same
-// keys in sv and en as every other text (docs/dashboard-i18n.md).
+// same keys in sv and en as every other text (docs/dashboard-i18n.md).
+const robustnessSv = {
+  title: "Volatilitet & stress (endast research)",
+  intro:
+    "Point-in-time realiserad volatilitet för de verkliga trades och ett Monte Carlo-stresstest av det sparade resultatet. Simulerade banor är inte nya trades, oberoende evidens eller extra out-of-sample-fönster, och inget här ändrar ett tradingbeslut.",
+  loading: "Laddar rapporter…",
+  unavailable: "Rapporterna är inte tillgängliga: {error}",
+  none: "{symbol}: ingen rapport sparad än. Test-Roboten skapar den efter ett test när research robustness-rapporter är påslagna.",
+  holdout: "Holdout-period: visas här, lämnas aldrig till Strategy Lab-discovery.",
+  reasons: "Varför: {reasons}",
+  version: "{version} · indata {fingerprint}",
+  status: {
+    READY: "Klar",
+    INSUFFICIENT_DATA: "Insufficient data",
+    LIMIT_EXCEEDED: "Över resursgränsen",
+  },
+  volatility: {
+    title: "Volatility Intelligence ({timeframe})",
+    realizedOnly: "Endast realiserad volatilitet; implicit volatilitet kräver point-in-time optionsdata och skattas inte.",
+    periodEnd: "Vid periodens slut: {bar}% per bar · {daily}% per dag · {annual}% årstakt · percentile {percentile} ({state})",
+    state: "Läge",
+    trades: "Trades",
+    netPnl: "Net PnL",
+    winRate: "Win rate",
+    profitFactor: "PF",
+    meanTrade: "Snitt per trade",
+    drawdown: "Realiserad DD",
+    positiveWindows: "Positiva fönster",
+    marketShare: "Tid i marknaden",
+    thin: "Grupper under golvet för antal trades visar bara antal.",
+    worked: "Fungerade i",
+    failed: "Misslyckades i",
+    states: {
+      compressed: "Sammanpressad",
+      normal: "Normal",
+      expanded: "Utvidgad",
+      unknown: "Okänd",
+    },
+  },
+  stress: {
+    title: "Monte Carlo-stresstest",
+    method: "Block bootstrap av {n} sparade trades (block {block}), {sims} simuleringar, seed {seed}; varje walk-forward-fönster behåller sitt eget kapital, sin period och sitt antal trades.",
+    scenario: "Scenario",
+    pNegative: "P(net PnL < 0)",
+    pnlP5: "Net PnL p5",
+    pnlMedian: "Net PnL p50",
+    observed: "Observerat",
+    drawdownP95: "Fönster-DD p95",
+    intraDrawdownP95: "Intra-trade DD p95",
+    streakP95: "Förlustsvit p95",
+    observedMtm: "Observerad mark-to-market sämsta fönster-DD (validering): {value}",
+    intraNote: "Intra-trade DD är en uppskattning från sparad MAE, inte en omsamplad equity-kurva.",
+    scenarios: {
+      baseline: "Baslinje",
+      cost_x2: "Kostnader ×2",
+      cost_plus_10bps: "Kostnader +10 bps/sida",
+      degraded_market: "Försämrad marknad",
+      combined: "Kostnader ×2 + försämrad",
+    },
+  },
+  joint: {
+    title: "BTC/ETH tillsammans",
+    pNegative: "P(kombinerad net PnL < 0): {value}",
+    pBoth: "P(båda symbolerna negativa): {value}",
+    concurrency: "Samtidig exponering: {pairs} överlappande trades, {hours} h",
+    correlation: "Korrelation under samtidig exponering: {value}",
+    noConcurrent: "Ingen samtidig exponering i de sparade trades.",
+  },
+} as const;
+
 const robustness = {
   title: "Volatility & stress (research only)",
   intro:
@@ -296,7 +364,7 @@ export const research = {
       resetBlock: "Kör block {n} igen",
       removeBatch: "Ta bort körningen",
     },
-    robustness,
+    robustness: robustnessSv,
   },
   en: {
     title: "Research Hub",
@@ -519,6 +587,6 @@ export const research = {
       resetBlock: "Run block {n} again",
       removeBatch: "Remove the run",
     },
-    robustness,
+    robustness: robustness,
   },
 } as const;

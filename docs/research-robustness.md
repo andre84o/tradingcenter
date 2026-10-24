@@ -272,8 +272,9 @@ state), the states worked/failed, the stress scenario table (observed net
 PnL, P(net PnL < 0), net PnL p5/p50, window drawdown p95, intra-trade
 estimate p95, losing streak p95), the observed MTM drawdown, the BTC/ETH
 joint figures and each report's version and fingerprint. An insufficient
-report shows its reasons and no risk figure. The texts are English in both
-dashboard languages by the operator's decision (`docs/dashboard-i18n.md`).
+report shows its reasons and no risk figure. The texts are in Swedish and
+English (`t.researchHub.robustness`, `docs/dashboard-i18n.md`); trading and
+technical terms stay English in both.
 
 ## Strategy Lab Learning and its evidence flow
 

@@ -60,6 +60,7 @@ import { TEST_FINISHED_EVENT, openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
+import { InfoPopover } from "./info-popover";
 import { useDialog } from "./dialog";
 import { CopyName } from "./copy-name";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
@@ -935,10 +936,10 @@ function RunMetrics({ run }: { run: LabRun }) {
   // Value over label in the cost-drag box style (tile surface, grey border, thin
   // top accent: coloured for metrics whose sign matters, grey otherwise);
   // 4 per row in a narrow tile, 8 when the Strategy Lab tile is wide.
-  const stats: { k: string; label: string; value: string; color?: string; hint?: string }[] = [];
+  const stats: { k: keyof typeof ls.metricInfo; label: string; value: string; color?: string }[] = [];
   if (ret !== null) stats.push({ k: "ret", label: ls.metric.ret, value: pct(ret), color: toneColor(ret) });
   if (net !== null)
-    stats.push({ k: "net", label: ls.metric.net, value: signUsd(net, 0), color: toneColor(net), hint: ls.history.netHint });
+    stats.push({ k: "net", label: ls.metric.net, value: signUsd(net, 0), color: toneColor(net) });
   if (win !== null) stats.push({ k: "win", label: ls.metric.win, value: `${win.toFixed(0)}%` });
   if (pf !== null) stats.push({ k: "pf", label: ls.metric.pf, value: pf.toFixed(2), color: pf >= 1 ? POS : NEG });
   if (dd !== null) stats.push({ k: "dd", label: ls.metric.dd, value: `${dd.toFixed(1)}%`, color: NEG });
@@ -951,22 +952,23 @@ function RunMetrics({ run }: { run: LabRun }) {
       label: ls.metric.dsr,
       value: dsr.toFixed(2),
       color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG,
-      hint: ls.dsrHint,
     });
   return (
     <span className="grid grid-cols-4 gap-1.5 @2xl:grid-cols-8">
       {stats.map((s) => (
-        <span
+        // Click a figure for its explanation (inside the card's clickable header).
+        <InfoPopover
           key={s.k}
-          className="flex min-w-0 flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center"
+          title={`${s.label} · ${s.value}`}
+          text={ls.metricInfo[s.k]}
+          className="flex min-w-0 flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center hover:bg-black/[0.03]"
           style={{ background: SURFACE, borderColor: BORDER, borderTopColor: s.color ?? "#cbd5e1" }}
-          title={s.hint ?? s.label}
         >
           <span className="text-xs font-semibold leading-none tabular-nums" style={{ color: s.color ?? "#334155" }}>
             {s.value}
           </span>
           <span className="mt-1 w-full truncate text-[10px] leading-none text-slate-500">{s.label}</span>
-        </span>
+        </InfoPopover>
       ))}
     </span>
   );
@@ -1316,8 +1318,7 @@ function ChallengerPath({
       {step === "challenger" && <p className="text-sm text-slate-700">{cp.isChallenger}</p>}
       {step === "queued" && s.promotion?.full_validation_entry && (
         <p className="text-sm text-slate-700">
-          {fill(cp.queued, {
-            status: s.promotion.full_validation_entry.status,
+          {fill(s.promotion.full_validation_entry.status === "running" ? cp.validating : cp.queued, {
             entry: s.promotion.full_validation_entry.id,
           })}
         </p>

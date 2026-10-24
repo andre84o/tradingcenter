@@ -271,18 +271,17 @@ export const lab = {
         problems: "Problem",
         regimesWorked: "Fungerade i",
         regimesFailed: "Misslyckades i",
-        // English in both languages (operator decision 2026-10-22).
-        volatilityWorked: "Volatility: worked in",
-        volatilityFailed: "Volatility: failed in",
-        // The volatility analysis behind a cited reference (English in both).
+        volatilityWorked: "Volatilitet: fungerade i",
+        volatilityFailed: "Volatilitet: misslyckades i",
+        // The volatility analysis behind a cited reference.
         volatilityRef: {
-          label: "Volatility analysis (derived from the same trades, not new evidence)",
-          worked: "worked in {states}",
-          failed: "failed in {states}",
-          insufficient: "too few trades in {states}",
+          label: "Volatilitetsanalys (härledd från samma trades, inte ny evidens)",
+          worked: "fungerade i {states}",
+          failed: "misslyckades i {states}",
+          insufficient: "för få trades i {states}",
           notReady: "insufficient data",
           experiment: "experiment {id}",
-          quality: "evidence quality {quality}",
+          quality: "evidenskvalitet {quality}",
         },
         overfitting: "Varning för överanpassning",
         technical: "Tekniska referenser",
@@ -348,6 +347,17 @@ export const lab = {
       createdOn: "skapad {date}",
       noTradesRun: "Inga affärer i senaste körningen",
       metric: { ret: "Avkastning", net: "Netto", win: "Vinst", pf: "PF", dd: "Max DD", trades: "Affärer", bmk: "mot B&H", dsr: "DSR" },
+      // Opened by clicking a figure (MetricInfo).
+      metricInfo: {
+        ret: "Avkastning på testets startkapital under hela perioden, i procent.",
+        net: "Vinst eller förlust i dollar efter avgifter och slippage enligt testets kostnadsmodell.",
+        win: "Andelen affärer som gick med vinst.",
+        pf: "Profit Factor: summan av vinsterna delat med summan av förlusterna. Över 1 är lönsamt; 1,5 betyder 1,50 $ vunnet per förlorad dollar.",
+        dd: "Max Drawdown: största nedgången från en topp till en botten i kontot under testet.",
+        trades: "Antal affärer i testet. Med få affärer säger de andra siffrorna lite; några affärer till kan ändra bilden helt.",
+        bmk: "Strategin jämfört med att bara köpa och behålla (Buy & Hold) under samma period. Negativt betyder att strategin gav mindre än marknaden.",
+        dsr: "Deflated Sharpe Ratio: sannolikheten att fördelen är verklig och inte tur, efter korrigering för antalet provade varianter. ≥ 0,95 grön, ≥ 0,5 gul, annars röd.",
+      },
       view: { tested: "Testade strategier", ideas: "Idéer från forskning", archived: "Arkiverade" },
       copyName: "Klicka för att kopiera",
       withoutStrategy: {
@@ -431,7 +441,8 @@ export const lab = {
         isChallenger: "Strategin är redan Challenger.",
         runFull: "Kör full validering",
         running: "Lägger i kön…",
-        queued: "Full validering {status} ({entry}). Den körs vid nästa testkörning, eller med \"Kör nu\" i Research Hub.",
+        queued: "Full validering köad ({entry}). Den körs vid nästa testkörning, eller med \"Kör nu\" i Research Hub.",
+        validating: "Full validering pågår ({entry}).",
         queuedNow: "Full validering köad ({entry}).",
         notOffered: "Full validering erbjuds inte än:",
         paperBlocked: "Stöds inte i PAPER än",
@@ -906,7 +917,6 @@ export const lab = {
         problems: "Problems",
         regimesWorked: "Worked in",
         regimesFailed: "Failed in",
-        // English in both languages (operator decision 2026-10-22).
         volatilityWorked: "Volatility: worked in",
         volatilityFailed: "Volatility: failed in",
         // The volatility analysis behind a cited reference (English in both).
@@ -983,6 +993,17 @@ export const lab = {
       createdOn: "created {date}",
       noTradesRun: "No trades in the latest run",
       metric: { ret: "Return", net: "Net", win: "Win rate", pf: "PF", dd: "Max DD", trades: "Trades", bmk: "vs B&H", dsr: "DSR" },
+      // Opened by clicking a figure (MetricInfo).
+      metricInfo: {
+        ret: "Return on the test's starting capital over the whole period, in percent.",
+        net: "Profit or loss in dollars after fees and slippage as configured for the test.",
+        win: "The share of trades that made a profit.",
+        pf: "Profit Factor: total profits divided by total losses. Above 1 is profitable; 1.5 means $1.50 won per dollar lost.",
+        dd: "Max Drawdown: the largest fall from a peak to a trough in the account during the test.",
+        trades: "Number of trades in the test. With few trades the other figures say little; a few more trades can change the picture completely.",
+        bmk: "The strategy compared with simply buying and holding (Buy & Hold) over the same period. Negative means the strategy made less than the market.",
+        dsr: "Deflated Sharpe Ratio: the probability that the edge is real rather than luck, corrected for the number of variants tried. ≥ 0.95 green, ≥ 0.5 amber, otherwise red.",
+      },
       view: { tested: "Tested strategies", ideas: "Ideas from research", archived: "Archived" },
       copyName: "Click to copy",
       withoutStrategy: {
@@ -1066,7 +1087,8 @@ export const lab = {
         isChallenger: "The strategy is already a Challenger.",
         runFull: "Run full validation",
         running: "Queueing…",
-        queued: "Full validation {status} ({entry}). It runs at the next test run, or with \"Kör nu\" in the Research Hub.",
+        queued: "Full validation queued ({entry}). It runs at the next test run, or with \"Kör nu\" in the Research Hub.",
+        validating: "Full validation running ({entry}).",
         queuedNow: "Full validation queued ({entry}).",
         notOffered: "Full validation is not offered yet:",
         paperBlocked: "Not supported in PAPER yet",

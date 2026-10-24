@@ -13,6 +13,7 @@ import { useT } from "@/app/i18n/useT";
 import { fill } from "@/app/i18n/labels";
 import { SAGE } from "./sage-ui";
 import { Chip, Label } from "./sage-live-tiles";
+import { InfoPopover } from "./info-popover";
 import {
   bestWorst,
   dataGaps,
@@ -79,26 +80,31 @@ function RiskSection({ analysis }: { analysis: ResearchAnalysis }) {
       </span>
       {f.status === "ok" ? (
         <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs tabular-nums text-slate-700 sm:grid-cols-4">
-          <div>
+          {/* Click a figure for its explanation. */}
+          <InfoPopover as="div" title={`${a.risk.var} · ${fmtPct(f.var95)}`} text={a.risk.info.var}>
             <dt className="text-slate-500">{a.risk.var}</dt>
             <dd className="font-semibold">{fmtPct(f.var95)} <span className="font-normal text-slate-400">{a.risk.perDay}</span></dd>
-          </div>
-          <div>
+          </InfoPopover>
+          <InfoPopover as="div" title={`${a.risk.cvar} · ${fmtPct(f.cvar95)}`} text={a.risk.info.cvar}>
             <dt className="text-slate-500">{a.risk.cvar}</dt>
             <dd className="font-semibold">{fmtPct(f.cvar95)} <span className="font-normal text-slate-400">{a.risk.perDay}</span></dd>
-          </div>
+          </InfoPopover>
           {f.interval && (
-            <div>
+            <InfoPopover
+              as="div"
+              title={`${a.risk.interval} · ${fmtPct(f.interval[0])} – ${fmtPct(f.interval[1])}`}
+              text={a.risk.info.interval}
+            >
               <dt className="text-slate-500">{a.risk.interval}</dt>
               <dd>
                 {fmtPct(f.interval[0])} – {fmtPct(f.interval[1])}
               </dd>
-            </div>
+            </InfoPopover>
           )}
-          <div>
+          <InfoPopover as="div" title={`${a.risk.worstDay} · ${fmtPct(risk?.worst_day_pct)}`} text={a.risk.info.worstDay}>
             <dt className="text-slate-500">{a.risk.worstDay}</dt>
             <dd>{fmtPct(risk?.worst_day_pct)}</dd>
-          </div>
+          </InfoPopover>
         </dl>
       ) : (
         <p className="mt-1 text-sm font-medium" style={{ color: SAGE.AMBER }}>
@@ -178,12 +184,14 @@ function StressSection({ analysis }: { analysis: ResearchAnalysis }) {
         <table className="w-full min-w-[34rem] text-left text-xs tabular-nums">
           <thead className="text-slate-500">
             <tr>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.scenario}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.executable}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.netPnl}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.change}</th>
-              <th className="py-0.5 pr-2 font-medium">{a.stress.maxDd}</th>
-              <th className="py-0.5 font-medium">{a.stress.costs}</th>
+              {/* Click a heading for its explanation. */}
+              {(["scenario", "executable", "netPnl", "change", "maxDd", "costs"] as const).map((k, i, all) => (
+                <th key={k} className={`py-0.5 font-medium ${i < all.length - 1 ? "pr-2" : ""}`}>
+                  <InfoPopover title={a.stress[k]} text={a.stress.info[k]} className="hover:underline">
+                    {a.stress[k]}
+                  </InfoPopover>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody className="text-slate-700">
@@ -245,14 +253,16 @@ function RegimeSection({ analysis }: { analysis: ResearchAnalysis }) {
           <table className="w-full min-w-[36rem] text-left text-xs tabular-nums">
             <thead className="text-slate-500">
               <tr>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.regime}</th>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.evidence}</th>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.trades}</th>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.netPnl}</th>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.meanTrade}</th>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.maxDd}</th>
-                <th className="py-0.5 pr-2 font-medium">{a.regime.stability}</th>
-                <th className="py-0.5 font-medium">{a.regime.consistent}</th>
+                {/* Click a heading for its explanation. */}
+                {(["regime", "evidence", "trades", "netPnl", "meanTrade", "maxDd", "stability", "consistent"] as const).map(
+                  (k, i, all) => (
+                    <th key={k} className={`py-0.5 font-medium ${i < all.length - 1 ? "pr-2" : ""}`}>
+                      <InfoPopover title={a.regime[k]} text={a.regime.info[k]} className="hover:underline">
+                        {a.regime[k]}
+                      </InfoPopover>
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody className="text-slate-700">

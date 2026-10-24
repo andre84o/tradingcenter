@@ -393,7 +393,7 @@ export function BatchDetail({
             )}
             {offer.state === "queued" && (
               <p className="mt-1 text-slate-700">
-                {fill(cp.queued, { status: offer.entry.status, entry: offer.entry.id })}
+                {fill(offer.entry.status === "running" ? cp.validating : cp.queued, { entry: offer.entry.id })}
               </p>
             )}
             {offer.state === "not_passed" && (

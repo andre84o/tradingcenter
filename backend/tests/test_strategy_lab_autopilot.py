@@ -106,9 +106,11 @@ def test_a_validated_proposal_is_built_and_tested_without_any_click(tmp_path):
     assert row["status"] == "ready_for_test" and row["approval_mode"] == "autopilot"
     assert [e["event_type"] for e in repo.events_log][:1] == ["auto_approved"]
     entries = queue.load()["entries"]
-    # Research Validation v2: one batch, every block, the holdout last.
-    assert [e["block"] for e in entries] == [1, 2, 3, 4, 5] and entries[0]["step"] == 0
-    assert {e["added_by"] for e in entries} == {ACTOR} and len({e["batch_id"] for e in entries}) == 1
+    # Research Validation v2: one batch per symbol (BTC/USD and ETH/USD,
+    # lab_profile), every block, the holdout last.
+    assert [e["block"] for e in entries] == [1, 2, 3, 4, 5] * 2 and entries[0]["step"] == 0
+    assert [e["symbols"][0] for e in entries] == ["BTC/USD"] * 5 + ["ETH/USD"] * 5
+    assert {e["added_by"] for e in entries} == {ACTOR} and len({e["batch_id"] for e in entries}) == 2
     assert {e["status"] for e in entries} == {"pending"}  # the Test-Robot runs it; nothing ran here
     assert row["build"]["paper_authority"] is False and row["build"]["live_authority"] is False
 
@@ -192,11 +194,11 @@ def test_concurrent_events_queue_each_test_once(tmp_path):
         t.join()
     assert not errors
     keys = [(e["profile"], e["symbols"][0], e["step"]) for e in queue.load()["entries"]]
-    # BTC/USD: five blocks; ETH/USD: the same idea's chain already has a
-    # holdout look queued, so its batch leaves the holdout out.
-    assert len(keys) == len(set(keys)) == 9
+    # BTC/USD and ETH/USD: five blocks each. The first test of both symbols
+    # is one look at the holdout (as "Starta test"), so neither skips it.
+    assert len(keys) == len(set(keys)) == 10
     assert len({e["batch_id"] for e in queue.load()["entries"]}) == 2
-    assert sum(1 for e in queue.load()["entries"] if e.get("holdout_skipped")) == 4
+    assert sum(1 for e in queue.load()["entries"] if e.get("holdout_skipped")) == 0
 
 
 def test_a_removed_test_is_not_queued_again(tmp_path):

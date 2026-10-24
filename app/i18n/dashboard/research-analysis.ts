@@ -1,10 +1,9 @@
 // Research risk analysis panels (CVaR, liquidity stress, regime performance)
 // in the Research Hub, the Strategy Advisor and Strategy Lab.
 //
-// English in both languages by the operator's request of 2026-10-22 ("all
-// UI text in English" for these analyses); sv and en share one object, so
-// the keys can never drift apart. Translate the sv copy here if Swedish is
-// wanted later.
+// Swedish and English since 2026-10-25 (English in both languages before,
+// by the operator's request of 2026-10-22). Trading terms and the section
+// titles stay English in both; `typeof en` keeps the keys identical.
 
 const en = {
   title: "Validation analysis",
@@ -39,6 +38,13 @@ const en = {
       "Historical simulation on daily mark-to-market returns after fees and slippage; interval from a moving-block bootstrap.",
     distribution: "Daily return distribution",
     tail: "5% tail",
+    // Opened by clicking a figure (InfoPopover).
+    info: {
+      var: "Value at Risk: on 95% of days the strategy lost at most this much. 0% usually means it was out of the market on most days.",
+      cvar: "Expected Shortfall: the average loss on the worst 5% of days. It shows how bad the bad days really are.",
+      interval: "How certain the CVaR figure is: a moving-block bootstrap of the daily returns puts the true value in this range with 90% confidence. A wider range means less evidence.",
+      worstDay: "The single worst day in the test, after fees and slippage.",
+    },
   },
   stress: {
     title: "Liquidity Stress Testing",
@@ -55,6 +61,15 @@ const en = {
     breaks: "Edge disappears in at least one scenario",
     noEdge: "No positive normal result to stress",
     worst: "Worst scenario: {name}",
+    // Opened by clicking a column heading (InfoPopover).
+    info: {
+      scenario: "The same trades re-priced under a simulated assumption: wider spread, higher slippage, higher fees, a thinner order book, partial fills, or all combined. \"Normal backtest\" is the test as it ran. A simulation, not a new backtest.",
+      executable: "Trades that could still be filled out of all trades. With thinner liquidity an entry can fill only partly (partial) or not at all (skipped), based on the historical candle volume.",
+      netPnl: "Profit or loss in dollars under the scenario, after its fees and slippage.",
+      change: "How much the scenario's net result differs from the normal backtest, in dollars. Negative means the edge shrinks under worse execution.",
+      maxDd: "The largest fall from a peak to a trough in the account under the scenario.",
+      costs: "Total execution costs in dollars under the scenario: fees, spread and slippage.",
+    },
     names: {
       baseline: "Normal backtest",
       wider_spread: "Wider spread",
@@ -86,6 +101,17 @@ const en = {
     consistent: "Earlier/later blocks",
     agree: "agree",
     disagree: "disagree",
+    // Opened by clicking a column heading (InfoPopover).
+    info: {
+      regime: "The market state at each entry decision (trend up, trend down, range, volatile …), labelled from candles closed at that moment only, so no look-ahead.",
+      evidence: "Whether the strategy has a real edge in this regime. Positive evidence needs at least 20 trades in at least 2 windows, a significantly positive mean trade (one-sided 95%), a positive net result after costs, positive windows in the majority and earlier and later blocks that agree. Fewer trades or windows give Insufficient Evidence.",
+      trades: "Number of trades whose entry fell in this regime.",
+      netPnl: "Profit or loss in dollars of those trades, after fees and slippage.",
+      meanTrade: "The average return per trade in this regime.",
+      maxDd: "The largest fall from a peak to a trough over this regime's trades only.",
+      stability: "Share of the test windows with trades in this regime that ended positive, then the number of such windows. Higher means the result does not rest on one lucky period.",
+      consistent: "Whether the test's earlier (development) and later (validation) blocks both made money, or both lost, in this regime; the holdout is never used. Each part needs at least 5 trades, otherwise —.",
+    },
     best: "Works best in",
     worst: "Works worst in",
     none: "none with sufficient evidence",
@@ -173,4 +199,198 @@ const en = {
   },
 };
 
-export const researchAnalysis = { sv: en, en } as const;
+const sv: typeof en = {
+  title: "Valideringsanalys",
+  sourceNote:
+    "Beräknad i backend från de sparade testresultaten för utvecklingsblocken (holdout exkluderad). Historisk evidens, inte oberoende validering.",
+  waiting: "Visas när alla {total} planerade testfönster är klara ({done}/{total}).",
+  unavailable: "Inte tillgänglig för det här testet (det kördes innan analysen fanns, eller så saknar ett block analys).",
+  missingBlocks: "Block utan analys: {blocks}. Resultatet är ofullständigt.",
+  dataGaps:
+    "Dataluckor (rapporterade, inte utfyllda): {candles} saknade candles, {marks} positionsdagar värderade utan egen candle, {fills} fyllnader utan candle-volym.",
+  dataGapsUnknown: "Dataluckor inte registrerade för block {blocks} (analyserade innan luckor rapporterades).",
+  insufficientEvidence: "Insufficient Evidence",
+  historical: "Historisk evidens",
+  simulated: "Stressad simulering",
+  notSafe: "En gynnsam CVaR gör inte en strategi säker.",
+  status: {
+    ok: "Tillräcklig evidens",
+    insufficient_evidence: "Insufficient Evidence",
+    unavailable: "Inte tillgänglig",
+  } as Record<string, string>,
+  risk: {
+    title: "Risk Analysis",
+    var: "VaR 95 %",
+    cvar: "CVaR 95 %",
+    interval: "CVaR 90 %-intervall",
+    perDay: "daglig förlust",
+    observations: "Observationer",
+    activeDays: "Dagar i marknaden",
+    effective: "Effektiva observationer",
+    worstDay: "Sämsta dag",
+    method:
+      "Historisk simulering på dagliga mark-to-market-avkastningar efter avgifter och slippage; intervall från en moving-block bootstrap.",
+    distribution: "Fördelning av daglig avkastning",
+    tail: "5 %-svans",
+    // Opened by clicking a figure (InfoPopover).
+    info: {
+      var: "Value at Risk: på 95 % av dagarna förlorade strategin högst så här mycket. 0 % betyder oftast att den var utanför marknaden de flesta dagar.",
+      cvar: "Expected Shortfall: den genomsnittliga förlusten under de sämsta 5 % av dagarna. Den visar hur illa de dåliga dagarna verkligen är.",
+      interval: "Hur säker CVaR-siffran är: en moving-block bootstrap av de dagliga avkastningarna placerar det sanna värdet i det här intervallet med 90 % konfidens. Ett bredare intervall betyder mindre evidens.",
+      worstDay: "Den enskilt sämsta dagen i testet, efter avgifter och slippage.",
+    },
+  },
+  stress: {
+    title: "Liquidity Stress Testing",
+    note: "Samma trades omprissatta under simulerade antaganden; trade-storlekarna behålls (stress av första ordningen). Ingen historisk orderbok finns, så tunnare likviditet simuleras på historisk candle-volym.",
+    scenario: "Scenario",
+    executable: "Genomförbara trades",
+    netPnl: "Net P&L",
+    change: "Förändring mot normal",
+    maxDd: "Max drawdown",
+    costs: "Exekveringskostnader",
+    partial: "{n} delvis",
+    skipped: "{n} överhoppade",
+    survives: "Fördelen överlever alla scenarier",
+    breaks: "Fördelen försvinner i minst ett scenario",
+    noEdge: "Inget positivt normalresultat att stressa",
+    worst: "Sämsta scenario: {name}",
+    // Opened by clicking a column heading (InfoPopover).
+    info: {
+      scenario: "Samma trades omprissatta under ett simulerat antagande: bredare spread, högre slippage, högre avgifter, en tunnare orderbok, delfyllnader eller allt kombinerat. \"Normal backtest\" är testet som det kördes. En simulering, inte en ny backtest.",
+      executable: "Trades som fortfarande kunde fyllas av alla trades. Med tunnare likviditet kan en entry bara fyllas delvis (delvis) eller inte alls (överhoppad), baserat på den historiska candle-volymen.",
+      netPnl: "Vinst eller förlust i dollar under scenariot, efter dess avgifter och slippage.",
+      change: "Hur mycket scenariots nettoresultat skiljer sig från den normala backtesten, i dollar. Negativt betyder att fördelen krymper vid sämre exekvering.",
+      maxDd: "Det största fallet från en topp till en botten i kontot under scenariot.",
+      costs: "Totala exekveringskostnader i dollar under scenariot: avgifter, spread och slippage.",
+    },
+    names: {
+      baseline: "Normal backtest",
+      wider_spread: "Bredare spread",
+      higher_slippage: "Högre slippage",
+      higher_fees: "Högre avgifter",
+      thin_order_book: "Tunn orderbok",
+      partial_fills: "Delfyllnader",
+      combined_severe: "Kombinerat svårt",
+    } as Record<string, string>,
+    assumptions: {
+      extra_spread_bps: "spread +{v} bps",
+      slippage_multiplier: "slippage ×{v}",
+      fee_multiplier: "avgifter ×{v}",
+      volume_factor: "volym ×{v}",
+      min_fill_fraction: "minsta fyllnad {v}",
+      unfilled_exit_penalty_bps: "ofylld exit +{v} bps",
+    } as Record<string, string>,
+  },
+  regime: {
+    title: "Regime Performance",
+    note: "Regim vid varje entrybeslut, enbart från candles som var stängda vid den tidpunkten.",
+    regime: "Regim",
+    evidence: "Evidens",
+    trades: "Trades",
+    netPnl: "Net P&L",
+    meanTrade: "Genomsnittlig trade",
+    maxDd: "Max drawdown",
+    stability: "Positiva fönster",
+    consistent: "Tidigare/senare block",
+    agree: "överens",
+    disagree: "oense",
+    // Opened by clicking a column heading (InfoPopover).
+    info: {
+      regime: "Marknadsläget vid varje entrybeslut (trend upp, trend ned, range, volatil …), klassat enbart från candles som var stängda just då, alltså ingen look-ahead.",
+      evidence: "Om strategin har en verklig fördel i den här regimen. Positiv evidens kräver minst 20 trades i minst 2 fönster, en signifikant positiv genomsnittlig trade (ensidigt 95 %), ett positivt nettoresultat efter kostnader, positiva fönster i majoritet samt att tidigare och senare block är överens. Färre trades eller fönster ger Insufficient Evidence.",
+      trades: "Antal trades vars entry föll i den här regimen.",
+      netPnl: "Vinst eller förlust i dollar för dessa trades, efter avgifter och slippage.",
+      meanTrade: "Den genomsnittliga avkastningen per trade i den här regimen.",
+      maxDd: "Det största fallet från en topp till en botten, räknat enbart över den här regimens trades.",
+      stability: "Andelen testfönster med trades i den här regimen som slutade positivt, följt av antalet sådana fönster. Högre betyder att resultatet inte vilar på en enda lyckosam period.",
+      consistent: "Om testets tidigare (utvecklings-) och senare (validerings-) block båda tjänade pengar, eller båda förlorade, i den här regimen; holdout används aldrig. Varje del behöver minst 5 trades, annars —.",
+    },
+    best: "Fungerar bäst i",
+    worst: "Fungerar sämst i",
+    none: "ingen med tillräcklig evidens",
+    names: {
+      trend_up: "Trend upp",
+      trend_down: "Trend ned",
+      transition: "Övergång",
+      range: "Range",
+      volatile: "Volatil",
+      low_volatility: "Låg volatilitet",
+      unknown: "Okänd",
+      unverified: "Overifierad etikett",
+    } as Record<string, string>,
+    evidenceLabels: {
+      positive_evidence: "Positiv evidens",
+      negative_evidence: "Negativ evidens",
+      no_clear_edge: "Ingen tydlig fördel",
+      insufficient_evidence: "Insufficient Evidence",
+    } as Record<string, string>,
+  },
+  reasons: {
+    observations_below_250: "färre än 250 dagliga observationer",
+    tail_observations_below_10: "färre än 10 observationer i svansen",
+    active_days_below_60: "färre än 60 dagar i marknaden",
+    effective_observations_below_200: "färre än 200 effektiva observationer (beroende dagar)",
+    tail_mostly_flat_days: "svansen består mest av dagar utan position",
+    mark_to_market_data_gaps: "för många positionsdagar utan egen candle (dataluckor)",
+    blocks_missing: "ett block saknar analys",
+    trades_below_10: "färre än 10 trades",
+    trades_below_20: "färre än 20 trades",
+    windows_below_2: "trades i färre än 2 fönster",
+    no_point_in_time_regime_label: "ingen regimetikett från beslutstidpunkten",
+    mean_trade_return_significantly_positive: "genomsnittlig avkastning per trade signifikant positiv",
+    mean_trade_return_significantly_negative: "genomsnittlig avkastning per trade signifikant negativ",
+    net_positive_after_costs: "positivt netto efter kostnader",
+    net_negative_after_costs: "negativt netto efter kostnader",
+    positive_in_most_windows: "positiv i de flesta fönster",
+    consistent_earlier_and_later_blocks: "tidigare och senare block är överens",
+    mean_trade_return_not_significant: "genomsnittlig avkastning per trade inte signifikant",
+    positive_in_few_windows: "positiv i få fönster",
+    earlier_and_later_blocks_disagree: "tidigare och senare block är oense",
+    earlier_or_later_blocks_too_few_trades: "för få trades i tidigare eller senare block",
+  } as Record<string, string>,
+  comparison: {
+    title: "Original mot förbättrad version (samma block)",
+    cvar: "CVaR 95%",
+    cvarMissing: "CVaR går inte att jämföra: otillräcklig evidens i en av versionerna",
+    stress: "Net P&L, {name}",
+    regime: "{name}: {parent} → {child}",
+    original: "original",
+    improved: "förbättrad",
+    note: "Båda versionerna på identiska block och villkor; blocken valde ändringen, så en förbättring behöver fortfarande osedd data.",
+    notComparable: "Går inte att jämföra: {reasons}",
+  },
+  ai: {
+    risksTitle: "Risker som AI identifierat",
+    noRisks: "AI nämnde inga risker.",
+    basisTitle: "Analyser som AI läste",
+    basedOn: "Baserat på: {analyses}",
+    unsupported: "Citerade utan tillräcklig evidens (ignoreras): {analyses}",
+    ungrounded: "inte underbyggt av tillräcklig evidens",
+    analyses: {
+      risk: "Risk Analysis",
+      liquidity_stress: "Liquidity Stress Testing",
+      regime: "Regime Performance",
+      results: "Testresultat",
+    } as Record<string, string>,
+  },
+  advisor: {
+    title: "Forskningsstrategier per marknadsregim",
+    intro:
+      "Historiska utvecklingsblock från färdiga forskningstester (holdout exkluderad), regim vid beslutstidpunkten. Endast underlag för forskning: inget aktiveras eller handlas.",
+    unavailable: "Forskningsanalyser otillgängliga: {reason}",
+    empty: "Inget forskningstest har kört klart alla sina planerade testfönster än.",
+    tail: "Svansrisk",
+    liquidity: "Likviditet",
+    why: "Varför",
+    rankingsTitle: "Jämförbara strategier per regim",
+    rankingsNote: "Endast strategier som testats på samma symbol, timeframe, period och kostnader jämförs.",
+    fits: "passar",
+    doesNotFit: "passar inte",
+    generation: "gen {n}",
+    perTrade: "{v} per trade",
+    trades: "{n} trades",
+  },
+};
+
+export const researchAnalysis = { sv, en } as const;
