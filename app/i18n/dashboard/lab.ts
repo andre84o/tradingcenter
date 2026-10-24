@@ -348,6 +348,17 @@ export const lab = {
       createdOn: "skapad {date}",
       noTradesRun: "Inga affärer i senaste körningen",
       metric: { ret: "Avkastning", net: "Netto", win: "Vinst", pf: "PF", dd: "Max DD", trades: "Affärer", bmk: "mot B&H", dsr: "DSR" },
+      // Opened by clicking a figure (MetricInfo).
+      metricInfo: {
+        ret: "Avkastning på testets startkapital under hela perioden, i procent.",
+        net: "Vinst eller förlust i dollar efter avgifter och slippage enligt testets kostnadsmodell.",
+        win: "Andelen affärer som gick med vinst.",
+        pf: "Profit Factor: summan av vinsterna delat med summan av förlusterna. Över 1 är lönsamt; 1,5 betyder 1,50 $ vunnet per förlorad dollar.",
+        dd: "Max Drawdown: största nedgången från en topp till en botten i kontot under testet.",
+        trades: "Antal affärer i testet. Med få affärer säger de andra siffrorna lite; några affärer till kan ändra bilden helt.",
+        bmk: "Strategin jämfört med att bara köpa och behålla (Buy & Hold) under samma period. Negativt betyder att strategin gav mindre än marknaden.",
+        dsr: "Deflated Sharpe Ratio: sannolikheten att fördelen är verklig och inte tur, efter korrigering för antalet provade varianter. ≥ 0,95 grön, ≥ 0,5 gul, annars röd.",
+      },
       view: { tested: "Testade strategier", ideas: "Idéer från forskning", archived: "Arkiverade" },
       copyName: "Klicka för att kopiera",
       withoutStrategy: {
@@ -983,6 +994,17 @@ export const lab = {
       createdOn: "created {date}",
       noTradesRun: "No trades in the latest run",
       metric: { ret: "Return", net: "Net", win: "Win rate", pf: "PF", dd: "Max DD", trades: "Trades", bmk: "vs B&H", dsr: "DSR" },
+      // Opened by clicking a figure (MetricInfo).
+      metricInfo: {
+        ret: "Return on the test's starting capital over the whole period, in percent.",
+        net: "Profit or loss in dollars after fees and slippage as configured for the test.",
+        win: "The share of trades that made a profit.",
+        pf: "Profit Factor: total profits divided by total losses. Above 1 is profitable; 1.5 means $1.50 won per dollar lost.",
+        dd: "Max Drawdown: the largest fall from a peak to a trough in the account during the test.",
+        trades: "Number of trades in the test. With few trades the other figures say little; a few more trades can change the picture completely.",
+        bmk: "The strategy compared with simply buying and holding (Buy & Hold) over the same period. Negative means the strategy made less than the market.",
+        dsr: "Deflated Sharpe Ratio: the probability that the edge is real rather than luck, corrected for the number of variants tried. ≥ 0.95 green, ≥ 0.5 amber, otherwise red.",
+      },
       view: { tested: "Tested strategies", ideas: "Ideas from research", archived: "Archived" },
       copyName: "Click to copy",
       withoutStrategy: {

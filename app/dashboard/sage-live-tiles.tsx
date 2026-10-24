@@ -21,6 +21,7 @@ import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sage-ui";
 import { useT } from "@/app/i18n/useT";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
@@ -935,10 +936,10 @@ function RunMetrics({ run }: { run: LabRun }) {
   // Value over label in the cost-drag box style (tile surface, grey border, thin
   // top accent: coloured for metrics whose sign matters, grey otherwise);
   // 4 per row in a narrow tile, 8 when the Strategy Lab tile is wide.
-  const stats: { k: string; label: string; value: string; color?: string; hint?: string }[] = [];
+  const stats: { k: keyof typeof ls.metricInfo; label: string; value: string; color?: string }[] = [];
   if (ret !== null) stats.push({ k: "ret", label: ls.metric.ret, value: pct(ret), color: toneColor(ret) });
   if (net !== null)
-    stats.push({ k: "net", label: ls.metric.net, value: signUsd(net, 0), color: toneColor(net), hint: ls.history.netHint });
+    stats.push({ k: "net", label: ls.metric.net, value: signUsd(net, 0), color: toneColor(net) });
   if (win !== null) stats.push({ k: "win", label: ls.metric.win, value: `${win.toFixed(0)}%` });
   if (pf !== null) stats.push({ k: "pf", label: ls.metric.pf, value: pf.toFixed(2), color: pf >= 1 ? POS : NEG });
   if (dd !== null) stats.push({ k: "dd", label: ls.metric.dd, value: `${dd.toFixed(1)}%`, color: NEG });
@@ -951,22 +952,39 @@ function RunMetrics({ run }: { run: LabRun }) {
       label: ls.metric.dsr,
       value: dsr.toFixed(2),
       color: dsr >= 0.95 ? POS : dsr >= 0.5 ? AMBER : NEG,
-      hint: ls.dsrHint,
     });
   return (
     <span className="grid grid-cols-4 gap-1.5 @2xl:grid-cols-8">
       {stats.map((s) => (
-        <span
-          key={s.k}
-          className="flex min-w-0 flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center"
-          style={{ background: SURFACE, borderColor: BORDER, borderTopColor: s.color ?? "#cbd5e1" }}
-          title={s.hint ?? s.label}
-        >
-          <span className="text-xs font-semibold leading-none tabular-nums" style={{ color: s.color ?? "#334155" }}>
-            {s.value}
-          </span>
-          <span className="mt-1 w-full truncate text-[10px] leading-none text-slate-500">{s.label}</span>
-        </span>
+        // Click a figure for its explanation. Inside the card's clickable
+        // header: a span trigger, and clicks (also in the portalled popup,
+        // which bubbles through React) do not open the card.
+        <Popover key={s.k}>
+          <PopoverTrigger
+            nativeButton={false}
+            render={<span />}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="flex min-w-0 cursor-help flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center hover:bg-black/[0.03]"
+            style={{ background: SURFACE, borderColor: BORDER, borderTopColor: s.color ?? "#cbd5e1" }}
+          >
+            <span className="text-xs font-semibold leading-none tabular-nums" style={{ color: s.color ?? "#334155" }}>
+              {s.value}
+            </span>
+            <span className="mt-1 w-full truncate text-[10px] leading-none text-slate-500">{s.label}</span>
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            onClick={(e) => e.stopPropagation()}
+            className="w-64 rounded-lg border bg-white p-2.5 text-xs leading-relaxed text-slate-700 shadow-lg ring-0"
+            style={{ borderColor: BORDER }}
+          >
+            <span className="block font-semibold text-slate-800">
+              {s.label} · {s.value}
+            </span>
+            <span className="block">{ls.metricInfo[s.k]}</span>
+          </PopoverContent>
+        </Popover>
       ))}
     </span>
   );
