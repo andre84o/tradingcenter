@@ -251,15 +251,19 @@ def test_the_whole_research_chain_runs_without_clicks_and_learns(tmp_path):
     def mine():
         return [e for e in queue.load()["entries"] if e["strategy_lab_proposal_id"] == str(proposal["id"])]
 
-    # Research Validation v2: one validation batch, every block in order.
+    # Research Validation v2: one validation batch per standard symbol
+    # (BTC/USD and ETH/USD since 445395f7), every block in order; the BTC
+    # batch comes first and is the one completed below.
     entries = mine()
-    assert [(e["block"], e["symbols"]) for e in entries] == [(b, ["BTC/USD"]) for b in (1, 2, 3, 4, 5)]
-    assert len({e["batch_id"] for e in entries}) == 1
+    assert [(e["block"], e["symbols"]) for e in entries] == [
+        (b, [symbol]) for symbol in ("BTC/USD", "ETH/USD") for b in (1, 2, 3, 4, 5)
+    ]
+    assert len({e["batch_id"] for e in entries}) == 2
     events = [e["event_type"] for e in run(repo.events(proposal_id=proposal["id"]))]
     assert events[:4] == ["proposed", "auto_approved", "build_started", "built"] and "auto_test_queued" in events
     # A second pass (another nightly run) queues nothing twice.
     run(run_autopilot(settings=cfg, queue=queue, build=True, **services))
-    assert len(mine()) == 5
+    assert len(mine()) == 10
 
     # The Test-Robot's results for the development blocks, parsed by its
     # own outcome code.
@@ -294,7 +298,7 @@ def test_the_whole_research_chain_runs_without_clicks_and_learns(tmp_path):
 
     # The blocks run by themselves: the autopilot adds no "next step".
     run(run_autopilot(settings=cfg, queue=queue, build=False, **services))
-    assert len(mine()) == 5
+    assert len(mine()) == 10
 
     # The next discovery reads the learning (T) and the Knowledge Bank
     # regime result (B) of this test.
