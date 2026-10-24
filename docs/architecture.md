@@ -1770,7 +1770,12 @@ the semi-automatic test loop:
   and when it was created (`built_at` from `GET /v1/research/profiles`: a
   Strategy Lab strategy's stored `build.built_at`; for a fixed profile its
   `added_at` in `research_test_profiles.py`, the UTC time of the commit that
-  added it, set from that commit for every new profile);
+  added it, set from that commit for every new profile), plus the profile
+  key and the human strategy names the queue already carries for that key
+  (`profileStrategyNames`, e.g. `multi-factor-trend-a-4h-adx` · "Lisa
+  Jönsson"); the search matches the key, the label, the timeframe/symbols
+  and those names. Batch cards and their popup show the profile key under
+  the label, so the same strategy can be found by any of its three names;
   Escape or a click outside closes it), since the
   list and the Strategy Lab names are long; *Symbol* stays a dropdown. The
   timeframe and the step-0 period are shown as text, never chosen.

@@ -286,7 +286,8 @@ def test_isolated_4h_hub_profiles_never_queue_the_previously_seen_holdout(tmp_pa
         key = f"multi-factor-trend-a-4h-{kind}"
         profile = PROFILES[key]
         assert profile["development_only"] is True
-        assert profile["symbols"] == ("BTC/USD",)
+        # Opened for ETH/USD on 2026-10-24 (operator decision).
+        assert profile["symbols"] == ("BTC/USD", "ETH/USD")
         runner = orchestrator.resolve_runner(profile["strategy_family"], "v3")
         assert runner["label"] == label
         assert runner["signal_interval_minutes"] == 240

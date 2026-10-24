@@ -227,7 +227,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-a-4h-partial": {
@@ -237,7 +237,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-a-4h-trail": {
@@ -247,7 +247,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-a-4h-time": {
@@ -257,7 +257,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-a-4h-room": {
@@ -267,7 +267,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-a-4h-stop": {
@@ -277,7 +277,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-a-4h-health": {
@@ -287,7 +287,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
-        "symbols": ("BTC/USD",),
+        "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
     "multi-factor-trend-v1-1-4h": {

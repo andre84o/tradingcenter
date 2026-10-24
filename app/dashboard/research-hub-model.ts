@@ -195,6 +195,26 @@ export function jobChains(jobs: HubJob[]): HubChain[] {
 }
 
 /** Headline: the strategy's human name once the robot created it. */
+/**
+ * The human strategy names (strategy_full_name) the queue already carries,
+ * per profile key: a fixed profile has no name of its own in
+ * GET /v1/research/profiles, so the picker shows and searches these.
+ */
+export function profileStrategyNames(
+  jobs: readonly Pick<HubJob, "profile" | "strategy_full_name">[],
+  batches: readonly Pick<HubBatch, "profile" | "strategy_full_name">[],
+): Map<string, string[]> {
+  const names = new Map<string, string[]>();
+  for (const row of [...batches, ...jobs]) {
+    const name = row.strategy_full_name?.trim();
+    if (!row.profile || !name) continue;
+    const list = names.get(row.profile) ?? [];
+    if (!list.includes(name)) list.push(name);
+    names.set(row.profile, list);
+  }
+  return names;
+}
+
 export function jobName(job: Pick<HubJob, "strategy_full_name" | "profile_label">): string {
   return job.strategy_full_name?.trim() || job.profile_label;
 }
