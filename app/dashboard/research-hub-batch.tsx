@@ -48,6 +48,8 @@ import {
   archiveLineagePath,
   archiveLineageRequest,
   unarchiveLineagePath,
+  variantSymbolPath,
+  variantSymbolRequest,
   resetPath,
   resetRequest,
   runNowPath,
@@ -271,6 +273,26 @@ export function BatchDetail({
   // the queue cannot tell that PAPER will refuse the strategy, and the
   // general error line at the bottom of the popup is off screen on a phone.
   const [fvRefusals, setFvRefusals] = useState<string[] | null>(null);
+  // "Testa på <symbol>" (an approved variant on another standard symbol):
+  // its own error line in its box, visible on a phone.
+  const [vsBusy, setVsBusy] = useState<string | null>(null);
+  const [vsError, setVsError] = useState<string | null>(null);
+  const vs = tr.batch.variantSymbol;
+  const vsReason = (code: string) => (vs.refusals as Record<string, string>)[code] ?? code.replace(/_/g, " ");
+  const testOnSymbol = async (symbol: string) => {
+    setVsBusy(symbol);
+    setVsError(null);
+    try {
+      const res = (await send(
+        `${apiUrl}${variantSymbolPath(b.batch_id)}`,
+        variantSymbolRequest(symbol, await requireAccessToken(supabase)),
+      )) as { entry: { id: string } };
+      onChanged(fill(vs.queued, { symbol, entry: res.entry.id }));
+    } catch (err) {
+      setVsError(fill(vs.refused, { symbol, reason: err instanceof Error ? err.message : String(err) }));
+      setVsBusy(null);
+    }
+  };
   const date = (v: string) => new Date(v).toLocaleDateString(locale);
   const parent = card.batches.find((x) => x.batch_id === b.parent_batch_id) ?? null;
 
@@ -456,6 +478,46 @@ export function BatchDetail({
               </p>
             )}
           </div>
+        )}
+        {/* "Testa på <symbol>": this approved variant on the other standard
+            symbols (the backend re-checks; codes come translated). */}
+        {(b.variant_symbols?.length ?? 0) > 0 && (
+          <div
+            data-testid="research-hub-variant-symbol"
+            className="rounded-xl border p-3 text-sm"
+            style={{ borderColor: SAGE.BORDER, background: "#f2f7f3" }}
+          >
+            <Label>{vs.title}</Label>
+            <p className="mb-2 text-xs text-slate-600">{vs.intro}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {b.variant_symbols!.map((x) =>
+                x.refusal === null ? (
+                  <button
+                    key={x.symbol}
+                    type="button"
+                    disabled={vsBusy !== null}
+                    onClick={() => void testOnSymbol(x.symbol)}
+                    className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                    style={{ background: SAGE.ACCENT }}
+                  >
+                    {vsBusy === x.symbol ? vs.running : fill(vs.run, { symbol: x.symbol })}
+                  </button>
+                ) : (
+                  <p key={x.symbol} className="w-full text-xs text-slate-600">
+                    {fill(vs.refused, { symbol: x.symbol, reason: vsReason(x.refusal) })}
+                  </p>
+                ),
+              )}
+            </div>
+            {vsError && (
+              <p className="mt-2 break-words text-xs" style={{ color: SAGE.NEG }}>
+                {vsError}
+              </p>
+            )}
+          </div>
+        )}
+        {b.variant_of_batch_id && (
+          <p className="text-xs text-slate-600">{fill(vs.repeats, { batch: b.variant_of_batch_id })}</p>
         )}
         <p className="text-xs text-slate-500">{fill(tr.batch.intro, { n: b.blocks.length })}</p>
         <p className="text-xs text-slate-600">

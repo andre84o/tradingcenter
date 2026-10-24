@@ -1371,6 +1371,32 @@ until it finished), cost (one analysis per batch, the daily cap, the flag)
 and repetition (idempotent per proposal, no repeated versions). The
 research-only Strategy Lab autopilot does not approve these proposals.
 
+**A variant on the other standard symbol** ("Testa på <symbol>", operator
+decision 2026-10-25). An approved variant runs only on the symbol whose
+analysis proposed it, and "Starta test" always queues the original, so a
+variant could never pass on both BTC/USD and ETH/USD, which "Kör full
+validering" requires. `POST /v1/research/queue/batches/{batch_id}/test-on-symbol`
+(`{"symbol": …}`, `research_hub_queue.add_variant_symbol_test`) queues the
+same frozen version (profile, spec, cumulative overrides) on another
+standard symbol of the profile, as a child of that symbol's original
+(generation 0) test, with the **source batch's generation**, on the
+development blocks only (generation 1+ never runs the holdout). The derived
+candidate's id comes from the base candidate and the overrides, never the
+symbol, so the robot reports the same candidate on both symbols and
+`full_candidate_validation.candidate_batches` finds both as its newest
+generation. The entries carry `added_by = research-hub-variant-symbol`,
+`variant_of_batch_id` and `variant_of_proposal_id`, never `proposal_id`
+(which marks a batch an approval queued). It is refused (409, codes in
+`VARIANT_SYMBOL_REFUSALS`, shown translated before the click through each
+batch's `variant_symbols` in `GET /v1/research/queue`) for a batch that is
+not a variant, an archived variant, a symbol outside the profile's standard
+symbols or the variant's own, a version already tested on that symbol, a
+symbol whose original was never tested ("Starta test" first), and while
+another batch of that symbol's lineage waits or runs. The robot analyses the
+new batch like any generation (one analysis, the daily cap). No gate, block
+or PAPER rule changes; a strategy PAPER cannot run (for example a
+`system_hypothesis` one) still gets no full validation.
+
 **Comparison with the parent** (`compare_generations`): every development
 block through `strategy_comparison.compare` (identical symbol, timeframe,
 period, fees, slippage, window capital and length, data source), then the
@@ -2713,7 +2739,10 @@ newest generation (`fullValidationOffer`: that candidate's newest generation
 loaded; "queued" while a `candidate_validation` job waits or runs, from the
 `kind` and `candidate_id` that `GET /v1/research/queue` now returns per
 job). It calls the same API, so the backend refuses what Strategy Lab
-refuses (for example `paper_incompatible:*`). The queue cannot know that
+refuses (for example `paper_incompatible:*`). An approved variant's popup
+also has "Testa på <symbol>" for the other standard symbol (see "A variant
+on the other standard symbol" under Research Validation v2), so the variant
+can pass on both symbols before this offer appears. The queue cannot know that
 refusal in advance, so the 409 is shown in the full-validation box itself,
 where the button was (2026-10-25; before, it only reached the error line at
 the bottom of the popup, off screen on a phone, and the button seemed to do

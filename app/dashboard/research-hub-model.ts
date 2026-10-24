@@ -676,6 +676,11 @@ export type HubBatch = {
   symbol: string | null;
   timeframe_minutes: number | null;
   parameter_overrides: Record<string, string>;
+  /** An approved variant's other standard symbols and why each cannot be
+   *  queued there (null = "Testa på <symbol>" is offered); absent on older APIs. */
+  variant_symbols?: { symbol: string; refusal: string | null }[];
+  /** The variant batch this one repeats on another symbol, if any. */
+  variant_of_batch_id?: string | null;
   state: string;
   progress: { done: number; total: number };
   blocks: BatchBlock[];
@@ -794,6 +799,15 @@ export function declineRequest(token: string): RequestInit {
   return jsonInit("POST", token);
 }
 
+
+/** "Testa på <symbol>": an approved variant (generation 1+) on another standard symbol. */
+export const variantSymbolPath = (batchId: string) =>
+  `/v1/research/queue/batches/${encodeURIComponent(batchId)}/test-on-symbol`;
+
+/** POST …/batches/{id}/test-on-symbol with the symbol only (it only queues). */
+export function variantSymbolRequest(symbol: string, token: string): RequestInit {
+  return jsonInit("POST", token, { symbol });
+}
 
 export const archiveLineagePath = (root: string) => `/v1/research/queue/lineages/${encodeURIComponent(root)}/archive`;
 export const unarchiveLineagePath = (root: string) => `/v1/research/queue/lineages/${encodeURIComponent(root)}/unarchive`;
