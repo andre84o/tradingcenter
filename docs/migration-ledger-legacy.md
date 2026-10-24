@@ -2,8 +2,11 @@
 
 The VPS PostgreSQL database predates the migration ledger
 (`public.tradingcenter_schema_migrations`). Its historical migrations were
-applied by hand and by the `deploy/setup-*.sh` helpers, so the ledger is
-empty even though the schema is not. The repository rule is unchanged:
+applied by hand and by the `deploy/setup-*.sh` helpers, so the ledger was
+empty even though the schema was not. It now holds rows only for the files
+applied explicitly since then (for example 106 and 107 on 2026-10-22, 108
+to 112 on 2026-10-24); the older manifest entries stay unrecorded. The
+repository rule is unchanged:
 
 - the ledger is never filled by inference, and no historical migration is
   ever re-run to "catch up";
@@ -13,6 +16,18 @@ empty even though the schema is not. The repository rule is unchanged:
   otherwise re-run every unrecorded historical migration;
 - pending migrations are applied one by one with `--apply-explicit`, which
   records a ledger row only for the files it actually applied.
+
+Current state (reported 2026-10-25): the latest manifest entry and the
+latest ledger row are both `112_strategy_venue_identity.sql`. Applied on
+the VPS, each with `--apply-explicit <file> --acknowledge-legacy-ledger`
+(never `--apply`): 106 and 107 (2026-10-22), 108 (2026-10-24 16:17), 109
+(16:18), 110 (19:21), 111 (21:48) and 112 (22:51). Compare
+`tail -1 backend/postgres/migrations/manifest.txt` with the Deploy VPS
+`inventory` ledger section before assuming anything is pending.
+
+The script has no execute bit in the checkout (mode `100644`); always run
+it with `bash`. Calling it directly fails with `Permission denied`, which
+went unnoticed once on 2026-10-20 (`docs/staged-backend-release.md`).
 
 ## Procedure for one or more pending files
 
@@ -37,16 +52,18 @@ empty even though the schema is not. The repository rule is unchanged:
    the checkout is the reviewed commit:
 
    ```bash
-   deploy/apply-postgres-migrations.sh --verify-only
+   bash deploy/apply-postgres-migrations.sh --verify-only
    git rev-parse HEAD
    ```
 
 4. **Apply explicitly.** The acknowledgement flag is required because the
    ledger does not cover the older entries. It records only the named
-   files, with the checksum of the file as applied:
+   files, with the checksum of the file as applied. Historical example
+   (077–081, among the first files applied this way, already applied);
+   today the command names only the pending file(s):
 
    ```bash
-   deploy/apply-postgres-migrations.sh \
+   bash deploy/apply-postgres-migrations.sh \
      --apply-explicit 077_champion_health_halt_reason.sql \
                       078_agent_advisor_ai_syntheses.sql \
                       079_agent_advisor_autonomous_learning.sql \
@@ -60,9 +77,13 @@ empty even though the schema is not. The repository rule is unchanged:
 
    For one file the same command can run from GitHub: Actions → "Deploy VPS"
    → `mode = migrate`, `migration = <file>` (`docs/manual-vps-deploy.md`).
-   It runs exactly `--apply-explicit <file> --acknowledge-legacy-ledger` on
-   the VPS checkout at the dispatched main SHA and restarts nothing.
-5. **Verify.** Confirm the effects directly, for example:
+   It fast-forwards the VPS checkout to the dispatched main SHA, refuses a
+   file that is not in that manifest, runs exactly `bash
+   deploy/apply-postgres-migrations.sh --apply-explicit <file>
+   --acknowledge-legacy-ledger` as the deploy user and restarts nothing
+   (`MIGRATE_OK <sha> <file>`).
+5. **Verify.** Confirm the effects directly, for example (for the 077–081
+   example):
 
    ```sql
    select pg_get_constraintdef(oid)
@@ -73,8 +94,12 @@ empty even though the schema is not. The repository rule is unchanged:
 
    The Strategy Advisor report also stops raising
    `halt_reason_constraint_mismatch` once `077` has taken effect.
-6. **Restart** `tradingcenter-api.service` (and the learning service if a
-   worker change shipped with the release).
+6. **Then deploy the services that need it.** Every service runs from a
+   pinned release, so a plain `systemctl restart` relaunches the old code.
+   Move the API with `api_release_switch.py` (or Deploy VPS `deploy-api`)
+   and the affected workers with `worker_release_switch.py`
+   (`docs/staged-backend-release.md`), only after step 5 has verified the
+   schema they read.
 
 ## What stays open
 

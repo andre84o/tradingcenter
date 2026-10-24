@@ -33,9 +33,13 @@ release; the watchdog runs as root, so its code must not be writable by
 sudo chown -R root:root /opt/tradingcenter/releases/$SHA && sudo chmod -R go-w /opt/tradingcenter/releases/$SHA && ! sudo -u andre test -w /opt/tradingcenter/releases/$SHA/backend/app/__init__.py && echo LOCKED
 ```
 
-The git worktree metadata stays in `/opt/tradingcenter/app/.git/worktrees`
-(owned by `andre`); leave the checkout's ownership alone. Every release in
-use or kept for rollback was locked this way on 2026-10-24. The watchdog
+On the VPS the operator runs this as the `tc-release-lock` helper (not in
+the repository); every release since 2026-10-24 was locked with it before
+activation. The git worktree metadata stays in
+`/opt/tradingcenter/app/.git/worktrees` (owned by `andre`); leave the
+checkout's ownership alone, and leave `/opt/tradingcenter/app` on `main` with
+a clean tree. Every release in use or kept for rollback was locked this way
+on 2026-10-24. The watchdog
 (`tradingcenter-worker-watchdog`, a root oneshot started by its timer) is not
 in the tool's list: move it with section 2b while
 `systemctl is-active tradingcenter-worker-watchdog.service` is inactive; no
@@ -84,8 +88,12 @@ sudo visudo -cf /root/tradingcenter-worker-switch.sudoers.new && sudo install -o
 
 The rule points at the root-owned copy, never at the checkout (which `andre`
 can edit). Every worker runs as `User=andre`, so the rule lets `andre`
-restart an allow-listed worker on a staged release, nothing more. The tool
-is not installed on the VPS until the operator does this.
+restart an allow-listed worker on a staged release, nothing more. Until the
+operator has installed this copy, run the tool with `sudo python3
+deploy/worker_release_switch.py …` from the checkout as shown above.
+
+The allow-list has no futures worker: it has no systemd unit yet (planned,
+P10).
 
 ## 2b. Switch one worker (manual fallback)
 
@@ -118,8 +126,9 @@ sets `Environment=PYTHONPATH=<release>/backend`, so move it with the same
 unit) has its own drop-in with the same pin; rerunning the setup script
 with the new SHA moves both. Switch them while no run is active
 (`systemctl is-active tradingcenter-research-orchestrator.service
-tradingcenter-research-orchestrator-now.service`). Both were pinned to
-`1f6eb8f` with the setup script on 2026-10-21 (path unit `active`).
+tradingcenter-research-orchestrator-now.service`). History: both were
+first pinned to `1f6eb8f` with the setup script on 2026-10-21 (path unit
+`active`); on 2026-10-25 all three Test-Robot units ran `445395f7`.
 The Strategy Lab discovery timer (`tradingcenter-strategy-lab-discovery`,
 00/06/12/18; the test timer runs at 03/09/15/21) is installed and pinned by
 the same setup script, so rerunning it with the new SHA moves all three
@@ -147,20 +156,26 @@ staging.
 
 Repeat step 2 for each unit. Keep every service on the same SHA unless a
 difference is deliberate and noted (as Intelligence was on 2026-10-20 for the
-Macro model switch). Check the whole fleet with:
+Macro model switch; on 2026-10-25 the workers and the watchdog ran
+`c5e6802f` while the API and the Test-Robot units ran `445395f7`). Check the
+whole fleet (the 13 active services, the Test-Robot units and the watchdog)
+with:
 
 ```bash
-for u in api colony quant intelligence learning research research-runner paper-shadow realtime-execution market-data market-intel; do
-  printf "%-22s " "$u"; systemctl show tradingcenter-$u.service -p WorkingDirectory --value; done
+for u in api colony quant intelligence learning research research-review research-runner paper-shadow realtime-execution market-data market-intel okx-venue-observer research-orchestrator research-orchestrator-now strategy-lab-discovery worker-watchdog; do
+  printf "%-26s " "$u"; systemctl show tradingcenter-$u.service -p WorkingDirectory --value; done
 ```
 
 ## What this procedure does not do
 
-- No database migration. Those go through `deploy/apply-postgres-migrations.sh
-  --apply-explicit … --acknowledge-legacy-ledger` first, separately.
+- No database migration. Those go through `bash
+  deploy/apply-postgres-migrations.sh --apply-explicit … --acknowledge-legacy-ledger`
+  (or the Deploy VPS `migrate` mode) first, separately, and are verified
+  before any worker that reads them moves.
 - No `.env` change. All services read `/etc/tradingcenter/.env`.
-- No GitHub Actions involvement. The `deploy-api` workflow restarts the API
-  from its pinned release and therefore cannot deploy new code; see
+- No GitHub Actions involvement. The Deploy VPS workflow's `deploy-api` mode
+  stages a release and switches only the API (through
+  `api_release_switch.py`); it never moves a worker. See
   `docs/manual-vps-deploy.md`.
 - No cleanup of old release directories. Prune by hand after the rollback
   target is no longer needed.

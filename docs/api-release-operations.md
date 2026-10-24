@@ -1,10 +1,14 @@
 # API-only release operations (pinned release manager)
 
-This document describes the hardened existing API release manager. Its isolated
-unit tests and read-only checks were verified against the VPS API release
-`7518f22` before integration. **No new production cutover has been executed
-with this updated manager.** Do not run an apply action against production
-without separately reviewing and explicitly approving the target release.
+This document describes the API release manager,
+`deploy/api_release_switch.py`. Its isolated unit tests and read-only checks
+were first verified against the VPS API release `7518f22` before integration
+(historical). Since then it has been the production path for every API
+cutover, directly or through the Deploy VPS `deploy-api` mode; on 2026-10-25
+the API ran `445395f7`, switched with `activate` (`API_RELEASE_VERIFIED`,
+which also pins `api-verified`). Do not run an apply action against
+production without separately reviewing and explicitly approving the target
+release.
 
 ## Preconditions
 
@@ -12,7 +16,10 @@ without separately reviewing and explicitly approving the target release.
   migrations and trading workers remain unchanged.
 - Stage a complete detached release at
   /opt/tradingcenter/releases/<40-character-sha>/backend, including its own
-  executable Python and Uvicorn launchers and venv metadata.
+  executable Python and Uvicorn launchers and venv metadata, and lock it
+  (root-owned, `tc-release-lock`; `docs/worker-release-operations.md`
+  section 1) before activation. The switch tool itself checks completeness,
+  not ownership.
 - The current API must already run from the detached version recorded by
   /var/lib/tradingcenter-release/api-verified; its systemd override must match
   that exact version. Mismatches fail closed rather than adopting unknown state;
@@ -104,12 +111,16 @@ verified API release", and rerunning the same `adopt` command completes. The
 reverse order could leave the new `api-verified` paired with the stale pointer,
 which `rollback` would follow; that is why it is not used.
 
-**The 2026-10-22 case.** Inventory run 39838169618 showed the API running
+**The 2026-10-22 case (historical).** This deviation is resolved: PR #428
+added `adopt`, and every API switch since has gone through `activate`, which
+succeeds only when the drop-in matches `api-verified` and then re-pins it.
+The steps below are kept as the worked example of an `adopt`; do not rerun
+them with these SHAs. Inventory run 39838169618 showed the API running
 `b1bca989c04a40d380396437804fd5c6af38072d` (drop-in and MainPID cwd) while
 `api-verified=dd6b6f13569ce6f61eb5730ba3f57ce15e73d52b` (last verified by
 `deploy-api` run 39761493599) and `api-rollback-sha=e7c6c6e74e2f00ac0231e7b81c6c5be1a9f68839`.
-After this change is merged and `/opt/tradingcenter/app` is on that `main`
-commit, the operator runs, as root on the VPS from the app checkout:
+The procedure written for it then (as root on the VPS from the app checkout,
+on `main`):
 
 ~~~bash
 cd /opt/tradingcenter/app

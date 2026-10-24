@@ -1,26 +1,35 @@
 # OKX EEA X-Perps: FUTURES LONG/SHORT
 
-Status: **phase B is merged to `main` (PR #421). Phase C (futures PAPER
-execution engine) is merged to `main` (PR #424, merge commit `0f0ec8b7`,
-2026-10-22; CI green). Migration
-`107_futures_market_type_and_trading_permissions.sql` is applied on the VPS
-(verified by the read-only inventory run 39838169618, 2026-10-22); migration
-`108_futures_paper_execution.sql` was applied on the VPS on 2026-10-24 with
-the owner's approval (ledger `applied`, `--apply-explicit …
---acknowledge-legacy-ledger`), followed by 109 (P2) and, for P5, 110
-(`110_futures_protective_exits.sql`, ledger `applied` 2026-10-24 19:21). Since
-2026-10-24 ~20:40 the API, every worker, the Test-Robot units and the
-watchdog run `0163ccca` (P3–P6 and the PAPER ATR trail with `activation_r`),
-which contains the phase C code: its SPOT-side changes (free cash, SPOT
-filters, `apply_fill` against the locked cash) are in production, the
-futures engine has no caller and no futures rows exist. This was reported by
-the VPS session that applied and moved them (every active unit's cwd = its
-drop-in, `NRestarts=0`, no Traceback); the last read-only check after an
-`inventory` run was against `b305c845` (every unit then on `a154e01d`). Verified VPS state:
-`docs/multi-venue-inventory.md`.** Nothing in
-this document enables futures trading: every futures flag is off by default,
-no agent has a futures permission, agent decisions cannot produce a futures
-order, no systemd unit runs the futures worker, and LIVE stays locked.
+Status (2026-10-25): **phases A, B and C are done; phase D is partly done;
+phase E is not done.** Phase B is merged and deployed (PR #421). Phase C
+(futures PAPER execution engine) is merged (PR #424, merge commit
+`0f0ec8b7`, 2026-10-22) and deployed **without a caller**. Phase D so far:
+P7 OKX history tables and import script (PR #447, migration 111), P8a
+strategy venue identity and the futures-Champion guard (PR #448, migration
+112), P8b backtest fee per venue (PR #449) and P8c1 futures backtest engine
+(PR #450) are merged and deployed; P8c2 (futures validation, PR #451) is
+merged (`24c9a47c`, 2026-10-25) but not deployed or run. Phase E (UI, P9; futures worker systemd unit, P10) is
+not done.
+
+Migrations on the VPS, all with `--apply-explicit …
+--acknowledge-legacy-ledger` and the owner's approval: 107 (2026-10-22,
+verified by the read-only inventory run 39838169618), 108, 109 (P2), 110
+(P5, ledger `applied` 2026-10-24 19:21), 111 (P7) and 112 (P8a), all
+2026-10-24. There is no migration 113.
+
+Deployment: the workers and the watchdog run `c5e6802f`; the API and the
+Test-Robot units run `445395f7`. Both contain the phase C code: its
+SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
+cash) are in production, the futures engine has no caller and no futures
+rows exist. The futures worker (`python -m app.workers.futures_paper`) has
+no systemd unit and is not started. Every futures flag is off, no agent has
+a futures or SHORT permission, LIVE is off and no OKX history has been
+imported. Verified VPS state and history of earlier deploys (`a154e01d`,
+`0163ccca`, `a7810056`, `a97b58cb`): `docs/multi-venue-inventory.md`.**
+Nothing in this document enables futures trading: every futures flag is off
+by default, no agent has a futures permission, agent decisions cannot
+produce a futures order, no systemd unit runs the futures worker, and LIVE
+stays locked.
 
 This document is the contract for extending TradingCenter from long-only spot
 to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps. It is an
@@ -32,10 +41,17 @@ not a separate trading system.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
-| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421); migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
-| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Merged (PR #424, `0f0ec8b7`); migration 108 applied and the code deployed (2026-10-24, `a154e01d`); the worker has no systemd unit and the order entry has no caller |
-| D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
-| E | UI, regression tests, deployment plan | Not started |
+| B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Done: merged (PR #421) and deployed; migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
+| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `c5e6802f`/`445395f7`); the worker has no systemd unit and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
+| D | Research/backtest/walk-forward and learning for LONG/SHORT | Partly done: P7 OKX history tables and import (PR #447, migration 111 applied, **no data imported**), P8a strategy venue identity and futures-Champion guard (PR #448, migration 112 applied), P8b backtest fee per venue (PR #449), P8c1 futures backtest engine (PR #450) merged and deployed. P8c2 futures validation script (walk-forward, checkpoints, gate; PR #451) merged 2026-10-25 (`24c9a47c`), not deployed, never run. Open: futures learning |
+| E | UI, regression tests, deployment plan | Not done: UI (P9) and the futures worker systemd unit with watchdog (P10) |
+
+The P-numbers are the integration steps of `docs/multi-venue-inventory.md`
+(P1 `ExecutionContext`, PR #429; P2 venue identity, PR #438, migration 109;
+P3–P6 under phase C above; P7–P8 under phase D; P9–P10 under phase E; P11
+venue per agent, not merged). Phase statuses in the sections below that say
+"phase D" or "phase E" describe the scope each phase was planned with; the
+table above is the current state.
 
 Decisions approved with phase A (2026-10-22):
 
@@ -330,12 +346,13 @@ output is scrubbed for the credential values. It sends the explicit
 the default `Python-urllib` agent).
 
 The deploy checkout `/opt/tradingcenter/app` stays on `main`. The script is
-read from the branch with `git show` into a private temporary directory; the
-working tree is not touched:
+read with `git show` into a private temporary directory; the working tree is
+not touched. (Before PR #421 was merged the 2026-10-22 run read it from the
+feature branch `claude/adoring-pascal-q3ukwk`; since then it is on `main`.)
 
 ```bash
 cd /opt/tradingcenter/app
-git fetch origin claude/adoring-pascal-q3ukwk
+git fetch origin main
 install -d -m 700 /tmp/okx-xperp-verify
 git show FETCH_HEAD:backend/scripts/verify_okx_xperp_contracts.py \
   > /tmp/okx-xperp-verify/verify.py
@@ -355,8 +372,9 @@ funding; that must be confirmed against OKX's contract terms.
 
 ## What phase B does not do
 
-(Phase B scope as merged; phase C adds the items marked "phase C" below, see
-"Futures PAPER execution (phase C)".)
+(Historical: phase B scope as merged. Phase C has since added the items
+marked "phase C" below, see "Futures PAPER execution (phase C)"; phase D is
+partly done, see "Phases".)
 
 - No futures PAPER execution, margin accounting, liquidation simulation,
   funding accrual or futures Risk Guard (phase C).
@@ -396,9 +414,13 @@ unchanged and have no futures path.
   never opens or increases one.
 - No agent gets a futures permission; no automatic activation of anything.
 - No LIVE venue, no OKX order endpoint, no private write call.
-- No systemd unit for the worker (installing one is phase E).
-- No UI (phase E). No research, backtest, walk-forward or learning for
-  LONG/SHORT (phase D).
+- No systemd unit for the worker (installing one is phase E, P10; still not
+  done on 2026-10-25).
+- No UI (phase E, P9, not done). No research, backtest, walk-forward or
+  learning for LONG/SHORT in phase C itself; phase D has since added the OKX
+  history import (P7), strategy venue identity (P8a), backtest fees per venue
+  (P8b) and a futures backtest engine (P8c1); validation wiring (P8c2) and
+  futures learning are not merged.
 - No `trades` rows and no `agent_decisions` rows for futures (see "Migration
   108"); SPOT learning, replay and the Strategy Advisor do not see futures.
 
@@ -811,8 +833,9 @@ are open, the stop-loss/take-profit monitor (P5) and then the liquidation
 monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
 says, so an open position is never left unmonitored. The two steps are
 isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. **No systemd unit
-is installed in phase C** (phase E); an open position is monitored only while
-someone runs this worker.
+is installed** (phase E, P10; none exists and the worker is not started as of
+2026-10-25); an open position is monitored only while someone runs this
+worker.
 
 ### Reconciliation
 
@@ -835,7 +858,8 @@ when there are discrepancies. It never writes, repairs or resets. Kinds:
 ### Migration 108
 
 `backend/postgres/migrations/108_futures_paper_execution.sql`, additive; every
-existing row satisfies every new CHECK as it is. Not applied on the VPS.
+existing row satisfies every new CHECK as it is. Applied on the VPS on
+2026-10-24 with the owner's approval (ledger `applied`).
 
 | Table | Change |
 | --- | --- |
@@ -857,7 +881,7 @@ Decisions:
 - Position episodes for futures are `FUTURES`, venue `okx`, with the
   instrument id; futures orders and fills use `exchange = 'paper_futures'`.
 
-Apply on the VPS only with the ledger-safe command (`docs/migration-ledger-legacy.md`):
+It was applied with the ledger-safe command (`docs/migration-ledger-legacy.md`):
 
 ```bash
 --apply-explicit 108_futures_paper_execution.sql --acknowledge-legacy-ledger
@@ -874,9 +898,10 @@ additive; every existing row satisfies every new CHECK as it is.
 | `execution_orders` | `origin` also `protective_exit` (FUTURES, reduce-only); `decision_id` nullable for FUTURES `liquidation` and `protective_exit`. |
 | `execution_fills` | Same `origin` and `decision_id` rules; `futures_market_snapshot_id` (FK `futures_market_snapshots`, FUTURES only). |
 
-Apply on the VPS only with
+Applied on the VPS on 2026-10-24 19:21 (ledger `applied`) with the owner's
+approval and
 `--apply-explicit 110_futures_protective_exits.sql --acknowledge-legacy-ledger`,
-after the owner's approval and before the futures engine gets a caller.
+before the futures engine has a caller (it still has none).
 
 ### Futures PAPER settings
 
@@ -903,7 +928,8 @@ by this change. Validated at startup (`Settings._validate_paper_futures_executio
 
 Enabling the flag does not let any agent trade futures: that also needs an
 operator permission (`--operator-approved`), verified fees, a verified
-funding model and settle currency, and a caller, which phase C does not have.
+funding model and settle currency, and a caller, which phase C does not have
+(still none on 2026-10-25).
 
 ### Limitations vs real OKX
 
@@ -941,7 +967,18 @@ reuses the same contract math but is not the PAPER engine: it fills at the
 signal candle's close with adverse slippage (no order book), decides
 stop-loss, take-profit and liquidation on mark candles, loses the isolated
 margin on liquidation and reports in the price currency without settlement
-FX.
+FX (`assumptions.settlement_fx = not_applied`; the X-Perps settlement is
+USDC, which is not USD). The engine reads no database; wiring it into
+candidate validation, walk-forward and checkpoints is P8c2 (PR #451,
+merged 2026-10-25, a manual script, not deployed or run), and no OKX history has been imported (P7 import is the owner's
+decision per run), so no real OKX futures backtest has run.
+
+Since P8a (migration 112) every strategy version carries a venue and market
+type, and the Promotion Gate and a `champion_history` trigger refuse a
+futures Champion (`futures_champion_requires_owner_decision`) and a Champion
+of another venue or market type (`champion_market_mismatch`)
+(`docs/architecture.md`, Promotion Gate v2; `docs/multi-venue-inventory.md`,
+"Börs och marknadstyp på strategier (P8a)").
 
 ## Future LIVE design (documented, not activated)
 
