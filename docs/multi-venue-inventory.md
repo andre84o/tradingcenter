@@ -1039,6 +1039,18 @@ kör den. Ägarens beslut 2026-10-24:
   som Kraken-research; kontrakt är hela lotter, så för lite kapital syns som
   `size_below_minimum` och ger inga affärer). Test-Robot och Research Hub
   kopplas i en senare PR.
+- **Kortare futures-fönster** (ägarens beslut 2026-10-25): OKX publicerar
+  funding bara cirka 3 månader bakåt (tidigaste i dag cirka 2026-07-20), så
+  produktionens fönster (365 dagars träning, 90 dagars test, 4 fönster) ger
+  inget fönster på futures-historiken. `--test-days` (7 till
+  research-inställningen, alltså bara kortare) och `--anchor test_start`
+  gäller en körning (`futures_walk_forward_settings`). Träning, purge (1440
+  minuter), embargo (7 dagar) och challenger-grinden (minst 4 fönster, 10
+  affärer och så vidare) är oförändrade. Torrkörningen visar
+  `windows_planned`, och resultatet och checkpoint-fingeravtrycket bär
+  inställningarna (`walk_forward_settings`). Med embargot oförändrat ger 16
+  testdagar 4 fönster mellan 2026-07-21 och 2026-10-24; 21 testdagar ger bara
+  3.
 
 Motorn fick i P8c2 maximal hålltid (`max_hold_minutes`, stängning vid
 första candle-stängningen på eller efter gränsen) och `require_stop_loss`,

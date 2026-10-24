@@ -95,6 +95,62 @@ class FuturesValidationRefused(ValueError):
         self.detail = detail
 
 
+MIN_FUTURES_TEST_DAYS = 7
+WALK_FORWARD_ANCHORS = ("train", "test_start")
+
+
+def futures_walk_forward_settings(
+    settings: Any, *, test_days: int | None = None, anchor: str | None = None
+) -> Any:
+    """Settings for one futures validation with shorter test windows.
+
+    OKX futures history is short (funding is published ~3 months back), so
+    the owner allowed (2026-10-25) shorter test windows and the
+    ``test_start`` anchor for futures validation only. Only the test length
+    and the anchor change: train, purge, embargo and the challenger gate
+    (windows, trades, drawdown, returns) stay the research settings. The
+    test length can only shorten, never lengthen; the values enter the
+    checkpoint fingerprint through the settings.
+    """
+    updates: dict[str, Any] = {}
+    if test_days is not None:
+        if not MIN_FUTURES_TEST_DAYS <= int(test_days) <= int(
+            settings.research_walk_forward_test_days
+        ):
+            raise FuturesValidationRefused(
+                "test_days_out_of_range",
+                f"{MIN_FUTURES_TEST_DAYS}..{settings.research_walk_forward_test_days}",
+            )
+        updates["research_walk_forward_test_days"] = int(test_days)
+    if anchor is not None:
+        if anchor not in WALK_FORWARD_ANCHORS:
+            raise FuturesValidationRefused("anchor_invalid", anchor)
+        updates["research_walk_forward_anchor"] = anchor
+    return settings.model_copy(update=updates) if updates else settings
+
+
+def walk_forward_settings_report(settings: Any) -> dict[str, Any]:
+    return {
+        "train_days": settings.research_walk_forward_train_days,
+        "test_days": settings.research_walk_forward_test_days,
+        "purge_minutes": settings.research_walk_forward_purge_minutes,
+        "embargo_days": settings.research_walk_forward_embargo_days,
+        "anchor": settings.research_walk_forward_anchor,
+    }
+
+
+def futures_windows(settings: Any, *, start: datetime, end: datetime) -> list:
+    return build_walk_forward_windows(
+        evaluation_start=start,
+        evaluation_end=end,
+        train_days=settings.research_walk_forward_train_days,
+        test_days=settings.research_walk_forward_test_days,
+        purge_minutes=settings.research_walk_forward_purge_minutes,
+        embargo_minutes=settings.research_walk_forward_embargo_days * 24 * 60,
+        anchor=settings.research_walk_forward_anchor,
+    )
+
+
 def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
     """What a futures validation of this candidate runs, or a refusal."""
     genome = candidate.get("genome") or {}
@@ -384,15 +440,7 @@ async def validate_futures_candidate(
                 candidate_id=candidate_id, validation_fingerprint=fingerprint,
             )
         )
-    windows = build_walk_forward_windows(
-        evaluation_start=start,
-        evaluation_end=end,
-        train_days=settings.research_walk_forward_train_days,
-        test_days=settings.research_walk_forward_test_days,
-        purge_minutes=settings.research_walk_forward_purge_minutes,
-        embargo_minutes=settings.research_walk_forward_embargo_days * 24 * 60,
-        anchor=settings.research_walk_forward_anchor,
-    )
+    windows = futures_windows(settings, start=start, end=end)
     if not windows:
         raise FuturesValidationRefused("no_walk_forward_windows")
     signals, signal_counts = futures_signals(
@@ -473,6 +521,7 @@ async def validate_futures_candidate(
         # little capital shows as size_below_minimum rejections.
         "initial_capital": str(initial_capital),
         "period": {"start": start.isoformat(), "end": end.isoformat()},
+        "walk_forward_settings": walk_forward_settings_report(settings),
         "contract": contract,
         "costs": {
             "fee_bps": str(config.fee_bps),
