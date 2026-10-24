@@ -164,3 +164,11 @@ class CapabilityRepairRunAuthorizeRequest(BaseModel):
     job_id: UUID
     manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     phase: str = Field(pattern=r"^(start|publish)$")
+
+
+class ChallengerPromotionRequest(BaseModel):
+    """Strategy Lab "Befordra till Challenger": the operator's motivation and
+    the evidence fingerprint of the preview they approved."""
+
+    motivation: str = Field(min_length=10, max_length=2000)
+    evidence_fingerprint: str = Field(min_length=64, max_length=64)

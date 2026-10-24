@@ -571,6 +571,41 @@ def _experiment_row(
     }
 
 
+def _promotion_view(
+    candidate: dict[str, Any] | None,
+    *,
+    hub_batches: list[dict[str, Any]] | None,
+    queue_entries: list[dict[str, Any]] | None,
+    compatible: bool | None,
+    paper_reasons: list[str],
+) -> dict[str, Any] | None:
+    from app.services.full_candidate_validation import (
+        active_full_validation,
+        candidate_batches,
+        full_validation_refusals,
+    )
+
+    if candidate is None:
+        return None
+    candidate_id = str(candidate["id"])
+    active = active_full_validation(queue_entries or [], candidate_id)
+    refusals = full_validation_refusals(
+        candidate=candidate,
+        batches=candidate_batches(hub_batches or [], candidate_id),
+        entries=queue_entries or [],
+        paper_compatibility=None if compatible is None else (bool(compatible), [
+            r.removeprefix("paper_incompatible:") for r in paper_reasons
+        ]),
+    )
+    return {
+        "full_validation_offered": not refusals,
+        "full_validation_refusals": refusals,
+        "full_validation_entry": (
+            {"id": active["id"], "status": active["status"]} if active else None
+        ),
+    }
+
+
 def hub_batch_verdict(summary: dict[str, Any]) -> dict[str, Any]:
     """The Research Hub outcome of one validation batch as Strategy Lab
     shows it: the development blocks' evidence class from the batch's own
@@ -599,6 +634,7 @@ def build_strategy(
     windows: dict[str, list[dict[str, Any]]],
     queue_jobs: list[dict[str, Any]] | None,
     hub_batches: list[dict[str, Any]] | None = None,
+    queue_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """One Strategy Lab entry: identity, origin, runs, status, Hub links.
 
@@ -676,6 +712,9 @@ def build_strategy(
         "origin": classify_origin(candidate, research_source=rs or None),
         "validation": {
             "final_status": _text(summary.get("final_status")),
+            # Set by a full candidate validation (full_candidate_validation):
+            # e.g. that the holdout years were already seen.
+            "validation_context": _dict(summary.get("validation_context")) or None,
             "rejection_reason": _text(summary.get("rejection_reason")),
             "failed_challenger_checks": [
                 str(c) for c in summary.get("failed_challenger_checks") or [] if c
@@ -700,6 +739,13 @@ def build_strategy(
             "symbols": symbols,
             "runs": runs,
         },
+        # Research Hub → full candidate validation → Challenger: whether
+        # "Kör full validering" is offered and why not (the API re-checks).
+        "promotion": _promotion_view(
+            candidate, hub_batches=hub_batches, queue_entries=queue_entries,
+            compatible=reusability.get("paper_runtime_compatible"),
+            paper_reasons=[r for r in reusability.get("reasons") or [] if r.startswith("paper_incompatible:")],
+        ),
         "research_hub": {
             "available": queue_jobs is not None,
             "profile": profile,
@@ -725,6 +771,7 @@ def strategy_lab_page(
     limit: int,
     offset: int,
     hub_batches: list[dict[str, Any]] | None = None,
+    queue_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble ``get_strategy_lab_page`` rows into Strategy Lab entries,
     in the repository's page order. ``hub_batches`` are
@@ -761,6 +808,7 @@ def strategy_lab_page(
                 windows=windows,
                 queue_jobs=queue_jobs,
                 hub_batches=hub_batches,
+                queue_entries=queue_entries,
             )
         )
     total = int(raw.get("total") or 0)

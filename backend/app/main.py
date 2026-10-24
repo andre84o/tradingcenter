@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import logging
 import math
 import re
@@ -50,6 +51,7 @@ from app.domain.research import (
     ResearchExplainRequest,
     ResearchHubCardRequest,
     ResearchQueueAddRequest,
+    ChallengerPromotionRequest,
     StrategyLabRejectRequest,
     ResearchExperimentStatus,
     ResearchExperimentType,
@@ -147,6 +149,7 @@ from app.services.research_queue import (
     Queue as ResearchQueue,
     QueueEntryNotFound,
     QueueError,
+    now_iso,
 )
 from app.services.research_test_profiles import (
     PROFILES_VERSION,
@@ -2643,7 +2646,8 @@ async def research_strategies(
         except Exception:
             hub_batches = None
     page = strategy_lab_page(
-        raw, queue_jobs=jobs, limit=limit, offset=offset, hub_batches=hub_batches
+        raw, queue_jobs=jobs, limit=limit, offset=offset, hub_batches=hub_batches,
+        queue_entries=(queue_payload or {}).get("entries") or [],
     )
     await _add_strategy_deletions(page["strategies"], queue_payload)
     return page
@@ -2730,6 +2734,169 @@ async def research_strategy_delete(
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Strategy delete unavailable") from exc
     return deleted_response(RESOURCE_STRATEGY_CANDIDATE, str(candidate_id))
+
+
+# Research Hub → full candidate validation → Challenger (operator decisions
+# 2026-10-24; app.services.full_candidate_validation). The API only queues a
+# validation and calls the existing operator Challenger path; the Test-Robot
+# runs the validation, and no gate is lowered.
+
+
+def _challenger_approver(settings, user: dict) -> None:
+    if not settings.challenger_approver_email_list:
+        raise HTTPException(
+            status_code=403,
+            detail="No Challenger approver is configured (CHALLENGER_APPROVER_EMAILS)",
+        )
+    if not strategy_lab_approver_allowed(user, settings.challenger_approver_email_list):
+        raise HTTPException(status_code=403, detail="Not allowed to promote strategies")
+
+
+async def _strategy_candidate_row(settings, candidate_id: UUID) -> dict:
+    from app.services.research_repository import PostgresResearchRepository
+
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Promotion needs PostgreSQL")
+    row = await PostgresResearchRepository(
+        database_url=settings.database_url
+    ).get_strategy_candidate(candidate_id=candidate_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Strategy not found")
+    return row
+
+
+def _promotion_fingerprint(row: dict) -> str:
+    """What the operator saw: status and validation of the candidate."""
+    payload = {
+        "id": str(row["id"]),
+        "status": row.get("status"),
+        "updated_at": str(row.get("updated_at")),
+        "validation_summary": row.get("validation_summary"),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+
+
+@protected_api.post("/research/strategies/{candidate_id}/full-validation")
+async def research_strategy_full_validation(
+    candidate_id: UUID,
+    user=Depends(require_authenticated_user),
+):
+    """"Kör full validering": queue one full candidate validation of a
+    strategy whose newest Research Hub generation passed on BTC/USD and
+    ETH/USD. Only queues; the Test-Robot runs it (409 with the reasons
+    when it is not offered)."""
+    from app.services.full_candidate_validation import (
+        candidate_batches,
+        full_validation_entry,
+        full_validation_refusals,
+    )
+    from app.services.paper_activation import paper_runtime_compatibility
+    from app.services.research_hub_queue import add_full_validation
+
+    settings = get_settings()
+    _challenger_approver(settings, user)
+    row = await _strategy_candidate_row(settings, candidate_id)
+    queue = _research_queue(settings)
+    try:
+        payload = queue.load()
+        summaries = [batch_summary(entries) for entries in batch_entries(payload).values()]
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
+    batches = candidate_batches(summaries, str(candidate_id))
+    genome = row.get("genome") if isinstance(row.get("genome"), dict) else {}
+    refusals = full_validation_refusals(
+        candidate=row,
+        batches=batches,
+        entries=payload.get("entries") or [],
+        paper_compatibility=paper_runtime_compatibility(
+            genome=genome, strategy_type=str(row.get("strategy_type") or "")
+        ) if genome else (False, ["no_genome_snapshot"]),
+    )
+    if refusals:
+        raise HTTPException(status_code=409, detail={"refusals": refusals})
+    entry = full_validation_entry(
+        candidate_id=str(candidate_id),
+        batches=batches,
+        existing_ids={e["id"] for e in payload.get("entries") or []},
+        start=settings.research_validation_start_date,
+        end=settings.research_validation_end_date,
+        requested_by=str(user.get("email") or user.get("id")),
+        now=now_iso(),
+    )
+    try:
+        added = add_full_validation(queue, entry)
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
+    return {"entry": added, "queued_by": "next research orchestrator run"}
+
+
+@protected_api.get("/research/strategies/{candidate_id}/challenger-preview")
+async def research_strategy_challenger_preview(
+    candidate_id: UUID,
+    user=Depends(require_authenticated_user),
+):
+    """Read-only: whether the strategy may be promoted to Challenger now
+    (``manual_promotion_refusals``), its validation context and the
+    evidence fingerprint the promotion must repeat."""
+    from app.services.operator_manual_challenger import (
+        OperatorManualChallengerError,
+        PostgresOperatorManualChallengerService,
+    )
+
+    settings = get_settings()
+    row = await _strategy_candidate_row(settings, candidate_id)
+    try:
+        plan = await PostgresOperatorManualChallengerService(
+            database_url=settings.database_url
+        ).plan(candidate_id=candidate_id)
+    except OperatorManualChallengerError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    summary = row.get("validation_summary") if isinstance(row.get("validation_summary"), dict) else {}
+    return {
+        **plan,
+        "validation_context": summary.get("validation_context"),
+        "evidence_fingerprint": _promotion_fingerprint(row),
+        "can_promote": strategy_lab_approver_allowed(user, settings.challenger_approver_email_list),
+    }
+
+
+@protected_api.post("/research/strategies/{candidate_id}/promote-challenger")
+async def research_strategy_promote_challenger(
+    candidate_id: UUID,
+    request: ChallengerPromotionRequest,
+    user=Depends(require_authenticated_user),
+):
+    """"Befordra till Challenger": the existing operator path
+    (``operator_manual_challenger``) for exactly the preview the operator
+    approved (409 when the candidate changed or is refused)."""
+    from app.services.operator_manual_challenger import (
+        OperatorManualChallengerError,
+        PostgresOperatorManualChallengerService,
+    )
+
+    settings = get_settings()
+    _challenger_approver(settings, user)
+    row = await _strategy_candidate_row(settings, candidate_id)
+    if _promotion_fingerprint(row) != request.evidence_fingerprint:
+        raise HTTPException(status_code=409, detail="The strategy changed since the preview")
+    service = PostgresOperatorManualChallengerService(database_url=settings.database_url)
+    plan = await service.plan(candidate_id=candidate_id)
+    if not plan["allowed"]:
+        raise HTTPException(status_code=409, detail={"refusals": plan["refusals"]})
+    try:
+        result = await service.promote(
+            candidate_id=candidate_id,
+            operator_id=str(user.get("email") or user.get("id")),
+            motivation=request.motivation,
+            operator_approved=True,
+        )
+    except OperatorManualChallengerError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"promoted": True, "result": result}
 
 
 @protected_api.post("/research/explain")

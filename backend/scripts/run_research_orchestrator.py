@@ -345,6 +345,7 @@ def entry_environment(
     env.pop(OVERRIDES_ENV, None)
     # Set per entry by run_entry; never inherited either.
     env.pop(RUN_SUMMARY_ENV, None)
+    env.pop(VALIDATION_CONTEXT_ENV, None)
     # A 1m entry validates with its profile's short walk-forward windows
     # (research_test_profiles.ONE_MINUTE_WALK_FORWARD); every other entry
     # keeps the runtime settings.
@@ -362,6 +363,14 @@ OVERRIDES_ENV = "RESEARCH_PARAMETER_OVERRIDES"
 # The entry's own validation result (run_breakout_trend_candidates):
 RUN_SUMMARY_ENV = "RESEARCH_RUN_SUMMARY_FILE"
 RUN_SUMMARY_NAME = "validation_summary"
+# A full candidate validation (app.services.full_candidate_validation)
+# writes the candidate row and passes its context to the runner.
+FULL_VALIDATION_KIND = "candidate_validation"
+VALIDATION_CONTEXT_ENV = "RESEARCH_VALIDATION_CONTEXT"
+
+
+def is_full_validation(entry: dict[str, Any]) -> bool:
+    return entry.get("kind") == FULL_VALIDATION_KIND
 WALK_FORWARD_ENV = {
     "train_days": "RESEARCH_WALK_FORWARD_TRAIN_DAYS",
     "test_days": "RESEARCH_WALK_FORWARD_TEST_DAYS",
@@ -1315,6 +1324,12 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
         entry["strategy_family"], entry["spec_version"], entry.get("parameter_overrides")
     )
     check_profile_timeframe(entry, runner)
+    if is_full_validation(entry) and str(runner.get("candidate_id")) != str(entry.get("candidate_id")):
+        # The tested version must resolve to exactly the requested candidate.
+        raise QueueError(
+            f"entry {entry['id']}: resolves to candidate {runner.get('candidate_id')}, "
+            f"not the requested {entry.get('candidate_id')}"
+        )
     env = entry_environment(entry, runner)
     # Fail-soft: without the candles for the period there is nothing to
     # validate; record why and let the run continue with the next entry.
@@ -1336,9 +1351,14 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
     run_dir.mkdir(parents=True, exist_ok=True)
     for name in ("validate", "report", "diagnose", "persist", RUN_SUMMARY_NAME):
         (run_dir / f"{name}.json").unlink(missing_ok=True)
-    # The runner keeps this entry's validation in the run directory, never
-    # on the candidate row (run_breakout_trend_candidates.RUN_SUMMARY_ENV).
-    env[RUN_SUMMARY_ENV] = str(run_dir / f"{RUN_SUMMARY_NAME}.json")
+    if is_full_validation(entry):
+        # The one Test-Robot run that writes the candidate row: no run
+        # summary file; its context goes into the candidate's summary.
+        env[VALIDATION_CONTEXT_ENV] = json.dumps(entry.get("validation_context") or {}, sort_keys=True)
+    else:
+        # The runner keeps this entry's validation in the run directory,
+        # never on the candidate row (run_breakout_trend_candidates.RUN_SUMMARY_ENV).
+        env[RUN_SUMMARY_ENV] = str(run_dir / f"{RUN_SUMMARY_NAME}.json")
     queue.update_entry(
         entry["id"],
         {
@@ -1376,6 +1396,12 @@ def run_entry(queue: Queue, entry: dict[str, Any], output_dir: Path) -> dict[str
             )
     changes = outcome_from_outputs(entry, runner, run_dir, costs=_costs())
     changes["current_step"] = None
+    if is_full_validation(entry):
+        # Not a research step: no Knowledge Bank verdict and no AI change;
+        # the operator decides on promotion in Strategy Lab.
+        changes["proposed_verdict"] = None
+        changes["verdict_not_proposed_reason"] = "full candidate validation"
+        return queue.update_entry(entry["id"], changes)
     proposal = ai_proposal_for(entry, runner, changes, run_dir)
     if proposal is not None:
         changes["ai_proposal"] = proposal

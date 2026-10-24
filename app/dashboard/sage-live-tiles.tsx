@@ -24,6 +24,11 @@ import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
+  challengerPreviewPath,
+  challengerStep,
+  fullValidationPath,
+  promoteChallengerPath,
+  type ChallengerPreview,
   hubLink,
   hubOutcomes,
   hubOutcomeTone,
@@ -1014,7 +1019,194 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
       }
     >
       <LabStrategyDetail s={s} />
+      <ChallengerPath s={s} apiUrl={apiUrl} getToken={getToken} onChanged={onDeleted} />
     </Expandable>
+  );
+}
+
+async function labPost(url: string, token: string, body?: unknown): Promise<unknown> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = json?.detail;
+    throw new Error(
+      detail && typeof detail === "object" && Array.isArray(detail.refusals)
+        ? detail.refusals.join(", ")
+        : detail
+          ? String(detail)
+          : `HTTP ${res.status}`,
+    );
+  }
+  return json;
+}
+
+/**
+ * "Vägen till Challenger" (operator decisions 2026-10-24): a strategy that
+ * passed in the Research Hub on BTC/USD and ETH/USD gets "Kör full
+ * validering" (it only queues; the Test-Robot runs it); a validated one a
+ * preview and "Befordra till Challenger" (the existing operator path, only
+ * CHALLENGER_APPROVER_EMAILS). The backend re-checks everything.
+ */
+function ChallengerPath({
+  s,
+  apiUrl,
+  getToken,
+  onChanged,
+}: {
+  s: LabStrategy;
+  apiUrl: string;
+  getToken: () => Promise<string>;
+  onChanged: () => void;
+}) {
+  const t = useT();
+  const cp = t.lab.strategy.challengerPath;
+  const short = t.lab.strategy.hubOutcome.short as Record<string, string>;
+  const step = challengerStep(s);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ChallengerPreview | null>(null);
+  const [motivation, setMotivation] = useState("");
+  if (step === "none" || s.candidate_id === null) return null;
+  const id = s.candidate_id;
+
+  const reasonText = (code: string) => {
+    const known = (cp.reasons as Record<string, string>)[code];
+    if (known) return known;
+    const symbol = /^(btc|eth)_usd_(.+)$/.exec(code);
+    if (symbol) return `${symbol[1].toUpperCase()}/USD: ${short[symbol[2]] ?? humanize(symbol[2])}`;
+    return humanize(code);
+  };
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await work();
+    } catch (err) {
+      setMessage(fill(cp.error, { error: err instanceof Error ? err.message : String(err) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 rounded-xl border p-3" style={{ borderColor: BORDER, background: SURFACE }}>
+      <Label>{cp.title}</Label>
+      <p className="mb-2 text-xs text-slate-600">{cp.intro}</p>
+      {step === "challenger" && <p className="text-sm text-slate-700">{cp.isChallenger}</p>}
+      {step === "queued" && s.promotion?.full_validation_entry && (
+        <p className="text-sm text-slate-700">
+          {fill(cp.queued, {
+            status: s.promotion.full_validation_entry.status,
+            entry: s.promotion.full_validation_entry.id,
+          })}
+        </p>
+      )}
+      {step === "offered" && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              const res = (await labPost(`${apiUrl}${fullValidationPath(id)}`, await getToken())) as {
+                entry: { id: string };
+              };
+              setMessage(fill(cp.queuedNow, { entry: res.entry.id }));
+              onChanged();
+            })
+          }
+          className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+          style={{ background: ACCENT }}
+        >
+          {busy ? cp.running : cp.runFull}
+        </button>
+      )}
+      {step === "refused" && (
+        <div className="text-xs text-slate-600">
+          <p>{cp.notOffered}</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {(s.promotion?.full_validation_refusals ?? []).map((code) => (
+              <li key={code} title={code}>{reasonText(code)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {step === "promote" && (
+        <div className="space-y-2 text-sm text-slate-700">
+          {!preview && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  setPreview(await apiGet<ChallengerPreview>(apiUrl, challengerPreviewPath(id), await getToken(), true));
+                })
+              }
+              className="rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-black/[0.03] disabled:opacity-60"
+              style={{ borderColor: BORDER }}
+            >
+              {busy ? cp.previewing : cp.preview}
+            </button>
+          )}
+          {preview && (
+            <>
+              {preview.allowed ? (
+                <p>{fill(cp.allowed, { symbols: preview.qualifying_symbols.join(", ") || "—" })}</p>
+              ) : (
+                <div className="text-xs">
+                  <p>{cp.refused}</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                    {preview.refusals.map((code) => (
+                      <li key={code} title={code}>{reasonText(code)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(preview.validation_context?.holdout_independent === false ||
+                s.validation.validation_context?.holdout_independent === false) && (
+                <p className="text-xs text-slate-600">{cp.holdout}</p>
+              )}
+              {preview.allowed && !preview.can_promote && <p className="text-xs text-slate-600">{cp.notApprover}</p>}
+              {preview.allowed && preview.can_promote && (
+                <div className="flex flex-col gap-2">
+                  <textarea
+                    value={motivation}
+                    onChange={(e) => setMotivation(e.target.value)}
+                    placeholder={cp.motivation}
+                    rows={2}
+                    className="w-full rounded-lg border bg-white px-2.5 py-1.5 text-sm"
+                    style={{ borderColor: BORDER }}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || motivation.trim().length < 10}
+                    onClick={() =>
+                      void run(async () => {
+                        await labPost(`${apiUrl}${promoteChallengerPath(id)}`, await getToken(), {
+                          motivation: motivation.trim(),
+                          evidence_fingerprint: preview.evidence_fingerprint,
+                        });
+                        setMessage(cp.promoted);
+                        setPreview(null);
+                        onChanged();
+                      })
+                    }
+                    className="self-start rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                    style={{ background: ACCENT }}
+                  >
+                    {busy ? cp.promoting : cp.promote}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {message && <p className="mt-2 text-xs text-slate-700">{message}</p>}
+    </div>
   );
 }
 
