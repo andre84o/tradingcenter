@@ -154,7 +154,7 @@ def test_strategies_endpoint_groups_and_links_hub(monkeypatch) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert repository.calls == [{"include_untested": False, "limit": 5, "offset": 10, "archived": False,
-                                  "without_strategy": False}]
+                                  "without_strategy": False, "candidate_ids": None}]
     assert payload["version"] == "strategy-lab-v1"
     assert payload["research_hub_available"] is True
     [strategy] = payload["strategies"]
@@ -361,3 +361,41 @@ def test_strategy_ideas_lists_untested_candidates_with_source_and_reason(monkeyp
 async def _no_deletions(strategies, queue_payload):
     for strategy in strategies:
         strategy["deletion"] = {"allowed": True, "reason": None}
+
+
+def test_passed_view_lists_only_ranked_strategies(monkeypatch) -> None:
+    repository = FakeRepository()
+    ranking = {str(CANDIDATE_ID): {"min_window_sharpe": 0.8, "trade_count": 64, "generation": 1}}
+    monkeypatch.setattr(main_module, "passed_ranking", lambda batches: ranking)
+    client = _client(monkeypatch, repository, FakeQueue(_queue_payload()))
+    try:
+        response = client.get("/v1/research/strategies", params={"passed": "true", "limit": 5})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    # Read whole (it is short), then sorted and paged by the API.
+    assert repository.calls[0]["candidate_ids"] == [str(CANDIDATE_ID)]
+    assert repository.calls[0]["limit"] == 100 and repository.calls[0]["offset"] == 0
+    assert payload["total"] == 1 and payload["has_more"] is False
+    assert payload["strategies"][0]["passed"] == ranking[str(CANDIDATE_ID)]
+
+
+def test_passed_view_is_empty_without_a_passing_strategy_and_fails_closed_without_queue(monkeypatch) -> None:
+    repository = FakeRepository()
+    monkeypatch.setattr(main_module, "passed_ranking", lambda batches: {})
+    client = _client(monkeypatch, repository, FakeQueue(_queue_payload()))
+    try:
+        empty = client.get("/v1/research/strategies", params={"passed": "true"})
+    finally:
+        app.dependency_overrides.clear()
+    assert empty.status_code == 200 and empty.json()["strategies"] == [] and empty.json()["total"] == 0
+    assert repository.calls == []  # nothing to read
+
+    client = _client(monkeypatch, FakeRepository(), FakeQueue(fail=True))
+    try:
+        unreadable = client.get("/v1/research/strategies", params={"passed": "true"})
+    finally:
+        app.dependency_overrides.clear()
+    assert unreadable.status_code == 503

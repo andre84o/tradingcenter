@@ -329,7 +329,12 @@ from app.services.research_repository import (
 from app.services.research_results_repository import (
     ResearchResultsRepositoryError,
 )
-from app.services.strategy_lab import hub_batch_verdict, strategy_lab_page
+from app.services.strategy_lab import (
+    hub_batch_verdict,
+    passed_order,
+    passed_ranking,
+    strategy_lab_page,
+)
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -2602,9 +2607,14 @@ async def research_strategies(
     offset: int = 0,
     archived: bool = False,
     without_strategy: bool = False,
+    passed: bool = False,
 ):
     """Strategy Lab: one entry per strategy (candidate) with its origin,
     every saved test run, its reusability status and its Research Hub tests.
+
+    ``passed``: "Klarar kraven (BTC + ETH)", only strategies whose newest
+    Research Hub generation passed on both symbols (``passed_ranking``),
+    ordered by the weaker symbol's development window Sharpe.
 
     Read-only. Server-paginated by strategy; one request returns every run
     and window of the page (no per-run requests). The Test-Robot queue is
@@ -2623,19 +2633,6 @@ async def research_strategies(
         )
     repository = _require_research_results_repository()
     try:
-        raw = await repository.get_strategy_lab_page(
-            include_untested=include_untested,
-            limit=limit,
-            offset=offset,
-            archived=archived,
-            without_strategy=without_strategy,
-        )
-    except ResearchResultsRepositoryError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Strategy Lab unavailable",
-        ) from exc
-    try:
         queue_payload = _research_queue(get_settings()).load()
         jobs = queue_jobs(queue_payload)
     except Exception:
@@ -2649,10 +2646,38 @@ async def research_strategies(
             ]
         except Exception:
             hub_batches = None
+    ranking = None
+    if passed:
+        if hub_batches is None:
+            # Without the queue nobody can say what passed: fail closed.
+            raise HTTPException(status_code=503, detail="Research queue unavailable")
+        ranking = passed_ranking(hub_batches)
+    try:
+        raw = await repository.get_strategy_lab_page(
+            include_untested=include_untested,
+            # "Klarar kraven" is short: read it whole, then sort and page here.
+            limit=100 if passed else limit,
+            offset=0 if passed else offset,
+            archived=archived,
+            without_strategy=without_strategy,
+            candidate_ids=sorted(ranking) if passed else None,
+        ) if not passed or ranking else {"identities": [], "total": 0}
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Strategy Lab unavailable",
+        ) from exc
     page = strategy_lab_page(
         raw, queue_jobs=jobs, limit=limit, offset=offset, hub_batches=hub_batches,
         queue_entries=(queue_payload or {}).get("entries") or [],
     )
+    if ranking is not None:
+        ordered = passed_order(page["strategies"], ranking)
+        page.update(
+            total=len(ordered),
+            has_more=offset + limit < len(ordered),
+            strategies=ordered[offset:offset + limit],
+        )
     await _add_strategy_deletions(page["strategies"], queue_payload)
     return page
 

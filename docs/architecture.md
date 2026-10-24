@@ -2651,6 +2651,22 @@ and are shown in a collapsed group "Körningar utan strategi" below the
 library, loaded when opened. They cannot be archived or deleted (no
 candidate); they are history.
 
+**"Klarar kraven (BTC + ETH)" (2026-10-25).** A library tab that lists only
+strategies whose newest Research Hub generation finished and passed on
+BTC/USD **and** ETH/USD (`strategy_lab.passed_ranking`, the same rule as
+"Kör full validering"; archived strategies excluded), via
+`GET /v1/research/strategies?passed=true`. Order: the weaker symbol's
+development-block window Sharpe high to low (so one strong market cannot
+hide a weak one; unknown last), then the trades of both symbols, then the
+newest test (`passed_order`); each entry carries `passed`
+(`min_window_sharpe`, `trade_count`, `generation`) and the card shows it.
+The figures come from `hub_batch_verdict`, which now also returns the
+development aggregate's `window_sharpe` and `trade_count`, never the
+holdout. The list is read whole (`get_strategy_lab_page(candidate_ids=…)`,
+at most 100) and sorted and paged in the API; without a readable queue it
+answers 503 instead of an empty list. It is a ranking only: no PAPER,
+promotion or Challenger decision is derived from it.
+
 **Research Hub to Challenger (2026-10-24).** Operator decisions of
 2026-10-24 (`app/services/full_candidate_validation.py`, Strategy Lab
 "Vägen till Challenger"):

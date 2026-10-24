@@ -234,3 +234,9 @@ test("paperOnlyBlockers: only PAPER stops full validation", () => {
     "Ej körbar i PAPER: x",
   );
 });
+
+
+test("strategiesPath: the passed view asks the API for it", () => {
+  assert.ok(strategiesPath(0, false, 20, false, false, true).includes("passed=true"));
+  assert.ok(!strategiesPath(0, false, 20).includes("passed"));
+});

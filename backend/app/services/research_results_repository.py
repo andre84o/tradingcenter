@@ -1052,9 +1052,12 @@ class PostgresResearchResultsRepository:
         offset: int = 0,
         archived: bool = False,
         without_strategy: bool = False,
+        candidate_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """One page of Strategy Lab strategies with every run, in four
         queries whatever the page size (no query per strategy or run).
+        ``candidate_ids`` limits the page to those strategies ("Klarar
+        kraven"); runs without a strategy are then never included.
 
         A strategy is a candidate; experiments without a candidate are
         grouped by lineage. Pages are ordered by the latest run (or the
@@ -1090,11 +1093,14 @@ class PostgresResearchResultsRepository:
                              and ((c.status = 'archived') = %s)
                              -- Runs without a strategy have their own list.
                              and not %s
+                             -- "Klarar kraven": only these strategies.
+                             and (%s::uuid[] is null or c.id = any(%s::uuid[]))
                           union all
                           select null, x.orphan_lineage, x.experiment_count,
                                  x.last_tested_at, x.last_tested_at
                             from exp x
                            where x.candidate_id is null and not %s and %s
+                             and %s::uuid[] is null
                         )
                         select *, count(*) over ()::integer as total_count
                           from strategies
@@ -1106,7 +1112,8 @@ class PostgresResearchResultsRepository:
                         """,
                         (
                             include_untested, archived, without_strategy,
-                            archived, without_strategy, limit, offset,
+                            candidate_ids, candidate_ids,
+                            archived, without_strategy, candidate_ids, limit, offset,
                         ),
                     )
                     identities = [dict(r) for r in await cur.fetchall()]

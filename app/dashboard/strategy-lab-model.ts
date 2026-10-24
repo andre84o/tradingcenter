@@ -87,6 +87,8 @@ export type LabHubJob = {
 
 export type LabStrategy = {
   id: string;
+  /** Only in the "Klarar kraven (BTC + ETH)" view (passed_ranking). */
+  passed?: { min_window_sharpe: number | null; trade_count: number; generation: number } | null;
   /** Operator delete decision (docs/deletion.md); absent on older APIs. */
   deletion?: { allowed: boolean; reason: string | null };
   candidate_id: string | null;
@@ -198,10 +200,13 @@ export function strategiesPath(
   limit = STRATEGY_LAB_PAGE_SIZE,
   archived = false,
   withoutStrategy = false,
+  passed = false,
 ): string {
   const params = new URLSearchParams({ limit: String(limit), offset: String(Math.max(0, offset)) });
   if (includeUntested) params.set("include_untested", "true");
   if (archived) params.set("archived", "true");
+  // "Klarar kraven (BTC + ETH)": passed on both, sorted by the weaker symbol.
+  if (passed) params.set("passed", "true");
   // Runs without a strategy (baselines, agent genomes): their own list.
   if (withoutStrategy) params.set("without_strategy", "true");
   return `/v1/research/strategies?${params.toString()}`;

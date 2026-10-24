@@ -358,7 +358,11 @@ export const lab = {
         bmk: "Strategin jämfört med att bara köpa och behålla (Buy & Hold) under samma period. Negativt betyder att strategin gav mindre än marknaden.",
         dsr: "Deflated Sharpe Ratio: sannolikheten att fördelen är verklig och inte tur, efter korrigering för antalet provade varianter. ≥ 0,95 grön, ≥ 0,5 gul, annars röd.",
       },
-      view: { tested: "Testade strategier", ideas: "Idéer från forskning", archived: "Arkiverade" },
+      view: { tested: "Testade strategier", passed: "Klarar kraven (BTC + ETH)", ideas: "Idéer från forskning", archived: "Arkiverade" },
+      passed: {
+        hint: "Strategier vars senaste Research Hub-test klarade kraven på både BTC/USD och ETH/USD, bäst först: sorterade efter Sharpe i utvecklingsblocken för den svagare av de två symbolerna (holdout räknas aldrig), sedan antal trades. Ett försprång här är inget PAPER-godkännande; nästa steg är full validering.",
+        rank: "Sharpe {sharpe} (svagare symbol) · {trades} trades i utvecklingsblocken",
+      },
       copyName: "Klicka för att kopiera",
       withoutStrategy: {
         title: "Körningar utan strategi",
@@ -1004,7 +1008,11 @@ export const lab = {
         bmk: "The strategy compared with simply buying and holding (Buy & Hold) over the same period. Negative means the strategy made less than the market.",
         dsr: "Deflated Sharpe Ratio: the probability that the edge is real rather than luck, corrected for the number of variants tried. ≥ 0.95 green, ≥ 0.5 amber, otherwise red.",
       },
-      view: { tested: "Tested strategies", ideas: "Ideas from research", archived: "Archived" },
+      view: { tested: "Tested strategies", passed: "Meets the criteria (BTC + ETH)", ideas: "Ideas from research", archived: "Archived" },
+      passed: {
+        hint: "Strategies whose latest Research Hub test met the criteria on both BTC/USD and ETH/USD, best first: sorted by the development blocks' Sharpe of the weaker of the two symbols (the holdout never counts), then by trades. A lead here is not a PAPER approval; the next step is full validation.",
+        rank: "Sharpe {sharpe} (weaker symbol) · {trades} trades in the development blocks",
+      },
       copyName: "Click to copy",
       withoutStrategy: {
         title: "Runs without a strategy",

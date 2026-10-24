@@ -650,7 +650,51 @@ def hub_batch_verdict(summary: dict[str, Any]) -> dict[str, Any]:
         "development_blocks": development.get("blocks") or [],
         "classification": _text(evidence.get("classification")),
         "reasons": [str(r) for r in evidence.get("reasons") or []],
+        # The development blocks together (never the holdout): what the
+        # "Klarar kraven" view sorts by.
+        "window_sharpe": _dict(development.get("aggregate")).get("window_sharpe"),
+        "trade_count": _dict(development.get("aggregate")).get("trade_count"),
     }
+
+
+def passed_ranking(hub_batches: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Strategy Lab "Klarar kraven (BTC + ETH)": every candidate whose newest
+    generation finished and passed on BTC/USD and ETH/USD (the same rule as
+    "Kör full validering", ``full_validation_refusals``), with the weaker
+    symbol's development window Sharpe and the trades of both. Sorting by
+    the weaker symbol keeps one strong market from hiding a weak one. A
+    ranking, never a PAPER or promotion decision."""
+    from app.services.full_candidate_validation import REQUIRED_SYMBOLS, candidate_batches
+
+    ranking: dict[str, dict[str, Any]] = {}
+    for candidate_id in {str(b["candidate_id"]) for b in hub_batches if b.get("candidate_id")}:
+        newest = {b.get("symbol"): b for b in candidate_batches(hub_batches, candidate_id)}
+        rows = [newest.get(symbol) for symbol in REQUIRED_SYMBOLS]
+        if not all(r and r.get("state") == "completed" and r.get("classification") == "passed" for r in rows):
+            continue
+        sharpes = [r.get("window_sharpe") for r in rows]
+        ranking[candidate_id] = {
+            "min_window_sharpe": min(sharpes) if all(v is not None for v in sharpes) else None,
+            "trade_count": sum(int(r.get("trade_count") or 0) for r in rows),
+            "generation": int(rows[0].get("generation") or 0),
+        }
+    return ranking
+
+
+def passed_order(strategies: list[dict[str, Any]], ranking: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach ``passed`` and order: weaker-symbol Sharpe high to low (unknown
+    last), then more trades, then the newest test."""
+    for s in strategies:
+        s["passed"] = ranking.get(str(s.get("candidate_id")))
+    newest_first = sorted(strategies, key=lambda s: str(s.get("last_tested_at") or ""), reverse=True)
+    return sorted(
+        newest_first,
+        key=lambda s: (
+            (s["passed"] or {}).get("min_window_sharpe") is None,
+            -((s["passed"] or {}).get("min_window_sharpe") or 0),
+            -int((s["passed"] or {}).get("trade_count") or 0),
+        ),
+    )
 
 
 def build_strategy(

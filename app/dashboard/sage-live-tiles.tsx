@@ -1069,6 +1069,15 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
               ))}
             </span>
           )}
+          {/* "Klarar kraven" view: what the order rests on. */}
+          {s.passed && (
+            <span className="block text-xs font-medium tabular-nums" style={{ color: ACCENT }}>
+              {fill(ls.passed.rank, {
+                sharpe: s.passed.min_window_sharpe === null ? "—" : s.passed.min_window_sharpe.toFixed(2),
+                trades: s.passed.trade_count,
+              })}
+            </span>
+          )}
           {run && <RunMetrics run={run} />}
         </span>
       }
@@ -1707,12 +1716,12 @@ export function StrategyLabTile({
   const [labOffset, setLabOffset] = useState(0);
   // The library lists tested strategies only; never-tested research ideas
   // have their own view (GET /v1/research/strategy-ideas).
-  const [labView, setLabView] = useState<"tested" | "ideas" | "archived">("tested");
+  const [labView, setLabView] = useState<"tested" | "passed" | "ideas" | "archived">("tested");
   const strategies = useLoad([apiUrl, labOffset, labView], async (getToken, force) => {
     const token = await getToken();
     return apiGet<LabPage>(
       apiUrl,
-      strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived"),
+      strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived", false, labView === "passed"),
       token,
       force,
     );
@@ -1840,7 +1849,7 @@ export function StrategyLabTile({
           <p className="mt-0.5 text-xs text-slate-500">{t.lab.workflow.libraryHint}</p>
         </div>
         <div role="tablist" className="mb-2 inline-flex rounded-lg border p-0.5 text-xs" style={{ borderColor: BORDER }}>
-          {(["tested", "ideas", "archived"] as const).map((view) => (
+          {(["tested", "passed", "ideas", "archived"] as const).map((view) => (
             <button
               key={view}
               type="button"
@@ -1867,6 +1876,7 @@ export function StrategyLabTile({
         ) : (
         <>
         {labView === "archived" && <p className="mb-2 text-xs text-slate-500">{t.lab.strategy.archive.hint}</p>}
+        {labView === "passed" && <p className="mb-2 text-xs text-slate-500">{t.lab.strategy.passed.hint}</p>}
         {labView === "tested" && redRows.length > 0 && (
           <button
             type="button"

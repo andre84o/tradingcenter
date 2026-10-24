@@ -648,3 +648,29 @@ def test_full_validation_is_offered_when_btc_and_eth_passed(trend_v3) -> None:
                                "candidate_id": str(CANDIDATE_ID), "status": "running"}])
     assert queued["full_validation_entry"] == {"id": "fv", "status": "running"}
     assert queued["full_validation_offered"] is False
+
+
+def test_passed_ranking_needs_both_symbols_of_the_newest_generation_and_sorts_by_the_weaker_one() -> None:
+    from app.services.strategy_lab import passed_order, passed_ranking
+
+    def batch(cid, symbol, *, generation=0, classification="passed", sharpe=1.0, trades=30, state="completed"):
+        return {"candidate_id": cid, "symbol": symbol, "generation": generation, "state": state,
+                "classification": classification, "window_sharpe": sharpe, "trade_count": trades}
+
+    batches = [
+        batch("a", "BTC/USD", sharpe=2.0), batch("a", "ETH/USD", sharpe=0.6, trades=20),
+        batch("b", "BTC/USD", sharpe=1.0), batch("b", "ETH/USD", sharpe=0.9),
+        batch("c", "BTC/USD"),  # ETH missing
+        batch("d", "BTC/USD"), batch("d", "ETH/USD", classification="failed"),
+        # e passed in generation 0, but its newest generation failed on ETH.
+        batch("e", "BTC/USD"), batch("e", "ETH/USD"),
+        batch("e", "BTC/USD", generation=1), batch("e", "ETH/USD", generation=1, classification="failed"),
+        batch("f", "BTC/USD"), batch("f", "ETH/USD", state="running"),
+    ]
+    ranking = passed_ranking(batches)
+    assert set(ranking) == {"a", "b"}
+    assert ranking["a"] == {"min_window_sharpe": 0.6, "trade_count": 50, "generation": 0}
+    ordered = passed_order([{"candidate_id": "a"}, {"candidate_id": "b"}], ranking)
+    # b's weaker symbol (0.9) beats a's (0.6), whatever a's BTC figure.
+    assert [s["candidate_id"] for s in ordered] == ["b", "a"]
+    assert ordered[0]["passed"]["min_window_sharpe"] == 0.9
