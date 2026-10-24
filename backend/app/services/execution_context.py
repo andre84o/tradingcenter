@@ -24,6 +24,7 @@ from typing import Any, Mapping
 
 from app.domain.models import TradeAction
 from app.domain.trading import MarketType
+from app.services.market_data.kraken import KRAKEN_PAIRS
 from app.services.market_data.okx import INSTRUMENTS as OKX_SPOT_INSTRUMENTS
 
 EXECUTION_CONTEXT_VERSION = "venue-execution-context-v1"
@@ -81,6 +82,8 @@ FX_KEYS = (
     "fx_source",
     "fx_observed_at",
     "quote_conversion_version",
+    # fx_observations.id of the stored quote (migration 109), when stored.
+    "fx_observation_id",
 )
 
 
@@ -256,6 +259,48 @@ class ExecutionContext:
             fx={str(k): str(v) for k, v in dict(fx).items()},
             protocol_version=version,
         )
+
+
+def venue_instrument_id(venue: Any, symbol: Any) -> str | None:
+    """The venue's own SPOT instrument id (``XBTUSD``, ``BTC-USDC``) or None."""
+    normalized = _normalize_venue(venue)
+    key = str(symbol or "").strip().upper()
+    if normalized == "kraken":
+        return KRAKEN_PAIRS.get(key)
+    if normalized == "okx":
+        return OKX_SPOT_INSTRUMENTS.get(key)
+    return None
+
+
+def decision_venue_columns(market_snapshot: Any) -> dict[str, Any]:
+    """Venue identity columns of a decision (migration 109).
+
+    Read from the ExecutionContext recorded in the decision's market
+    snapshot. A missing or unreadable context gives all-NULL columns (the
+    decision is then refused at execution, P1); a venue is never inferred.
+    """
+    empty = {
+        "venue": None,
+        "market_type": None,
+        "instrument_id": None,
+        "execution_protocol_version": None,
+    }
+    if not isinstance(market_snapshot, Mapping):
+        return empty
+    try:
+        context = ExecutionContext.from_snapshot(
+            market_snapshot.get("execution_context")
+        )
+    except (VenueIntegrityError, ValueError, TypeError, KeyError):
+        return empty
+    if context.venue not in {"kraken", "okx"}:
+        return empty
+    return {
+        "venue": context.venue,
+        "market_type": context.market_type.value,
+        "instrument_id": venue_instrument_id(context.venue, context.symbol),
+        "execution_protocol_version": context.protocol_version,
+    }
 
 
 def build_spot_execution_context(
@@ -445,6 +490,8 @@ async def assert_spot_venue_preflight(repository: Any, venue: str) -> None:
 
 __all__ = [
     "EXECUTION_CONTEXT_VERSION",
+    "decision_venue_columns",
+    "venue_instrument_id",
     "ExecutionContext",
     "KRAKEN",
     "KRAKEN_SPOT_RESERVED_QUOTES",

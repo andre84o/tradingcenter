@@ -16,7 +16,10 @@ from app.domain.models import PaperFill, TradeAction
 from app.services.backtest_repository import BacktestRepositoryError
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
-from app.services.execution_context import spot_symbol_venue_compatible
+from app.services.execution_context import (
+    decision_venue_columns,
+    spot_symbol_venue_compatible,
+)
 from app.services.historical_data import HistoricalDataRepositoryError, _utc
 from app.services.intelligence_repository import IntelligenceRepositoryError
 from app.services.execution_order_state import (
@@ -244,14 +247,17 @@ class PostgresMarketDataRepository(_PostgresBase):
                         """
                         insert into public.realtime_market_observations (
                             exchange, symbol, observed_at, last_price,
-                            bid_price, ask_price, source
+                            bid_price, ask_price, source, received_at
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s)
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            coalesce(%s, now())
+                        )
                         on conflict (exchange, symbol, observed_at)
                         do nothing
                         returning id
                         """,
-                        values,
+                        (*values, price.get("received_at")),
                     )
                     observation = await cur.fetchone()
                     if observation is None:
@@ -361,17 +367,25 @@ class PostgresMarketDataRepository(_PostgresBase):
                         insert into public.market_snapshots (
                             exchange, symbol, observed_at, last_price,
                             bid_price, ask_price, volume_24h_base,
-                            vwap_24h, low_24h, high_24h, open_24h
+                            vwap_24h, low_24h, high_24h, open_24h,
+                            source, received_at
                         )
                         values (
                             %(exchange)s, %(symbol)s,
                             coalesce(%(observed_at)s, now()),
                             %(last_price)s, %(bid_price)s, %(ask_price)s,
                             %(volume_24h_base)s, %(vwap_24h)s,
-                            %(low_24h)s, %(high_24h)s, %(open_24h)s
+                            %(low_24h)s, %(high_24h)s, %(open_24h)s,
+                            %(source)s, now()
                         )
                         """,
-                        {**ticker, "observed_at": ticker.get("observed_at")},
+                        {
+                            **ticker,
+                            "observed_at": ticker.get("observed_at"),
+                            # REST snapshots are identified by their venue
+                            # (the P1 price-source table: ``kraken``, ``okx``).
+                            "source": ticker.get("source") or ticker["exchange"],
+                        },
                     )
                     if candles:
                         candle_query = """
@@ -1570,9 +1584,87 @@ class PostgresColonyRepository(_PostgresBase):
             raise ColonyRepositoryError(
                 "Unconverted OKX USDC price cannot enter USD PAPER accounting"
             )
-        return await self.paper_fx_converter.normalize_market_reference(
+        converted = await self.paper_fx_converter.normalize_market_reference(
             exchange=exchange, symbol=symbol, reference=reference
         )
+        # The exact FX quote behind this USD reference is stored once and
+        # referenced from the decision's execution context (migration 109).
+        if converted.get("fx_usdcusd_bid") is not None:
+            converted = {
+                **converted,
+                "fx_observation_id": await self.save_fx_observation(
+                    base_currency="USDC",
+                    quote_currency="USD",
+                    bid=Decimal(str(converted["fx_usdcusd_bid"])),
+                    ask=Decimal(str(converted["fx_usdcusd_ask"])),
+                    observed_at=converted["fx_observed_at"],
+                    source=str(converted["fx_source"]),
+                    quality={
+                        "conversion_version": converted.get(
+                            "quote_conversion_version"
+                        ),
+                    },
+                ),
+            }
+        return converted
+
+    async def save_fx_observation(
+        self,
+        *,
+        base_currency: str,
+        quote_currency: str,
+        bid: Decimal,
+        ask: Decimal,
+        observed_at: Any,
+        source: str,
+        quality: dict[str, Any] | None = None,
+    ) -> int:
+        """Store one FX quote (idempotent per source, pair and time)."""
+        try:
+            row = await self._fetchone(
+                """
+                with inserted as (
+                    insert into public.fx_observations (
+                        base_currency, quote_currency, bid, ask,
+                        observed_at, received_at, source, quality
+                    )
+                    values (%s, %s, %s, %s, %s, now(), %s, %s)
+                    on conflict (
+                        source, base_currency, quote_currency, observed_at
+                    ) do nothing
+                    returning id
+                )
+                select id from inserted
+                union all
+                select id
+                  from public.fx_observations
+                 where source = %s
+                   and base_currency = %s
+                   and quote_currency = %s
+                   and observed_at = %s
+                limit 1
+                """,
+                (
+                    base_currency,
+                    quote_currency,
+                    bid,
+                    ask,
+                    observed_at,
+                    source,
+                    _json(quality or {}),
+                    source,
+                    base_currency,
+                    quote_currency,
+                    observed_at,
+                ),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres FX observation write failed: {exc}"
+            ) from exc
+        if row is None or row.get("id") is None:
+            raise ColonyRepositoryError("Postgres FX observation write returned no id")
+        return int(row["id"])
 
     async def assert_okx_paper_cutover_ready(self) -> None:
         """Block legacy/open non-USDC SPOT positions and unfinished SPOT orders.
@@ -1921,6 +2013,51 @@ class PostgresColonyRepository(_PostgresBase):
         except Exception as exc:
             raise ColonyRepositoryError(
                 f"Postgres colony exposure read failed: {exc}"
+            ) from exc
+
+    async def get_stale_spot_exposure_symbols(
+        self,
+        *,
+        exchange: str,
+        max_age_seconds: int,
+    ) -> list[str]:
+        """Open SPOT symbols whose latest price is too old to value exposure.
+
+        P2 age gate (docs/multi-venue-inventory.md): the colony's total
+        exposure must not be valued at a stale price. A symbol without any
+        price counts as stale. Futures have their own conservative valuation.
+        """
+        try:
+            rows = await self._fetchall(
+                """
+                select distinct symbol
+                  from public.paper_positions
+                 where quantity > 0
+                   and market_type = 'SPOT'
+                 order by symbol
+                """
+            )
+            stale: list[str] = []
+            now = datetime.now(timezone.utc)
+            for row in rows:
+                symbol = str(row["symbol"])
+                try:
+                    reference = await self.get_latest_market_reference(
+                        exchange=exchange, symbol=symbol,
+                    )
+                except ColonyRepositoryError:
+                    stale.append(symbol)
+                    continue
+                observed_at = reference.get("observed_at")
+                if (
+                    not isinstance(observed_at, datetime)
+                    or (now - observed_at).total_seconds() > max_age_seconds
+                ):
+                    stale.append(symbol)
+            return stale
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres exposure price-age read failed: {exc}"
             ) from exc
 
     async def get_colony_exposure_by_symbol_usd(
@@ -2753,7 +2890,7 @@ class PostgresColonyRepository(_PostgresBase):
                             bid_price,
                             ask_price,
                             observed_at,
-                            exchange as source,
+                            coalesce(source, exchange) as source,
                             null::bigint as market_observation_id,
                             1 as source_priority
                           from public.market_snapshots
@@ -3265,6 +3402,7 @@ class PostgresColonyRepository(_PostgresBase):
             if raw_market_observation_id is not None
             else None
         )
+        venue_columns = decision_venue_columns(market_snapshot)
 
         try:
             row = await self._fetchone(
@@ -3274,11 +3412,13 @@ class PostgresColonyRepository(_PostgresBase):
                     rationale_summary, market_snapshot,
                     intelligence_run_id, strategy_score,
                     strategy_snapshot, strategy_version_id,
-                    genome_fingerprint, market_observation_id
+                    genome_fingerprint, market_observation_id,
+                    venue, market_type, instrument_id,
+                    execution_protocol_version
                 )
                 values (
                     %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s
                 )
                 returning id
                 """,
@@ -3295,6 +3435,10 @@ class PostgresColonyRepository(_PostgresBase):
                     strategy_version_id,
                     genome_fingerprint,
                     market_observation_id,
+                    venue_columns["venue"],
+                    venue_columns["market_type"],
+                    venue_columns["instrument_id"],
+                    venue_columns["execution_protocol_version"],
                 ),
             )
             if row is None:
@@ -3326,12 +3470,19 @@ class PostgresColonyRepository(_PostgresBase):
                     approved_action, approved, reason, confidence,
                     drawdown_pct, requested_notional_usd,
                     approved_notional_usd, stop_loss_price_usd,
-                    take_profit_price_usd, snapshot
+                    take_profit_price_usd, snapshot,
+                    venue, market_type, instrument_id,
+                    execution_protocol_version
                 )
-                values (
+                select
                     %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s
-                )
+                    %s, %s, %s, %s, %s, %s,
+                    -- The evaluation shares its decision's venue identity
+                    -- (migration 109); legacy decisions give NULLs.
+                    d.venue, d.market_type, d.instrument_id,
+                    d.execution_protocol_version
+                  from (select 1) as one
+                  left join public.agent_decisions d on d.id = %s
                 """,
                 (
                     decision_id,
@@ -3352,6 +3503,7 @@ class PostgresColonyRepository(_PostgresBase):
                     approval.stop_loss_price_usd,
                     approval.take_profit_price_usd,
                     _json({**snapshot, **approval.audit_snapshot}),
+                    decision_id,
                 ),
             )
         except Exception as exc:
@@ -3619,7 +3771,8 @@ class PostgresColonyRepository(_PostgresBase):
                             client_order_id, exchange_order_id,
                             requested_quantity,
                             requested_notional_usd,
-                            status, created_at, updated_at
+                            status, created_at, updated_at,
+                            risk_evaluation_id
                         )
                         values (
                             %s, %s, %s, %s,
@@ -3627,7 +3780,15 @@ class PostgresColonyRepository(_PostgresBase):
                             'paper', true,
                             %s, null,
                             %s, %s,
-                            'submitted', %s, %s
+                            'submitted', %s, %s,
+                            -- The approving evaluation (migration 109).
+                            (
+                                select id
+                                  from public.risk_evaluations
+                                 where decision_id = %s
+                                 order by id desc
+                                 limit 1
+                            )
                         )
                         """,
                         (
@@ -3642,6 +3803,7 @@ class PostgresColonyRepository(_PostgresBase):
                             fill.gross_notional_usd,
                             now,
                             now,
+                            decision_id,
                         ),
                     )
 

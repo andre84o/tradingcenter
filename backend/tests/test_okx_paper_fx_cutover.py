@@ -158,11 +158,22 @@ def test_repository_fx_rate_protects_agent_equity_lookup():
     async def latest(*args, **kwargs):
         return _reference()
 
+    stored_fx = []
+
+    async def save_fx_observation(**kwargs):
+        stored_fx.append(kwargs)
+        return 7
+
     repo._fetchone = latest
+    repo.save_fx_observation = save_fx_observation
     result = asyncio.run(repo.get_latest_market_reference(
         exchange="okx", symbol="BTC/USDC",
     ))
     assert result["bid_price"] == Decimal("98.9802")
+    # The exact FX quote is stored and referenced (migration 109).
+    assert result["fx_observation_id"] == 7
+    assert stored_fx[0]["base_currency"] == "USDC"
+    assert stored_fx[0]["quote_currency"] == "USD"
     price = asyncio.run(repo.get_latest_market_price(
         exchange="okx", symbol="BTC/USDC",
     ))
