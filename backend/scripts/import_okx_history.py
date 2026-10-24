@@ -1,0 +1,178 @@
+"""Import OKX history for research (P7).
+
+docs/multi-venue-inventory.md, "OKX-historik (P7)". Reads closed OKX candles
+(SPOT trade prices; FUTURES trade, mark and index prices) or published
+funding rates from the public OKX API into ``venue_historical_candles`` /
+``venue_funding_history`` (migration 111). Never touches
+``historical_candles`` (Kraken).
+
+Dry-run by default: it reads and counts, writes nothing. ``--apply`` writes
+(insert-only, idempotent). A range longer than 31 days needs
+``--long-range-approved``, which the owner gives per run: no multi-year
+import without that decision.
+
+Examples (from backend/):
+
+    python scripts/import_okx_history.py --symbol BTC/USDC --kind trade \\
+        --interval 60 --start 2026-09-01 --end 2026-10-01
+    python scripts/import_okx_history.py --symbol BTC/USD:XPERP --kind mark \\
+        --interval 60 --start 2026-09-01 --end 2026-10-01 --apply
+    python scripts/import_okx_history.py --symbol BTC/USD:XPERP --kind funding \\
+        --start 2026-09-01 --end 2026-10-01 --apply
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.config import get_settings
+from app.services.market_data.okx import INSTRUMENTS as OKX_SPOT_INSTRUMENTS
+from app.services.market_data.okx_futures import (
+    OKXFuturesPublicClient,
+    index_id_for,
+)
+from app.services.market_data.okx_history import HistoryTarget, OKXHistoryClient
+
+MAX_DAYS_WITHOUT_APPROVAL = 31
+KINDS = ("trade", "mark", "index", "funding")
+
+
+def _utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def check_range(
+    start: datetime, end: datetime, *, long_range_approved: bool
+) -> None:
+    if start >= end:
+        raise SystemExit("--start must be before --end")
+    if end > datetime.now(timezone.utc) + timedelta(minutes=1):
+        raise SystemExit("--end may not be in the future")
+    if end - start > timedelta(days=MAX_DAYS_WITHOUT_APPROVAL) and not long_range_approved:
+        raise SystemExit(
+            f"a range over {MAX_DAYS_WITHOUT_APPROVAL} days needs "
+            "--long-range-approved (the owner's decision for this run)"
+        )
+
+
+async def resolve_target(
+    *, settings: Any, symbol: str, kind: str, interval: int | None
+) -> tuple[HistoryTarget | None, dict[str, str]]:
+    """The OKX instrument a symbol and kind read (target None for funding)."""
+    symbol = symbol.strip().upper()
+    if ":" not in symbol:
+        if kind != "trade":
+            raise SystemExit("SPOT has trade candles only")
+        try:
+            instrument_id = OKX_SPOT_INSTRUMENTS[symbol]
+        except KeyError as exc:
+            raise SystemExit(f"unsupported OKX SPOT symbol: {symbol}") from exc
+        quote = symbol.split("/", 1)[1]
+        return HistoryTarget(
+            market_type="SPOT", internal_symbol=symbol,
+            instrument_id=instrument_id, price_kind="trade",
+            price_currency=quote, interval_minutes=int(interval),
+        ), {"instrument_id": instrument_id}
+    spec = await OKXFuturesPublicClient(
+        base_url=settings.okx_api_url,
+        user_agent=settings.okx_http_user_agent,
+    ).resolve(
+        symbol,
+        pinned_instrument_id=settings.okx_futures_instrument_pin_map.get(symbol),
+    )
+    if kind == "funding":
+        return None, {"instrument_id": spec.instrument_id}
+    instrument_id = index_id_for(spec) if kind == "index" else spec.instrument_id
+    return HistoryTarget(
+        market_type="FUTURES", internal_symbol=symbol,
+        instrument_id=instrument_id, price_kind=kind,
+        price_currency=spec.price_currency, interval_minutes=int(interval),
+    ), {"instrument_id": instrument_id, "contract_instrument_id": spec.instrument_id}
+
+
+async def run(args: argparse.Namespace, *, settings: Any, client: Any, repository: Any) -> dict[str, Any]:
+    start, end = _utc(args.start), _utc(args.end)
+    check_range(start, end, long_range_approved=args.long_range_approved)
+    if args.kind != "funding" and args.interval is None:
+        raise SystemExit("--interval is required for candles")
+    target, ids = await resolve_target(
+        settings=settings, symbol=args.symbol, kind=args.kind, interval=args.interval,
+    )
+    report: dict[str, Any] = {
+        "symbol": args.symbol.upper(), "kind": args.kind, **ids,
+        "start": start.isoformat(), "end": end.isoformat(),
+        "apply": bool(args.apply), "read": 0, "inserted": 0,
+    }
+    if target is None:
+        async for page in client.funding(
+            instrument_id=ids["instrument_id"],
+            internal_symbol=args.symbol.upper(),
+            start=start, end=end,
+        ):
+            report["read"] += len(page)
+            if args.apply:
+                report["inserted"] += await repository.save_funding(page)
+        return report
+    stats: dict[str, int] = {}
+    report["interval_minutes"] = target.interval_minutes
+    async for page in client.candles(target, start=start, end=end, stats=stats):
+        report["read"] += len(page)
+        if args.apply:
+            report["inserted"] += await repository.save_candles(page)
+    report["skipped_unfinished_or_invalid"] = stats.get("skipped", 0)
+    if args.apply:
+        report["coverage"] = {
+            key: (value.isoformat() if isinstance(value, datetime) else value)
+            for key, value in (
+                await repository.candle_coverage(
+                    internal_symbol=target.internal_symbol,
+                    price_kind=target.price_kind,
+                    interval_minutes=target.interval_minutes,
+                )
+            ).items()
+        }
+    return report
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    result.add_argument("--symbol", required=True)
+    result.add_argument("--kind", required=True, choices=KINDS)
+    result.add_argument("--interval", type=int, help="candle minutes (not for funding)")
+    result.add_argument("--start", required=True, help="UTC date or datetime")
+    result.add_argument("--end", required=True, help="UTC date or datetime (exclusive)")
+    result.add_argument("--apply", action="store_true", help="write (default: dry-run)")
+    result.add_argument(
+        "--long-range-approved", action="store_true",
+        help=f"allow more than {MAX_DAYS_WITHOUT_APPROVAL} days (owner's decision)",
+    )
+    return result
+
+
+async def main() -> None:
+    args = parser().parse_args()
+    settings = get_settings()
+    if settings.database_backend != "postgres":
+        raise SystemExit("OKX history import requires DATABASE_BACKEND=postgres")
+    from app.services.postgres_repositories import PostgresVenueHistoryRepository
+
+    report = await run(
+        args,
+        settings=settings,
+        client=OKXHistoryClient(
+            base_url=settings.okx_api_url,
+            user_agent=settings.okx_http_user_agent,
+        ),
+        repository=PostgresVenueHistoryRepository(database_url=settings.database_url),
+    )
+    print(json.dumps(report, sort_keys=True))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

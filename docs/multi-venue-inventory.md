@@ -201,7 +201,9 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
 
 **Research och lärande**
 
-- Ingen OKX-historik (spot, futures-candles, mark/index, funding).
+- ~~Ingen OKX-historik (spot, futures-candles, mark/index, funding).~~ Importen
+  finns sedan P7, se "OKX-historik (P7)"; ingen data är importerad förrän
+  ägaren beslutar en körning, och research läser den först i P8.
 - Backtesten kan inte hantera SHORT och saknar funding, margin och likvidation;
   avgiften är 40 bps för alla börser.
 - `strategy_versions`, challengers och Champion saknar börs och marknadstyp;
@@ -686,6 +688,69 @@ glömma marknaden. Ett PostgreSQL-test visar att en FUTURES-affär (en SHORT
 Futures-inlärning (fas D) läser sina egna rader med `market_type =
 'FUTURES'`.
 
+### OKX-historik (P7)
+
+Migration 111 (`111_okx_history.sql`, additiv, bara nya tabeller):
+
+- `venue_historical_candles`: stängda OKX-candles per instrument, för SPOT
+  (handelspris) och FUTURES (handels-, mark- och indexpris), i instrumentets
+  egen priskurrency (USDC för OKX EEA spot, kontraktets för futures). Primär
+  nyckel `(venue, instrument_id, price_kind, interval_minutes, open_time)`.
+  CHECK:ar: SPOT bara `trade` och symbol utan `:`, FUTURES symbol med `:`,
+  mark- och indexcandles utan volym, konsekvent OHLC.
+- `venue_funding_history`: publicerade fundingräntor per instrument och tid.
+- `historical_candles` (Kraken) rörs inte: varken primärnyckel, rader eller
+  läsare ändras.
+
+Import: `backend/scripts/import_okx_history.py`
+(`app/services/market_data/okx_history.py`, bara publika, allow-listade
+OKX-sökvägar, inga nycklar):
+
+```bash
+$PY scripts/import_okx_history.py --symbol BTC/USDC --kind trade \
+    --interval 60 --start 2026-09-01 --end 2026-10-01           # dry-run
+$PY scripts/import_okx_history.py --symbol BTC/USD:XPERP --kind mark \
+    --interval 60 --start 2026-09-01 --end 2026-10-01 --apply
+$PY scripts/import_okx_history.py --symbol BTC/USD:XPERP --kind funding \
+    --start 2026-09-01 --end 2026-10-01 --apply
+```
+
+- Dry-run som standard (läser och räknar, skriver inget); `--apply` skriver
+  insert-only och idempotent (`on conflict do nothing`), så en omkörning
+  eller överlappande period ändrar inget.
+- En period över 31 dagar kräver `--long-range-approved`, ägarens beslut för
+  just den körningen: ingen flerårig import utan beslut. Slutet får inte
+  ligga i framtiden.
+- Bara stängda candles (`confirm = 1`) sparas; ofärdiga eller inkonsekventa
+  rader hoppas över och räknas (`skipped_unfinished_or_invalid`), lagas
+  aldrig. Inget fylls i, interpoleras eller växlas.
+- Futures-symboler löses till dagens OKX-instrument (pinnat via
+  `OKX_FUTURES_INSTRUMENT_PINS` om satt); indexcandles läses för indexet
+  kontraktet följer (`BTC-USD`). SPOT stöder `BTC/USDC` och `ETH/USDC`.
+- Funding läses från `/api/v5/public/funding-rate-history`; svarar OKX inte
+  för instrumentet stoppar körningen med OKX-koden, inget antas.
+
+**Kontrollpunkter**: `validation_checkpoint_fingerprint` tar ett valfritt
+`history_source` (`venue`, `market_type`, valfritt `price_kind`, `table`,
+`version`). Kraken SPOT (standard, eller uttryckligen) lägger inte till något,
+så varje Kraken-kontrollpunkt är byte-identisk (låst med fyra gyllene
+fingeravtryck räknade med koden före P7); varje annan historik lägger till
+`market.history_source` och kan aldrig matcha en Kraken-kontrollpunkt. Ingen
+research-väg skickar ännu något annat än standard: att läsa OKX-historiken i
+backtest och walk-forward är P8.
+
+Data är bara research-evidens: inget här prissätter en PAPER-order, ger en
+behörighet eller ändrar PAPER, Risk Guard eller LIVE. Migration 111 körs med
+`--apply-explicit 111_okx_history.sql --acknowledge-legacy-ledger` efter
+ägarens godkännande; koden kan driftsättas före 111 (bara skriptet skriver
+till tabellerna).
+
+Tester: `backend/tests/test_okx_history.py` (migrationens kontrakt,
+parsning av SPOT/futures/mark-candles och funding, identitetsregler,
+paginering bakåt, att klienten bara läser allow-listade publika sökvägar,
+dry-run, `--apply`, 31-dagarsgränsen, gyllene Kraken-fingeravtryck, att
+OKX-historik aldrig matchar Kraken, PostgreSQL: idempotent och CHECK).
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -702,7 +767,7 @@ tester; inget mergas utan ägarens godkännande.
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. **IMPLEMENTED, mergad (PR #444), driftsatt på `3ef6cc71` (2026-10-24)**, se "Marknadsrisk på futures-ökningar (P4)". | P3 |
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED, mergad (PR #445), migration 110 körd och driftsatt på `fdb8f7b5` (2026-10-24)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. **IMPLEMENTED, mergad (PR #446), driftsatt på `0163ccca` (2026-10-24)**, se "Marknadstypsfilter för läsare (P6)". | P1 |
-| 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. | P2, P6 |
+| 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. **IMPLEMENTED (PR öppen, ej mergad; migration 111 ej körd; ingen data importerad)**, se "OKX-historik (P7)". | P2, P6 |
 | 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
 | 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; verktyg för att byta och rulla tillbaka worker-releaser; apt-fixen i `capability-repair-agent.yml` (granskning). | P5 |

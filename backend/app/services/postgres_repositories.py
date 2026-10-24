@@ -546,6 +546,84 @@ class PostgresFuturesMarketRepository(_PostgresBase):
         return int(row_id["id"])
 
 
+class PostgresVenueHistoryRepository(_PostgresBase):
+    """OKX research history (P7, migration 111): candles and funding.
+
+    Insert-only and idempotent: a closed candle or a published funding rate
+    that is already stored is never overwritten (``on conflict do
+    nothing``), so a re-run or an overlapping import changes nothing.
+    ``historical_candles`` (Kraken) is never touched.
+    """
+
+    _CANDLE_COLUMNS = (
+        "venue", "market_type", "instrument_id", "internal_symbol",
+        "price_kind", "price_currency", "interval_minutes", "open_time",
+        "open", "high", "low", "close", "volume_base", "volume_quote",
+        "volume_contracts", "source",
+    )
+    _FUNDING_COLUMNS = (
+        "venue", "instrument_id", "internal_symbol", "funding_time",
+        "funding_rate", "realized_rate", "method", "source",
+    )
+
+    async def _insert(
+        self, table: str, columns: tuple[str, ...], rows: list[dict[str, Any]]
+    ) -> int:
+        if not rows:
+            return 0
+        query = (
+            f"insert into public.{table} ({', '.join(columns)}) "
+            f"values ({', '.join(['%s'] * len(columns))}) "
+            "on conflict do nothing"
+        )
+        inserted = 0
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    for row in rows:
+                        await cur.execute(
+                            query, tuple(row[name] for name in columns)
+                        )
+                        inserted += max(cur.rowcount, 0)
+        except Exception as exc:
+            raise RuntimeError(f"Postgres {table} insert failed: {exc}") from exc
+        return inserted
+
+    async def save_candles(self, rows: list[dict[str, Any]]) -> int:
+        """Store closed candles; returns how many were new."""
+        return await self._insert(
+            "venue_historical_candles", self._CANDLE_COLUMNS, rows
+        )
+
+    async def save_funding(self, rows: list[dict[str, Any]]) -> int:
+        """Store published funding rates; returns how many were new."""
+        return await self._insert(
+            "venue_funding_history", self._FUNDING_COLUMNS, rows
+        )
+
+    async def candle_coverage(
+        self,
+        *,
+        internal_symbol: str,
+        price_kind: str,
+        interval_minutes: int,
+    ) -> dict[str, Any]:
+        row = await self._fetchone(
+            """
+            select count(*)::bigint as candles,
+                   min(open_time) as first_open_time,
+                   max(open_time) as last_open_time
+              from public.venue_historical_candles
+             where venue = 'okx'
+               and internal_symbol = %s
+               and price_kind = %s
+               and interval_minutes = %s
+            """,
+            (internal_symbol, price_kind, interval_minutes),
+        )
+        return dict(row or {})
+
+
 class PostgresQuantRepository(_PostgresBase):
     async def get_candles(
         self,

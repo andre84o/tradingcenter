@@ -5193,6 +5193,8 @@ This is deliberately more useful than merely reporting "0 trades" and then chang
 
 A separate `public.historical_candles` table keeps research archives isolated from live market data.
 
+OKX history (P7, migration 111) lives in its own tables, `venue_historical_candles` (SPOT trade; FUTURES trade, mark and index candles, in the instrument's own price currency) and `venue_funding_history`, filled only by `backend/scripts/import_okx_history.py` (dry-run by default, more than 31 days only with `--long-range-approved`). `historical_candles` and every Kraken research checkpoint are unchanged: `validation_checkpoint_fingerprint` adds `market.history_source` only for a non-Kraken history. Research reads the OKX tables from P8 on. Contract: `docs/multi-venue-inventory.md`, "OKX-historik (P7)".
+
 Current Kraken coverage:
 
 ~~~text
