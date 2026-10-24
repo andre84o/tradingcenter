@@ -1119,6 +1119,13 @@ them after the fixed profiles (`source: strategy_lab`, `steps[2].holdout`);
 robot checks the proposal is still `ready_for_test` and the symbol belongs
 to it, and runs `scripts/run_strategy_lab_candidates.py`, which loads the
 frozen candidate from `strategy_candidates` and reuses the step 5b commands.
+The robot refuses an entry whose candidate signal timeframe is not the
+profile's (`check_profile_timeframe`). For a lab candidate that timeframe is
+the lowest rule timeframe (`_resolve_lab_runner`), not the first entry rule:
+confirmation rules must lie above the signal timeframe and the compiler keeps
+the spec's rule order, so a 4h filter may come first. Until 2026-10-24 the
+robot read the first rule and refused such a strategy before any window
+(`candidate signal timeframe 240 is not profile …-v1-1h's 60`).
 On a lab profile step 2 is the holdout (discovery may not read that period;
 whether a result on it is unseen by the strategy chain is its evidence
 status, `research_evidence_status`, never "independent"). A 1m lab profile

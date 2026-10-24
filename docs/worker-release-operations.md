@@ -25,6 +25,22 @@ python3 -m venv /opt/tradingcenter/releases/$SHA/backend/.venv && \
 test -x /opt/tradingcenter/releases/$SHA/backend/.venv/bin/python && echo STAGED
 ```
 
+Then lock it, before any service runs it (every service only reads its
+release; the watchdog runs as root, so its code must not be writable by
+`andre`):
+
+```bash
+sudo chown -R root:root /opt/tradingcenter/releases/$SHA && sudo chmod -R go-w /opt/tradingcenter/releases/$SHA && ! sudo -u andre test -w /opt/tradingcenter/releases/$SHA/backend/app/__init__.py && echo LOCKED
+```
+
+The git worktree metadata stays in `/opt/tradingcenter/app/.git/worktrees`
+(owned by `andre`); leave the checkout's ownership alone. Every release in
+use or kept for rollback was locked this way on 2026-10-24. The watchdog
+(`tradingcenter-worker-watchdog`, a root oneshot started by its timer) is not
+in the tool's list: move it with section 2b while
+`systemctl is-active tradingcenter-worker-watchdog.service` is inactive; no
+restart is needed, the timer starts the next run.
+
 The same staged directory serves the API (`api_release_switch.py activate
 --sha $SHA --apply`) and any worker.
 

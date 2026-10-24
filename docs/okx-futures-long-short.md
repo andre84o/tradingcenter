@@ -12,7 +12,8 @@ and every worker run `a154e01d`, which contains the phase C code: its
 SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
 cash) are in production, the futures engine has no caller and no futures rows
 exist. This was reported by the VPS session that applied and moved them and
-is not yet confirmed by an `inventory` run. Verified VPS state:
+was checked read-only after an `inventory` run against `b305c845` on
+2026-10-24 (ledger rows 108/109, every unit on `a154e01d`). Verified VPS state:
 `docs/multi-venue-inventory.md`.** Nothing in
 this document enables futures trading: every futures flag is off by default,
 no agent has a futures permission, agent decisions cannot produce a futures

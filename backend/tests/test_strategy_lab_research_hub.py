@@ -177,6 +177,28 @@ def test_the_robot_runs_a_lab_strategy_with_its_own_rules(monkeypatch, tmp_path)
     assert derived["candidate_id"] != runner["candidate_id"]
 
 
+def test_a_higher_timeframe_filter_first_does_not_change_the_signal_timeframe(monkeypatch):
+    # The VWAP-long case (2026-10-24): the spec lists its 4h trend filter
+    # before the 1h signal rule, and the compiler keeps that order.
+    genome = {"rule_spec": {
+        "entry_rules": [
+            {"timeframe_minutes": 240, "feature": "trend_direction", "operator": "eq", "value": "uptrend"},
+            {"timeframe_minutes": 60, "feature": "lab_close_price_gt_vwap_20", "operator": "eq", "value": True},
+            {"timeframe_minutes": 240, "feature": "ema_200_warmup_complete", "operator": "eq", "value": True},
+        ],
+        "exit_rules": [
+            {"timeframe_minutes": 60, "feature": "lab_close_price_lt_vwap_20", "operator": "eq", "value": True},
+        ],
+    }}
+    candidate = {"id": "c1", "label": "VWAP", "fingerprint": "f", "genome": genome}
+    monkeypatch.setattr(orchestrator, "_lab_candidates", lambda family, spec: [candidate])
+    runner = orchestrator._resolve_lab_runner("strategy-lab-1b5d280bb6b2", "v1-1h", None)
+    assert runner["signal_interval_minutes"] == 60
+    monkeypatch.setattr(orchestrator, "check_lab_symbols", lambda entry: None)
+    entry = {"id": "e1", "profile": "strategy-lab-1b5d280bb6b2-v1-1h"}
+    orchestrator.check_profile_timeframe(entry, runner)
+
+
 def test_the_lab_runner_fails_closed():
     with pytest.raises(lab_runner.StrategyLabCandidateMissing):
         lab_runner.load_candidates("breakout-trend-v2-1h", "v1-5m", fetch=lambda f, s: [])

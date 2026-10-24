@@ -25,7 +25,8 @@ manual commands, with these environment overrides:
 - ``INTELLIGENCE_POLL_SECONDS``: the entry's ``intelligence_poll_seconds``;
   else the runtime default 900 for a genome with
   ``research_evaluation_interval_minutes`` (it may only lower that cadence);
-  else the signal timeframe (first entry rule) x 60, never below 900, so
+  else the signal timeframe (first entry rule; for a Strategy Lab candidate
+  the lowest rule timeframe) x 60, never below 900, so
   3600 for a 1h strategy. ``NEWS_CACHE_TTL_SECONDS`` is raised to at least
   that value because settings require it;
 - ``PYTHONPATH``: this checkout's ``backend/``.
@@ -236,7 +237,11 @@ def _resolve_lab_runner(
         from app.services.research_parameter_overrides import derive_candidate
 
         candidate = derive_candidate(candidate, overrides)
-    rules = candidate["genome"].get("rule_spec", {}).get("entry_rules") or []
+    rule_spec = candidate["genome"].get("rule_spec", {})
+    frames = [
+        int(rule["timeframe_minutes"])
+        for rule in (rule_spec.get("entry_rules") or []) + (rule_spec.get("exit_rules") or [])
+    ]
     module = _runner_module(LAB_RUNNER)
     return {
         "script": LAB_RUNNER,
@@ -250,10 +255,11 @@ def _resolve_lab_runner(
         "evaluation_interval_minutes": candidate["genome"].get(
             "research_evaluation_interval_minutes"
         ),
-        # The compiler puts the signal timeframe first.
-        "signal_interval_minutes": (
-            int(rules[0]["timeframe_minutes"]) if rules else None
-        ),
+        # The lowest rule timeframe: the Strategy Lab only allows confirmation
+        # rules above the signal timeframe, and the compiler keeps the spec's
+        # rule order (a 4h filter may come first), so the first rule is not
+        # the signal. Validation replays on the same lowest timeframe.
+        "signal_interval_minutes": min(frames) if frames else None,
     }
 
 
