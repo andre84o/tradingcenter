@@ -22,7 +22,8 @@ import { deleteRequest, proposalDeletePath } from "./delete-model";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
-import { Chip, Label, Status, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
+import { Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
+import { usePersistentOpen } from "./use-persistent-open";
 import { hubHash, jobState, jobTone, notifyStrategyLabBuilt, openInResearchHub } from "./research-hub-model";
 import { StrategyComparison } from "./strategy-comparison";
 import {
@@ -164,7 +165,42 @@ export function StrategyLabWorkflowTabs({ apiUrl }: { apiUrl: string }) {
   );
 }
 
-export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
+/**
+ * AI-strategiforskning as its own tile (2026-10-24): the AI proposal
+ * workflow (filter tabs, discovery state, proposals, lessons) apart from the
+ * Strategy Lab library, so the library no longer has to be scrolled past.
+ * Needs StrategyLabWorkflowProvider around it.
+ */
+export function StrategyResearchTile({
+  apiUrl,
+  maxH,
+  className = "md:col-span-6 xl:col-span-12",
+}: {
+  apiUrl: string;
+  maxH?: number;
+  className?: string;
+}) {
+  const w = useT().lab.workflow;
+  const [open, toggle] = usePersistentOpen("ai-research-open");
+  return (
+    <Tile id="sg-ai-research" className={`${className}${open ? "" : " self-start"}`} maxH={open ? maxH : undefined}>
+      <div className={open ? "mb-3" : ""}>
+        <CollapsibleHeader open={open} onToggle={toggle} title={w.title} />
+        {open && <p className="mt-0.5 text-xs text-slate-500">{w.subtitle}</p>}
+      </div>
+      {open && (
+        <>
+          <div className="mb-3">
+            <StrategyLabWorkflowTabs apiUrl={apiUrl} />
+          </div>
+          <StrategyLabWorkflow apiUrl={apiUrl} heading={false} />
+        </>
+      )}
+    </Tile>
+  );
+}
+
+export function StrategyLabWorkflow({ apiUrl, heading = true }: { apiUrl: string; heading?: boolean }) {
   const t = useT();
   const w = t.lab.workflow;
   const locale = useDateLocale();
@@ -175,10 +211,12 @@ export function StrategyLabWorkflow({ apiUrl }: { apiUrl: string }) {
 
   return (
     <div data-testid="strategy-lab-workflow" className="mb-5 space-y-3">
-      <div>
-        <Label>{w.title}</Label>
-        <p className="mt-0.5 text-xs text-slate-500">{w.subtitle}</p>
-      </div>
+      {heading && (
+        <div>
+          <Label>{w.title}</Label>
+          <p className="mt-0.5 text-xs text-slate-500">{w.subtitle}</p>
+        </div>
+      )}
 
       {discovery && (
         <div className="space-y-0.5 rounded-xl p-3 text-xs text-slate-600" style={{ background: SAGE.SURFACE_ALT }}>
@@ -462,7 +500,13 @@ function ProposalCard({
                     })}
                   </p>
                 )}
-              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && (
+              {/* With the autopilot on, a thesis-bearing strategy is queued in
+                  the Research Hub by itself: no button, a note instead. The
+                  button stays where nothing would queue it. */}
+              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && autopilot && p.thesis && (
+                <p className="text-slate-500">{w.research.autoNote}</p>
+              )}
+              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && !(autopilot && p.thesis) && (
                 <a
                   href={hubHash({ profile: b.profile_key })}
                   onClick={(event) => {

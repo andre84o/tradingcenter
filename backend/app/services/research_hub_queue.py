@@ -1017,3 +1017,43 @@ def add_full_validation(queue: Queue, entry: dict[str, Any]) -> dict[str, Any]:
         return dict(entry)
 
     return queue.update(mutate)
+
+
+def archive_lineage(
+    queue: Queue,
+    lineage_root: str,
+    *,
+    archive: bool,
+    actor: str,
+) -> dict[str, Any]:
+    """Archive or restore one Research Hub card: every validation batch of a
+    lineage (the original test and its generations). Hidden from the hub by
+    default; nothing is deleted, results, learnings and holdout exposure stay.
+    Refused while any of its blocks waits or runs (archive) or when nothing
+    is archived (restore)."""
+    from app.services.research_queue import QueueEntryNotFound
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        members = [
+            e for e in payload["entries"]
+            if is_batch_entry(e) and str(e.get("lineage_root")) == str(lineage_root)
+        ]
+        if not members:
+            raise QueueEntryNotFound(lineage_root)
+        if archive:
+            active = [e["id"] for e in members if e.get("status") in ("pending", "running")]
+            if active:
+                raise HubQueueConflict(f"test_running: {', '.join(active[:3])}")
+            stamp = {"archived_at": now_iso(), "archived_by": actor}
+            for entry in members:
+                entry.update(stamp)
+        else:
+            if not any(e.get("archived_at") for e in members):
+                raise HubQueueConflict("not_archived")
+            for entry in members:
+                entry.pop("archived_at", None)
+                entry.pop("archived_by", None)
+        return {"lineage_root": str(lineage_root), "archived": archive, "entries": len(members)}
+
+    return queue.update(mutate)
+

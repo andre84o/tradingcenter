@@ -618,6 +618,8 @@ export type HubBatch = {
   batch_id: string;
   /** The candidate the batch tested (its generation's version); absent on older APIs. */
   candidate_id?: string | null;
+  /** The card is archived (archive_lineage): hidden unless "Visa arkiverade". */
+  archived?: boolean;
   generation: number;
   lineage_root: string;
   parent_batch_id: string | null;
@@ -744,4 +746,28 @@ export function declinePath(proposalId: string): string {
 
 export function declineRequest(token: string): RequestInit {
   return jsonInit("POST", token);
+}
+
+
+export const archiveLineagePath = (root: string) => `/v1/research/queue/lineages/${encodeURIComponent(root)}/archive`;
+export const unarchiveLineagePath = (root: string) => `/v1/research/queue/lineages/${encodeURIComponent(root)}/unarchive`;
+
+export function archiveLineageRequest(token: string): RequestInit {
+  return jsonInit("POST", token);
+}
+
+/** A card the hub shows: archived ones only with "Visa arkiverade". */
+export function visibleCards<T extends { latest: Pick<HubBatch, "archived"> }>(cards: T[], showArchived: boolean): T[] {
+  return cards.filter((c) => Boolean(c.latest.archived) === showArchived);
+}
+
+/**
+ * A failed test card ("underkänd") "Arkivera alla underkända" offers: its
+ * newest generation finished and its development evidence is failed or
+ * stopped (red), and it is not archived.
+ */
+export function failedCard(card: { latest: Pick<HubBatch, "archived" | "state" | "development"> }): boolean {
+  const latest = card.latest;
+  const classification = latest.development?.evidence?.classification;
+  return !latest.archived && latest.state === "completed" && (classification === "failed" || classification === "blocked");
 }

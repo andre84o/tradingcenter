@@ -24,6 +24,7 @@ import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
 import { ResearchRobustness } from "./research-robustness";
 import { DeleteControl } from "./delete-control";
+import { useDialog } from "./dialog";
 import { RunNowControl } from "./research-hub-run-now";
 import { deleteRequest, queueDeletePath } from "./delete-model";
 import { BatchCard, BatchDetail } from "./research-hub-batch";
@@ -62,6 +63,10 @@ import {
   HUB_POLL_MS,
   selectedProfile,
   testSymbols,
+  archiveLineagePath,
+  archiveLineageRequest,
+  failedCard,
+  visibleCards,
   startRequest,
   HUB_TILE_ID,
   parseHubHash,
@@ -436,7 +441,33 @@ export function ResearchHub({
   // Research Validation v2 batches get one card per lineage; legacy step
   // jobs keep their chain cards.
   const jobs = { ...queue, data: queue.data?.jobs };
-  const batchCards = useMemo(() => lineageCards(queue.data?.batches ?? []), [queue.data]);
+  const allBatchCards = useMemo(() => lineageCards(queue.data?.batches ?? []), [queue.data]);
+  // Archived cards only with "Visa arkiverade"; "Arkivera alla underkända"
+  // archives every failed card after a confirmation (nothing is deleted).
+  const [showArchived, setShowArchived] = useState(false);
+  const batchCards = useMemo(() => visibleCards(allBatchCards, showArchived), [allBatchCards, showArchived]);
+  const archivedCount = allBatchCards.filter((c) => c.latest.archived).length;
+  const failedCards = allBatchCards.filter(failedCard);
+  const [archiveDialog, askArchive] = useDialog();
+  const archiveFailed = async () => {
+    const answer = await askArchive({
+      message: fill(tr.archive.confirmAll, { n: failedCards.length }),
+      confirmLabel: tr.archive.archive,
+    });
+    if (answer === null) return;
+    const token = await requireAccessToken(supabase);
+    let done = 0;
+    for (const card of failedCards) {
+      try {
+        await send(`${apiUrl}${archiveLineagePath(card.root)}`, archiveLineageRequest(token));
+        done += 1;
+      } catch {
+        // Refused (a block started meanwhile): the card stays.
+      }
+    }
+    setToast(fill(tr.archive.done, { n: done }));
+    jobs.reload();
+  };
   const [openBatch, setOpenBatch] = useState<string | null>(null);
   const profile = selectedProfile(profiles.data ?? [], profileKey);
   const strategyNames = useMemo(
@@ -648,7 +679,31 @@ export function ResearchHub({
         </p>
       )}
 
-      <div className="mt-4 grid grid-cols-1 gap-3 @md:grid-cols-2 @5xl:grid-cols-4">
+      {archiveDialog}
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+        {!showArchived && failedCards.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void archiveFailed()}
+            className="rounded-lg border px-2.5 py-1 font-medium hover:bg-black/[0.03]"
+            style={{ borderColor: SAGE.BORDER, color: SAGE.NEG }}
+          >
+            {fill(tr.archive.all, { n: failedCards.length })}
+          </button>
+        )}
+        {(archivedCount > 0 || showArchived) && (
+          <button
+            type="button"
+            onClick={() => setShowArchived(!showArchived)}
+            className="rounded-lg border px-2.5 py-1 font-medium text-slate-600 hover:bg-black/[0.03]"
+            style={{ borderColor: SAGE.BORDER }}
+          >
+            {showArchived ? tr.archive.hide : fill(tr.archive.show, { n: archivedCount })}
+          </button>
+        )}
+      </div>
+      {showArchived && batchCards.length === 0 && <p className="mt-2 text-xs text-slate-500">{tr.archive.empty}</p>}
+      <div className="mt-3 grid grid-cols-1 gap-3 @md:grid-cols-2 @5xl:grid-cols-4">
         {batchCards.map((card) => {
           const firstBlock = card.latest.blocks[0]?.entry_id ?? null;
           const blockJob = (queue.data?.jobs ?? []).find((j) => j.id === firstBlock);

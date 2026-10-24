@@ -38,7 +38,7 @@ import {
   type ColonyAgent,
 } from "./sage-live-tiles";
 import { ResearchHub } from "./research-hub";
-import { StrategyLabWorkflow, StrategyLabWorkflowProvider, StrategyLabWorkflowTabs } from "./strategy-lab-workflow";
+import { StrategyLabWorkflowProvider, StrategyResearchTile } from "./strategy-lab-workflow";
 import { CapabilityCenterTile } from "./capability-center";
 import { DeferredExecutedTradesChartTile } from "./executed-trades-chart";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
@@ -239,6 +239,7 @@ const SECTIONS = [
   { id: "sg-colony", key: "colony" },
   { id: "sg-strategy", key: "strategy" },
   { id: "sg-research-hub", key: "researchHub" },
+  { id: "sg-ai-research", key: "aiResearch" },
   { id: "sg-cost-drag", key: "costDrag" },
   { id: "sg-ingestion", key: "ingestion" },
   { id: "sg-capability", key: "capability" },
@@ -531,15 +532,14 @@ export function SageDashboard({
 
             {/* 3. STRATEGY LAB beside RESEARCH HUB (research test cards, detail popup
                 and AI explanation), same height; both lay out by their own width. */}
-            <StrategyLabWorkflowProvider apiUrl={apiUrl}>
-              <StrategyLabTile
-                apiUrl={apiUrl}
-                maxH={H.strategy}
-                labWorkflowTabs={<StrategyLabWorkflowTabs apiUrl={apiUrl} />}
-                labWorkflow={<StrategyLabWorkflow apiUrl={apiUrl} />}
-              />
-            </StrategyLabWorkflowProvider>
+            <StrategyLabTile apiUrl={apiUrl} maxH={H.strategy} />
             <ResearchHub apiUrl={apiUrl} maxH={H.strategy} className="md:col-span-6 xl:col-span-6" />
+
+            {/* 3b. AI-STRATEGIFORSKNING — the AI proposal workflow in its own
+                tile, apart from the strategy library (2026-10-24). */}
+            <StrategyLabWorkflowProvider apiUrl={apiUrl}>
+              <StrategyResearchTile apiUrl={apiUrl} maxH={H.strategy} />
+            </StrategyLabWorkflowProvider>
 
             {/* 4. COST-DRAG + INGESTION + CAPABILITY */}
             <LearningTiles

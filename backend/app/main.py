@@ -2600,6 +2600,7 @@ async def research_strategies(
     include_untested: bool = False,
     limit: int = 20,
     offset: int = 0,
+    archived: bool = False,
 ):
     """Strategy Lab: one entry per strategy (candidate) with its origin,
     every saved test run, its reusability status and its Research Hub tests.
@@ -2625,6 +2626,7 @@ async def research_strategies(
             include_untested=include_untested,
             limit=limit,
             offset=offset,
+            archived=archived,
         )
     except ResearchResultsRepositoryError as exc:
         raise HTTPException(
@@ -2651,6 +2653,107 @@ async def research_strategies(
     )
     await _add_strategy_deletions(page["strategies"], queue_payload)
     return page
+
+
+@protected_api.post("/research/strategies/{candidate_id}/archive")
+async def research_strategy_archive(
+    candidate_id: UUID,
+    user=Depends(require_authenticated_user),
+):
+    """Strategy Lab "Arkivera": hide a strategy that does not work from the
+    library; nothing is deleted and "Återställ" undoes it
+    (app.services.strategy_archive). 409 with the reason when refused."""
+    from app.services.strategy_archive import ArchiveRefused, PostgresStrategyArchive
+
+    settings = get_settings()
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Archiving needs PostgreSQL")
+    try:
+        queue_payload = _research_queue(settings).load()
+    except Exception:
+        queue_payload = None
+    if queue_payload is None:
+        # Without the queue an active test cannot be ruled out: fail closed.
+        raise HTTPException(status_code=503, detail="Research queue unavailable")
+    from app.services.full_candidate_validation import KIND as FULL_VALIDATION_KIND
+
+    active = _active_hub_candidates(queue_payload) or set()
+    active |= {
+        str(e.get("candidate_id")) for e in queue_payload.get("entries") or []
+        if e.get("kind") == FULL_VALIDATION_KIND and e.get("status") in ("pending", "running")
+    }
+    try:
+        return await PostgresStrategyArchive(database_url=settings.database_url).archive(
+            candidate_id=candidate_id,
+            actor=str(user.get("email") or user.get("id")),
+            active_test_candidates=active,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Strategy not found") from exc
+    except ArchiveRefused as exc:
+        raise HTTPException(status_code=409, detail={"reason": exc.reason}) from exc
+
+
+@protected_api.post("/research/strategies/{candidate_id}/unarchive")
+async def research_strategy_unarchive(
+    candidate_id: UUID,
+    user=Depends(require_authenticated_user),
+):
+    """Strategy Lab "Återställ": back to the status it had before archiving."""
+    from app.services.strategy_archive import ArchiveRefused, PostgresStrategyArchive
+
+    settings = get_settings()
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Archiving needs PostgreSQL")
+    try:
+        return await PostgresStrategyArchive(database_url=settings.database_url).unarchive(
+            candidate_id=candidate_id, actor=str(user.get("email") or user.get("id")),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Strategy not found") from exc
+    except ArchiveRefused as exc:
+        raise HTTPException(status_code=409, detail={"reason": exc.reason}) from exc
+
+
+@protected_api.get("/research/strategy-ideas")
+async def research_strategy_ideas(limit: int = 100, offset: int = 0):
+    """Strategy Lab "Idéer från forskning": candidates never tested (mostly
+    rules extracted from research sources), with their source and why they
+    are not tested. Read-only; kept out of the strategy library so it only
+    lists tested strategies."""
+    if not 1 <= limit <= 200:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 200")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be zero or greater")
+    repository = _require_research_results_repository()
+    try:
+        raw = await repository.get_strategy_ideas(limit=limit, offset=offset)
+    except ResearchResultsRepositoryError as exc:
+        raise HTTPException(status_code=503, detail="Strategy ideas unavailable") from exc
+    ideas = [
+        {
+            **idea,
+            "id": str(idea["id"]),
+            "candidate_id": str(idea["id"]),
+            "source_id": str(idea["source_id"]) if idea.get("source_id") else None,
+            "required_features": [
+                str(f) for f in (idea.get("required_features") or []) if f
+            ] if isinstance(idea.get("required_features"), list) else [],
+        }
+        for idea in raw["ideas"]
+    ]
+    try:
+        queue_payload = _research_queue(get_settings()).load()
+    except Exception:
+        queue_payload = None
+    await _add_strategy_deletions(ideas, queue_payload)
+    return {
+        "total": raw["total"],
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(ideas) < raw["total"],
+        "ideas": ideas,
+    }
 
 
 def _operator_deletion_repository(settings):
@@ -3334,6 +3437,43 @@ async def research_queue_add(request: ResearchQueueAddRequest):
         "missing_symbols": result["missing_symbols"],
         "queued_by": "next research orchestrator run (nightly)",
     }
+
+
+@protected_api.post("/research/queue/lineages/{lineage_root}/archive")
+async def research_queue_lineage_archive(
+    lineage_root: str,
+    user=Depends(require_authenticated_user),
+):
+    """Research Hub "Arkivera": hide one test card (a lineage's batches);
+    nothing is deleted and "Återställ" undoes it. 409 while a block waits or
+    runs."""
+    return _lineage_archive(lineage_root, archive=True, user=user)
+
+
+@protected_api.post("/research/queue/lineages/{lineage_root}/unarchive")
+async def research_queue_lineage_unarchive(
+    lineage_root: str,
+    user=Depends(require_authenticated_user),
+):
+    """Research Hub "Återställ": show an archived test card again."""
+    return _lineage_archive(lineage_root, archive=False, user=user)
+
+
+def _lineage_archive(lineage_root: str, *, archive: bool, user: dict):
+    from app.services.research_hub_queue import archive_lineage
+
+    settings = get_settings()
+    try:
+        return archive_lineage(
+            _research_queue(settings), lineage_root, archive=archive,
+            actor=str(user.get("email") or user.get("id")),
+        )
+    except QueueEntryNotFound as exc:
+        raise HTTPException(status_code=404, detail="Test not found") from exc
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail={"reason": str(exc).split(":")[0]}) from exc
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
 
 
 def _queue_job_change(change, entry_id: str):

@@ -991,12 +991,66 @@ class PostgresResearchResultsRepository:
                 f"Research experiment listing failed: {exc}"
             ) from exc
 
+    async def get_strategy_ideas(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Strategy Lab "Idéer från forskning": candidates that were never
+        tested (no research_experiments row), newest first, with their
+        research source and why they are not tested (status, rejection
+        reason, the features they need). Read-only."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select c.id, c.full_name, c.strategy_number, c.lineage,
+                               c.status, c.origin_type, c.created_at,
+                               c.validation_summary->>'final_status' as final_status,
+                               c.validation_summary->>'rejection_reason' as rejection_reason,
+                               coalesce(
+                                 c.validation_summary #> '{feature_gap,required_features}',
+                                 c.genome #> '{rule_spec,required_features}',
+                                 '[]'::jsonb
+                               ) as required_features,
+                               c.title,
+                               rs.id as source_id, rs.source_type,
+                               rs.title as source_title,
+                               rs.original_filename as source_filename,
+                               count(*) over ()::integer as total_count
+                          from public.strategy_candidates c
+                          left join public.research_sources rs
+                            on rs.id = c.research_source_id
+                         where not exists (
+                           select 1 from public.research_experiments e
+                            where e.candidate_id = c.id
+                         )
+                           and c.status <> 'archived'
+                         order by c.created_at desc, c.id
+                         limit %s offset %s
+                        """,
+                        (limit, offset),
+                    )
+                    rows = [dict(r) for r in await cur.fetchall()]
+        except Exception as exc:
+            raise ResearchResultsRepositoryError(
+                f"Strategy ideas read failed: {exc}"
+            ) from exc
+        total = rows[0]["total_count"] if rows else 0
+        return {
+            "total": total,
+            "ideas": [{k: v for k, v in r.items() if k != "total_count"} for r in rows],
+        }
+
     async def get_strategy_lab_page(
         self,
         *,
         include_untested: bool = False,
         limit: int = 20,
         offset: int = 0,
+        archived: bool = False,
     ) -> dict[str, Any]:
         """One page of Strategy Lab strategies with every run, in four
         queries whatever the page size (no query per strategy or run).
@@ -1029,12 +1083,15 @@ class PostgresResearchResultsRepository:
                                    as sort_at
                             from public.strategy_candidates c
                             left join exp x on x.candidate_id = c.id
-                           where %s or x.experiment_count is not null
+                           where (%s or x.experiment_count is not null)
+                             -- Archived strategies only in the archived
+                             -- view (strategy_archive), never in the library.
+                             and ((c.status = 'archived') = %s)
                           union all
                           select null, x.orphan_lineage, x.experiment_count,
                                  x.last_tested_at, x.last_tested_at
                             from exp x
-                           where x.candidate_id is null
+                           where x.candidate_id is null and not %s
                         )
                         select *, count(*) over ()::integer as total_count
                           from strategies
@@ -1044,7 +1101,7 @@ class PostgresResearchResultsRepository:
                          limit %s
                         offset %s
                         """,
-                        (include_untested, limit, offset),
+                        (include_untested, archived, archived, limit, offset),
                     )
                     identities = [dict(r) for r in await cur.fetchall()]
                     total = identities[0]["total_count"] if identities else 0

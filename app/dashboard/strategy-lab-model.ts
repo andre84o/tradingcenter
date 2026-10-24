@@ -109,6 +109,8 @@ export type LabStrategy = {
   };
   /** Research Hub → full candidate validation → Challenger (absent on older APIs). */
   promotion?: LabPromotion | null;
+  /** "Arkivera" / "Återställ" (strategy_archive; absent on older APIs). */
+  archive?: { archived: boolean; allowed: boolean; reason: string | null } | null;
   reusability: {
     status: Reusability;
     reasons: string[];
@@ -190,9 +192,15 @@ export type LabPage = {
   strategies: LabStrategy[];
 };
 
-export function strategiesPath(offset: number, includeUntested: boolean, limit = STRATEGY_LAB_PAGE_SIZE): string {
+export function strategiesPath(
+  offset: number,
+  includeUntested: boolean,
+  limit = STRATEGY_LAB_PAGE_SIZE,
+  archived = false,
+): string {
   const params = new URLSearchParams({ limit: String(limit), offset: String(Math.max(0, offset)) });
   if (includeUntested) params.set("include_untested", "true");
+  if (archived) params.set("archived", "true");
   return `/v1/research/strategies?${params.toString()}`;
 }
 
@@ -315,4 +323,71 @@ export function challengerReasonText(
   const symbol = /^(btc|eth)_usd_(.+)$/.exec(code);
   if (symbol) return `${symbol[1].toUpperCase()}/USD: ${outcome[symbol[2]] ?? symbol[2].replace(/_/g, " ")}`;
   return code.replace(/_/g, " ");
+}
+
+
+/** A never-tested candidate (mostly a rule extracted from a research source). */
+export type StrategyIdea = {
+  id: string;
+  candidate_id: string;
+  full_name: string | null;
+  strategy_number: number | null;
+  lineage: string | null;
+  title: string | null;
+  status: string | null;
+  final_status: string | null;
+  rejection_reason: string | null;
+  required_features: string[];
+  created_at: string | null;
+  source_id: string | null;
+  source_type: string | null;
+  source_title: string | null;
+  source_filename: string | null;
+  deletion?: { allowed: boolean; reason: string | null };
+};
+
+export type StrategyIdeasPage = { total: number; limit: number; offset: number; has_more: boolean; ideas: StrategyIdea[] };
+
+export const STRATEGY_IDEAS_PAGE_SIZE = 100;
+
+export function strategyIdeasPath(offset: number, limit = STRATEGY_IDEAS_PAGE_SIZE): string {
+  return `/v1/research/strategy-ideas?${new URLSearchParams({ limit: String(limit), offset: String(Math.max(0, offset)) })}`;
+}
+
+/** Why an idea is not tested: the code the UI labels. */
+export type IdeaReason = "needs_feature" | "rejected" | "draft" | "other";
+
+export function ideaReason(idea: Pick<StrategyIdea, "status" | "final_status">): IdeaReason {
+  const status = idea.status ?? idea.final_status ?? "";
+  if (status === "needs_feature") return "needs_feature";
+  if (status === "rejected" || status === "archived" || idea.final_status === "rejected") return "rejected";
+  if (status === "draft") return "draft";
+  return "other";
+}
+
+/** Ideas grouped by their research source (one video, book …), in the API's order. */
+export function ideasBySource(ideas: readonly StrategyIdea[]): { key: string; title: string | null; ideas: StrategyIdea[] }[] {
+  const groups = new Map<string, { key: string; title: string | null; ideas: StrategyIdea[] }>();
+  for (const idea of ideas) {
+    const key = idea.source_id ?? "no-source";
+    const group = groups.get(key) ?? { key, title: idea.source_title || idea.source_filename || null, ideas: [] };
+    group.ideas.push(idea);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+
+export const archivePath = (candidateId: string) => `/v1/research/strategies/${encodeURIComponent(candidateId)}/archive`;
+export const unarchivePath = (candidateId: string) => `/v1/research/strategies/${encodeURIComponent(candidateId)}/unarchive`;
+
+/**
+ * A strategy shown in red that may be archived: "Ej behörig" (not
+ * eligible) or a red Research Hub outcome (failed or stopped) on a symbol.
+ * "Arkivera alla röda" archives these after the operator confirms.
+ */
+export function archiveSuggested(s: Pick<LabStrategy, "archive" | "reusability" | "research_hub">): boolean {
+  if (!s.archive?.allowed || s.archive.archived) return false;
+  if (s.reusability.status === "not_eligible") return true;
+  return hubOutcomes(s).some((b) => hubOutcomeTone(b.classification) === "neg");
 }

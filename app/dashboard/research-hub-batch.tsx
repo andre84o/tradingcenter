@@ -43,6 +43,9 @@ import {
   declineRequest,
   fullValidationOffer,
   fullValidationRequest,
+  archiveLineagePath,
+  archiveLineageRequest,
+  unarchiveLineagePath,
   resetPath,
   resetRequest,
   runNowPath,
@@ -300,6 +303,24 @@ export function BatchDetail({
           <code className="block break-all font-mono text-[11px] text-slate-500">{b.profile}</code>
         </div>
         <span className="flex items-center gap-2">
+          {/* Arkivera / Återställ the whole card (every generation). */}
+          {(card.latest.archived || (b.state !== "pending" && b.state !== "running" && b.state !== "in_progress")) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act(
+                  (card.latest.archived ? unarchiveLineagePath : archiveLineagePath)(card.root),
+                  archiveLineageRequest,
+                  () => (card.latest.archived ? tr.archive.restoredToast : tr.archive.archivedToast),
+                )
+              }
+              className="rounded-md border px-2 py-1 text-xs font-medium text-slate-600 hover:bg-black/[0.03] disabled:opacity-60"
+              style={{ borderColor: SAGE.BORDER }}
+            >
+              {card.latest.archived ? tr.archive.restore : tr.archive.archive}
+            </button>
+          )}
           <Chip tone={batchTone(b.state)}>{(tr.batch.state as Record<string, string>)[b.state] ?? b.state}</Chip>
           <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-sm text-slate-500 hover:bg-black/[0.05]">
             {tr.modal.close}
