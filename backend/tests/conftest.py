@@ -39,6 +39,69 @@ def pytest_configure(config):
     os.environ["TEST_DATABASE_URL"] = make_conninfo(url, dbname=clone)
 
 
+# Approximate CPU seconds of the heaviest shard units (CI, 2026-10-24
+# durations). Only the balance between CI shards depends on these; an
+# outdated value never skips or duplicates a test.
+_SHARD_UNIT_SECONDS = {
+    "group:robustness_walk_forward": 75.0,
+    "group:prepared_replay_series": 70.0,
+    "tests/test_backtest.py": 60.0,
+    "tests/test_strategy_lab_spec.py": 40.0,
+    "tests/test_breakout_trend_v2_candidates.py": 25.0,
+    "tests/test_research_risk_analysis.py": 15.0,
+    "tests/test_research_evaluation_interval.py": 12.0,
+}
+_SHARD_SECONDS_PER_TEST = 0.005
+
+
+def _shard_unit(item) -> str:
+    """Tests that must run together: one xdist_group, else one module."""
+
+    mark = item.get_closest_marker("xdist_group")
+    if mark is not None:
+        name = mark.args[0] if mark.args else mark.kwargs.get("name")
+        return f"group:{name}"
+    return item.nodeid.split("::", 1)[0]
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep only this CI shard's tests when ``PYTEST_SHARD=<i>/<n>``.
+
+    Units (an xdist_group or a module) are assigned greedily, heaviest
+    first, to the least loaded of the ``n`` shards; ties break on the unit
+    name, so every shard and every xdist worker computes the same split
+    from the same collection and each test runs in exactly one shard.
+    """
+
+    spec = os.getenv("PYTEST_SHARD", "").strip()
+    if not spec:
+        return
+    index_text, _, total_text = spec.partition("/")
+    index, total = int(index_text), int(total_text)
+    if not 1 <= index <= total:
+        raise pytest.UsageError(f"PYTEST_SHARD must be i/n with 1 <= i <= n: {spec}")
+
+    units: dict[str, list] = {}
+    for item in items:
+        units.setdefault(_shard_unit(item), []).append(item)
+
+    def weight(unit: str) -> float:
+        return _SHARD_UNIT_SECONDS.get(
+            unit, len(units[unit]) * _SHARD_SECONDS_PER_TEST
+        )
+
+    loads = [0.0] * total
+    selected, deselected = [], []
+    for unit in sorted(units, key=lambda name: (-weight(name), name)):
+        shard = min(range(total), key=lambda i: (loads[i], i))
+        loads[shard] += weight(unit)
+        (selected if shard == index - 1 else deselected).extend(units[unit])
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        keep = {id(item) for item in selected}
+        items[:] = [item for item in items if id(item) in keep]
+
+
 @pytest.fixture(autouse=True)
 def _clear_advisor_report_cache():
     """Keep the process-local advisor report cache from leaking across tests."""
