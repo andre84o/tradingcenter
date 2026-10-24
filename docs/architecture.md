@@ -129,7 +129,11 @@ refuse the previously observed 2025–2026 holdout at both queue
 construction and entry validation; no new PAPER/LIVE rights. The same
 applies to `multi_factor_trend_v1.1_4h` (profile
 `multi-factor-trend-v1-1-4h`, spec v4, BTC/USD and ETH/USD), which also
-uses the research-only Quant `choppiness_14`. See
+uses the research-only Quant `choppiness_14`, and to
+`multi_factor_trend_v1.2_4h` (profile `multi-factor-trend-v1-2-4h`,
+spec v5, BTC/USD and ETH/USD), a loosening of v1.1 that drops the
+rising-ADX, Choppiness and three-bar EMA50 gates and the
+two-closes-below-EMA20 exit. See
 [`multi-factor-trend-research.md`](multi-factor-trend-research.md).
 
 ## Market data

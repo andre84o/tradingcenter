@@ -113,6 +113,14 @@ structure stop capped at 2.3 ATR, a 45% scale-out at +1.4R and a 2 ATR
 trail. It is `development_only` (blocks 1–4) like the other 4h profiles
 and is not queued by installation.
 
+`multi_factor_trend_v1.2_4h` (Research Hub profile
+`multi-factor-trend-v1-2-4h`, runner `--spec v5`, BTC/USD and ETH/USD) is
+a separately frozen loosening of v1.1: no rising-ADX, Choppiness or
+three-bar EMA50 gate, volume >= 1.0, resistance room >= 1.5 ATR, the same
+capped structure stop and scale-out, and no two-closes-below-EMA20 exit.
+It is `development_only` (blocks 1–4) and is not queued by installation.
+v1–v4 stay unchanged.
+
 ### Research indicators: ADX14, EMA50 distance, feature rolling
 
 The existing Quant Engine exposes two research-only numeric snapshot
