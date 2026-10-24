@@ -95,6 +95,11 @@ class FuturesBacktestConfig:
     liquidation_fee_rate: Decimal = ZERO
     leverage: Decimal = ONE
     margin_fraction: Decimal = ONE
+    # Close at the first candle close at or after opened_at + this.
+    max_hold_minutes: int | None = None
+    # Benchmarks (buy-and-hold, SMA trend) hold without a stop; a strategy
+    # never does (P5).
+    require_stop_loss: bool = True
 
     @classmethod
     def from_settings(
@@ -107,6 +112,7 @@ class FuturesBacktestConfig:
         funding_interval_minutes: int,
         leverage: Decimal = ONE,
         margin_fraction: Decimal = ONE,
+        max_hold_minutes: int | None = None,
     ) -> "FuturesBacktestConfig":
         # The P8b fee owner refuses when PAPER_FUTURES_TAKER_FEE_RATE is unset.
         fee = backtest_fee(settings, venue="okx", market_type="FUTURES")
@@ -122,6 +128,7 @@ class FuturesBacktestConfig:
             ),
             leverage=Decimal(leverage),
             margin_fraction=Decimal(margin_fraction),
+            max_hold_minutes=max_hold_minutes,
         )
 
 
@@ -134,7 +141,7 @@ class _Position:
     entry_price: Decimal
     margin: Decimal
     liquidation_price: Decimal | None
-    stop_loss: Decimal
+    stop_loss: Decimal | None
     take_profit: Decimal | None
     fees: Decimal
     funding: Decimal = ZERO
@@ -202,6 +209,8 @@ def _validate(config: FuturesBacktestConfig, spec: FuturesInstrumentSpec) -> Non
         raise FuturesBacktestRefused("cost_invalid")
     if spec.contract_type != "linear":
         raise FuturesBacktestRefused("contract_type_not_supported")
+    if config.max_hold_minutes is not None and config.max_hold_minutes <= 0:
+        raise FuturesBacktestRefused("max_hold_invalid")
 
 
 def run_futures_backtest(
@@ -288,7 +297,9 @@ def run_futures_backtest(
             "liquidation_price": (
                 str(position.liquidation_price) if position.liquidation_price else None
             ),
-            "stop_loss_price": str(position.stop_loss),
+            "stop_loss_price": (
+                str(position.stop_loss) if position.stop_loss is not None else None
+            ),
             "take_profit_price": (
                 str(position.take_profit) if position.take_profit else None
             ),
@@ -304,7 +315,10 @@ def run_futures_backtest(
     def open_position(bar: Bar, signal: FuturesSignal) -> None:
         nonlocal cash, position
         at = bar.open_time + step
-        if signal.stop_loss_pct is None or signal.stop_loss_pct <= ZERO:
+        if signal.stop_loss_pct is not None and signal.stop_loss_pct <= ZERO:
+            rejections.append({"at": at.isoformat(), "reason": "protective_levels_invalid"})
+            return
+        if signal.stop_loss_pct is None and config.require_stop_loss:
             rejections.append({"at": at.isoformat(), "reason": "stop_loss_required"})
             return
         fill = _adverse(bar.close, slip, buying=longs)
@@ -327,14 +341,16 @@ def run_futures_backtest(
         margin = initial_margin(notional, config.leverage)
         entry_fee = fee_amount(notional, fee_rate)
         liquidation = liquidation_price(side, quantity, fill, margin, mmr)
-        pct = signal.stop_loss_pct / HUNDRED
-        stop = fill * (ONE - pct) if longs else fill * (ONE + pct)
+        stop = None
+        if signal.stop_loss_pct is not None:
+            pct = signal.stop_loss_pct / HUNDRED
+            stop = fill * (ONE - pct) if longs else fill * (ONE + pct)
         take = None
         if signal.take_profit_pct is not None and signal.take_profit_pct > ZERO:
             tp = signal.take_profit_pct / HUNDRED
             take = fill * (ONE + tp) if longs else fill * (ONE - tp)
         # P5 rule: the stop lies between the liquidation price and the entry.
-        if liquidation is not None and (
+        if stop is not None and liquidation is not None and (
             (longs and stop <= liquidation) or (not longs and stop >= liquidation)
         ) or (take is not None and take <= ZERO) or (
             signal.take_profit_pct is not None and signal.take_profit_pct <= ZERO
@@ -371,8 +387,9 @@ def run_futures_backtest(
             gapped = liq is not None and (
                 (longs and mark.open <= liq) or (not longs and mark.open >= liq)
             )
-            stop_hit = (longs and mark.low <= position.stop_loss) or (
-                not longs and mark.high >= position.stop_loss
+            stop_hit = position.stop_loss is not None and (
+                (longs and mark.low <= position.stop_loss)
+                or (not longs and mark.high >= position.stop_loss)
             )
             take_hit = position.take_profit is not None and (
                 (longs and mark.high >= position.take_profit)
@@ -393,6 +410,13 @@ def run_futures_backtest(
             elif take_hit:
                 close(bar.open_time, position.take_profit, "take_profit")
         signal = signals.get(bar.open_time)
+        if (
+            position is not None
+            and config.max_hold_minutes is not None
+            and bar.open_time + step
+            >= position.opened_at + timedelta(minutes=config.max_hold_minutes)
+        ):
+            close(bar.open_time + step, bar.close, "maximum_holding_time_exit")
         if signal is not None:
             if signal.action == "close" and position is not None:
                 close(bar.open_time + step, bar.close, "signal")
@@ -446,6 +470,7 @@ def run_futures_backtest(
             "slippage_bps": str(config.slippage_bps),
             "liquidation_fee_rate": str(config.liquidation_fee_rate),
             "leverage": str(config.leverage),
+            "max_hold_minutes": config.max_hold_minutes,
             "margin_fraction": str(config.margin_fraction),
             "contract": {
                 "contract_value": str(spec.contract_value),
@@ -454,4 +479,25 @@ def run_futures_backtest(
                 "min_size": str(spec.min_size),
             },
         },
+    }
+
+
+def window_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
+    """One window's row in the walk-forward shape the challenger gate reads
+    (``walk_forward._aggregate_rows``: return, drawdown, trades, PnL)."""
+    nets = [Decimal(row["net_pnl"]) for row in result["closed_trades"]]
+    gross_profit = sum((value for value in nets if value > ZERO), ZERO)
+    gross_loss = sum((-value for value in nets if value < ZERO), ZERO)
+    return {
+        "return_pct": result["return_pct"],
+        "max_drawdown_pct": result["max_drawdown_pct"],
+        "trade_count": result["trades"],
+        "wins": result["wins"],
+        "losses": sum(1 for value in nets if value < ZERO),
+        "gross_profit_usd": str(gross_profit),
+        "gross_loss_usd": str(gross_loss),
+        "net_pnl_usd": str(Decimal(result["final_equity"]) - Decimal(result["initial_capital"])),
+        "total_execution_cost_usd": result["fees_total"],
+        "funding_total": result["funding_total"],
+        "liquidations": result["liquidations"],
     }

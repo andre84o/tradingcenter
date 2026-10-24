@@ -1,0 +1,176 @@
+"""Validate a research candidate on OKX FUTURES history, LONG or SHORT (P8c2).
+
+docs/multi-venue-inventory.md, "Futures-validering (P8c2)". Reads stored
+OKX history (P7) only; contract terms and position tiers are read live
+from the public OKX API and stored in the result.
+
+Dry-run by default: it checks the candidate, the contract, the fee and the
+stored history and prints the plan; nothing runs and nothing is written.
+``--apply`` runs the walk-forward, checkpoints completed windows and prints
+the result. A period longer than 90 days needs ``--long-range-approved``,
+the owner's decision per run. Nothing writes a candidate, Challenger or
+Champion, and nothing touches PAPER, Risk Guard, permissions or LIVE.
+
+    python scripts/validate_futures_candidate.py --candidate-id UUID \\
+        --symbol BTC/USD:XPERP --start 2026-06-01 --end 2026-09-01
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from app.config import get_settings
+from app.services.backtest_fees import BacktestFeeUnavailable, backtest_fee
+from app.services.futures_research_validation import (
+    MARKET,
+    FuturesValidationRefused,
+    contract_snapshot,
+    futures_strategy_plan,
+    load_futures_history,
+    validate_futures_candidate,
+)
+from app.services.market_data.okx_futures import OKXFuturesPublicClient
+from app.services.trading_permissions import FUTURES_LEVERAGE_HARD_CAP
+
+MAX_DAYS_WITHOUT_APPROVAL = 90
+
+
+def _utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def check_request(args: argparse.Namespace) -> tuple[datetime, datetime, Decimal]:
+    start, end = _utc(args.start), _utc(args.end)
+    if start >= end:
+        raise SystemExit("--start must be before --end")
+    if end > datetime.now(timezone.utc):
+        raise SystemExit("--end may not be in the future")
+    if end - start > timedelta(days=MAX_DAYS_WITHOUT_APPROVAL) and not args.long_range_approved:
+        raise SystemExit(
+            f"a period over {MAX_DAYS_WITHOUT_APPROVAL} days needs "
+            "--long-range-approved (the owner's decision for this run)"
+        )
+    if Decimal(args.capital) <= 0:
+        raise SystemExit("--capital must be positive")
+    leverage = Decimal(args.leverage)
+    if not Decimal("1") <= leverage <= FUTURES_LEVERAGE_HARD_CAP:
+        raise SystemExit(f"--leverage must be between 1 and {FUTURES_LEVERAGE_HARD_CAP}")
+    if ":" not in args.symbol:
+        raise SystemExit("--symbol must be a futures symbol such as BTC/USD:XPERP")
+    return start, end, leverage
+
+
+async def run(
+    args: argparse.Namespace,
+    *,
+    settings: Any,
+    research_repository: Any,
+    history_repository: Any,
+    client: Any,
+    checkpoint_repository: Any | None = None,
+) -> dict[str, Any]:
+    start, end, leverage = check_request(args)
+    symbol = args.symbol.strip().upper()
+    candidate = await research_repository.get_strategy_candidate(
+        candidate_id=UUID(args.candidate_id)
+    )
+    if candidate is None:
+        raise SystemExit("candidate not found")
+    report: dict[str, Any] = {
+        "candidate_id": str(candidate["id"]), "market": MARKET, "symbol": symbol,
+        "apply": bool(args.apply), "start": start.isoformat(), "end": end.isoformat(),
+        "leverage": str(leverage), "capital": args.capital,
+    }
+    try:
+        fee = backtest_fee(settings, venue="okx", market_type="FUTURES")
+        plan = futures_strategy_plan(candidate)
+        spec = await client.resolve(
+            symbol, pinned_instrument_id=settings.okx_futures_instrument_pin_map.get(symbol)
+        )
+        tiers = await client.fetch_position_tiers(spec)
+        history = await load_futures_history(
+            repository=history_repository, symbol=symbol, plan=plan,
+            start=start, end=end, min_candles=settings.quant_min_candles,
+        )
+    except (BacktestFeeUnavailable, FuturesValidationRefused) as exc:
+        report["refused"] = getattr(exc, "reason_code", "refused")
+        report["detail"] = str(exc)
+        return report
+    report.update({
+        "direction": plan["side"].value,
+        "timeframes": plan["timeframes"],
+        "fee_bps": str(fee.fee_bps),
+        "contract": contract_snapshot(spec, tiers),
+        "history": {
+            "trade_candles": {str(k): len(v) for k, v in history["candle_sets"].items()},
+            "mark_candles": len(history["mark_bars"]),
+            "funding_rates": len(history["funding"]),
+            "funding_interval_minutes": history["funding_interval_minutes"],
+        },
+    })
+    if not args.apply:
+        return report
+    try:
+        report["result"] = await validate_futures_candidate(
+            candidate=candidate, settings=settings, symbol=symbol, spec=spec,
+            tiers=tiers, history=history, plan=plan, start=start, end=end,
+            leverage=leverage, initial_capital=Decimal(args.capital),
+            checkpoint_repository=checkpoint_repository,
+        )
+    except FuturesValidationRefused as exc:
+        report["refused"] = exc.reason_code
+        report["detail"] = str(exc)
+    return report
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    result.add_argument("--candidate-id", required=True)
+    result.add_argument("--symbol", required=True)
+    result.add_argument("--start", required=True, help="UTC date or datetime")
+    result.add_argument("--end", required=True, help="UTC date or datetime (exclusive)")
+    result.add_argument("--leverage", default="1", help="1..3, default 1")
+    result.add_argument(
+        "--capital", default="100",
+        help="capital per test window in the price currency (default 100, as Kraken research)",
+    )
+    result.add_argument("--apply", action="store_true", help="run and checkpoint (default: dry-run)")
+    result.add_argument(
+        "--long-range-approved", action="store_true",
+        help=f"allow more than {MAX_DAYS_WITHOUT_APPROVAL} days (owner's decision)",
+    )
+    return result
+
+
+async def main() -> None:
+    args = parser().parse_args()
+    settings = get_settings()
+    if settings.database_backend != "postgres":
+        raise SystemExit("futures validation requires DATABASE_BACKEND=postgres")
+    from app.services.postgres_repositories import PostgresVenueHistoryRepository
+    from app.services.research_repository import PostgresResearchRepository
+
+    research = PostgresResearchRepository(database_url=settings.database_url)
+    report = await run(
+        args,
+        settings=settings,
+        research_repository=research,
+        checkpoint_repository=research,
+        history_repository=PostgresVenueHistoryRepository(database_url=settings.database_url),
+        client=OKXFuturesPublicClient(
+            base_url=settings.okx_api_url, user_agent=settings.okx_http_user_agent,
+        ),
+    )
+    print(json.dumps(report, sort_keys=True, default=str))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

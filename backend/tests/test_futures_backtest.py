@@ -229,3 +229,31 @@ def test_engine_imports_only_pure_contract_math():
         "app.services.futures_paper_model", "app.services.futures_paper_types",
         "app.services.market_data.okx_futures",
     }
+
+
+def test_maximum_hold_closes_at_the_first_close_at_or_after_the_limit():
+    flat = bars(["50000"] * 6)
+    [trade] = run(replace(config(), max_hold_minutes=120), trade=flat,
+                  signals={T0: OPEN})["closed_trades"]
+    # Opened 01:00, limit 03:00: the 02:00 candle closes at 03:00.
+    assert (trade["exit_reason"], trade["closed_at"]) == (
+        "maximum_holding_time_exit", (T0 + 3 * HOUR).isoformat()
+    )
+    with pytest.raises(FuturesBacktestRefused):
+        run(replace(config(), max_hold_minutes=0))
+
+
+def test_only_a_benchmark_config_holds_without_a_stop():
+    no_stop = {T0: FuturesSignal("open")}
+    assert run(signals=no_stop)["rejections"][0]["reason"] == "stop_loss_required"
+    [trade] = run(replace(config(), require_stop_loss=False), signals=no_stop)["closed_trades"]
+    assert trade["stop_loss_price"] is None and trade["exit_reason"] == "end_of_data"
+
+
+def test_window_metrics_feed_the_walk_forward_rows():
+    from app.services.futures_backtest import window_metrics
+
+    row = window_metrics(run())
+    assert (row["trade_count"], row["wins"], row["losses"]) == (1, 1, 0)
+    assert D(row["net_pnl_usd"]) == D("180.405")
+    assert D(row["total_execution_cost_usd"]) == D("9.595")
