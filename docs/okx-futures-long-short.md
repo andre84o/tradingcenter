@@ -5,14 +5,15 @@ execution engine) is merged to `main` (PR #424, merge commit `0f0ec8b7`,
 2026-10-22; CI green). Migration
 `107_futures_market_type_and_trading_permissions.sql` is applied on the VPS
 (verified by the read-only inventory run 39838169618, 2026-10-22); migration
-`108_futures_paper_execution.sql` has not been applied and needs the owner's
-separate approval. Since 2026-10-22 22:06 UTC the API, colony and
-realtime-execution run `2f581d58` (after PR #429), which contains the phase C
-code: its SPOT-side changes (free cash, SPOT filters, `apply_fill` against the
-locked cash) are in production, the futures engine has no caller and no
-futures rows exist. This was reported by the VPS session that moved them and
-is not yet confirmed by an `inventory` run; the inventory run 39838169618
-still shows `b1bca989`. Verified VPS state: `docs/multi-venue-inventory.md`.** Nothing in
+`108_futures_paper_execution.sql` was applied on the VPS on 2026-10-24 with
+the owner's approval (ledger `applied`, `--apply-explicit …
+--acknowledge-legacy-ledger`), followed by 109 (P2). Since 2026-10-24 the API
+and every worker run `a154e01d`, which contains the phase C code: its
+SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
+cash) are in production, the futures engine has no caller and no futures rows
+exist. This was reported by the VPS session that applied and moved them and
+is not yet confirmed by an `inventory` run. Verified VPS state:
+`docs/multi-venue-inventory.md`.** Nothing in
 this document enables futures trading: every futures flag is off by default,
 no agent has a futures permission, agent decisions cannot produce a futures
 order, no systemd unit runs the futures worker, and LIVE stays locked.
@@ -28,7 +29,7 @@ not a separate trading system.
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
 | B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Merged (PR #421); migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
-| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Merged (PR #424, `0f0ec8b7`); not deployed: migration 108 not applied, the worker has no systemd unit, the order entry has no caller |
+| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Merged (PR #424, `0f0ec8b7`); migration 108 applied and the code deployed (2026-10-24, `a154e01d`); the worker has no systemd unit and the order entry has no caller |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Not started |
 | E | UI, regression tests, deployment plan | Not started |
 
