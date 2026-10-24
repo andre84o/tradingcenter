@@ -349,6 +349,8 @@ export const lab = {
       noTradesRun: "Inga affärer i senaste körningen",
       metric: { ret: "Avkastning", net: "Netto", win: "Vinst", pf: "PF", dd: "Max DD", trades: "Affärer", bmk: "mot B&H", dsr: "DSR" },
       view: { tested: "Testade strategier", ideas: "Idéer från forskning", archived: "Arkiverade" },
+      copyName: "Klicka för att kopiera",
+      copied: "Kopierat",
       archive: {
         archive: "Arkivera",
         restore: "Återställ",
@@ -973,6 +975,8 @@ export const lab = {
       noTradesRun: "No trades in the latest run",
       metric: { ret: "Return", net: "Net", win: "Win rate", pf: "PF", dd: "Max DD", trades: "Trades", bmk: "vs B&H", dsr: "DSR" },
       view: { tested: "Tested strategies", ideas: "Ideas from research", archived: "Archived" },
+      copyName: "Click to copy",
+      copied: "Copied",
       archive: {
         archive: "Archive",
         restore: "Restore",

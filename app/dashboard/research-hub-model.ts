@@ -815,3 +815,10 @@ export function failedCard(card: { latest: Pick<HubBatch, "archived" | "state" |
   const classification = latest.development?.evidence?.classification;
   return !latest.archived && latest.state === "completed" && (classification === "failed" || classification === "blocked");
 }
+
+
+/** What clicking a test's name copies: "Lisa Jönsson #328 · multi-factor-trend-a-4h-adx". */
+export function hubCopyText(name: string, number: number | null | undefined, key: string | null | undefined): string {
+  const head = `${name}${number ? ` #${number}` : ""}`;
+  return key && key !== name ? `${head} · ${key}` : head;
+}

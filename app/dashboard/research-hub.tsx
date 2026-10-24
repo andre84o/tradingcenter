@@ -24,6 +24,7 @@ import { evidenceTone } from "./strategy-lab-proposals-model";
 import { usePersistentOpen } from "./use-persistent-open";
 import { ResearchRobustness } from "./research-robustness";
 import { DeleteControl } from "./delete-control";
+import { CopyName } from "./copy-name";
 import { useDialog } from "./dialog";
 import { RunNowControl } from "./research-hub-run-now";
 import { deleteRequest, queueDeletePath } from "./delete-model";
@@ -64,6 +65,7 @@ import {
   HUB_POLL_MS,
   selectedProfile,
   testSymbols,
+  hubCopyText,
   activeJobIds,
   someJobFinished,
   notifyTestFinished,
@@ -803,10 +805,15 @@ export function ResearchHub({
                 >
                   <span className={`flex items-center gap-2${job.deletion ? " pr-7" : ""}`}>
                     <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
-                    <span className="truncate text-sm font-semibold text-slate-800" title={job.id}>
+                    <CopyName
+                      text={hubCopyText(name, first.strategy_number, first.profile ?? first.strategy_family)}
+                      hint={tr.form.copyName}
+                      copiedLabel={tr.form.copied}
+                      className="text-sm font-semibold text-slate-800"
+                    >
                       {name}
                       {first.strategy_number ? <span className="ml-1.5 font-normal text-slate-400">#{first.strategy_number}</span> : null}
-                    </span>
+                    </CopyName>
                   </span>
                   <span className="truncate text-xs text-slate-500">
                     {job.profile_label} · {job.symbols.join(", ")}

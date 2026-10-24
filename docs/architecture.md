@@ -2718,7 +2718,7 @@ forskning", from `GET /v1/research/strategy-ideas?limit=100&offset=0`
 newest first, with their research source, status, rejection reason and
 required features, and the same `deletion` field as the library). The
 dashboard groups them by source (`ideasBySource`) and says why each is not
-tested (`ideaReason`). The library does not poll: it re-reads when the Research Hub (which already polls the queue) sees a job leave pending/running (`someJobFinished`, window event `research-hub:test-finished`, 2026-10-24), so a finished test shows its new figures, graph and outcome without a page reload.
+tested (`ideaReason`). The library does not poll: it re-reads when the Research Hub (which already polls the queue) sees a job leave pending/running (`someJobFinished`, window event `research-hub:test-finished`, 2026-10-24), so a finished test shows its new figures, graph and outcome without a page reload. Clicking a strategy's name copies "name #number · lineage" (`strategyCopyText`, shared `CopyName` component; the Research Hub cards and test popup do the same with the profile key, `hubCopyText`) without opening the card, and the text of a collapsed card can be selected (the `Expandable` header is no longer a `<button>`; a click after selecting text does not toggle).
 One request returns the page's strategies, all their runs and windows in
 four SQL queries whatever the page size (identities, candidates with their
 research source, latest Challenger, Promotion Gate decision, PAPER

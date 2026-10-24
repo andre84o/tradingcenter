@@ -209,6 +209,16 @@ export function labStrategyName(s: Pick<LabStrategy, "strategy_full_name" | "tit
   return s.strategy_full_name?.trim() || s.title?.trim() || s.lineage?.trim() || s.id;
 }
 
+/** What clicking a strategy's name copies: "Kerstin Nyström #280 · multi-factor-trend-a-4h". */
+export function strategyCopyText(
+  s: Pick<LabStrategy, "strategy_full_name" | "title" | "lineage" | "id" | "strategy_number">,
+): string {
+  const name = labStrategyName(s);
+  const number = s.strategy_number ? ` #${s.strategy_number}` : "";
+  const lineage = s.lineage?.trim();
+  return lineage && lineage !== name ? `${name}${number} · ${lineage}` : `${name}${number}`;
+}
+
 /** Latest run (runs come newest first from the API), or null. */
 export function latestRun(s: Pick<LabStrategy, "history">): LabRun | null {
   return s.history.runs[0] ?? null;

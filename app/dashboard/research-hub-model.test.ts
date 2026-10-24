@@ -46,6 +46,7 @@ import {
   someJobFinished,
   startStatus,
   testActive,
+  hubCopyText,
 } from "./research-hub-model.ts";
 
 test("profileStrategyNames: the queue's human names per profile key, once each", () => {
@@ -526,4 +527,10 @@ test("startStatus: Starta test is disabled once BTC and ETH are already started"
   assert.equal(testActive(t("BTC/USD", "in_progress")), true);
   assert.equal(testActive(t("BTC/USD", "completed")), false);
   assert.equal(testActive(t("BTC/USD", "failed")), false);
+});
+
+
+test("hubCopyText: what clicking a Research Hub test's name copies", () => {
+  assert.equal(hubCopyText("Lisa Jönsson", 328, "multi-factor-trend-a-4h-adx"), "Lisa Jönsson #328 · multi-factor-trend-a-4h-adx");
+  assert.equal(hubCopyText("trend-following", null, "trend-following"), "trend-following");
 });

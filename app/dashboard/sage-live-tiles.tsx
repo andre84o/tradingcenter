@@ -24,6 +24,7 @@ import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
+  strategyCopyText,
   archivePath,
   archiveSuggested,
   unarchivePath,
@@ -59,6 +60,7 @@ import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-mod
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
 import { useDialog } from "./dialog";
+import { CopyName } from "./copy-name";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
 
 const ACCENT = SAGE.ACCENT;
@@ -270,13 +272,31 @@ export function Expandable({
           : { background: SURFACE_ALT }
       }
     >
-      <button onClick={toggle} className="flex w-full items-center justify-between gap-2 text-left">
+      {/* Not a <button>: text inside a button cannot be selected or copied.
+          A click after selecting text does not toggle (2026-10-24). */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => {
+          if (window.getSelection()?.toString()) return;
+          toggle();
+        }}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+        className="flex w-full cursor-pointer select-text items-center justify-between gap-2 text-left"
+      >
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{title}</span>
         <span className="flex shrink-0 items-center gap-2">
           {right}
           <span className="text-sm text-slate-500">{open ? "–" : "+"}</span>
         </span>
-      </button>
+      </div>
       {open && <div className="mt-3">{children}</div>}
     </div>
   );
@@ -985,12 +1005,21 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
         <span className="flex w-full min-w-0 flex-col gap-1.5">
           <span className="flex min-w-0 items-center gap-2">
             <Sparkline points={run ? curveFrom(run.windows) : [100, 100]} up={(ret ?? 0) >= 0} />
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={s.title ?? s.id}>
+            {/* Clicking the name copies name, number and strategy (lineage);
+                it does not open the card (CopyName). */}
+            <CopyName
+              text={strategyCopyText(s)}
+              hint={ls.copyName}
+              copiedLabel={ls.copied}
+              className="text-sm font-semibold text-slate-800"
+            >
               {labStrategyName(s)}
               {s.strategy_number ? (
                 <span className="ml-1.5 font-normal tabular-nums text-slate-400">#{s.strategy_number}</span>
               ) : null}
-            </span>
+            </CopyName>
+            {/* Only the name copies; the free space beside it opens the card. */}
+            <span className="min-w-0 flex-1" aria-hidden />
             <span className="shrink-0">
               <Chip tone={reusabilityTone(s.reusability.status)}>
                 {labelFor(ls.enums.reusability, s.reusability.status)}
@@ -1008,7 +1037,7 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
                 }}
               />
             )}
-            {/* Inside the Expandable's button: a span trigger, clicks stopped. */}
+            {/* Inside the Expandable's clickable header: a span trigger, clicks stopped. */}
             <DeleteControl
               nested
               deletion={s.deletion}
@@ -1135,8 +1164,8 @@ function StrategyIdeasList({ apiUrl }: { apiUrl: string }) {
   );
 }
 
-/** "Arkivera" / "Återställ" inside the strategy row's Expandable button:
- *  a span role="button" (valid HTML inside a button), clicks stopped. */
+/** "Arkivera" / "Återställ" inside the strategy row's clickable Expandable header:
+ *  a span role="button", clicks stopped so the card does not toggle. */
 function ArchiveToggle({ archived, onToggle }: { archived: boolean; onToggle: () => Promise<void> }) {
   const t = useT();
   const la = t.lab.strategy.archive;

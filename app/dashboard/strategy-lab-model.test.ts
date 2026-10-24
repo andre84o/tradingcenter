@@ -23,6 +23,7 @@ import {
   strategyIdeasPath,
   type StrategyIdea,
   archiveSuggested,
+  strategyCopyText,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -206,3 +207,13 @@ test("archiveSuggested: red strategies (not eligible or a red Hub result) that m
   assert.equal(strategiesPath(0, false, 20, true), "/v1/research/strategies?limit=20&offset=0&archived=true");
 });
 
+
+
+test("strategyCopyText: what clicking a strategy's name copies", () => {
+  const base = strategy();
+  assert.equal(
+    strategyCopyText({ ...base, strategy_full_name: "Kerstin Nyström", strategy_number: 280, lineage: "multi-factor-trend-a-4h" }),
+    "Kerstin Nyström #280 · multi-factor-trend-a-4h",
+  );
+  assert.equal(strategyCopyText({ ...base, strategy_full_name: null, title: null, strategy_number: null, lineage: "x" }), "x");
+});

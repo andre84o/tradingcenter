@@ -19,6 +19,7 @@ import { fill, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
 import { AgentModal, Chip, Label } from "./sage-live-tiles";
 import { DeleteControl } from "./delete-control";
+import { CopyName } from "./copy-name";
 import { RunNowControl } from "./research-hub-run-now";
 import { deleteRequest, queueDeletePath } from "./delete-model";
 import {
@@ -43,6 +44,7 @@ import {
   declineRequest,
   fullValidationOffer,
   fullValidationRequest,
+  hubCopyText,
   archiveLineagePath,
   archiveLineageRequest,
   unarchiveLineagePath,
@@ -133,10 +135,15 @@ export function BatchCard({
       >
         <span className={`flex items-center gap-2${deletion ? " pr-7" : ""}`}>
           <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: DOT[tone] }} aria-hidden />
-          <span className="truncate text-sm font-semibold text-slate-800" title={b.batch_id}>
+          <CopyName
+            text={hubCopyText(batchName(b), b.strategy_number, b.profile)}
+            hint={tr.form.copyName}
+            copiedLabel={tr.form.copied}
+            className="text-sm font-semibold text-slate-800"
+          >
             {batchName(b)}
             {b.strategy_number ? <span className="ml-1.5 font-normal text-slate-400">#{b.strategy_number}</span> : null}
-          </span>
+          </CopyName>
         </span>
         <span className="truncate text-xs text-slate-500">
           {b.profile_label ?? b.profile} · {b.symbol} ·{" "}
@@ -293,8 +300,14 @@ export function BatchDetail({
     <AgentModal onClose={onClose}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="truncate text-lg font-semibold text-slate-800" title={b.batch_id}>
-            {batchName(b)}
+          <h3 className="flex min-w-0 text-lg font-semibold text-slate-800">
+            <CopyName
+              text={hubCopyText(batchName(b), b.strategy_number, b.profile)}
+              hint={tr.form.copyName}
+              copiedLabel={tr.form.copied}
+            >
+              {batchName(b)}
+            </CopyName>
           </h3>
           <p className="text-xs text-slate-500">
             {b.profile_label ?? b.profile} · {b.symbol} ·{" "}
