@@ -112,13 +112,15 @@ class ResearchExplainRequest(BaseModel):
 
 
 class ResearchQueueAddRequest(BaseModel):
-    """Research Hub "Starta test": a profile and a symbol, nothing else.
+    """Research Hub "Starta test": a profile, nothing else.
 
-    The profile owns timeframe, period (step 0) and cadence.
+    The profile owns timeframe, period (step 0) and cadence; the backend
+    tests BTC/USD and ETH/USD together (``add_profile_tests``). ``symbol``
+    is kept for older clients and queues that one symbol only.
     """
 
     profile: str = Field(min_length=1, max_length=64)
-    symbol: str = Field(min_length=3, max_length=20)
+    symbol: str | None = Field(default=None, min_length=3, max_length=20)
 
 
 class ResearchHubCardRequest(BaseModel):

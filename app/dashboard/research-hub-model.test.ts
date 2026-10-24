@@ -25,7 +25,7 @@ import {
   jobState,
   jobTone,
   selectedProfile,
-  selectedSymbol,
+  testSymbols,
   symbolRows,
   startRequest,
   type HubJob,
@@ -147,19 +147,20 @@ test("card name and metrics", () => {
   });
 });
 
-test("the form picks a profile and one of its symbols only", () => {
+test("the form picks a profile; BTC/USD and ETH/USD are tested together", () => {
   assert.equal(selectedProfile(profiles, "")?.key, "breakout-trend-v2");
   assert.equal(selectedProfile(profiles, "trend-following")?.key, "trend-following");
   assert.equal(selectedProfile([], "x"), null);
-  assert.equal(selectedSymbol(profiles[0], "ETH/USD"), "ETH/USD");
-  // A symbol the newly chosen profile does not have falls back to its first.
-  assert.equal(selectedSymbol(profiles[1], "BTC/USD"), "ETH/USD");
+  assert.deepEqual(testSymbols({ symbols: ["DOGE/USD", "ETH/USD", "BTC/USD", "XRP/USD"] }), ["BTC/USD", "ETH/USD"]);
+  // A profile without one of them tests the other only.
+  assert.deepEqual(testSymbols({ symbols: ["ETH/USD"] }), ["ETH/USD"]);
+  assert.deepEqual(testSymbols(null), []);
 });
 
-test("start sends a profile and a symbol, nothing else", () => {
-  const init = startRequest("breakout-trend-v2", "BTC/USD", "tok");
+test("start sends a profile, nothing else (the backend picks the symbols)", () => {
+  const init = startRequest("breakout-trend-v2", "tok");
   assert.equal(init.method, "POST");
-  assert.deepEqual(JSON.parse(String(init.body)), { profile: "breakout-trend-v2", symbol: "BTC/USD" });
+  assert.deepEqual(JSON.parse(String(init.body)), { profile: "breakout-trend-v2" });
   assert.equal((init.headers as Record<string, string>).Authorization, "Bearer tok");
   assert.equal(HUB_QUEUE_PATH, "/v1/research/queue");
   assert.equal(HUB_PROFILES_PATH, "/v1/research/profiles");

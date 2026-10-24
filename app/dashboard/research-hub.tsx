@@ -15,13 +15,6 @@ import { createPortal } from "react-dom";
 import { CheckIcon, ChevronDownIcon, SearchIcon, XIcon } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
-import {
-  Select as SelectRoot,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { useT } from "@/app/i18n/useT";
 import { fill, useDateLocale } from "@/app/i18n/labels";
@@ -64,7 +57,7 @@ import {
   HUB_POLL_ACTIVE_MS,
   HUB_POLL_MS,
   selectedProfile,
-  selectedSymbol,
+  testSymbols,
   startRequest,
   HUB_TILE_ID,
   parseHubHash,
@@ -84,59 +77,6 @@ async function send(url: string, init: RequestInit): Promise<unknown> {
     throw new Error(body?.detail ? String(body.detail) : `HTTP ${res.status}`);
   }
   return res.json();
-}
-
-function Select({
-  label,
-  value,
-  onChange,
-  options,
-  className = "",
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  options: { value: string; label: string }[];
-  className?: string;
-}) {
-  // Custom dropdown (not a native <select>, whose list the OS draws with
-  // square corners): rounded trigger and a rounded, shadowed list. The list
-  // may be wider than the trigger (never wider than the screen) and long
-  // labels wrap, so a narrow phone column shows the whole strategy name.
-  return (
-    <div className={`flex min-w-0 flex-col gap-1 text-xs text-slate-500 ${className}`}>
-      <span>{label}</span>
-      <SelectRoot
-        items={options}
-        value={value}
-        onValueChange={(next) => {
-          if (typeof next === "string") onChange(next);
-        }}
-      >
-        <SelectTrigger
-          aria-label={label}
-          className="h-9 w-full rounded-lg bg-white px-2.5 text-sm text-slate-800"
-          style={{ borderColor: SAGE.BORDER }}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent
-          className="w-auto min-w-(--anchor-width) max-w-[calc(100vw-2rem)] rounded-xl border bg-white p-1 shadow-lg ring-0"
-          style={{ borderColor: SAGE.BORDER }}
-        >
-          {options.map((o) => (
-            <SelectItem
-              key={o.value}
-              value={o.value}
-              className="rounded-lg px-2.5 py-1.5 text-sm text-slate-700 **:break-words **:whitespace-normal! focus:bg-[#e9f1ea] focus:text-slate-900"
-            >
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </SelectRoot>
-    </div>
-  );
 }
 
 type StrategyOption = {
@@ -369,7 +309,6 @@ export function ResearchHub({
   const [linkedProfile, setLinkedProfile] = useState<{ key: string; at: number } | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [profileKey, setProfileKey] = useState("");
-  const [symbolChoice, setSymbolChoice] = useState("");
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -395,7 +334,6 @@ export function ResearchHub({
         return;
       }
       setProfileKey(target.profile);
-      setSymbolChoice("");
       setLinkedProfile({ key: target.profile, at: Date.now() });
       // A strategy built a moment ago may not be in the loaded list yet.
       reloadProfilesRef.current();
@@ -494,7 +432,7 @@ export function ResearchHub({
     }
     setLinkedProfile(null);
   }, [linkedProfile, profiles.data, tr.link.selected, tr.link.missing]);
-  const symbol = selectedSymbol(profile, symbolChoice);
+  const symbols = testSymbols(profile);
   // Header notification: built Strategy Lab strategies with no started test.
   const newToTest = useMemo(
     () => newLabStrategies(profiles.data ?? [], jobs.data ?? []),
@@ -503,7 +441,6 @@ export function ResearchHub({
   const selectFirstNew = () => {
     if (!hubOpen) toggleHub();
     setProfileKey(newToTest[0]);
-    setSymbolChoice("");
     setFormFlash(true);
     window.setTimeout(() => setFormFlash(false), 1800);
   };
@@ -520,15 +457,29 @@ export function ResearchHub({
   const open = chains.find((c) => c.jobs.some((j) => j.id === openId)) ?? null;
 
   const start = async () => {
-    if (!profile || !symbol) return;
+    if (!profile || symbols.length === 0) return;
     setStarting(true);
     setStartError(null);
     try {
       const res = (await send(
         `${apiUrl}${HUB_QUEUE_PATH}`,
-        startRequest(profile.key, symbol, await requireAccessToken(supabase)),
-      )) as { entry: { id: string } };
-      setToast(fill(tr.form.queued, { entry: res.entry.id }));
+        startRequest(profile.key, await requireAccessToken(supabase)),
+      )) as {
+        entries?: { symbols: string[] }[];
+        skipped?: { symbol: string }[];
+        missing_symbols?: string[];
+      };
+      const queued = (res.entries ?? []).flatMap((e) => e.symbols);
+      const skipped = (res.skipped ?? []).map((s) => s.symbol);
+      setToast(
+        [
+          fill(tr.form.queuedSymbols, { symbols: queued.join(", ") }),
+          skipped.length ? fill(tr.form.skippedSymbols, { symbols: skipped.join(", ") }) : null,
+          res.missing_symbols?.length ? fill(tr.form.missingSymbols, { symbols: res.missing_symbols.join(", ") }) : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
       jobs.reload();
     } catch (err) {
       setStartError(err instanceof Error ? err.message : String(err));
@@ -615,15 +566,20 @@ export function ResearchHub({
             names: (strategyNames.get(p.key) ?? []).filter((n) => !p.label.includes(n)),
           }))}
         />
-        <Select
-          label={tr.form.symbol}
-          value={symbol}
-          onChange={setSymbolChoice}
-          options={(profile?.symbols ?? []).map((s) => ({ value: s, label: s }))}
-        />
+        {/* No symbol choice: BTC/USD and ETH/USD are tested together. */}
+        <div className="flex min-w-0 flex-col gap-1 text-xs text-slate-500">
+          <span>{tr.form.symbols}</span>
+          <span
+            data-testid="research-hub-symbols"
+            className="flex h-9 items-center rounded-lg border bg-white/60 px-2.5 text-sm text-slate-700"
+            style={{ borderColor: SAGE.BORDER }}
+          >
+            {symbols.join(", ") || "—"}
+          </span>
+        </div>
         <button
           type="submit"
-          disabled={!profile || !symbol || starting}
+          disabled={!profile || symbols.length === 0 || starting}
           className="col-span-2 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60 @2xl:col-span-1"
           style={{ background: SAGE.ACCENT }}
         >

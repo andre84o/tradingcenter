@@ -998,8 +998,8 @@ possible changes and an approve/decline per change.
 
 **AI proposal after a failed test.** When an entry ends `rejected`, or
 `completed` without a single trade, the robot calls the
-`research_proposal` AI role (DeepSeek Flash, thinking off, 700 output
-tokens, JSON mode; kill switch `RESEARCH_AI_PROPOSAL_ENABLED`, default
+`research_proposal` AI role (DeepSeek Flash, thinking off, 2000 output
+tokens since 2026-10-24, 700 before, JSON mode; kill switch `RESEARCH_AI_PROPOSAL_ENABLED`, default
 `true`) once, with the prompt (`research-ai-proposal-v2`, the operator's
 wording of 2026-10-21) "Du är en trading-expert. Här är resultatet: [DATA].
 Förklara på enkel svenska vad problemet är. Föreslå EN parameter att ändra
@@ -1345,6 +1345,13 @@ stored once per batch (`batch_analysis` on its first block entry); a failed
 call is retried at most twice; with the flag off or after
 `RESEARCH_AI_PROPOSAL_MAX_ANALYSES_PER_DAY` (12) analyses in 24 hours it is
 deferred, not lost. The robot never acts on a proposal.
+Until 2026-10-24 the 700-token cap cut this whole-batch answer off mid-JSON;
+the analysis was then stored as `completed` with the raw JSON as its
+explanation and no risks. Now an answer that is not a complete JSON object
+or ends with `finish_reason=length` fails closed (`unavailable`, retried
+within the usual two attempts), and a stored analysis of that cut-off shape
+(`cut_off_analysis`: `completed`, explanation starting with `{`, no risks)
+gets one more attempt within the daily budget.
 
 The operator approves (`POST /v1/research/proposals/{id}/approve`) or
 declines (`POST /v1/research/proposals/{id}/decline`) each proposal. An
@@ -1803,7 +1810,17 @@ the semi-automatic test loop:
   the profiles and the queue the hub already loads (the queue every 30 s,
   the profiles again on `strategy-lab:built`), with no new endpoint.
 - **Start form:** only *Strategi* (the profiles from
-  `GET /v1/research/profiles`) and *Symbol* (that profile's symbols).
+  `GET /v1/research/profiles`). There is no symbol choice since
+  2026-10-24 (operator decision): "Starta test" tests BTC/USD and ETH/USD
+  together, as far as the profile has them
+  (`research_hub_queue.add_profile_tests`, `STANDARD_TEST_SYMBOLS`; the form
+  shows them as "Symboler (testas tillsammans)", `testSymbols`). One
+  validation batch per symbol; the holdout is decided once for the test
+  (`holdout_allowed`), so the second symbol never skips it because the first
+  one's holdout is already queued. A symbol already tested or queued is
+  skipped and reported; a profile's XRP/USD or DOGE/USD is not tested from
+  the form. `POST /v1/research/queue` with only `profile` does this; an older
+  client that still sends `symbol` queues that one symbol.
   *Strategi* opens as a popup in the middle of the page (`StrategyPicker`,
   with a search field, the fixed research profiles and the Strategy Lab
   strategies in separate groups, each row with its timeframe and symbols
@@ -1817,10 +1834,11 @@ the semi-automatic test loop:
   and those names. Batch cards and their popup show the profile key under
   the label, so the same strategy can be found by any of its three names;
   Escape or a click outside closes it), since the
-  list and the Strategy Lab names are long; *Symbol* stays a dropdown. The
+  list and the Strategy Lab names are long. The
   timeframe and the step-0 period are shown as text, never chosen.
-  "Starta test" calls `POST /v1/research/queue` and shows "Test köat som
-  … Det körs i natt kl. 02:00."; nothing runs from the dashboard.
+  "Starta test" calls `POST /v1/research/queue` and shows "Test köat för
+  BTC/USD, ETH/USD …" (plus any skipped or missing symbol); nothing runs
+  from the dashboard.
 - **Cards are test chains of queue jobs** (`GET /v1/research/queue`, every
   30 seconds): a test and the reruns its approved proposals queued
   (`parent_id`, the next test steps) share one card, grouped by

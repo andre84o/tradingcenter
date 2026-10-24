@@ -112,6 +112,7 @@ from app.services.research_hub_queue import (
     HubQueueConflict,
     add_next_step,
     add_profile_test,
+    add_profile_tests,
     batch_of,
     check_rerun_possible,
     delete_test as delete_hub_test_entry,
@@ -3121,7 +3122,8 @@ async def _lab_evidence_context(settings, rows=None):
 
 @protected_api.post("/research/queue")
 async def research_queue_add(request: ResearchQueueAddRequest):
-    """"Starta test": append a validation batch of a profile for one symbol
+    """"Starta test": append a validation batch of a profile for BTC/USD and
+    ETH/USD (or the one ``symbol`` an older client sends)
     (Research Validation v2: every block, the holdout last unless the
     strategy chain already looked at it). Only queue entries are written;
     the nightly Test-Robot runs them block by block."""
@@ -3133,13 +3135,23 @@ async def research_queue_add(request: ResearchQueueAddRequest):
             raise HTTPException(status_code=503, detail="Strategy Lab unavailable")
     _, chains = await _lab_evidence_context(settings)
     try:
-        entry = add_profile_test(
-            _research_queue(settings),
-            profile=request.profile,
-            symbol=request.symbol,
-            lab_profiles=lab,
-            chains=chains,
-        )
+        if request.symbol is None:
+            # BTC/USD and ETH/USD together, one test (operator decision).
+            result = add_profile_tests(
+                _research_queue(settings),
+                profile=request.profile,
+                lab_profiles=lab,
+                chains=chains,
+            )
+        else:
+            one = add_profile_test(
+                _research_queue(settings),
+                profile=request.profile,
+                symbol=request.symbol,
+                lab_profiles=lab,
+                chains=chains,
+            )
+            result = {"entries": [one], "skipped": [], "missing_symbols": []}
     except HubQueueConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ResearchProfileError as exc:
@@ -3148,7 +3160,13 @@ async def research_queue_add(request: ResearchQueueAddRequest):
         raise HTTPException(
             status_code=503, detail="Research queue unavailable"
         ) from exc
-    return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
+    return {
+        "entry": result["entries"][0],
+        "entries": result["entries"],
+        "skipped": result["skipped"],
+        "missing_symbols": result["missing_symbols"],
+        "queued_by": "next research orchestrator run (nightly)",
+    }
 
 
 def _queue_job_change(change, entry_id: str):

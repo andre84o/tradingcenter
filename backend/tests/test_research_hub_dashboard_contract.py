@@ -35,8 +35,11 @@ def test_form_has_only_strategy_and_symbol_and_backend_owns_the_rules():
     model = _read("app/dashboard/research-hub-model.ts")
     form = hub.split("<form", 1)[1].split("</form>", 1)[0]
     # Strategi is a centered popup picker, Symbol a dropdown.
-    assert form.count("<StrategyPicker") == 1 and form.count("<Select") == 1
-    assert "label={tr.form.strategy}" in form and "label={tr.form.symbol}" in form
+    # Strategi is a centered popup picker; there is no symbol choice: the
+    # backend tests BTC/USD and ETH/USD together (add_profile_tests).
+    assert form.count("<StrategyPicker") == 1 and "<Select" not in form
+    assert "label={tr.form.strategy}" in form and "tr.form.symbols" in form
+    assert "startRequest(profile.key, await requireAccessToken(supabase))" in hub
     # No timeframe or period choice in the UI; the profile shows them.
     for removed in ("MultiSelect", "tr.form.timeframe", "tr.form.period", "HUB_TIMEFRAMES", "HUB_PERIODS"):
         assert removed not in hub and removed not in model
@@ -50,8 +53,8 @@ def test_start_only_appends_to_the_queue():
     model = _read("app/dashboard/research-hub-model.ts")
     main = _read("backend/app/main.py")
     assert 'HUB_QUEUE_PATH = "/v1/research/queue"' in model
-    assert "startRequest(profile.key, symbol, await requireAccessToken(supabase))" in hub
-    assert re.search(r'<button\s+type="submit"\s+disabled=\{!profile \|\| !symbol \|\| starting\}', hub)
+    assert "startRequest(profile.key, await requireAccessToken(supabase))" in hub
+    assert re.search(r'<button\s+type="submit"\s+disabled=\{!profile \|\| symbols.length === 0 \|\| starting\}', hub)
     assert '@protected_api.post("/research/queue")' in main
     assert '@protected_api.get("/research/queue")' in main
     assert '@protected_api.get("/research/profiles")' in main

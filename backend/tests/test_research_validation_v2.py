@@ -682,3 +682,33 @@ def test_batch_proposals_round_trip_decline_and_approve():
         assert await repo.approve(proposal_id=rows[0]["id"], approved_by=None) is None
 
     asyncio.run(run())
+
+
+def test_starta_test_queues_btc_and_eth_as_one_test_with_one_holdout_decision(tmp_path):
+    # Operator decision 2026-10-24: "Starta test" tests BTC/USD and ETH/USD
+    # together. Queuing BTC first must not make ETH skip the holdout.
+    from app.services.research_evidence_status import entry_is_holdout
+    from app.services.research_hub_queue import HubQueueConflict, add_profile_tests
+
+    queue = new_queue(tmp_path)
+    result = add_profile_tests(queue, profile=PROFILE)
+    assert [e["symbols"] for e in result["entries"]] == [["BTC/USD"], ["ETH/USD"]]
+    assert result["skipped"] == [] and result["missing_symbols"] == []
+    entries = queue.load()["entries"]
+    for symbol in ("BTC/USD", "ETH/USD"):
+        mine = [e for e in entries if e["symbols"] == [symbol]]
+        assert any(entry_is_holdout(e) for e in mine)
+        assert not any(e.get("holdout_skipped") for e in mine)
+    # Both already queued: nothing new is a conflict; one queued: the other is added.
+    with pytest.raises(HubQueueConflict):
+        add_profile_tests(queue, profile=PROFILE)
+
+
+def test_starta_test_on_a_development_only_profile_never_queues_a_holdout(tmp_path):
+    from app.services.research_hub_queue import add_profile_tests
+
+    queue = new_queue(tmp_path)
+    result = add_profile_tests(queue, profile="multi-factor-trend-a-4h-adx")
+    assert [e["symbols"] for e in result["entries"]] == [["BTC/USD"], ["ETH/USD"]]
+    # A development-only profile never runs the holdout, for either symbol.
+    assert all(not e.get("block") == 5 for e in queue.load()["entries"])

@@ -413,11 +413,14 @@ def add_profile_test(
     lab_profiles: dict[str, dict[str, Any]] | None = None,
     added_by: str = "research-hub",
     chains: dict[str, str] | None = None,
+    include_holdout: bool | None = None,
 ) -> dict[str, Any]:
     """Append step 0 of a profile for one symbol (the robot runs it). A
     Strategy Lab profile must be in ``lab_profiles`` (the built strategies
     the API read from the database). ``added_by`` records who queued it
-    (the Research Hub, or the research-only Strategy Lab autopilot)."""
+    (the Research Hub, or the research-only Strategy Lab autopilot).
+    ``include_holdout`` is decided by ``add_profile_tests`` for all symbols
+    of one test at once; ``None`` decides it here."""
     get_profile(profile, lab_profiles)
 
     def mutate(payload: dict[str, Any]) -> dict[str, Any]:
@@ -445,14 +448,9 @@ def add_profile_test(
             symbol=symbol,
             existing_ids={e["id"] for e in payload["entries"]},
             lab_profiles=lab_profiles,
-            include_holdout=not (
-                resolved.get("development_only")
-                or chain_saw_holdout(
-                    payload,
-                    strategy_family=resolved["strategy_family"],
-                    proposal_id=resolved.get("strategy_lab_proposal_id"),
-                    chains=chains,
-                )
+            include_holdout=(
+                include_holdout if include_holdout is not None
+                else holdout_allowed(payload, resolved, chains)
             ),
         )
         added = now_iso()
@@ -463,6 +461,72 @@ def add_profile_test(
         return {**entries[0], "batch_entry_ids": [e["id"] for e in entries]}
 
     return queue.update(mutate)
+
+
+def holdout_allowed(
+    payload: dict[str, Any],
+    resolved: dict[str, Any],
+    chains: dict[str, str] | None,
+) -> bool:
+    """A new original test runs the holdout unless the profile is
+    development-only or its strategy chain already looked at it."""
+    return not (
+        resolved.get("development_only")
+        or chain_saw_holdout(
+            payload,
+            strategy_family=resolved["strategy_family"],
+            proposal_id=resolved.get("strategy_lab_proposal_id"),
+            chains=chains,
+        )
+    )
+
+
+# "Starta test" tests a strategy on these symbols together (operator
+# decision 2026-10-24: both, never a choice), as far as the profile has them.
+STANDARD_TEST_SYMBOLS = ("BTC/USD", "ETH/USD")
+
+
+def standard_test_symbols(profile: dict[str, Any]) -> list[str]:
+    return [s for s in STANDARD_TEST_SYMBOLS if s in tuple(profile.get("symbols") or ())]
+
+
+def add_profile_tests(
+    queue: Queue,
+    *,
+    profile: str,
+    lab_profiles: dict[str, dict[str, Any]] | None = None,
+    added_by: str = "research-hub",
+    chains: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """"Starta test": one validation batch per standard symbol of the
+    profile, as one test. The holdout is decided once for all of them (a
+    test of BTC/USD and ETH/USD is one look at the holdout period, not a
+    reason for the second symbol to skip it). A symbol already tested or
+    queued is skipped and reported; nothing new to queue is a conflict."""
+    resolved = get_profile(profile, lab_profiles)
+    symbols = standard_test_symbols(resolved)
+    if not symbols:
+        raise ResearchProfileError(
+            f"{profile} has none of {', '.join(STANDARD_TEST_SYMBOLS)}"
+        )
+    holdout = holdout_allowed(queue.load(), resolved, chains)
+    entries: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for symbol in symbols:
+        try:
+            entries.append(add_profile_test(
+                queue, profile=profile, symbol=symbol, lab_profiles=lab_profiles,
+                added_by=added_by, chains=chains, include_holdout=holdout,
+            ))
+        except HubQueueConflict as exc:
+            skipped.append({"symbol": symbol, "reason": str(exc)})
+    if not entries:
+        raise HubQueueConflict("; ".join(item["reason"] for item in skipped))
+    return {
+        "entries": entries,
+        "skipped": skipped,
+        "missing_symbols": [s for s in STANDARD_TEST_SYMBOLS if s not in symbols],
+    }
 
 
 def chain_saw_holdout(

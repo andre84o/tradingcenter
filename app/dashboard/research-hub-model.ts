@@ -260,9 +260,16 @@ export function selectedProfile(profiles: HubProfile[], key: string): HubProfile
 }
 
 /** A symbol the profile allows, falling back to its first one. */
-export function selectedSymbol(profile: HubProfile | null, symbol: string): string {
-  if (!profile) return "";
-  return profile.symbols.includes(symbol) ? symbol : profile.symbols[0] ?? "";
+/**
+ * "Starta test" tests these symbols together (operator decision
+ * 2026-10-24; backend research_hub_queue.STANDARD_TEST_SYMBOLS), as far as
+ * the profile has them. There is no symbol choice.
+ */
+export const STANDARD_TEST_SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
+
+export function testSymbols(profile: Pick<HubProfile, "symbols"> | null): string[] {
+  if (!profile) return [];
+  return STANDARD_TEST_SYMBOLS.filter((s) => profile.symbols.includes(s));
 }
 
 /** Only a proposal the backend marks approvable (a next step exists). */
@@ -399,8 +406,8 @@ export function approveRequest(token: string): RequestInit {
 }
 
 /** "Starta test": POST /v1/research/queue with a profile and a symbol only. */
-export function startRequest(profile: string, symbol: string, token: string): RequestInit {
-  return jsonInit("POST", token, { profile, symbol });
+export function startRequest(profile: string, token: string): RequestInit {
+  return jsonInit("POST", token, { profile });
 }
 
 /* Links from Strategy Lab into the Research Hub. The link only opens a job's
