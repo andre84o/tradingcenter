@@ -59,9 +59,10 @@ def _policy_genome(policy: dict) -> dict:
 
 def test_v3_trail_is_the_supported_shape():
     assert paper_atr_trail(_trend_v3_genome()) == {
-        "version": "paper-research-atr-trail-v1",
+        "version": "paper-research-atr-trail-v2",
         "atr_multiple": Decimal("3.0"),
         "atr_timeframe": 1440,
+        "activation_r": None,
         "base_interval_minutes": 1440,
     }
     without = dict(_trend_v3_genome())
@@ -72,17 +73,6 @@ def test_v3_trail_is_the_supported_shape():
 @pytest.mark.parametrize(
     ("policy", "reason"),
     [
-        (
-            {
-                "policy_version": "research-exit-policy-v2",
-                "atr_trail": {
-                    "atr_multiple": 3.0,
-                    "atr_timeframe": 1440,
-                    "activation_r": 1.0,
-                },
-            },
-            "research_exit_policy_not_paper_supported:activation_r",
-        ),
         (
             {
                 "policy_version": "research-exit-policy-v2",
@@ -372,3 +362,146 @@ async def _exercise_ratchet() -> None:
                 "update public.agents set status = 'paused' where id = %s",
                 (agent["id"],),
             )
+
+
+
+def test_an_activation_r_trail_is_supported_since_2026_10_24():
+    # Operator decision: PAPER runs the multi-factor 4h A trail (3 ATR after +1R).
+    genome = _policy_genome({
+        "policy_version": "research-exit-policy-v2",
+        "atr_trail": {"atr_multiple": 3.0, "atr_timeframe": 1440, "activation_r": 1.0},
+    })
+    trail = paper_atr_trail(genome)
+    assert trail["activation_r"] == Decimal("1.0")
+    assert trail["version"] == "paper-research-atr-trail-v2"
+    assert paper_runtime_compatibility(genome=genome, strategy_type="research_rule_spec_v1") == (True, [])
+
+
+def test_research_trail_active_follows_the_replay_rule():
+    from app.services.paper_research_exits import research_trail_active
+
+    entry, stop = Decimal("100"), Decimal("90")  # R = 10
+    kwargs = dict(activation_r=Decimal("1"), stop_source="initial", entry_price=entry, initial_stop=stop)
+    assert research_trail_active(**kwargs, high_water=Decimal("109.99")) is False
+    assert research_trail_active(**kwargs, high_water=Decimal("110")) is True
+    # Once the trail ran it stays active (the high water never falls).
+    assert research_trail_active(**{**kwargs, "stop_source": "atr_trail", "initial_stop": Decimal("105")},
+                                 high_water=Decimal("101")) is True
+    # No activation_r: always; no valid R: never.
+    assert research_trail_active(**{**kwargs, "activation_r": None}, high_water=Decimal("1")) is True
+    for bad in (None, Decimal("0"), Decimal("100"), Decimal("120")):
+        assert research_trail_active(**{**kwargs, "initial_stop": bad}, high_water=Decimal("500")) is False
+    assert research_trail_active(**{**kwargs, "entry_price": None}, high_water=Decimal("500")) is False
+
+
+def test_paper_and_replay_move_the_stop_identically_with_activation_r():
+    # Parity: the same closed candles through replay's _scan_research_exit_v2
+    # and through PAPER's rule (research_trail_active + ratchet) give the
+    # same stop after every candle.
+    from app.services import backtest
+    from app.services.paper_research_exits import research_trail_active
+
+    entry, initial, atr, k = Decimal("100"), Decimal("90"), Decimal("2"), Decimal("3")
+    policy = {"policy_version": "research-exit-policy-v2",
+              "atr_trail": {"atr_multiple": 3.0, "atr_timeframe": 1440, "activation_r": 1.0}}
+    highs = [Decimal(v) for v in ("103", "108", "111", "109", "115", "120", "118")]
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    candles = [{"open_time": (start + timedelta(days=i)).isoformat(), "open": h - 1, "high": h,
+                "low": h - 1, "close": h - 1} for i, h in enumerate(highs)]
+    closes = [start + timedelta(days=i + 1) for i in range(len(highs))]
+    state = backtest._new_research_exit_v2_state(entry_price=entry, initial_stop=initial, atr_value=atr)
+
+    paper_stop, source, high_water = initial, "initial", None
+    for i, high in enumerate(highs):
+        event = backtest._scan_research_exit_v2(
+            base_candles=candles, base_close_times=closes, after=closes[i] - timedelta(seconds=1),
+            through=closes[i], state=state, policy=policy, take_profit=None, allow_partial=False,
+        )
+        assert event is None
+        high_water = high if high_water is None else max(high_water, high)
+        candidate = high_water - k * atr
+        if research_trail_active(activation_r=Decimal("1"), stop_source=source, entry_price=entry,
+                                 initial_stop=paper_stop, high_water=high_water) and candidate > paper_stop:
+            paper_stop, source = candidate, "atr_trail"
+        assert state["stop"] == paper_stop, (i, state["stop"], paper_stop)
+    # The trail started only at the 111 high (>= 100 + 1R) and then ratcheted.
+    assert paper_stop == Decimal("114")
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="TEST_DATABASE_URL is not configured"
+)
+def test_colony_starts_an_activation_r_trail_only_after_one_r():
+    asyncio.run(_exercise_activation_r_ratchet())
+
+
+async def _exercise_activation_r_ratchet() -> None:
+    # Entry 100, initial stop 92.5 (3 x 2.5 ATR): R = 7.5, so the trail
+    # starts once a closed high reaches 107.5 (activation_r 1.0).
+    colony = PostgresColonyRepository(database_url=DATABASE_URL)
+    market = PostgresMarketDataRepository(database_url=DATABASE_URL)
+    exchange = f"ci-trail-{uuid4().hex[:8]}"
+    base = _trend_v3_genome()
+    genome = {
+        **base,
+        "lineage": f"ci-atr-trail-r-{uuid4().hex[:10]}",
+        "research_exit_policy": {
+            **base["research_exit_policy"],
+            "atr_trail": {**base["research_exit_policy"]["atr_trail"], "activation_r": 1.0},
+        },
+    }
+    agents = await colony.ensure_seed_agents(
+        seed_genomes=[genome], birth_capital_usd=Decimal("1000"),
+        day_max_hold_minutes=1080, swing_max_hold_minutes=4320,
+    )
+    agent = next(row for row in agents if row["lineage"] == genome["lineage"])
+    price = Decimal("100")
+    context, _ = await _risk_context(repository=colony, agent=agent, symbol="BTC/USD", price=price)
+    context = _with_entry_risk_plan(context=context, action=TradeAction.BUY, price=price,
+                                    symbol_snapshots={"1440": {"atr_14": "2.5"}})
+    approval = evaluate_risk(action=TradeAction.BUY, confidence=Decimal("1"), context=context,
+                             fee_bps=Decimal("0"))
+    decision_id = await colony.save_decision(
+        agent_id=agent["id"], symbol="BTC/USD", action=TradeAction.BUY, confidence=Decimal("1"),
+        rationale="atr trail activation e2e", strategy_score=Decimal("1"), strategy_snapshot={},
+        intelligence_run_id=None, market_snapshot={"price_usd": "100", "source": "pytest"},
+    )
+    await colony.save_risk_evaluation(decision_id=decision_id, agent_id=agent["id"], symbol="BTC/USD",
+                                      approval=approval, snapshot={"test": "activation_r"})
+    assert await _execute_approved(
+        repository=colony, agent=agent, symbol="BTC/USD", price=price, decision_id=decision_id,
+        approval=approval, market_reference=_kraken_market_reference("BTC/USD", price),
+    ) is True
+    position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
+    entry = Decimal(str(position["average_entry_price_usd"]))
+    initial = Decimal(str(position["stop_loss_price_usd"]))
+    day = position["opened_at"].replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def candle(offset_days: int, high: str) -> dict:
+        return {"exchange": exchange, "symbol": "BTC/USD", "interval_minutes": 1440,
+                "open_time": (day + timedelta(days=offset_days)).isoformat(), "open": "100",
+                "high": high, "low": "99", "close": "100", "vwap": "100", "volume_base": "1",
+                "trade_count": 1, "updated_at": None}
+
+    refreshed = await colony.get_agent(agent["id"])
+    quant = {"BTC/USD": {"1440": {"atr_14": "2.5"}}}
+    activation = entry + (entry - initial)  # 1R above the entry
+    below = str((activation - Decimal("0.5")).quantize(Decimal("0.01")))
+    await market.upsert_candles([candle(0, "104"), candle(1, below)])
+    # Below 1R: the high water is recorded, the initial stop stays.
+    assert await _update_research_trailing_stops(
+        repository=colony, agents=[refreshed], quant_context=quant, exchange=exchange,
+        now=day + timedelta(days=2, hours=6),
+    ) == 0
+    position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
+    assert Decimal(str(position["stop_loss_price_usd"])) == initial
+    assert Decimal(str(position["research_high_water_usd"])) == Decimal(below)
+    # A closed high above 1R starts the trail: high water − 3 × ATR.
+    await market.upsert_candles([candle(2, "110")])
+    assert await _update_research_trailing_stops(
+        repository=colony, agents=[refreshed], quant_context=quant, exchange=exchange,
+        now=day + timedelta(days=3, hours=6),
+    ) == 1
+    position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
+    assert Decimal(str(position["stop_loss_price_usd"])) == Decimal("102.5")
+    assert position["stop_source"] == "atr_trail"

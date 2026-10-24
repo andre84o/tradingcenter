@@ -1035,6 +1035,7 @@ async def _update_research_trailing_stops(
                 atr_value=atr,
                 atr_multiple=trail["atr_multiple"],
                 now=now,
+                activation_r=trail.get("activation_r"),
             )
             if update and update["stop_raised"]:
                 raised += 1

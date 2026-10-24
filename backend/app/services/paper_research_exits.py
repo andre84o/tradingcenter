@@ -22,7 +22,9 @@ from app.services.strategy_registry import (
 )
 
 PAPER_RESEARCH_ENTRY_RISK_VERSION = "paper-research-entry-risk-v1"
-PAPER_RESEARCH_ATR_TRAIL_VERSION = "paper-research-atr-trail-v1"
+# v2 (2026-10-24, operator decision): also runs an ``activation_r`` trail,
+# which starts only once the high is that many R above the entry.
+PAPER_RESEARCH_ATR_TRAIL_VERSION = "paper-research-atr-trail-v2"
 RESEARCH_ATR_TRAILING_STOP_EXIT = "research_atr_trailing_stop_exit"
 # Genome fields whose validated semantics PAPER reproduces for a rule-spec
 # Champion. Such a Champion never adds to an open position (replay enters
@@ -103,10 +105,13 @@ def paper_atr_trail(genome: dict[str, Any]) -> dict[str, Any] | None:
     """The ATR chandelier trail PAPER runs for a genome, or None.
 
     PAPER supports exactly one research exit policy shape: a
-    ``research-exit-policy-v2`` with only ``atr_trail`` and no
-    ``activation_r`` (trend-following v3). Everything else raises
-    ValueError, so activation refuses it instead of trading other exits
-    than were validated.
+    ``research-exit-policy-v2`` with only ``atr_trail`` (trend-following
+    v3), optionally with ``activation_r`` (since 2026-10-24, e.g.
+    multi-factor 4h A): the trail starts once the high water is
+    ``activation_r`` R above the entry, R = entry − initial stop, exactly as
+    replay (``backtest._update_research_exit_state``). Everything else
+    raises ValueError, so activation refuses it instead of trading other
+    exits than were validated.
     """
     if (genome or {}).get("research_exit_policy") is None:
         return None
@@ -127,10 +132,11 @@ def paper_atr_trail(genome: dict[str, Any]) -> dict[str, Any] | None:
     trail = policy.get("atr_trail")
     if not isinstance(trail, dict):
         raise ValueError("research_exit_policy_not_paper_supported:no_atr_trail")
-    if trail.get("activation_r") is not None:
-        raise ValueError(
-            "research_exit_policy_not_paper_supported:activation_r"
-        )
+    activation_r = trail.get("activation_r")
+    if activation_r is not None:
+        activation_r = Decimal(str(activation_r))
+        if activation_r <= 0:
+            raise ValueError("research_exit_policy_not_paper_supported:activation_r")
     timeframes = required_timeframes_for_genome(genome)
     if not timeframes:
         raise ValueError("research_exit_policy_not_paper_supported:no_base")
@@ -138,6 +144,36 @@ def paper_atr_trail(genome: dict[str, Any]) -> dict[str, Any] | None:
         "version": PAPER_RESEARCH_ATR_TRAIL_VERSION,
         "atr_multiple": Decimal(str(trail["atr_multiple"])),
         "atr_timeframe": int(trail["atr_timeframe"]),
+        "activation_r": activation_r,
         # Replay walks the strategy's base candles: the lowest timeframe.
         "base_interval_minutes": min(timeframes),
     }
+
+
+def research_trail_active(
+    *,
+    activation_r: Decimal | None,
+    stop_source: str | None,
+    entry_price: Any,
+    initial_stop: Decimal | None,
+    high_water: Decimal,
+) -> bool:
+    """Whether the ATR trail may move the stop (replay's rule).
+
+    Without ``activation_r`` it always may. With it, once the trail has run
+    (``stop_source == 'atr_trail'``) it stays active; before that the stored
+    stop is still the initial one, so R = entry − that stop, and the trail
+    starts when ``high_water >= entry + activation_r × R``. Without a valid
+    R (no entry, no stop, stop at or above entry) it never starts.
+    """
+    if activation_r is None:
+        return True
+    if stop_source == "atr_trail":
+        return True
+    try:
+        entry = Decimal(str(entry_price))
+    except (ArithmeticError, TypeError, ValueError):
+        return False
+    if initial_stop is None or not (Decimal("0") < initial_stop < entry):
+        return False
+    return high_water >= entry + activation_r * (entry - initial_stop)

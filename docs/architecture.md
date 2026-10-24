@@ -5484,8 +5484,19 @@ activation. Risk Guard itself reads neither genome field
 - PAPER `research_exit_policy` (2026-10-20, step three of the same
   decision, `paper-research-atr-trail-v1`, migration
   `088_paper_research_atr_trail.sql`): PAPER runs exactly one shape, a
-  `research-exit-policy-v2` with only `atr_trail` and no `activation_r`
-  (trend-following v3). Every colony cycle,
+  `research-exit-policy-v2` with only `atr_trail` (trend-following v3),
+  since 2026-10-24 (operator decision, `paper-research-atr-trail-v2`, no
+  migration) optionally with `activation_r` (multi-factor 4h A: 3 ATR after
+  +1R). With `activation_r` the trail starts only once the high water is
+  `activation_r` × R above the entry, R = entry (`average_entry_price_usd`)
+  − initial stop, exactly replay's rule (`_scan_research_exit_v2`); until
+  then the high water is recorded and the initial stop stays. Before the
+  trail starts the stored stop is still the initial one, and once it ran
+  (`stop_source = 'atr_trail'`) it stays active, so no new column is needed
+  (`paper_research_exits.research_trail_active`). Without a valid R it never
+  starts. Parity test: `test_paper_and_replay_move_the_stop_identically_with_activation_r`;
+  PostgreSQL: `test_colony_starts_an_activation_r_trail_only_after_one_r`.
+  Every colony cycle,
   `_update_research_trailing_stops` ratchets the open position's
   `paper_positions.stop_loss_price_usd` to the highest high of base
   candles (the strategy's lowest timeframe, 1440 for v3) that closed after
@@ -5500,7 +5511,7 @@ activation. Risk Guard itself reads neither genome field
   triggers on the live bid and fills at the bid, and a base candle that
   opened before an intraday entry but closed after it counts toward the
   high water (replay enters at a candle close, so it has no such candle).
-  Partial exits, breakeven, `activation_r` and the v1 percent trail are
+  Partial exits, breakeven and the v1 percent trail are
   refused at activation
   (`research_exit_policy_not_paper_supported:<key>`,
   `research_exit_policy_version_not_paper_supported`); before 2026-10-20 the

@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from app.ai.providers import ProviderResult
 from app.domain.models import PaperFill, TradeAction
+from app.services.paper_research_exits import research_trail_active
 from app.services.backtest_repository import BacktestRepositoryError
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
@@ -2696,12 +2697,19 @@ class PostgresColonyRepository(_PostgresBase):
         atr_value: Decimal,
         atr_multiple: Decimal,
         now: datetime,
+        activation_r: Decimal | None = None,
     ) -> dict[str, Any] | None:
         """Ratchet an open position's stop to high-water − k × ATR.
 
         High water is the highest high of base candles that closed after
         the position opened and by ``now`` (replay's
         stop_from_prior_closed_base_candles_only). The stop only rises.
+        With ``activation_r`` the trail starts only once the high water is
+        that many R above the entry, R = entry − initial stop (replay's
+        rule); until then the high water is recorded and the initial stop
+        stays. Before the trail starts the stored stop is still the initial
+        one; once it ran (``stop_source = 'atr_trail'``) it stays active, as
+        the high water never falls. Without a valid R it never starts.
         Returns the update, or None when nothing changed.
         """
         try:
@@ -2712,6 +2720,8 @@ class PostgresColonyRepository(_PostgresBase):
                         select p.stop_loss_price_usd,
                                p.research_high_water_usd,
                                p.position_episode_id,
+                               p.average_entry_price_usd,
+                               p.stop_source,
                                (
                                  select max(c.high)
                                    from public.market_candles c
@@ -2764,7 +2774,14 @@ class PostgresColonyRepository(_PostgresBase):
                         if row["stop_loss_price_usd"] is not None
                         else None
                     )
-                    raised = candidate > 0 and (
+                    trail_active = research_trail_active(
+                        activation_r=activation_r,
+                        stop_source=row["stop_source"],
+                        entry_price=row["average_entry_price_usd"],
+                        initial_stop=current,
+                        high_water=high_water,
+                    )
+                    raised = trail_active and candidate > 0 and (
                         current is None or candidate > current
                     )
                     previous_high = row["research_high_water_usd"]
@@ -2801,6 +2818,7 @@ class PostgresColonyRepository(_PostgresBase):
                         ),
                         "previous_stop_loss_price_usd": current,
                         "stop_raised": raised,
+                        "trail_active": trail_active,
                     }
         except Exception as exc:
             raise ColonyRepositoryError(
