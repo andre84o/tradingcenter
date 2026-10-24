@@ -206,8 +206,9 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
   ägaren beslutar en körning, och research läser den först i P8.
 - Backtesten kan inte hantera SHORT och saknar funding, margin och likvidation;
   avgiften är 40 bps för alla börser.
-- `strategy_versions`, challengers och Champion saknar börs och marknadstyp;
-  promotion-grinden kontrollerar inte börs.
+- ~~`strategy_versions`, challengers och Champion saknar börs och marknadstyp;
+  promotion-grinden kontrollerar inte börs.~~ Åtgärdat i P8a, se "Börs och
+  marknadstyp på strategier (P8a)".
 - ~~**Blockerar Fas D:** `learning_repository.get_all_paper_trades` och
   övriga konsumenter av `trades` filtrerar inte på marknadstyp.~~ Åtgärdat i
   P6, se "Marknadstypsfilter för läsare (P6)".
@@ -258,9 +259,9 @@ Det som måste byggas innan Kraken och OKX körs samtidigt (beslut 1):
   leverantör på research-tjänsterna, gör att
   `prune_validation_checkpoints` raderar alla befintliga walk-forward-fönster.
   Nya nycklar läggs bara till villkorat, som ankarnyckeln (`:113-117`).
-- **Champion-raden skrivs automatiskt** (`promotion_gate.py:1728-1800`) och
-  ingen grind kontrollerar marknadstyp; futures-evidens från Fas D skulle
-  kunna flyta igenom spot-grindarna.
+- ~~**Champion-raden skrivs automatiskt** och ingen grind kontrollerar
+  marknadstyp.~~ Sedan P8a vägrar en trigger på `champion_history` och
+  promotion-grinden en futures-Champion och byte av börs eller marknadstyp.
 - **Agent #1**: skyddet mot global Champion-uppgradering gäller bara när
   `AGENT1_AUTONOMOUS_TRADER_ENABLED` är på (`paper_activation.py:69-79`).
 - **Behörighetsskrivaren** ligger på det delade colony-repositoryt; testet
@@ -751,6 +752,48 @@ paginering bakåt, att klienten bara läser allow-listade publika sökvägar,
 dry-run, `--apply`, 31-dagarsgränsen, gyllene Kraken-fingeravtryck, att
 OKX-historik aldrig matchar Kraken, PostgreSQL: idempotent och CHECK).
 
+### Börs och marknadstyp på strategier (P8a)
+
+P8 delas i tre PR:er efter ägarens beslut 2026-10-24: P8a (identitet och
+grind), P8b (avgifter per börs i backtest), P8c (futures- och SHORT-backtest
+på OKX-historiken).
+
+Migration 112 (`112_strategy_venue_identity.sql`):
+
+- `strategy_versions.venue` och `market_type`. Befintliga rader fylls inte
+  i: NULL betyder "sparad före börsidentitet" och läses som Kraken SPOT, vilket
+  är varje strategiversion som finns i dag. Kolumnerna läggs till utan
+  standardvärde och får sedan `kraken` / `SPOT` som standard för nya rader;
+  en OKX- eller futures-version måste ange det uttryckligen. CHECK: båda NULL
+  eller ett giltigt par, och aldrig Kraken FUTURES.
+- Challengers och Champions ärver identiteten från sin strategiversion
+  (ingen egen kolumn).
+- Triggern `champion_history_market_identity` (före insert, gäller alla som
+  skriver Champions: Promotion Gate, PAPER Shadow-start, operatörsvägen och
+  den automatiska återställningen) vägrar
+  `FUTURES_CHAMPION_REQUIRES_OWNER_DECISION` för en futures-version som
+  `seeded` eller `promoted`, och `CHAMPION_MARKET_MISMATCH` när en Champion
+  ersätts av en version med annan börs eller marknadstyp (också vid
+  återställning).
+
+Promotion Gate v2 (`evaluate_promotion_policy`) avvisar samma fall innan
+någon evidens vägs, med orsakskoderna
+`futures_champion_requires_owner_decision` och `champion_market_mismatch`
+(`checks.challenger_market`, `checks.champion_market`). För Kraken SPOT mot
+Kraken SPOT är beslutet oförändrat. En futures-strategi kan nå PAPER Shadow
+som research (beslut 5) men blir aldrig Champion automatiskt; en framtida
+väg kräver ett eget ägarbeslut och en egen PR.
+
+Ingen ändring av PAPER, Risk Guard, behörigheter eller LIVE. Migration 112
+körs med `--apply-explicit 112_strategy_venue_identity.sql
+--acknowledge-legacy-ledger` efter ägarens godkännande, före en release som
+läser kolumnerna (promotion-grindens fråga väljer dem).
+
+Tester: `backend/tests/test_strategy_market_identity.py` (migrationen gör
+ingen backfill, NULL = Kraken SPOT, varje avslag, oförändrat Kraken-beslut,
+PostgreSQL: standardvärdet för nya rader, triggern vägrar futures-Champion
+och byte av marknad, aldrig Kraken FUTURES).
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -768,7 +811,7 @@ tester; inget mergas utan ägarens godkännande.
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED, mergad (PR #445), migration 110 körd och driftsatt på `fdb8f7b5` (2026-10-24)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. **IMPLEMENTED, mergad (PR #446), driftsatt på `0163ccca` (2026-10-24)**, se "Marknadstypsfilter för läsare (P6)". | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. **IMPLEMENTED (PR öppen, ej mergad; migration 111 ej körd; ingen data importerad)**, se "OKX-historik (P7)". | P2, P6 |
-| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. | P7 |
+| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. **P8a IMPLEMENTED (PR öppen, ej mergad; migration 112 ej körd)**, se "Börs och marknadstyp på strategier (P8a)"; P8b och P8c återstår. | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
 | 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; verktyg för att byta och rulla tillbaka worker-releaser; apt-fixen i `capability-repair-agent.yml` (granskning). | P5 |
 | 11 | **P11** | B (+D) | Börs per agent via utökning av `agent_trading_permissions` (ingen ny tabell), per-agent-börs i colony, kassa per valuta (alternativ A). Möjliggör samtidig Kraken + OKX; aktiveras inte förrän verifierad. | P1–P3, ägarbeslut |

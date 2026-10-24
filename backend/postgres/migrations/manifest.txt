@@ -103,3 +103,4 @@
 109_venue_identity_and_provenance.sql
 110_futures_protective_exits.sql
 111_okx_history.sql
+112_strategy_venue_identity.sql

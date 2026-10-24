@@ -540,6 +540,30 @@ def _next_conditions(
     }
 
 
+def strategy_market(venue: Any = None, market_type: Any = None) -> str:
+    """``venue:MARKET_TYPE`` of a strategy version (P8a, migration 112).
+
+    NULL is a version recorded before venue identity existed, read as Kraken
+    SPOT (owner's decision 2026-10-24), exactly as the database trigger
+    ``enforce_champion_market_identity`` reads it.
+    """
+    return (
+        f"{str(venue or 'kraken').strip().lower()}:"
+        f"{str(market_type or 'SPOT').strip().upper()}"
+    )
+
+
+def market_identity_rejection(
+    *, challenger_market: str, champion_market: str
+) -> str | None:
+    """No futures Champion and no Champion of another venue or market."""
+    if challenger_market.endswith(":FUTURES"):
+        return "futures_champion_requires_owner_decision"
+    if challenger_market != champion_market:
+        return "champion_market_mismatch"
+    return None
+
+
 def evaluate_promotion_policy(
     *,
     champion_metrics: dict[str, Any],
@@ -551,6 +575,8 @@ def evaluate_promotion_policy(
     manual_evidence_override: bool = False,
     shadow_config: dict[str, Any] | None = None,
     evidence_policy_substitute: dict[str, Any] | None = None,
+    challenger_market: str | None = None,
+    champion_market: str | None = None,
 ) -> dict[str, Any]:
     floors = shadow_floors(shadow_config)
     min_observations = floors["min_observations"]
@@ -606,6 +632,38 @@ def evaluate_promotion_policy(
         "manual_evidence_override": manual_evidence_override,
         "shadow_floors": floors,
     }
+
+    # P8a: before any evidence is weighed, a futures version or a version of
+    # another venue/market type can never replace the Champion.
+    challenger_identity = challenger_market or strategy_market()
+    champion_identity = champion_market or strategy_market()
+    checks["challenger_market"] = challenger_identity
+    checks["champion_market"] = champion_identity
+    identity_rejection = market_identity_rejection(
+        challenger_market=challenger_identity,
+        champion_market=champion_identity,
+    )
+    if identity_rejection is not None:
+        return {
+            "decision": "REJECTED",
+            "primary_reason_code": identity_rejection,
+            "reason_code": identity_rejection,
+            "reason_codes": [identity_rejection],
+            "reason_details": {
+                identity_rejection: {
+                    "challenger_market": challenger_identity,
+                    "champion_market": champion_identity,
+                    "meaning": (
+                        "A futures strategy never becomes Champion "
+                        "automatically, and a Champion is never replaced "
+                        "across venues or market types (migration 112)."
+                    ),
+                }
+            },
+            "checks": checks,
+            "promotion_gate_version": PROMOTION_GATE_VERSION,
+            "next_evaluation_condition": {},
+        }
 
     if not champion_is_current:
         reason_codes = ["stale_champion_baseline"]
@@ -1043,7 +1101,11 @@ class PostgresPromotionGateRepository:
                           csv.strategy_type as challenger_strategy_type,
                           csv.config_snapshot as challenger_config_snapshot,
                           csv.provenance as challenger_strategy_provenance,
+                          csv.venue as challenger_venue,
+                          csv.market_type as challenger_market_type,
                           psv.config_snapshot as champion_config_snapshot,
+                          psv.venue as champion_venue,
+                          psv.market_type as champion_market_type,
                           pr.id as shadow_result_id,
                           pr.created_at as shadow_result_created_at,
                           pr.observation_start,
@@ -1478,6 +1540,14 @@ class PostgresPromotionGateRepository:
                                         challenger_provenance
                                     ),
                                 )
+                            ),
+                            challenger_market=strategy_market(
+                                candidate.get("challenger_venue"),
+                                candidate.get("challenger_market_type"),
+                            ),
+                            champion_market=strategy_market(
+                                candidate.get("champion_venue"),
+                                candidate.get("champion_market_type"),
                             ),
                         )
                         if not champion_is_current:
