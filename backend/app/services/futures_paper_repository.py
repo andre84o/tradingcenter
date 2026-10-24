@@ -109,6 +109,8 @@ def _position_from_row(row: Mapping[str, Any]) -> FuturesPositionState:
         instrument_metadata_fingerprint=row["instrument_metadata_fingerprint"],
         opened_at=row["opened_at"],
         last_funding_at=row["last_funding_at"],
+        stop_loss_price_native=_opt_dec(row.get("stop_loss_price_native")),
+        take_profit_price_native=_opt_dec(row.get("take_profit_price_native")),
     )
 
 
@@ -517,11 +519,12 @@ class _LockedFuturesState:
                         market_type, position_side, position_effect,
                         reduce_only, venue, instrument_id, contract_quantity,
                         origin, liquidity_role, price_currency,
-                        settle_currency, fill_price_native, fee_native
+                        settle_currency, fill_price_native, fee_native,
+                        futures_market_snapshot_id
                     ) values (
                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, 'FUTURES', %s, %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s
                     )
                     """,
                     (
@@ -540,6 +543,7 @@ class _LockedFuturesState:
                         item.liquidity_role.value, plan.price_currency,
                         plan.settle_currency, item.price_native,
                         item.fee_settle,
+                        plan.market_snapshot.get("futures_market_snapshot_id"),
                     ),
                 )
 
@@ -638,11 +642,12 @@ class _LockedFuturesState:
                             liquidation_price_usd,
                             instrument_metadata_fingerprint, price_currency,
                             settle_currency, average_entry_price_native,
-                            liquidation_price_native
+                            liquidation_price_native, stop_loss_price_native,
+                            take_profit_price_native
                         ) values (
                             %s, %s, %s, %s, %s, %s, %s, %s, 'FUTURES', %s,
                             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s
+                            %s, %s, %s
                         )
                         """,
                         (
@@ -657,6 +662,8 @@ class _LockedFuturesState:
                             plan.price_currency, plan.settle_currency,
                             after.average_entry_price_native,
                             liquidation_native,
+                            after.stop_loss_price_native,
+                            after.take_profit_price_native,
                         ),
                     )
                 else:
@@ -674,6 +681,8 @@ class _LockedFuturesState:
                                liquidation_price_native = %s,
                                average_entry_price_native = %s,
                                instrument_metadata_fingerprint = %s,
+                               stop_loss_price_native = %s,
+                               take_profit_price_native = %s,
                                updated_at = %s
                          where agent_id = %s and symbol = %s
                            and position_episode_id = %s
@@ -686,7 +695,9 @@ class _LockedFuturesState:
                             _usd(after.maintenance_margin_usd),
                             liquidation_usd, liquidation_native,
                             after.average_entry_price_native,
-                            plan.metadata_fingerprint, now,
+                            plan.metadata_fingerprint,
+                            after.stop_loss_price_native,
+                            after.take_profit_price_native, now,
                             self.agent_id, request.symbol, episode_id,
                         ),
                     )

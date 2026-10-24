@@ -240,12 +240,13 @@ class OKXFuturesMarketDataProvider:
         except OKXFuturesError:
             tiers = ()
 
+        market_snapshot_id = None
         if self.snapshot_repository is not None:
             await self.snapshot_repository.save_futures_instrument_snapshot(
                 spec.snapshot_row(observed_at=now)
             )
             if market is not None:
-                await self.snapshot_repository.save_futures_market_snapshot(
+                market_snapshot_id = await self.snapshot_repository.save_futures_market_snapshot(
                     market.snapshot_row(
                         quality=assess_market_quality(
                             market,
@@ -268,6 +269,7 @@ class OKXFuturesMarketDataProvider:
             fx=await self._fx({spec.price_currency, spec.settle_currency}),
             contract_blockers=blockers,
             as_of=now,
+            market_snapshot_id=market_snapshot_id,
         )
 
 

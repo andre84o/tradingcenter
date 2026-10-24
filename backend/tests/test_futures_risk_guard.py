@@ -223,6 +223,8 @@ def plan(
     reduce_only=False,
     fill_price=None,
     liquidation=None,
+    stop_loss=None,
+    take_profit=None,
 ):
     req = req or request(leverage=leverage)
     long = req.side is PositionSide.LONG
@@ -233,6 +235,10 @@ def plan(
     price = fill_price or (D("50001") if buys else D("49999"))
     if liquidation is None:
         liquidation = D("30000") if long else D("70000")
+    # P5: an add leaves the position with a stop-loss between liquidation
+    # and mark (mark 50 000).
+    if stop_loss is None and adds:
+        stop_loss = D("45000") if long else D("55000")
     return ExecutionPlan(
         request=req,
         order_side=OrderSide.BUY if buys else OrderSide.SELL,
@@ -268,6 +274,8 @@ def plan(
             initial_margin_usd=margin_delta,
             maintenance_margin_usd=D("4"),
             liquidation_price_native=liquidation,
+            stop_loss_price_native=stop_loss,
+            take_profit_price_native=take_profit,
         ),
         cash_delta_usd=-fee,
         reserved_margin_delta_usd=margin_delta,
