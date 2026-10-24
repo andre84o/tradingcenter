@@ -112,7 +112,9 @@ def test_modal_shows_result_explanation_and_approve_queues_the_next_step():
     # Approving closes the modal and shows the queued entry.
     assert "closeDetail();\n            setToast(" in hub
     assert hub.count("fetch(") == 1
-    assert hub.count("await send(") == 4
+    # The four existing requests plus archiving a test chain (bccaf123).
+    assert hub.count("await send(") == 5
+    assert "await send(`${apiUrl}${archiveLineagePath(card.root)}`" in hub
 
 
 def test_failed_or_skipped_jobs_can_run_again_or_be_removed():
