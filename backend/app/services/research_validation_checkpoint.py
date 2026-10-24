@@ -15,6 +15,7 @@ from app.services.research_timeframe_synthesis import (
     is_synthetic_timeframe,
 )
 from app.services.backtest import REPLAY_SEMANTICS_LIVE_ALIGNED
+from app.services.backtest_fees import backtest_fee_bps
 from app.services.backtest_analysis import (
     _PRIOR_HIGH_REFERENCES,
     PRIOR_HIGH_REFERENCE_VERSION,
@@ -124,7 +125,17 @@ def validation_checkpoint_fingerprint(
             ),
         },
         "execution": {
-            "fee_bps": str(settings.paper_fee_bps),
+            # Kraken SPOT: PAPER_FEE_BPS, unchanged; another market refuses
+            # without a verified fee (P8b).
+            "fee_bps": str(
+                backtest_fee_bps(
+                    settings,
+                    venue=(history_source or KRAKEN_SPOT_HISTORY).get("venue"),
+                    market_type=(history_source or KRAKEN_SPOT_HISTORY).get(
+                        "market_type"
+                    ),
+                )
+            ),
             "slippage_bps": str(settings.paper_slippage_bps),
             "max_volume_participation_pct": str(
                 settings.research_max_volume_participation_pct

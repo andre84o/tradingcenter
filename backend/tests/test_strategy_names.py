@@ -251,6 +251,22 @@ async def _exercise_creation() -> None:
             """
         )
         assert await cursor.fetchall() == []
+        # Families per last name (strategies and agents) before the next
+        # lineage; other modules' rows on this worker count too.
+        cursor = await conn.execute(
+            """
+            select last_name, count(*)
+              from (
+                select distinct last_name, coalesce(lineage, 'id:' || id::text)
+                  from public.strategy_candidates where last_name is not null
+                union all
+                select distinct last_name, 'agent'
+                  from public.agents where last_name is not null
+              ) carried
+             group by last_name
+            """
+        )
+        families = {name: count for name, count in await cursor.fetchall()}
 
     other, _ = await repo.create_post_trade_candidate(
         candidate_id=uuid4(),
@@ -261,7 +277,13 @@ async def _exercise_creation() -> None:
         hypothesis={},
         evidence={},
     )
-    assert other["last_name"] and other["last_name"] != rows[0]["last_name"]
+    # A new lineage starts a new family with a least used last name; it
+    # differs from rows[0]'s family whenever that name is used more.
+    fewest = min(families.get(name, 0) for name in LAST_NAMES)
+    assert other["last_name"] in LAST_NAMES
+    assert families.get(other["last_name"], 0) == fewest
+    if families.get(rows[0]["last_name"], 0) > fewest:
+        assert other["last_name"] != rows[0]["last_name"]
 
     # Strategy Lab listings carry the candidate's name.
     results = PostgresResearchResultsRepository(database_url=DATABASE_URL)

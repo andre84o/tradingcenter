@@ -887,7 +887,7 @@ by this change. Validated at startup (`Settings._validate_paper_futures_executio
 | --- | --- | --- |
 | `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Allowed only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false`, `OKX_FUTURES_MARKET_DATA_ENABLED=true` and `OKX_FUTURES_ACCOUNT_READ_ENABLED=true` (settlement currency and fee group come from the account view). Gates OPEN/INCREASE only; reduces, closes, funding and liquidation never depend on it. |
 | `PAPER_FUTURES_MAKER_FEE_RATE` | unset | -0.001..0.01, fraction of notional; negative = rebate. Unset = unverified. |
-| `PAPER_FUTURES_TAKER_FEE_RATE` | unset | 0..0.01. Unset (or maker unset) = `fee_schedule_unverified`, which blocks every futures fill. |
+| `PAPER_FUTURES_TAKER_FEE_RATE` | unset | 0..0.01. Unset (or maker unset) = `fee_schedule_unverified`, which blocks every futures fill. Since P8b also the fee of OKX FUTURES research backtests; unset refuses them (`app/services/backtest_fees.py`). |
 | `PAPER_FUTURES_SLIPPAGE_BPS` | `5` | 0..500. |
 | `PAPER_FUTURES_REDUCE_FALLBACK_SLIPPAGE_BPS` | `25` | 0..500. |
 | `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS` | `120` | > 0, <= 86400. Mark/FX age for reduces, liquidation health and equity valuation. |

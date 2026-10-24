@@ -455,53 +455,69 @@ async def _exercise_activation_r_ratchet() -> None:
         day_max_hold_minutes=1080, swing_max_hold_minutes=4320,
     )
     agent = next(row for row in agents if row["lineage"] == genome["lineage"])
-    price = Decimal("100")
-    context, _ = await _risk_context(repository=colony, agent=agent, symbol="BTC/USD", price=price)
-    context = _with_entry_risk_plan(context=context, action=TradeAction.BUY, price=price,
-                                    symbol_snapshots={"1440": {"atr_14": "2.5"}})
-    approval = evaluate_risk(action=TradeAction.BUY, confidence=Decimal("1"), context=context,
-                             fee_bps=Decimal("0"))
-    decision_id = await colony.save_decision(
-        agent_id=agent["id"], symbol="BTC/USD", action=TradeAction.BUY, confidence=Decimal("1"),
-        rationale="atr trail activation e2e", strategy_score=Decimal("1"), strategy_snapshot={},
-        intelligence_run_id=None, market_snapshot={"price_usd": "100", "source": "pytest"},
-    )
-    await colony.save_risk_evaluation(decision_id=decision_id, agent_id=agent["id"], symbol="BTC/USD",
-                                      approval=approval, snapshot={"test": "activation_r"})
-    assert await _execute_approved(
-        repository=colony, agent=agent, symbol="BTC/USD", price=price, decision_id=decision_id,
-        approval=approval, market_reference=_kraken_market_reference("BTC/USD", price),
-    ) is True
-    position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
-    entry = Decimal(str(position["average_entry_price_usd"]))
-    initial = Decimal(str(position["stop_loss_price_usd"]))
-    day = position["opened_at"].replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        price = Decimal("100")
+        context, _ = await _risk_context(repository=colony, agent=agent, symbol="BTC/USD", price=price)
+        context = _with_entry_risk_plan(context=context, action=TradeAction.BUY, price=price,
+                                        symbol_snapshots={"1440": {"atr_14": "2.5"}})
+        approval = evaluate_risk(action=TradeAction.BUY, confidence=Decimal("1"), context=context,
+                                 fee_bps=Decimal("0"))
+        decision_id = await colony.save_decision(
+            agent_id=agent["id"], symbol="BTC/USD", action=TradeAction.BUY, confidence=Decimal("1"),
+            rationale="atr trail activation e2e", strategy_score=Decimal("1"), strategy_snapshot={},
+            intelligence_run_id=None, market_snapshot={"price_usd": "100", "source": "pytest"},
+        )
+        await colony.save_risk_evaluation(decision_id=decision_id, agent_id=agent["id"], symbol="BTC/USD",
+                                          approval=approval, snapshot={"test": "activation_r"})
+        assert await _execute_approved(
+            repository=colony, agent=agent, symbol="BTC/USD", price=price, decision_id=decision_id,
+            approval=approval, market_reference=_kraken_market_reference("BTC/USD", price),
+        ) is True
+        position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
+        entry = Decimal(str(position["average_entry_price_usd"]))
+        initial = Decimal(str(position["stop_loss_price_usd"]))
+        day = position["opened_at"].replace(hour=0, minute=0, second=0, microsecond=0)
 
-    def candle(offset_days: int, high: str) -> dict:
-        return {"exchange": exchange, "symbol": "BTC/USD", "interval_minutes": 1440,
-                "open_time": (day + timedelta(days=offset_days)).isoformat(), "open": "100",
-                "high": high, "low": "99", "close": "100", "vwap": "100", "volume_base": "1",
-                "trade_count": 1, "updated_at": None}
+        def candle(offset_days: int, high: str) -> dict:
+            return {"exchange": exchange, "symbol": "BTC/USD", "interval_minutes": 1440,
+                    "open_time": (day + timedelta(days=offset_days)).isoformat(), "open": "100",
+                    "high": high, "low": "99", "close": "100", "vwap": "100", "volume_base": "1",
+                    "trade_count": 1, "updated_at": None}
 
-    refreshed = await colony.get_agent(agent["id"])
-    quant = {"BTC/USD": {"1440": {"atr_14": "2.5"}}}
-    activation = entry + (entry - initial)  # 1R above the entry
-    below = str((activation - Decimal("0.5")).quantize(Decimal("0.01")))
-    await market.upsert_candles([candle(0, "104"), candle(1, below)])
-    # Below 1R: the high water is recorded, the initial stop stays.
-    assert await _update_research_trailing_stops(
-        repository=colony, agents=[refreshed], quant_context=quant, exchange=exchange,
-        now=day + timedelta(days=2, hours=6),
-    ) == 0
-    position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
-    assert Decimal(str(position["stop_loss_price_usd"])) == initial
-    assert Decimal(str(position["research_high_water_usd"])) == Decimal(below)
-    # A closed high above 1R starts the trail: high water − 3 × ATR.
-    await market.upsert_candles([candle(2, "110")])
-    assert await _update_research_trailing_stops(
-        repository=colony, agents=[refreshed], quant_context=quant, exchange=exchange,
-        now=day + timedelta(days=3, hours=6),
-    ) == 1
-    position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
-    assert Decimal(str(position["stop_loss_price_usd"])) == Decimal("102.5")
-    assert position["stop_source"] == "atr_trail"
+        refreshed = await colony.get_agent(agent["id"])
+        quant = {"BTC/USD": {"1440": {"atr_14": "2.5"}}}
+        activation = entry + (entry - initial)  # 1R above the entry
+        below = str((activation - Decimal("0.5")).quantize(Decimal("0.01")))
+        await market.upsert_candles([candle(0, "104"), candle(1, below)])
+        # Below 1R: the high water is recorded, the initial stop stays.
+        assert await _update_research_trailing_stops(
+            repository=colony, agents=[refreshed], quant_context=quant, exchange=exchange,
+            now=day + timedelta(days=2, hours=6),
+        ) == 0
+        position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
+        assert Decimal(str(position["stop_loss_price_usd"])) == initial
+        assert Decimal(str(position["research_high_water_usd"])) == Decimal(below)
+        # A closed high above 1R starts the trail: high water − 3 × ATR.
+        await market.upsert_candles([candle(2, "110")])
+        assert await _update_research_trailing_stops(
+            repository=colony, agents=[refreshed], quant_context=quant, exchange=exchange,
+            now=day + timedelta(days=3, hours=6),
+        ) == 1
+        position = await colony.get_position(agent_id=agent["id"], symbol="BTC/USD")
+        assert Decimal(str(position["stop_loss_price_usd"])) == Decimal("102.5")
+        assert position["stop_source"] == "atr_trail"
+    finally:
+        # Other repository tests assume no open positions in the database.
+        async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+            await conn.execute(
+                "delete from public.paper_positions where agent_id = %s",
+                (agent["id"],),
+            )
+            await conn.execute(
+                "delete from public.market_candles where exchange = %s",
+                (exchange,),
+            )
+            await conn.execute(
+                "update public.agents set status = 'paused' where id = %s",
+                (agent["id"],),
+            )

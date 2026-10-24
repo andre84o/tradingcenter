@@ -340,6 +340,11 @@ class Settings(BaseSettings):
     # Validation v2 blocks; the Test-Robot sets it per block entry).
     research_walk_forward_anchor: str = "train"
     research_max_volume_participation_pct: Decimal = Decimal("0.10")
+    # Operator-verified OKX SPOT taker fee (fraction of notional) for
+    # research backtests on OKX SPOT history (P8b, app.services.backtest_fees).
+    # None means unverified and refuses such a backtest; Kraken backtests
+    # keep PAPER_FEE_BPS.
+    research_okx_spot_taker_fee_rate: Decimal | None = None
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
@@ -1687,6 +1692,11 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "PAPER_FUTURES_TAKER_FEE_RATE must be between 0 and 0.01"
+            )
+        spot = self.research_okx_spot_taker_fee_rate
+        if spot is not None and not Decimal("0") <= spot <= Decimal("0.01"):
+            raise ValueError(
+                "RESEARCH_OKX_SPOT_TAKER_FEE_RATE must be between 0 and 0.01"
             )
         for name, value in (
             ("PAPER_FUTURES_SLIPPAGE_BPS", self.paper_futures_slippage_bps),

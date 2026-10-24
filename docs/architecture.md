@@ -5072,7 +5072,13 @@ Child genomes inherit the parent strategy with bounded deterministic mutation.
 inställning för både PAPER och forskning**. De läses av kolonin, realtids-
 exekveringen och skyddsorder, API:t, Learning/Advisor, Research candidate
 validation och walk-forward-protokollen. Risk Guards storleksberäkning tar
-också med avgiften (`risk.py`). Någon separat forskningsavgift finns inte.
+också med avgiften (`risk.py`). Någon separat forskningsavgift finns inte för
+Kraken: sedan P8b läser research avgiften genom
+`app/services/backtest_fees.py`, som för Kraken SPOT returnerar
+`PAPER_FEE_BPS` oförändrat och för OKX kräver ett verifierat värde
+(`RESEARCH_OKX_SPOT_TAKER_FEE_RATE`, `PAPER_FUTURES_TAKER_FEE_RATE`) eller
+vägrar (`docs/multi-venue-inventory.md`, "Avgifter per börs i backtest
+(P8b)").
 
 | Var | Värde | Roll |
 |---|---|---|
