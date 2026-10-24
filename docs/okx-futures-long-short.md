@@ -935,6 +935,14 @@ funding model and settle currency, and a caller, which phase C does not have.
 - Risk caps use `agents.net_equity_usd`, which stays at its previous value
   while an equity refresh is skipped.
 
+The research backtest engine (`app/services/futures_backtest.py`, P8c1,
+`docs/multi-venue-inventory.md`, "Futures- och SHORT-backtest (P8c1)")
+reuses the same contract math but is not the PAPER engine: it fills at the
+signal candle's close with adverse slippage (no order book), decides
+stop-loss, take-profit and liquidation on mark candles, loses the isolated
+margin on liquidation and reports in the price currency without settlement
+FX.
+
 ## Future LIVE design (documented, not activated)
 
 OKX keeps one net position per instrument (`net_mode`) while TradingCenter

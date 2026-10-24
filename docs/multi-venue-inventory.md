@@ -206,8 +206,9 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
 - ~~Ingen OKX-historik (spot, futures-candles, mark/index, funding).~~ Importen
   finns sedan P7, se "OKX-historik (P7)"; ingen data är importerad förrän
   ägaren beslutar en körning, och research läser den först i P8.
-- Backtesten kan inte hantera SHORT och saknar funding, margin och likvidation
-  (P8c). ~~Avgiften är 40 bps för alla börser.~~ Sedan P8b har avgiften en
+- ~~Backtesten kan inte hantera SHORT och saknar funding, margin och
+  likvidation.~~ Motorn finns sedan P8c1, se "Futures- och SHORT-backtest
+  (P8c1)"; candidate validation och walk-forward använder den först i P8c2. ~~Avgiften är 40 bps för alla börser.~~ Sedan P8b har avgiften en
   ägare per börs och marknadstyp, se "Avgifter per börs i backtest (P8b)".
 - ~~`strategy_versions`, challengers och Champion saknar börs och marknadstyp;
   promotion-grinden kontrollerar inte börs.~~ Åtgärdat i P8a, se "Börs och
@@ -834,6 +835,54 @@ använder verifierade kontovärden och ett saknat värde vägrar backtesten.
 Ingen ändring av PAPER, Risk Guard, behörigheter eller LIVE, ingen migration.
 Tester: `backend/tests/test_backtest_fees.py`.
 
+### Futures- och SHORT-backtest (P8c1)
+
+`backend/app/services/futures_backtest.py` (`run_futures_backtest`) spelar
+upp färdiga öppna/stäng-signaler på stängda OKX FUTURES-candles. Motorn är
+ren: den läser ingen databas och har ingen befogenhet över PAPER, Risk Guard,
+behörigheter eller LIVE. Den återanvänder futures PAPER-modellens kontrakts-
+matematik (`pnl_for`, `initial_margin`, `liquidation_price`,
+`effective_leverage_cap`, `fee_amount`; kontraktsstorlek och
+underhållsnivåer från `okx_futures`) och samma fundingtecken som
+`funding_payment`. Avgiften kommer från P8b (`PAPER_FUTURES_TAKER_FEE_RATE`;
+ej satt vägrar), slippage från `PAPER_FUTURES_SLIPPAGE_BPS` och
+likvidationsavgiften från `PAPER_FUTURES_LIQUIDATION_FEE_RATE`
+(`FuturesBacktestConfig.from_settings`).
+
+Ägarens beslut 2026-10-24:
+
+- SHORT bara för en strategi som uttryckligen säger `direction = short`; en
+  LONG-strategi speglas aldrig. `FuturesBacktestConfig.direction` låser
+  sidan för hela körningen, och ingen position vänds.
+- Hävstång 1x som standard, högst 3 och aldrig över instrumentets eller
+  nivåns tak (`leverage_out_of_range`).
+- Fyllning på signalcandlens stängning, flyttad mot handlaren med
+  slippage, som taker. Stop-loss, take-profit och likvidation avgörs på
+  mark-candles; en gap genom stoppen fyller på trade-öppningen, och träffas
+  stopp och take-profit i samma candle räknas stoppen. En likvidation (mark
+  öppnar bortom likvidationspriset) förlorar positionens isolerade margin.
+- Saknad mark-candle (`mark_history_missing`), lucka i trade-historiken
+  (`trade_history_gap`), saknad publicerad funding (`funding_history_gap`),
+  funding utanför candle-rutnätet, signal utanför historiken eller saknade
+  nivåer (`tiers_missing`) vägrar backtesten. Ingen publicerad räntesats
+  räknas aldrig som noll funding.
+- Som i PAPER (P5) kräver en öppning en stop-loss mellan likvidationspriset
+  och ingången; annars avvisas signalen (`protective_levels_invalid`,
+  `stop_loss_required`) och ingen affär görs.
+
+Belopp är i kontraktets prisvaluta (`BTC-USD` → USD). Ingen
+avvecklingsväxling (USDC/USD) görs, så resultatet är research-evidens om
+avkastning, aldrig en siffra i USD-PAPER-boken; resultatet säger det själv
+(`assumptions.settlement_fx = not_applied`). Kontraktsvillkoren är de som
+skickas in för körningen och sparas i resultatet.
+
+Ingen migration och ingen import körs. Riktiga OKX-körningar kräver
+importerad historik (P7, ägarens beslut per körning) och kopplingen i P8c2.
+Tester: `backend/tests/test_futures_backtest.py` (handräknade LONG- och
+SHORT-affärer, funding med PAPER-tecknet, stopp och gap, take-profit,
+likvidation vid 3x, avvisade nivåer, varje vägran, P8b-avgiften och att
+motorn bara importerar ren kontraktsmatematik).
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -851,7 +900,7 @@ tester; inget mergas utan ägarens godkännande.
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED, mergad (PR #445), migration 110 körd och driftsatt på `fdb8f7b5` (2026-10-24)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. **IMPLEMENTED, mergad (PR #446), driftsatt på `0163ccca` (2026-10-24)**, se "Marknadstypsfilter för läsare (P6)". | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. **IMPLEMENTED, mergad (PR #447), migration 111 körd och driftsatt på `a7810056` (2026-10-24); ingen OKX-historik importerad**, se "OKX-historik (P7)". | P2, P6 |
-| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. **P8a IMPLEMENTED, mergad (PR #448), migration 112 körd och driftsatt på `a97b58cb` (2026-10-24)**, se "Börs och marknadstyp på strategier (P8a)". **P8b IMPLEMENTED (PR öppen, ej mergad; ingen migration)**, se "Avgifter per börs i backtest (P8b)". P8c återstår. | P7 |
+| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. **P8a IMPLEMENTED, mergad (PR #448), migration 112 körd och driftsatt på `a97b58cb` (2026-10-24)**, se "Börs och marknadstyp på strategier (P8a)". **P8b IMPLEMENTED, mergad (PR #449, `3b3c80cd`; ingen migration, ej driftsatt)**, se "Avgifter per börs i backtest (P8b)". P8c delas efter ägarens beslut 2026-10-24 i P8c1 (motorn) och P8c2 (kopplingen till validation, walk-forward och checkpoints). **P8c1 IMPLEMENTED (PR öppen, ej mergad)**, se "Futures- och SHORT-backtest (P8c1)"; P8c2 återstår. | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
 | 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; verktyg för att byta och rulla tillbaka worker-releaser; apt-fixen i `capability-repair-agent.yml` (granskning). | P5 |
 | 11 | **P11** | B (+D) | Börs per agent via utökning av `agent_trading_permissions` (ingen ny tabell), per-agent-börs i colony, kassa per valuta (alternativ A). Möjliggör samtidig Kraken + OKX; aktiveras inte förrän verifierad. | P1–P3, ägarbeslut |
