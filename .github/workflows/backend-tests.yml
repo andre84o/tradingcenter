@@ -79,4 +79,6 @@ jobs:
         # One xdist worker per CPU; tests/conftest.py gives each worker its
         # own clone of the migrated database. loadgroup keeps modules that
         # share a cached backtest fixture (xdist_group) on one worker.
-        run: pytest -q -n auto --dist loadgroup
+        run: |
+          echo "cpus=$(nproc)"
+          pytest -q -n auto --dist loadgroup --durations=25

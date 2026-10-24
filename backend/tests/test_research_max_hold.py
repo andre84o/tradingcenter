@@ -17,6 +17,7 @@ from app.services.strategy_registry import (
     research_max_hold_minutes_for_genome,
 )
 from tests.test_research_exit_and_entry_risk import _candles, _genome
+from tests.prepared_backtests import prepared_series
 
 
 def test_default_follows_trading_style_when_absent():
@@ -50,6 +51,7 @@ def _run(genome: dict, mode=BacktestMode.RESEARCH, candles: int = 1200) -> dict:
         evaluation_interval_minutes=15,
         history_candles=120,
         min_candles=40,
+        prepared=prepared_series(_candles, 15, candles, interval=15),
     )
 
 

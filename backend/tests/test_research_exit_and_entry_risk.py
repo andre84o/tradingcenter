@@ -30,6 +30,7 @@ from app.services.walk_forward_runner import (
     build_walk_forward_execution_protocol,
     execute_walk_forward,
 )
+from tests.prepared_backtests import prepared_series
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 EXIT_POLICY = {
@@ -299,6 +300,7 @@ def _run(genome: dict, **kwargs) -> dict:
         evaluation_interval_minutes=15,
         history_candles=120,
         min_candles=40,
+        prepared=prepared_series(_candles, 15, 1200, interval=15),
         **kwargs,
     )
 

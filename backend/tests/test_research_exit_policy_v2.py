@@ -29,6 +29,7 @@ from app.services.strategy_registry import (
     normalize_research_exit_policy,
     required_timeframes_for_genome,
 )
+from tests.prepared_backtests import prepared_series
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 V2 = "research-exit-policy-v2"
@@ -332,6 +333,7 @@ def _run(policy):
         min_candles=40,
         entry_risk_plan=build_research_entry_risk_plan(genome["research_entry_risk"]),
         research_exit_policy=policy,
+        prepared=prepared_series(_wave, 1200, interval=15),
     )
 
 
@@ -458,6 +460,7 @@ def _run_plain(genome, candles=1200):
         candle_sets={15: _wave(candles)}, genome=genome, symbol="BTC/USD", base_interval_minutes=15,
         initial_capital_usd=Decimal("100"), fee_bps=Decimal("10"), slippage_bps=Decimal("5"),
         mode=BacktestMode.RESEARCH, evaluation_interval_minutes=15, history_candles=120, min_candles=40,
+        prepared=prepared_series(_wave, candles, interval=15),
     )
 
 
