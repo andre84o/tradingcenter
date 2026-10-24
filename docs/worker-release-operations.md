@@ -1,11 +1,11 @@
-# Worker release operations (manual, per service)
+# Worker release operations (per service)
 
 Every TradingCenter service runs from a pinned release directory via a
 systemd drop-in (see `docs/staged-backend-release.md`). The API has a
-reviewed tool, `deploy/api_release_switch.py`. Workers do not: this is the
-manual procedure used on the VPS, written down so it is repeatable and so
-rollback is one command. It changes no PAPER/LIVE authority, no Risk Guard
-setting and no database row.
+reviewed tool, `deploy/api_release_switch.py`; workers have
+`deploy/worker_release_switch.py` (section 2, added 2026-10-24). The manual
+`sed` procedure below it stays as the fallback. Neither changes PAPER/LIVE
+authority, a Risk Guard setting or a database row.
 
 Run as `andre` with `sudo` where shown. Hardcode the SHA rather than relying
 on a shell variable; variables set in another shell have twice produced a
@@ -28,7 +28,50 @@ test -x /opt/tradingcenter/releases/$SHA/backend/.venv/bin/python && echo STAGED
 The same staged directory serves the API (`api_release_switch.py activate
 --sha $SHA --apply`) and any worker.
 
-## 2. Switch one worker
+## 2. Switch one worker (tool)
+
+`deploy/worker_release_switch.py` moves one allow-listed worker (market-data,
+market-intel, quant, intelligence, colony, realtime-execution, learning,
+paper-shadow, research-review, research, research-runner, okx-venue-observer;
+not the API and not the Research Test-Robot units) from the release it runs
+to another staged release:
+
+```bash
+# Read-only plan: from/to SHA, the new drop-in, blockers and the rollback command.
+python3 deploy/worker_release_switch.py plan --worker intelligence --sha <40-hex-sha>
+# Root; switches only this unit.
+sudo python3 deploy/worker_release_switch.py activate --worker intelligence --sha <40-hex-sha> --apply
+```
+
+It fails closed unless the target release is complete (`app/__init__.py`,
+venv metadata, executable `python`), the drop-in pins exactly one release
+and the running MainPID's cwd is that release. It then writes
+`90-tradingcenter-release.conf.bak-<old sha>`, replaces only the SHA in the
+drop-in, runs `daemon-reload` and `restart`, and requires the unit to be
+active on the new release with the same MainPID for 10 one-second checks (a
+crash loop changes the PID). If that fails it restores the old drop-in,
+restarts and verifies the old release (`SWITCH_FAILED_ROLLED_BACK`); if even
+that fails it stops with `SWITCH_AND_ROLLBACK_FAILED` and the backup path.
+Success prints `WORKER_RELEASE_VERIFIED <unit> <sha> from=<old sha>`.
+Rollback is the same command with the old SHA. One switch runs at a time
+(`/var/lib/tradingcenter-release/worker-switch.lock`). Tests:
+`backend/tests/test_worker_release_switch.py` (systemd mocked).
+
+Without a password prompt (so a session on the VPS can run it) the operator
+installs a root-owned copy and one sudoers rule, once per change of the tool:
+
+```bash
+sudo install -o root -g root -m 0755 deploy/worker_release_switch.py /usr/local/sbin/tradingcenter-worker-switch
+echo 'andre ALL=(root) NOPASSWD: /usr/local/sbin/tradingcenter-worker-switch' | sudo tee /root/tradingcenter-worker-switch.sudoers.new >/dev/null
+sudo visudo -cf /root/tradingcenter-worker-switch.sudoers.new && sudo install -o root -g root -m 0440 /root/tradingcenter-worker-switch.sudoers.new /etc/sudoers.d/tradingcenter-worker-switch
+```
+
+The rule points at the root-owned copy, never at the checkout (which `andre`
+can edit). Every worker runs as `User=andre`, so the rule lets `andre`
+restart an allow-listed worker on a staged release, nothing more. The tool
+is not installed on the VPS until the operator does this.
+
+## 2b. Switch one worker (manual fallback)
 
 ```bash
 UNIT=tradingcenter-intelligence            # the service to move
@@ -74,6 +117,8 @@ an in-progress walk-forward window is redone; restart them when their queue
 is idle.
 
 ## 3. Rollback one worker
+
+With the tool: `activate --worker <name> --sha <old sha> --apply`. By hand:
 
 ```bash
 sudo cp "$DROPIN.bak-$OLD" "$DROPIN" && sudo systemctl daemon-reload && sudo systemctl restart $UNIT.service
