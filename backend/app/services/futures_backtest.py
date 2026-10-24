@@ -145,6 +145,8 @@ class _Position:
     take_profit: Decimal | None
     fees: Decimal
     funding: Decimal = ZERO
+    # Cost of the adverse fill against the candle price (already in PnL).
+    slippage: Decimal = ZERO
     funding_events: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -278,6 +280,7 @@ def run_futures_backtest(
             realized = -position.margin
         else:
             fill = _adverse(price, slip, buying=not longs)
+            position.slippage += abs(fill - price) * position.base_quantity
             notional = position.base_quantity * fill
             exit_fee = fee_amount(notional, fee_rate)
             realized = (
@@ -305,6 +308,7 @@ def run_futures_backtest(
             ),
             "margin": str(position.margin),
             "fees": str(position.fees + exit_fee),
+            "slippage": str(position.slippage),
             "funding": str(position.funding),
             "funding_events": position.funding_events,
             "net_pnl": str(net),
@@ -364,6 +368,7 @@ def run_futures_backtest(
             side=side, opened_at=at, contracts=contracts, base_quantity=quantity,
             entry_price=fill, margin=margin, liquidation_price=liquidation,
             stop_loss=stop, take_profit=take, fees=entry_fee,
+            slippage=abs(fill - bar.close) * quantity,
         )
 
     for bar in trades:
@@ -455,6 +460,7 @@ def run_futures_backtest(
         "wins": sum(1 for value in nets if value > ZERO),
         "liquidations": sum(1 for row in closed if row["exit_reason"] == "liquidation"),
         "fees_total": str(sum((Decimal(row["fees"]) for row in closed), ZERO)),
+        "slippage_total": str(sum((Decimal(row["slippage"]) for row in closed), ZERO)),
         "funding_total": str(sum((Decimal(row["funding"]) for row in closed), ZERO)),
         "closed_trades": closed,
         "rejections": rejections,
@@ -484,7 +490,11 @@ def run_futures_backtest(
 
 def window_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
     """One window's row in the walk-forward shape the challenger gate reads
-    (``walk_forward._aggregate_rows``: return, drawdown, trades, PnL)."""
+    (``walk_forward._aggregate_rows``: return, drawdown, trades, PnL).
+
+    ``trade_pnl_usd``, ``exchange_fee_usd`` and ``slippage_cost_usd`` are
+    the keys the summary's profit factor, gross/net PnL and execution cost
+    are computed from; amounts are in the price currency."""
     nets = [Decimal(row["net_pnl"]) for row in result["closed_trades"]]
     gross_profit = sum((value for value in nets if value > ZERO), ZERO)
     gross_loss = sum((-value for value in nets if value < ZERO), ZERO)
@@ -497,7 +507,12 @@ def window_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
         "gross_profit_usd": str(gross_profit),
         "gross_loss_usd": str(gross_loss),
         "net_pnl_usd": str(Decimal(result["final_equity"]) - Decimal(result["initial_capital"])),
-        "total_execution_cost_usd": result["fees_total"],
+        "total_execution_cost_usd": str(
+            Decimal(result["fees_total"]) + Decimal(result["slippage_total"])
+        ),
+        "trade_pnl_usd": [str(value) for value in nets],
+        "exchange_fee_usd": result["fees_total"],
+        "slippage_cost_usd": result["slippage_total"],
         "funding_total": result["funding_total"],
         "liquidations": result["liquidations"],
     }

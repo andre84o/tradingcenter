@@ -1072,8 +1072,38 @@ och kontraktsvillkor, så det aldrig matchar en Kraken-checkpoint och ändrade
 villkor aldrig återanvänder ett fönster. Kandidatvalideringen för Kraken är
 oförändrad: en SHORT-strategi parkeras där som tidigare.
 
-Ingen migration. Ingen OKX-historik är importerad och ingen körning är
-gjord; en riktig körning kräver import (P7) och ägarens beslut.
+Ingen migration. Historiskt (2026-10-24): ingen OKX-historik importerad och
+ingen körning gjord.
+
+**Aktuellt (2026-10-25), rapporterat av VPS-sessionen brave-phoenix, alla
+steg efter ägarens godkännande:**
+
+- **Import:** BTC och ETH X-Perps har trade-candles 60m och 240m och
+  mark-candles 60m från 2026-04-01, och funding från 2026-07-20 08:00Z (290
+  poster var åttonde timme). Inga luckor.
+- **Avgift i `.env`:** verifierad från kontot med
+  `verify_okx_xperp_contracts.py` (Lv1, avgiftsgrupp 7: maker 0,02 %, taker
+  0,05 %; kontot avräknar i USDC). `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` och
+  `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` är satta. `PAPER_FUTURES_EXECUTION_ENABLED`
+  är fortfarande osatt.
+- **Första körning:** Barbro Lundgren (`37cb374d`), LONG, BTC/USD:XPERP,
+  2026-07-21 till 2026-10-24, `--anchor test_start --test-days 16`, 1x,
+  kapital 100, från den låsta releasen `0ca951df`; 122 s. Resultatet ligger i
+  `/var/lib/tradingcenter/research-futures/37cb374d-btc-long-20261025.json`.
+  - Strategin: medel −3,48 % per fönster, alla 4 fönster negativa, 73
+    affärer (18 vinster), sämsta drawdown 5,14 %, inga likvidationer.
+  - Jämförelser: håll +5,08 % och SMA-trend +2,96 % i medel.
+  - Grinden: **inte godkänd** (`one_or_more_challenger_gates_failed`: positiv
+    medelavkastning, slår håll och slår SMA-trend fallerade; drawdown, antal
+    affärer och antal fönster godkända). Promotion spärrad (P8a).
+  - 4 checkpoints sparades under `futures-validation-v1`.
+- **Rättning efter körningen (`futures-validation-v2`):** v1:s fönsterrader
+  saknade affärsresultat, avgifter och slippage, så sammanfattningens profit
+  factor, brutto- och nettoresultat och exekveringskostnad blev noll eller
+  `null`. Grindens dom påverkades inte: den läser bara medelavkastning,
+  jämförelsedeltan, drawdown, antal affärer och fönster. v2 fyller fälten, och
+  v1:s checkpoints återanvänds aldrig.
+
 Tester: `backend/tests/test_futures_research_validation.py` (vägrade
 genomer, sidan från specen, LONG och SHORT genom den oförändrade grinden,
 checkpoint och återanvändning, fingeravtryck, saknad mark-candle, ojämn

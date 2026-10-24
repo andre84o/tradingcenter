@@ -257,3 +257,18 @@ def test_window_metrics_feed_the_walk_forward_rows():
     assert (row["trade_count"], row["wins"], row["losses"]) == (1, 1, 0)
     assert D(row["net_pnl_usd"]) == D("180.405")
     assert D(row["total_execution_cost_usd"]) == D("9.595")
+
+
+def test_slippage_cost_is_counted_and_reaches_the_window_row():
+    from app.services.futures_backtest import window_metrics
+
+    result = run(replace(config(), slippage_bps=D("10")))
+    # Entry 50 050 vs close 50 000 and exit 50 949 vs 51 000, on 0.19 BTC.
+    assert D(result["slippage_total"]) == D("0.19") * (D("50") + D("51"))
+    row = window_metrics(result)
+    assert D(row["slippage_cost_usd"]) == D(result["slippage_total"])
+    assert D(row["exchange_fee_usd"]) == D(result["fees_total"])
+    assert D(row["total_execution_cost_usd"]) == D(result["fees_total"]) + D(result["slippage_total"])
+    assert [D(value) for value in row["trade_pnl_usd"]] == [
+        D(trade["net_pnl"]) for trade in result["closed_trades"]
+    ]

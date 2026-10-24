@@ -384,3 +384,11 @@ def test_dry_run_reports_the_windows_and_the_settings_used():
 def test_out_of_range_test_days_are_reported_as_a_refusal():
     report = run_script(args(test_days=30))
     assert report["refused"] == "test_days_out_of_range"
+
+
+def test_summary_fills_profit_factor_pnl_and_costs():
+    summary = validate()["walk_forward"]["strategy"]
+    assert summary["trade_count"] > 0
+    assert summary["profit_factor"] is not None
+    assert D(summary["gross_profit_usd"]) + D(summary["gross_loss_usd"]) > 0
+    assert D(summary["total_execution_cost_usd"]) > 0
