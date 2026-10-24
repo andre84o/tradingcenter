@@ -333,3 +333,54 @@ def test_postgres_readers_return_stored_history_in_bounds():
     trade, funding = asyncio.run(go())
     assert [row["open_time"] for row in trade] == [at + i * HOUR for i in (1, 2, 3)]
     assert [row["funding_time"] for row in funding] == [at, at + 8 * HOUR]
+
+
+# Futures walk-forward windows (owner's decision 2026-10-25) -----------------------
+
+def test_futures_windows_only_shorten_the_test_and_keep_the_leakage_controls():
+    from app.services.futures_research_validation import (
+        futures_walk_forward_settings,
+        futures_windows,
+    )
+
+    production = Settings(_env_file=None)  # 365 / 90 / 1440 / 7, anchor train
+    start = datetime(2026, 7, 21, tzinfo=timezone.utc)
+    end = datetime(2026, 10, 24, tzinfo=timezone.utc)
+    assert futures_windows(production, start=start, end=end) == []
+    short = futures_walk_forward_settings(production, test_days=16, anchor="test_start")
+    assert len(futures_windows(short, start=start, end=end)) == 4
+    for name in ("research_walk_forward_train_days", "research_walk_forward_purge_minutes",
+                 "research_walk_forward_embargo_days", "research_challenger_min_windows",
+                 "research_challenger_min_trades"):
+        assert getattr(short, name) == getattr(production, name)
+    assert futures_walk_forward_settings(production) is production
+    for kwargs, code in (({"test_days": 6}, "test_days_out_of_range"),
+                         ({"test_days": 91}, "test_days_out_of_range"),
+                         ({"anchor": "middle"}, "anchor_invalid")):
+        with pytest.raises(FuturesValidationRefused) as refused:
+            futures_walk_forward_settings(production, **kwargs)
+        assert refused.value.reason_code == code
+
+
+def test_shorter_windows_change_the_checkpoint_fingerprint():
+    from app.services.futures_research_validation import futures_walk_forward_settings
+
+    cfg = settings(research_walk_forward_test_days=90)
+    args = dict(candidate=candidate(), symbol=SYMBOL, side=PositionSide.LONG,
+                leverage=D("1"), start=START, end=END, contract={"terms": 1})
+    assert futures_checkpoint_fingerprint(settings=cfg, **args) != futures_checkpoint_fingerprint(
+        settings=futures_walk_forward_settings(cfg, test_days=16), **args
+    )
+
+
+def test_dry_run_reports_the_windows_and_the_settings_used():
+    report = run_script(args(test_days=7, anchor="test_start"),
+                        cfg=settings(research_walk_forward_test_days=7))
+    assert report["walk_forward_settings"]["test_days"] == 7
+    assert report["walk_forward_settings"]["anchor"] == "test_start"
+    assert report["windows_planned"] == 1 and "result" not in report
+
+
+def test_out_of_range_test_days_are_reported_as_a_refusal():
+    report = run_script(args(test_days=30))
+    assert report["refused"] == "test_days_out_of_range"

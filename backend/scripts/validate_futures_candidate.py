@@ -8,7 +8,10 @@ Dry-run by default: it checks the candidate, the contract, the fee and the
 stored history and prints the plan; nothing runs and nothing is written.
 ``--apply`` runs the walk-forward, checkpoints completed windows and prints
 the result. A period longer than 90 days needs ``--long-range-approved``,
-the owner's decision per run. Nothing writes a candidate, Challenger or
+the owner's decision per run. ``--test-days`` (only shorter than the
+research setting) and ``--anchor`` change the walk-forward windows for this
+run; purge, embargo and the challenger gate stay the research settings.
+Nothing writes a candidate, Challenger or
 Champion, and nothing touches PAPER, Risk Guard, permissions or LIVE.
 
     python scripts/validate_futures_candidate.py --candidate-id UUID \\
@@ -31,8 +34,11 @@ from app.services.futures_research_validation import (
     FuturesValidationRefused,
     contract_snapshot,
     futures_strategy_plan,
+    futures_walk_forward_settings,
+    futures_windows,
     load_futures_history,
     validate_futures_candidate,
+    walk_forward_settings_report,
 )
 from app.services.market_data.okx_futures import OKXFuturesPublicClient
 from app.services.trading_permissions import FUTURES_LEVERAGE_HARD_CAP
@@ -90,6 +96,14 @@ async def run(
         "leverage": str(leverage), "capital": args.capital,
     }
     try:
+        settings = futures_walk_forward_settings(
+            settings,
+            test_days=getattr(args, "test_days", None),
+            anchor=getattr(args, "anchor", None),
+        )
+        windows = futures_windows(settings, start=start, end=end)
+        report["walk_forward_settings"] = walk_forward_settings_report(settings)
+        report["windows_planned"] = len(windows)
         fee = backtest_fee(settings, venue="okx", market_type="FUTURES")
         plan = futures_strategy_plan(candidate)
         spec = await client.resolve(
@@ -138,6 +152,14 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--start", required=True, help="UTC date or datetime")
     result.add_argument("--end", required=True, help="UTC date or datetime (exclusive)")
     result.add_argument("--leverage", default="1", help="1..3, default 1")
+    result.add_argument(
+        "--test-days", type=int, default=None,
+        help="shorter walk-forward test windows (7..research test days); default: research setting",
+    )
+    result.add_argument(
+        "--anchor", choices=("train", "test_start"), default=None,
+        help="walk-forward anchor; default: research setting",
+    )
     result.add_argument(
         "--capital", default="100",
         help="capital per test window in the price currency (default 100, as Kraken research)",
