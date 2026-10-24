@@ -4,6 +4,17 @@
 
 **Important: read `docs/multi-venue-masterplan.md` in full before you start coding or changing anything.** It is the governing plan, adopted by the owner, for Kraken + OKX, Spot, Futures and LONG/SHORT: venue integrity (a Kraken price never prices an OKX order), capital and Risk Guard rules, agent ownership, merge and VPS rules, and what must not be done. Its commits and statuses are snapshots; verify them against `main` and the VPS.
 
+Document hierarchy (one plan, no competing instructions):
+
+1. `AGENTS.md` (this file): mandatory working and safety rules.
+2. `docs/multi-venue-masterplan.md`: the governing development plan.
+3. `docs/multi-venue-inventory.md`: verified inventory, the actual PR order (P0–P11) and status per PR, migration and service.
+4. `docs/architecture.md`: system architecture.
+5. The area documents in `docs/` (table below): technical contracts and operating procedures.
+6. `README.md`: overview and entry point to the right document.
+
+When documents disagree on a fact, current verified code on `main` and verified operations win, and the stale document is corrected in the same change. An owner's decision recorded in these documents is never changed without the owner's explicit approval.
+
 Before changing TradingCenter, read `README.md` and `docs/architecture.md` and inspect the current implementation on `main`. Do not create duplicate systems for behavior that already exists.
 
 ## Research Learning isolation mode
@@ -147,14 +158,14 @@ documents that describe the affected area say what is now true. Concretely:
 
 | Area | Read first |
 | --- | --- |
-| Any deploy or restart on the VPS | `docs/staged-backend-release.md`, then `docs/api-release-operations.md` (API) or `docs/worker-release-operations.md` (workers, `deploy/worker_release_switch.py`). Every service runs from a pinned release directory; `git pull` + `systemctl restart` deploys nothing. |
+| Any deploy or restart on the VPS | `docs/staged-backend-release.md`, then `docs/api-release-operations.md` (API) or `docs/worker-release-operations.md` (workers, `deploy/worker_release_switch.py`). Every service runs from a pinned release directory; `git pull` + `systemctl restart` deploys nothing. Services may intentionally run different releases (e.g. workers on one commit, API and Test-Robot on another): check each unit's drop-in and never assume one release for all. The current releases are in `docs/multi-venue-inventory.md`. |
 | Database migrations | `docs/migration-ledger-legacy.md` and `docs/migration-evidence-audit.md`. Only `--apply-explicit … --acknowledge-legacy-ledger` on the VPS, never `--apply`. The ledger is never filled by inference. The GitHub "Deploy VPS" workflow's `migrate` mode runs exactly that for one named file (`docs/manual-vps-deploy.md`). |
 | Pausing PAPER entries | `docs/paper-entry-pause.md`. Database-level, operator only, never automated. |
 | Agent lifecycle, PROBATION, RETIRED | `docs/agent-lifecycle-policy-v1.md`. v1 is live for selected agents; RETIRED is terminal, sets `status = 'paused'`, and a retired seed lineage is not reseeded. |
 | Strategy Advisor and autonomous learning flags | `docs/advisor-autonomous-activation.md`. |
 | Strategy Advisor issues (issue ledger, "Analyze with AI", "Generate Prompt", "Approve Fix", verified resolution) | `docs/architecture.md`, "Strategy Advisor issue lifecycle" (migration 101). An issue is `RESOLVED_VERIFIED` only from a per-problem probe's positive observations, never because a finding left a window, a source is down, an AI said so or a PR merged; do not loosen `probe` or the clean-observation rule. Approvals are backend-authorized (`ADVISOR_ISSUE_APPROVER_EMAILS`, empty = nobody) and bound to the action and evidence fingerprints. Routes reuse existing components (advisor queue → Research Runner, Learning Analyzer, Inactivity Learning, prompt + reviewed PR); never add an advisor path that edits PAPER/LIVE, Risk Guard, genomes or Champions, dispatches the capability repair workflow or widens its policy. |
-| Multi-venue work (Kraken + OKX, Spot, Futures, LONG/SHORT, coordinated code agents) | `docs/multi-venue-masterplan.md` first, in full, then `docs/multi-venue-inventory.md` (verified state, the owner's decisions of 2026-10-22, file ownership per agent and the integration order P1–P11; one PR at a time, each approved before the next). No implementation before inventory and an approved plan; a Kraken price never prices an OKX order and spot never prices futures (fail closed, no cross-venue fallback); no LIVE, no futures or SHORT permission, no raised risk limits, no merge without the owner's approval; one owner per shared capital/risk function. |
-| OKX market data, AI cost separation | `docs/okx-cutover-and-ai-trading-pnl.md`. `MARKET_DATA_PROVIDER=okx` fails closed in the current USD PAPER ledger by design. |
+| Multi-venue work (Kraken + OKX, Spot, Futures, LONG/SHORT, coordinated code agents) | `docs/multi-venue-masterplan.md` first, in full, then `docs/multi-venue-inventory.md` (verified state, the owner's decisions of 2026-10-22, file ownership per agent and the integration order P1–P11; one PR at a time, each approved before the next). The P1–P11 numbers and their meaning are the inventory's (the actual PR order); the masterplan's section 23 follows them, and work items from the complemented masterplan without a number stay unnumbered until the owner decides. No implementation before inventory and an approved plan; a Kraken price never prices an OKX order and spot never prices futures (fail closed, no cross-venue fallback); no LIVE, no futures or SHORT permission, no raised risk limits, no merge without the owner's approval; one owner per shared capital/risk function. |
+| OKX market data, AI cost separation | `docs/okx-cutover-and-ai-trading-pnl.md`. `MARKET_DATA_PROVIDER=okx` fails closed in the current USD PAPER ledger by design. That is the old global OKX cutover (`OKX_PAPER_CUTOVER_ENABLED`): it switches the whole colony's price feed to OKX and folds Kraken's USDC/USD rate into the order price. It is implemented, not active, and must not be activated: it conflicts with the multi-venue rules (masterplan sections 2, 17 and 18), where each decision carries its own venue, a Kraken price never prices an OKX order, FX is used only for aggregation, and OKX Spot PAPER is a separate per-agent chain still to be built. |
 | Feature history for stateful Champions | `docs/paper-feature-history-runtime-contract-v1.md`. |
 | AI roles and models | `backend/app/ai/catalog.py`. Macro runs on DeepSeek Flash with thinking disabled; Critic and Advisor on Anthropic; the advisor's per-issue analysis (`advisor_issue`) on DeepSeek Flash. Changing a role's provider is a cost and behavior decision, compare with `backend/scripts/compare_macro_models.py` first. |
 | Agent names (first/last/full_name) | `docs/architecture.md`, "Human agent names". Presentation only; `lineage` stays the technical identity. Names are drawn in `backend/app/services/agent_names.py`; existing agents via `backend/scripts/backfill_agent_names.py`. |

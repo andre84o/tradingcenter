@@ -23,6 +23,37 @@ Det detaljerade, löpande verifierade läget per PR, migration och tjänst står
 `docs/multi-venue-inventory.md`. Vid motstridiga statusuppgifter gäller
 inventeringen, och den gäller bara så långt dess belägg räcker.
 
+### Dokumenthierarki
+
+1. `AGENTS.md`: obligatoriska arbets- och säkerhetsregler.
+2. `docs/multi-venue-masterplan.md` (det här dokumentet): styrande
+   utvecklingsplan.
+3. `docs/multi-venue-inventory.md`: verifierad inventering, faktisk
+   PR-ordning (P0–P11) och status.
+4. `docs/architecture.md`: systemarkitektur.
+5. Områdesdokumenten i `docs/`: tekniska kontrakt och driftinstruktioner.
+6. `README.md`: översikt och ingång till rätt dokumentation.
+
+Vid motsägelser gäller aktuell verifierad kod och driftstatus för
+faktapåståenden, och det inaktuella dokumentet rättas i samma ändring.
+Tidigare ägarbeslut ändras aldrig utan ägarens godkännande. P-numren P1–P11
+och deras betydelse kommer från inventeringens integrationsordning, och den här
+planen följer dem (avsnitt 23).
+
+### Gammal global OKX-cutover och ny multi-venue-arkitektur
+
+- **Gammal global cutover** (`MARKET_DATA_PROVIDER=okx` /
+  `OKX_PAPER_CUTOVER_ENABLED`, `docs/okx-cutover-and-ai-trading-pnl.md`): byter
+  hela kolonins prisflöde från Kraken till OKX BTC/USDC och ETH/USDC och räknar
+  in Krakens USDC/USD-kurs i orderpriset. Den är implementerad, inte aktiv,
+  fallerar säkert i USD-PAPER-boken och får inte aktiveras, eftersom den
+  strider mot avsnitt 2 och 17.
+- **Ny multi-venue-arkitektur** (den här planen): varje beslut bär sin egen
+  börs, marknadstyp och instrument (P1, P2). En order prissätts bara med sin
+  egen börs data, och växling används bara vid aggregering (avsnitt 17). OKX
+  Spot PAPER blir en egen kedja per agent (avsnitt 18), och futures går genom
+  Fas C-motorn, som ännu inte har någon anropare.
+
 ## Viktig instruktion till samtliga kodagenter
 
 Alla som arbetar i TradingCenter, människor som AI-kodagenter, ska läsa hela
