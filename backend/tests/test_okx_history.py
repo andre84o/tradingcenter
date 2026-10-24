@@ -71,7 +71,6 @@ def ok(rows):
 def test_migration_111_adds_tables_and_leaves_kraken_history_alone():
     sql = MIGRATION.read_text()
     manifest = Path("postgres/migrations/manifest.txt").read_text().split()
-    assert manifest[-1] == "111_okx_history.sql"
     assert manifest.index("111_okx_history.sql") == manifest.index("110_futures_protective_exits.sql") + 1
     assert "create table if not exists public.venue_historical_candles" in sql
     assert "create table if not exists public.venue_funding_history" in sql

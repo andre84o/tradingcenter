@@ -2630,6 +2630,51 @@ are runs of the same strategy, never separate strategies. Experiments
 without a candidate (baselines, or a candidate that was deleted) are grouped
 by `lineage` and shown with an unknown origin.
 
+**Research Hub to Challenger (2026-10-24).** Operator decisions of
+2026-10-24 (`app/services/full_candidate_validation.py`, Strategy Lab
+"Vägen till Challenger"):
+
+1. A strategy whose **newest** Research Hub generation is `completed` and
+   `passed` on **both** BTC/USD and ETH/USD (a later generation, i.e. an
+   approved AI change, may take the path too) is offered **"Kör full
+   validering"**. Refused up front, with the reason shown: a symbol not
+   tested, not finished or not passed, PAPER cannot run it
+   (`paper_incompatible:*`, the same `paper_runtime_compatibility` the
+   promotion uses), already `validated` or a Challenger, not a manual
+   `research_rule_spec_v1` candidate, or a full validation already queued.
+   `promotion` on each `GET /v1/research/strategies` entry carries the
+   decision; `POST /v1/research/strategies/{candidate_id}/full-validation`
+   re-checks it and only **appends a queue entry** (`kind:
+   "candidate_validation"`, `add_full_validation` under the queue lock, 409
+   with the refusals otherwise). The API never runs a test.
+2. The Test-Robot runs that entry like a plain runner `validate`: the tested
+   version (family, spec, approved overrides) on BTC/USD and ETH/USD over
+   `RESEARCH_VALIDATION_START_DATE`..`END_DATE` (2019-01-01..2026-07-01), the
+   unchanged challenger gate. It is the one Test-Robot run that writes the
+   candidate row (no `RESEARCH_RUN_SUMMARY_FILE`); it refuses when the
+   version resolves to another candidate, and proposes no Knowledge Bank
+   verdict and no AI change. The period includes the holdout years
+   (decision **A**): the entry's `validation_context`
+   (`holdout_independent: false`) is stored in the candidate's
+   `validation_summary` (`RESEARCH_VALIDATION_CONTEXT`) and frozen into the
+   Strategy Version at promotion; Strategy Lab says the years were already
+   seen. It never counts as independent evidence; PAPER Shadow is.
+3. A `validated` candidate shows **"Förhandsgranska befordran"**
+   (`GET …/challenger-preview`: `operator_manual_challenger.plan`, the
+   validation context and an evidence fingerprint over status, `updated_at`
+   and `validation_summary`) and, for `CHALLENGER_APPROVER_EMAILS` only
+   (decision: only the owner; empty = nobody), **"Befordra till
+   Challenger"** (`POST …/promote-challenger` with a motivation of at least 10
+   characters and the preview's fingerprint; 409 when the candidate changed
+   or `manual_promotion_refusals` refuses). It calls the existing operator
+   path unchanged (`promote(operator_approved=True)`), so PAPER Shadow and
+   Promotion Gate follow as for any Challenger.
+
+No migration and no lowered gate. Tests: `backend/tests/test_full_candidate_validation.py`,
+the full-validation cases in `test_research_orchestrator.py`,
+`test_breakout_trend_candidates.py` and `test_strategy_lab.py`,
+`challengerStep` in `strategy-lab-model.test.ts`.
+
 **Research Hub outcome (2026-10-24).** Each entry's `research_hub.batches`
 lists the candidate's validation batches (Research Validation v2), newest
 generation first: `hub_batch_verdict` of the queue's own `batch_summary`

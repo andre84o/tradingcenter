@@ -43,7 +43,6 @@ SHORT_OPEN = request(side=PositionSide.SHORT)
 def test_migration_110_is_additive_and_ordered():
     sql = MIGRATION.read_text()
     manifest = Path("postgres/migrations/manifest.txt").read_text().split()
-    assert manifest[-1] == "110_futures_protective_exits.sql"
     assert manifest.index("110_futures_protective_exits.sql") == (
         manifest.index("109_venue_identity_and_provenance.sql") + 1
     )

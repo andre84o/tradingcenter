@@ -102,9 +102,13 @@ export type LabStrategy = {
   origin: LabOrigin;
   validation: {
     final_status: string | null;
+    /** Set by a full candidate validation, e.g. that the holdout years were already seen. */
+    validation_context?: { holdout_independent?: boolean; holdout_note?: string; entry_id?: string } | null;
     rejection_reason: string | null;
     failed_challenger_checks: string[];
   };
+  /** Research Hub → full candidate validation → Challenger (absent on older APIs). */
+  promotion?: LabPromotion | null;
   reusability: {
     status: Reusability;
     reasons: string[];
@@ -254,4 +258,44 @@ export function hubLink(s: Pick<LabStrategy, "research_hub">): HubLink {
   if (!hub.available) return { kind: "unavailable" };
   if (hub.profile) return { kind: "profile", profileKey: hub.profile.key, exact: hub.profile.exact };
   return { kind: "none" };
+}
+
+
+export type LabPromotion = {
+  full_validation_offered: boolean;
+  full_validation_refusals: string[];
+  full_validation_entry: { id: string; status: string } | null;
+};
+
+export type ChallengerPreview = {
+  allowed: boolean;
+  refusals: string[];
+  qualifying_symbols: string[];
+  validation_context: { holdout_independent?: boolean; holdout_note?: string } | null;
+  evidence_fingerprint: string;
+  can_promote: boolean;
+};
+
+const strategyPath = (candidateId: string) => `/v1/research/strategies/${encodeURIComponent(candidateId)}`;
+export const fullValidationPath = (candidateId: string) => `${strategyPath(candidateId)}/full-validation`;
+export const challengerPreviewPath = (candidateId: string) => `${strategyPath(candidateId)}/challenger-preview`;
+export const promoteChallengerPath = (candidateId: string) => `${strategyPath(candidateId)}/promote-challenger`;
+
+/**
+ * Where a strategy stands on the way to Challenger (operator decisions
+ * 2026-10-24): already a Challenger, ready to promote (a full validation
+ * passed), a full validation queued or running, offered, or not offered.
+ */
+export type ChallengerStep = "challenger" | "promote" | "queued" | "offered" | "refused" | "none";
+
+export function challengerStep(
+  s: Pick<LabStrategy, "challenger" | "candidate_status" | "promotion" | "validation">,
+): ChallengerStep {
+  if (s.challenger) return "challenger";
+  if (s.candidate_status === "validated") return "promote";
+  const p = s.promotion;
+  if (!p) return "none";
+  if (p.full_validation_entry) return "queued";
+  if (p.full_validation_offered) return "offered";
+  return "refused";
 }

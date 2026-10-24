@@ -655,3 +655,44 @@ def test_discover_runs_under_its_own_non_blocking_lock(tmp_path, monkeypatch):
     code = orchestrator.cmd_discover(Namespace(queue=str(queue.path), force=False))
     assert code == 0
     assert taken == [("queue.json.discover.lock", False)]
+
+
+def test_a_full_validation_writes_the_candidate_and_proposes_nothing(tmp_path, monkeypatch):
+    # app.services.full_candidate_validation: no run summary file (so the
+    # runner writes the candidate row), the context goes to the runner, no
+    # Knowledge Bank verdict and no AI change are proposed.
+    seen = []
+
+    def run(command, cwd, env, stdout, stderr, check):
+        seen.append((command[2], env.get(orchestrator.RUN_SUMMARY_ENV),
+                     env.get(orchestrator.VALIDATION_CONTEXT_ENV)))
+        if command[2] == "persist":
+            _write_outputs(Path(command[command.index("--output") + 1]).parent)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(orchestrator.subprocess, "run", run)
+    monkeypatch.setattr(orchestrator, "_costs", lambda: {"fee_bps_per_side": 10.0})
+    monkeypatch.setattr(orchestrator, "ai_proposal_for",
+                        lambda *a, **k: pytest.fail("no AI proposal for a full validation"))
+    full = _entry(id="fullval-bt2-a", kind="candidate_validation", candidate_id=BT2_A,
+                  validation_context={"holdout_independent": False})
+    queue = _queue(tmp_path, full)
+    orchestrator.cmd_run(Namespace(queue=str(queue.path), output_dir=str(tmp_path / "runs"),
+                                   limit=None, entry=None))
+    assert {path for _, path, _ in seen} == {None}
+    assert {json.loads(ctx)["holdout_independent"] for _, _, ctx in seen} == {False}
+    [entry] = queue.load()["entries"]
+    assert entry["status"] == "rejected"
+    assert entry["proposed_verdict"] is None
+    assert entry["verdict_not_proposed_reason"] == "full candidate validation"
+
+
+def test_a_full_validation_of_another_candidate_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(orchestrator.subprocess, "run",
+                        lambda *a, **k: pytest.fail("nothing may run"))
+    queue = _queue(tmp_path, _entry(id="fullval-x", kind="candidate_validation",
+                                    candidate_id="00000000-0000-4000-8000-000000000000"))
+    orchestrator.cmd_run(Namespace(queue=str(queue.path), output_dir=str(tmp_path / "runs"),
+                                   limit=None, entry=None))
+    [entry] = queue.load()["entries"]
+    assert entry["status"] == "failed" and "not the requested" in entry["error"]["detail"]

@@ -7,13 +7,16 @@ execution engine) is merged to `main` (PR #424, merge commit `0f0ec8b7`,
 (verified by the read-only inventory run 39838169618, 2026-10-22); migration
 `108_futures_paper_execution.sql` was applied on the VPS on 2026-10-24 with
 the owner's approval (ledger `applied`, `--apply-explicit …
---acknowledge-legacy-ledger`), followed by 109 (P2). Since 2026-10-24 the API
-and every worker run `a154e01d`, which contains the phase C code: its
-SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
-cash) are in production, the futures engine has no caller and no futures rows
-exist. This was reported by the VPS session that applied and moved them and
-was checked read-only after an `inventory` run against `b305c845` on
-2026-10-24 (ledger rows 108/109, every unit on `a154e01d`). Verified VPS state:
+--acknowledge-legacy-ledger`), followed by 109 (P2) and, for P5, 110
+(`110_futures_protective_exits.sql`, ledger `applied` 2026-10-24 19:21). Since
+2026-10-24 ~20:40 the API, every worker, the Test-Robot units and the
+watchdog run `0163ccca` (P3–P6 and the PAPER ATR trail with `activation_r`),
+which contains the phase C code: its SPOT-side changes (free cash, SPOT
+filters, `apply_fill` against the locked cash) are in production, the
+futures engine has no caller and no futures rows exist. This was reported by
+the VPS session that applied and moved them (every active unit's cwd = its
+drop-in, `NRestarts=0`, no Traceback); the last read-only check after an
+`inventory` run was against `b305c845` (every unit then on `a154e01d`). Verified VPS state:
 `docs/multi-venue-inventory.md`.** Nothing in
 this document enables futures trading: every futures flag is off by default,
 no agent has a futures permission, agent decisions cannot produce a futures

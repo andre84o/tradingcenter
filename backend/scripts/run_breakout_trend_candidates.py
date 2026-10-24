@@ -77,6 +77,10 @@ RUN_SUMMARY_KEY = "breakout_trend_run_v1"
 # short step never becomes the candidate's status (Research Validation v2:
 # a block's own gate is never the verdict).
 RUN_SUMMARY_ENV = "RESEARCH_RUN_SUMMARY_FILE"
+# Set by the Test-Robot for a full candidate validation
+# (app.services.full_candidate_validation): stored in the candidate's
+# validation_summary, e.g. that the holdout years were already seen.
+VALIDATION_CONTEXT_ENV = "RESEARCH_VALIDATION_CONTEXT"
 
 # (label, timeframe, entry feature, entry type): one per _momentum_gate
 # branch.
@@ -502,6 +506,12 @@ async def _record_validation(
     in the run summary file for a Test-Robot entry."""
     path = _run_summary_file()
     if path is None:
+        context = os.environ.get(VALIDATION_CONTEXT_ENV, "").strip()
+        if context:
+            validation_summary = {
+                **validation_summary,
+                "validation_context": json.loads(context),
+            }
         await research_repository.update_strategy_candidate_validation(
             candidate_id=candidate_id,
             status=status,

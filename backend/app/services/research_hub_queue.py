@@ -990,3 +990,27 @@ __all__ = [
     "request_run_now",
     "reset_job",
 ]
+
+
+def add_full_validation(queue: Queue, entry: dict[str, Any]) -> dict[str, Any]:
+    """Append one full candidate validation (``full_candidate_validation``)
+    under the queue lock; a second active one for the candidate is a
+    conflict. The Test-Robot runs it; nothing runs here."""
+    from app.services.full_candidate_validation import active_full_validation
+    from app.services.research_queue import validate_entry
+
+    validate_entry(entry)
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        active = active_full_validation(payload["entries"], entry["candidate_id"])
+        if active is not None:
+            raise HubQueueConflict(
+                f"a full validation of {entry['candidate_id']} is already "
+                f"{active['status']} ({active['id']})"
+            )
+        if any(e["id"] == entry["id"] for e in payload["entries"]):
+            raise HubQueueConflict(f"entry {entry['id']} already exists")
+        payload["entries"].append(dict(entry))
+        return dict(entry)
+
+    return queue.update(mutate)

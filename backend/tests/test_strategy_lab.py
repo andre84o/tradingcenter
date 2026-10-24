@@ -614,3 +614,37 @@ def test_a_strategy_shows_its_research_hub_outcome_not_the_holdout(trend_v3) -> 
     assert [b["batch_id"] for b in strategy["research_hub"]["batches"]] == ["b-g1", "b-g0"]
     assert strategy_lab_page(raw, queue_jobs=[], limit=20, offset=0)["strategies"][0][
         "research_hub"]["batches"] == []
+
+
+def test_full_validation_is_offered_when_btc_and_eth_passed(trend_v3) -> None:
+    from app.services.strategy_lab import hub_batch_verdict
+
+    def verdict(symbol, classification):
+        return hub_batch_verdict({
+            "batch_id": f"b-{symbol}", "candidate_id": str(CANDIDATE_ID), "generation": 0,
+            "symbol": symbol, "state": "completed",
+            "development": {"blocks": [1, 2, 3, 4], "evidence": {"classification": classification}},
+        })
+
+    raw = {
+        "total": 1,
+        "identities": [{"candidate_id": CANDIDATE_ID, "orphan_lineage": None,
+                        "experiment_count": 0, "last_tested_at": NOW}],
+        "candidates": [_runner_candidate(trend_v3, status="draft")],
+        "experiments": [], "windows": [],
+    }
+
+    def promotion(batches, entries=()):
+        page = strategy_lab_page(raw, queue_jobs=[], limit=20, offset=0,
+                                 hub_batches=batches, queue_entries=list(entries))
+        return page["strategies"][0]["promotion"]
+
+    both = [verdict("BTC/USD", "passed"), verdict("ETH/USD", "passed")]
+    assert promotion(both)["full_validation_offered"] is True
+    one = promotion([verdict("BTC/USD", "passed"), verdict("ETH/USD", "insufficient_trades")])
+    assert one["full_validation_offered"] is False
+    assert one["full_validation_refusals"] == ["eth_usd_insufficient_trades"]
+    queued = promotion(both, [{"id": "fv", "kind": "candidate_validation",
+                               "candidate_id": str(CANDIDATE_ID), "status": "running"}])
+    assert queued["full_validation_entry"] == {"id": "fv", "status": "running"}
+    assert queued["full_validation_offered"] is False

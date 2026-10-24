@@ -269,3 +269,29 @@ def test_a_test_robot_run_keeps_its_validation_off_the_candidate(tmp_path, monke
         validation_summary={"final_status": "validated"},
     ))
     assert [w["status"] for w in repository.writes] == ["validated"]
+
+
+def test_a_full_validation_stores_its_context_on_the_candidate(monkeypatch):
+    # app.services.full_candidate_validation: the one Test-Robot run that
+    # writes the candidate row carries "holdout already seen" with it.
+    import asyncio
+    import json
+    from uuid import uuid4
+
+    class Repository:
+        writes = []
+
+        async def update_strategy_candidate_validation(self, **kwargs):
+            self.writes.append(kwargs)
+
+    monkeypatch.delenv(module.RUN_SUMMARY_ENV, raising=False)
+    monkeypatch.setenv(module.VALIDATION_CONTEXT_ENV, json.dumps({"holdout_independent": False}))
+    repository = Repository()
+    asyncio.run(module._record_validation(
+        repository, candidate_id=uuid4(), status="validated",
+        validation_summary={"final_status": "validated"},
+    ))
+    [write] = repository.writes
+    assert write["validation_summary"] == {
+        "final_status": "validated", "validation_context": {"holdout_independent": False},
+    }

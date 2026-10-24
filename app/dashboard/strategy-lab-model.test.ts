@@ -15,6 +15,9 @@ import {
   type LabStrategy,
   hubOutcomes,
   hubOutcomeTone,
+  challengerStep,
+  fullValidationPath,
+  type LabPromotion,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -137,4 +140,23 @@ test("hubOutcomes: newest generation per symbol, never more than one per symbol"
   assert.equal(hubOutcomeTone("insufficient_trades"), "warn");
   assert.equal(hubOutcomeTone("failed"), "neg");
   assert.equal(hubOutcomeTone(null), "neutral");
+});
+
+test("challengerStep: where a strategy stands on the way to Challenger", () => {
+  const base = strategy();
+  const promo = (p: Partial<LabPromotion>): LabPromotion => ({
+    full_validation_offered: false, full_validation_refusals: [], full_validation_entry: null, ...p,
+  });
+  assert.equal(challengerStep({ ...base, promotion: undefined, candidate_status: "draft", challenger: null }), "none");
+  assert.equal(challengerStep({ ...base, challenger: null, candidate_status: "draft",
+    promotion: promo({ full_validation_offered: true }) }), "offered");
+  assert.equal(challengerStep({ ...base, challenger: null, candidate_status: "draft",
+    promotion: promo({ full_validation_refusals: ["eth_usd_failed"] }) }), "refused");
+  assert.equal(challengerStep({ ...base, challenger: null, candidate_status: "draft",
+    promotion: promo({ full_validation_entry: { id: "fv", status: "pending" } }) }), "queued");
+  assert.equal(challengerStep({ ...base, challenger: null, candidate_status: "validated", promotion: promo({}) }), "promote");
+  assert.equal(challengerStep({ ...base, candidate_status: "validated", challenger: {
+    id: "c", source_kind: "manual", strategy_version: "v", latest_event: null, promotion_decision: null, paper_activated: false,
+  } }), "challenger");
+  assert.equal(fullValidationPath("a/b"), "/v1/research/strategies/a%2Fb/full-validation");
 });

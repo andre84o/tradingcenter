@@ -127,6 +127,10 @@ class Settings(BaseSettings):
     strategy_lab_timeframes: str = "1,5,15,30,60,180,240,1440"
     strategy_lab_extra_symbols: str = ""
     strategy_lab_approver_emails: str = ""
+    # Who may request a full candidate validation from the Research Hub and
+    # promote its result to Challenger (operator decision 2026-10-24: only
+    # the owner). Empty = nobody (app.services.full_candidate_validation).
+    challenger_approver_emails: str = ""
     # Knowledge-driven research chain (docs/strategy-lab-ai-discovery.md).
     # Supabase user ids whose research sources (books, videos, images, text)
     # Strategy Lab may read; empty = none (sources of different users are
@@ -508,6 +512,14 @@ class Settings(BaseSettings):
         return [
             email.strip().lower()
             for email in self.advisor_issue_approver_emails.split(",")
+            if email.strip()
+        ]
+
+    @property
+    def challenger_approver_email_list(self) -> list[str]:
+        return [
+            email.strip().lower()
+            for email in self.challenger_approver_emails.split(",")
             if email.strip()
         ]
 
