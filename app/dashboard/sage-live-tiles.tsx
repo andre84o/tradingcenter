@@ -21,7 +21,6 @@ import { createClient } from "@/lib/supabase/client";
 import { requireAccessToken } from "@/lib/supabase/access-token";
 import { SAGE, toneColor, usd, signUsd, plain, num, pct, signPp, tf } from "./sage-ui";
 import { useT } from "@/app/i18n/useT";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
@@ -61,6 +60,7 @@ import { TEST_FINISHED_EVENT, openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
+import { InfoPopover } from "./info-popover";
 import { useDialog } from "./dialog";
 import { CopyName } from "./copy-name";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
@@ -956,35 +956,19 @@ function RunMetrics({ run }: { run: LabRun }) {
   return (
     <span className="grid grid-cols-4 gap-1.5 @2xl:grid-cols-8">
       {stats.map((s) => (
-        // Click a figure for its explanation. Inside the card's clickable
-        // header: a span trigger, and clicks (also in the portalled popup,
-        // which bubbles through React) do not open the card.
-        <Popover key={s.k}>
-          <PopoverTrigger
-            nativeButton={false}
-            render={<span />}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            className="flex min-w-0 cursor-help flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center hover:bg-black/[0.03]"
-            style={{ background: SURFACE, borderColor: BORDER, borderTopColor: s.color ?? "#cbd5e1" }}
-          >
-            <span className="text-xs font-semibold leading-none tabular-nums" style={{ color: s.color ?? "#334155" }}>
-              {s.value}
-            </span>
-            <span className="mt-1 w-full truncate text-[10px] leading-none text-slate-500">{s.label}</span>
-          </PopoverTrigger>
-          <PopoverContent
-            side="top"
-            onClick={(e) => e.stopPropagation()}
-            className="w-64 rounded-lg border bg-white p-2.5 text-xs leading-relaxed text-slate-700 shadow-lg ring-0"
-            style={{ borderColor: BORDER }}
-          >
-            <span className="block font-semibold text-slate-800">
-              {s.label} · {s.value}
-            </span>
-            <span className="block">{ls.metricInfo[s.k]}</span>
-          </PopoverContent>
-        </Popover>
+        // Click a figure for its explanation (inside the card's clickable header).
+        <InfoPopover
+          key={s.k}
+          title={`${s.label} · ${s.value}`}
+          text={ls.metricInfo[s.k]}
+          className="flex min-w-0 flex-col items-center justify-center rounded-md border border-t-2 px-1 py-1.5 text-center hover:bg-black/[0.03]"
+          style={{ background: SURFACE, borderColor: BORDER, borderTopColor: s.color ?? "#cbd5e1" }}
+        >
+          <span className="text-xs font-semibold leading-none tabular-nums" style={{ color: s.color ?? "#334155" }}>
+            {s.value}
+          </span>
+          <span className="mt-1 w-full truncate text-[10px] leading-none text-slate-500">{s.label}</span>
+        </InfoPopover>
       ))}
     </span>
   );

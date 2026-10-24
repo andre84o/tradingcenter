@@ -39,6 +39,13 @@ const en = {
       "Historical simulation on daily mark-to-market returns after fees and slippage; interval from a moving-block bootstrap.",
     distribution: "Daily return distribution",
     tail: "5% tail",
+    // Opened by clicking a figure (InfoPopover).
+    info: {
+      var: "Value at Risk: on 95% of days the strategy lost at most this much. 0% usually means it was out of the market on most days.",
+      cvar: "Expected Shortfall: the average loss on the worst 5% of days. It shows how bad the bad days really are.",
+      interval: "How certain the CVaR figure is: a moving-block bootstrap of the daily returns puts the true value in this range with 90% confidence. A wider range means less evidence.",
+      worstDay: "The single worst day in the test, after fees and slippage.",
+    },
   },
   stress: {
     title: "Liquidity Stress Testing",
@@ -86,6 +93,17 @@ const en = {
     consistent: "Earlier/later blocks",
     agree: "agree",
     disagree: "disagree",
+    // Opened by clicking a column heading (InfoPopover).
+    info: {
+      regime: "The market state at each entry decision (trend up, trend down, range, volatile …), labelled from candles closed at that moment only, so no look-ahead.",
+      evidence: "Whether the strategy has a real edge in this regime. Positive evidence needs at least 20 trades in at least 2 windows, a significantly positive mean trade (one-sided 95%), a positive net result after costs, positive windows in the majority and earlier and later blocks that agree. Fewer trades or windows give Insufficient Evidence.",
+      trades: "Number of trades whose entry fell in this regime.",
+      netPnl: "Profit or loss in dollars of those trades, after fees and slippage.",
+      meanTrade: "The average return per trade in this regime.",
+      maxDd: "The largest fall from a peak to a trough over this regime's trades only.",
+      stability: "Share of the test windows with trades in this regime that ended positive, then the number of such windows. Higher means the result does not rest on one lucky period.",
+      consistent: "Whether the test's earlier (development) and later (validation) blocks both made money, or both lost, in this regime; the holdout is never used. Each part needs at least 5 trades, otherwise —.",
+    },
     best: "Works best in",
     worst: "Works worst in",
     none: "none with sufficient evidence",
