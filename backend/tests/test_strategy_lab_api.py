@@ -153,7 +153,8 @@ def test_strategies_endpoint_groups_and_links_hub(monkeypatch) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert repository.calls == [{"include_untested": False, "limit": 5, "offset": 10, "archived": False}]
+    assert repository.calls == [{"include_untested": False, "limit": 5, "offset": 10, "archived": False,
+                                  "without_strategy": False}]
     assert payload["version"] == "strategy-lab-v1"
     assert payload["research_hub_available"] is True
     [strategy] = payload["strategies"]
@@ -276,16 +277,19 @@ async def _exercise_page_query() -> None:
             if r["candidate_id"] in {candidate_id, untested_id}
             or r["orphan_lineage"] == orphan_lineage
         ]
+        # Runs without a strategy have their own list (2026-10-24).
         assert {(r["candidate_id"], r["orphan_lineage"], r["experiment_count"])
-                for r in mine} == {
-            (candidate_id, None, 2),
-            (None, orphan_lineage, 1),
+                for r in mine} == {(candidate_id, None, 2)}
+        orphans = await repository.get_strategy_lab_page(limit=100, offset=0, without_strategy=True)
+        assert (None, orphan_lineage, 1) in {
+            (r["candidate_id"], r["orphan_lineage"], r["experiment_count"]) for r in orphans["identities"]
         }
+        assert all(r["candidate_id"] is None for r in orphans["identities"])
         [candidate] = [c for c in page["candidates"] if c["id"] == candidate_id]
         assert candidate["validation_summary"]["rejection_reason"] == "r"
         assert "per_symbol" not in candidate["validation_summary"]
         assert candidate["challenger"] is None
-        runs = [e for e in page["experiments"] if e["id"] in experiment_ids]
+        runs = [e for e in page["experiments"] + orphans["experiments"] if e["id"] in experiment_ids]
         assert len(runs) == 3
         assert all("windows" not in e["summary"] for e in runs)
         assert all("diagnosis" not in e["summary"] for e in runs)

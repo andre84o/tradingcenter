@@ -2635,7 +2635,12 @@ with every saved test run of it, instead of one row per experiment. Runs on
 BTC/USD and ETH/USD (or another period, or another validation fingerprint)
 are runs of the same strategy, never separate strategies. Experiments
 without a candidate (baselines, or a candidate that was deleted) are grouped
-by `lineage` and shown with an unknown origin.
+by `lineage` and shown with an unknown origin. Since 2026-10-24 the library lists strategies only: these lineage items
+(baselines, agents' seed genomes such as `momentum-day`, Agent #1's
+validation runs) come from `GET /v1/research/strategies?without_strategy=true`
+and are shown in a collapsed group "Körningar utan strategi" below the
+library, loaded when opened. They cannot be archived or deleted (no
+candidate); they are history.
 
 **Research Hub to Challenger (2026-10-24).** Operator decisions of
 2026-10-24 (`app/services/full_candidate_validation.py`, Strategy Lab

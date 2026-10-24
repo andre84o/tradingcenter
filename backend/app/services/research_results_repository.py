@@ -1051,6 +1051,7 @@ class PostgresResearchResultsRepository:
         limit: int = 20,
         offset: int = 0,
         archived: bool = False,
+        without_strategy: bool = False,
     ) -> dict[str, Any]:
         """One page of Strategy Lab strategies with every run, in four
         queries whatever the page size (no query per strategy or run).
@@ -1087,11 +1088,13 @@ class PostgresResearchResultsRepository:
                              -- Archived strategies only in the archived
                              -- view (strategy_archive), never in the library.
                              and ((c.status = 'archived') = %s)
+                             -- Runs without a strategy have their own list.
+                             and not %s
                           union all
                           select null, x.orphan_lineage, x.experiment_count,
                                  x.last_tested_at, x.last_tested_at
                             from exp x
-                           where x.candidate_id is null and not %s
+                           where x.candidate_id is null and not %s and %s
                         )
                         select *, count(*) over ()::integer as total_count
                           from strategies
@@ -1101,7 +1104,10 @@ class PostgresResearchResultsRepository:
                          limit %s
                         offset %s
                         """,
-                        (include_untested, archived, archived, limit, offset),
+                        (
+                            include_untested, archived, without_strategy,
+                            archived, without_strategy, limit, offset,
+                        ),
                     )
                     identities = [dict(r) for r in await cur.fetchall()]
                     total = identities[0]["total_count"] if identities else 0

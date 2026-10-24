@@ -350,6 +350,12 @@ export const lab = {
       metric: { ret: "Avkastning", net: "Netto", win: "Vinst", pf: "PF", dd: "Max DD", trades: "Affärer", bmk: "mot B&H", dsr: "DSR" },
       view: { tested: "Testade strategier", ideas: "Idéer från forskning", archived: "Arkiverade" },
       copyName: "Klicka för att kopiera",
+      withoutStrategy: {
+        title: "Körningar utan strategi",
+        count: "Körningar utan strategi ({n})",
+        hint: "Jämförelsekörningar och agenters genom (till exempel momentum-day eller Agent #1:s validering). De är inte strategier och kan inte arkiveras eller tas bort; de visas här som historik.",
+        empty: "Inga körningar utan strategi.",
+      },
       copied: "Kopierat",
       archive: {
         archive: "Arkivera",
@@ -976,6 +982,12 @@ export const lab = {
       metric: { ret: "Return", net: "Net", win: "Win rate", pf: "PF", dd: "Max DD", trades: "Trades", bmk: "vs B&H", dsr: "DSR" },
       view: { tested: "Tested strategies", ideas: "Ideas from research", archived: "Archived" },
       copyName: "Click to copy",
+      withoutStrategy: {
+        title: "Runs without a strategy",
+        count: "Runs without a strategy ({n})",
+        hint: "Baselines and agents' genomes (for example momentum-day or Agent #1's validation). They are not strategies and cannot be archived or deleted; they are shown here as history.",
+        empty: "No runs without a strategy.",
+      },
       copied: "Copied",
       archive: {
         archive: "Archive",

@@ -1077,6 +1077,47 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
 }
 
 /**
+ * "Körningar utan strategi" at the bottom of the strategy library
+ * (2026-10-24): baselines and agents' genomes (lineage items without a
+ * candidate), collapsed and only loaded when opened, so the library lists
+ * strategies only.
+ */
+function RunsWithoutStrategy({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const lw = t.lab.strategy.withoutStrategy;
+  const [open, setOpen] = useState(false);
+  const runs = useLoad([apiUrl, open], async (getToken, force) =>
+    open ? apiGet<LabPage>(apiUrl, strategiesPath(0, false, 100, false, true), await getToken(), force) : null,
+  );
+  const rows = runs.data?.strategies ?? [];
+  return (
+    <div className="mt-4 border-t pt-3" style={{ borderColor: BORDER }}>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-600"
+      >
+        <span>{runs.data ? fill(lw.count, { n: runs.data.total }) : lw.title}</span>
+        <span className="text-sm text-slate-500">{open ? "–" : "+"}</span>
+      </button>
+      {open && (
+        <div className="mt-2">
+          <p className="mb-2 text-xs text-slate-500">{lw.hint}</p>
+          <div className="space-y-2">
+            {rows.length === 0 ? (
+              <Status s={runs} empty={lw.empty} />
+            ) : (
+              rows.map((s) => <LabStrategyRow key={s.id} s={s} apiUrl={apiUrl} onDeleted={runs.reload} />)
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * Strategy Lab "Idéer från forskning": candidates never tested (mostly
  * rules extracted from research sources), grouped by source, each with why
  * it is not tested. Kept out of the strategy library (2026-10-24).
@@ -1857,6 +1898,7 @@ export function StrategyLabTile({
             </button>
           </div>
         )}
+        {labView === "tested" && <RunsWithoutStrategy apiUrl={apiUrl} />}
         </>
         )}
 

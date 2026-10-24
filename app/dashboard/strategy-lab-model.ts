@@ -197,10 +197,13 @@ export function strategiesPath(
   includeUntested: boolean,
   limit = STRATEGY_LAB_PAGE_SIZE,
   archived = false,
+  withoutStrategy = false,
 ): string {
   const params = new URLSearchParams({ limit: String(limit), offset: String(Math.max(0, offset)) });
   if (includeUntested) params.set("include_untested", "true");
   if (archived) params.set("archived", "true");
+  // Runs without a strategy (baselines, agent genomes): their own list.
+  if (withoutStrategy) params.set("without_strategy", "true");
   return `/v1/research/strategies?${params.toString()}`;
 }
 

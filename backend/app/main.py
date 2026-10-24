@@ -2601,6 +2601,7 @@ async def research_strategies(
     limit: int = 20,
     offset: int = 0,
     archived: bool = False,
+    without_strategy: bool = False,
 ):
     """Strategy Lab: one entry per strategy (candidate) with its origin,
     every saved test run, its reusability status and its Research Hub tests.
@@ -2627,6 +2628,7 @@ async def research_strategies(
             limit=limit,
             offset=offset,
             archived=archived,
+            without_strategy=without_strategy,
         )
     except ResearchResultsRepositoryError as exc:
         raise HTTPException(
