@@ -571,6 +571,33 @@ def _experiment_row(
     }
 
 
+def _archive_view(
+    candidate: dict[str, Any] | None,
+    linked_jobs: list[dict[str, Any]],
+    queue_entries: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    from app.services.full_candidate_validation import active_full_validation
+    from app.services.strategy_archive import archive_refusal
+
+    if candidate is None:
+        return None
+    status = _text(candidate.get("status"))
+    test_active = any(j.get("status") in ("pending", "running") for j in linked_jobs) or (
+        active_full_validation(queue_entries or [], str(candidate["id"])) is not None
+    )
+    reason = archive_refusal(
+        status=status,
+        has_challenger=bool(candidate.get("challenger")),
+        has_strategy_version=False,
+        test_active=test_active,
+    )
+    return {
+        "archived": status == "archived",
+        "allowed": reason is None,
+        "reason": reason,
+    }
+
+
 def _promotion_view(
     candidate: dict[str, Any] | None,
     *,
@@ -746,6 +773,8 @@ def build_strategy(
             compatible=reusability.get("paper_runtime_compatible"),
             paper_reasons=[r for r in reusability.get("reasons") or [] if r.startswith("paper_incompatible:")],
         ),
+        # "Arkivera" / "Återställ" (strategy_archive; the API re-checks).
+        "archive": _archive_view(candidate, linked, queue_entries),
         "research_hub": {
             "available": queue_jobs is not None,
             "profile": profile,

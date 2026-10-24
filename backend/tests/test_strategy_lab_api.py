@@ -153,7 +153,7 @@ def test_strategies_endpoint_groups_and_links_hub(monkeypatch) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert repository.calls == [{"include_untested": False, "limit": 5, "offset": 10}]
+    assert repository.calls == [{"include_untested": False, "limit": 5, "offset": 10, "archived": False}]
     assert payload["version"] == "strategy-lab-v1"
     assert payload["research_hub_available"] is True
     [strategy] = payload["strategies"]
@@ -318,3 +318,42 @@ async def _exercise_page_query() -> None:
                 "delete from public.strategy_candidates where id = any(%s)",
                 ([candidate_id, untested_id],),
             )
+
+
+class IdeasRepository:
+    def __init__(self):
+        self.calls = []
+
+    async def get_strategy_ideas(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"total": 1, "ideas": [{
+            "id": CANDIDATE_ID, "full_name": "Ellen Samuelsson", "strategy_number": 359,
+            "lineage": "research-video-14b46b072919", "status": "needs_feature",
+            "origin_type": "research_source", "created_at": NOW, "final_status": "needs_feature",
+            "rejection_reason": None, "required_features": ["predicted_event_impact_direction", None],
+            "title": "Event impact", "source_id": UUID("bbbbbbbb-0000-4000-8000-0000000000bb"),
+            "source_type": "video", "source_title": "Some video", "source_filename": "v.mp4",
+        }]}
+
+
+def test_strategy_ideas_lists_untested_candidates_with_source_and_reason(monkeypatch):
+    # The library lists tested strategies only; the never-tested research
+    # ideas have their own list (2026-10-24).
+    repository = IdeasRepository()
+    client = _client(monkeypatch, repository, FakeQueue({"entries": []}))
+    monkeypatch.setattr(main_module, "_add_strategy_deletions", _no_deletions)
+    response = client.get("/v1/research/strategy-ideas?limit=50")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert repository.calls == [{"limit": 50, "offset": 0}]
+    [idea] = body["ideas"]
+    assert idea["candidate_id"] == str(CANDIDATE_ID) and idea["status"] == "needs_feature"
+    assert idea["required_features"] == ["predicted_event_impact_direction"]
+    assert idea["source_title"] == "Some video" and body["has_more"] is False
+    assert client.get("/v1/research/strategy-ideas?limit=500").status_code == 400
+    app.dependency_overrides.clear()
+
+
+async def _no_deletions(strategies, queue_payload):
+    for strategy in strategies:
+        strategy["deletion"] = {"allowed": True, "reason": None}

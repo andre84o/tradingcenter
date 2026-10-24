@@ -24,6 +24,15 @@ import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
+  archivePath,
+  archiveSuggested,
+  unarchivePath,
+  ideaReason,
+  ideasBySource,
+  strategyIdeasPath,
+  STRATEGY_IDEAS_PAGE_SIZE,
+  type StrategyIdea,
+  type StrategyIdeasPage,
   challengerPreviewPath,
   challengerReasonText,
   challengerStep,
@@ -49,6 +58,7 @@ import { openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
+import { useDialog } from "./dialog";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
 
 const ACCENT = SAGE.ACCENT;
@@ -986,6 +996,18 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
                 {labelFor(ls.enums.reusability, s.reusability.status)}
               </Chip>
             </span>
+            {s.archive && s.candidate_id && (s.archive.archived || s.archive.allowed) && (
+              <ArchiveToggle
+                archived={s.archive.archived}
+                onToggle={async () => {
+                  await labPost(
+                    `${apiUrl}${(s.archive?.archived ? unarchivePath : archivePath)(s.candidate_id!)}`,
+                    await getToken(),
+                  );
+                  onDeleted();
+                }}
+              />
+            )}
             {/* Inside the Expandable's button: a span trigger, clicks stopped. */}
             <DeleteControl
               nested
@@ -1025,6 +1047,132 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
   );
 }
 
+/**
+ * Strategy Lab "Idéer från forskning": candidates never tested (mostly
+ * rules extracted from research sources), grouped by source, each with why
+ * it is not tested. Kept out of the strategy library (2026-10-24).
+ */
+function StrategyIdeasList({ apiUrl }: { apiUrl: string }) {
+  const t = useT();
+  const li = t.lab.strategy.ideas;
+  const locale = useDateLocale();
+  const getToken = useToken();
+  const [offset, setOffset] = useState(0);
+  const ideas = useLoad([apiUrl, offset], async (token, force) =>
+    apiGet<StrategyIdeasPage>(apiUrl, strategyIdeasPath(offset), await token(), force),
+  );
+  const rows = ideas.data?.ideas ?? [];
+  const reasonText = (idea: StrategyIdea) => {
+    const reason = ideaReason(idea);
+    if (reason === "needs_feature") {
+      return fill(li.reason.needs_feature, { features: idea.required_features.slice(0, 4).join(", ") || "—" });
+    }
+    if (reason === "rejected") return fill(li.reason.rejected, { reason: humanize(idea.rejection_reason) });
+    if (reason === "draft") return li.reason.draft;
+    return fill(li.reason.other, { status: humanize(idea.status) });
+  };
+  return (
+    <div>
+      <p className="mb-2 text-xs text-slate-500">{li.hint}</p>
+      {rows.length === 0 ? (
+        <Status s={ideas} empty={li.empty} />
+      ) : (
+        <div className="space-y-3">
+          {ideasBySource(rows).map((group) => (
+            <div key={group.key} className="rounded-xl border p-2.5" style={{ borderColor: BORDER, background: SURFACE_ALT }}>
+              <p className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+                <span className="truncate" title={group.title ?? undefined}>{group.title ?? li.noSource}</span>
+                <span className="shrink-0 font-normal text-slate-500">{fill(li.count, { n: group.ideas.length })}</span>
+              </p>
+              <ul className="space-y-1">
+                {group.ideas.map((idea) => (
+                  <li key={idea.id} className="flex items-start justify-between gap-2 rounded-lg bg-white/70 px-2.5 py-1.5 text-xs">
+                    <span className="min-w-0">
+                      <span className="block font-medium text-slate-800">
+                        {idea.full_name ?? idea.title ?? idea.lineage}
+                        {idea.strategy_number ? <span className="ml-1 font-normal text-slate-500">#{idea.strategy_number}</span> : null}
+                      </span>
+                      <span className="block break-words text-slate-600">{reasonText(idea)}</span>
+                      {idea.created_at && (
+                        <span className="block text-[11px] text-slate-500">
+                          {new Date(idea.created_at).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" })}
+                        </span>
+                      )}
+                    </span>
+                    {idea.deletion && (
+                      <DeleteControl
+                        deletion={idea.deletion}
+                        what={t.common.delete.what.strategy}
+                        onDelete={async () => {
+                          await deleteRequest(`${apiUrl}${strategyDeletePath(idea.id)}`, await getToken(), t.common.delete);
+                          ideas.reload();
+                        }}
+                      />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+      {(ideas.data?.total ?? 0) > STRATEGY_IDEAS_PAGE_SIZE && (
+        <div className="mt-2 flex items-center justify-end gap-2 text-xs text-slate-500">
+          <span className="tabular-nums">
+            {fill(t.lab.strategy.page, {
+              from: offset + 1,
+              to: Math.min(offset + rows.length, ideas.data?.total ?? 0),
+              total: ideas.data?.total ?? 0,
+            })}
+          </span>
+          <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - STRATEGY_IDEAS_PAGE_SIZE))}
+            className="rounded-md px-2 py-1 hover:bg-black/[0.05] disabled:opacity-40">{t.lab.strategy.prev}</button>
+          <button type="button" disabled={!ideas.data?.has_more} onClick={() => setOffset(offset + STRATEGY_IDEAS_PAGE_SIZE)}
+            className="rounded-md px-2 py-1 hover:bg-black/[0.05] disabled:opacity-40">{t.lab.strategy.next}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Arkivera" / "Återställ" inside the strategy row's Expandable button:
+ *  a span role="button" (valid HTML inside a button), clicks stopped. */
+function ArchiveToggle({ archived, onToggle }: { archived: boolean; onToggle: () => Promise<void> }) {
+  const t = useT();
+  const la = t.lab.strategy.archive;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onToggle();
+    } catch (err) {
+      const code = err instanceof Error ? err.message : String(err);
+      setError(fill(la.refused, { reason: (la.reasons as Record<string, string>)[code] ?? code }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      onClick={(e) => void run(e)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") void run(e);
+      }}
+      title={error ?? undefined}
+      className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-black/[0.05] hover:text-slate-800"
+    >
+      {error ? "!" : archived ? la.restore : la.archive}
+    </span>
+  );
+}
+
 async function labPost(url: string, token: string, body?: unknown): Promise<unknown> {
   const res = await fetch(url, {
     method: "POST",
@@ -1037,9 +1185,11 @@ async function labPost(url: string, token: string, body?: unknown): Promise<unkn
     throw new Error(
       detail && typeof detail === "object" && Array.isArray(detail.refusals)
         ? detail.refusals.join(", ")
-        : detail
-          ? String(detail)
-          : `HTTP ${res.status}`,
+        : detail && typeof detail === "object" && typeof detail.reason === "string"
+          ? detail.reason
+          : detail
+            ? String(detail)
+            : `HTTP ${res.status}`,
     );
   }
   return json;
@@ -1461,27 +1611,52 @@ function LabRunRow({ run }: { run: LabRun }) {
 export function StrategyLabTile({
   apiUrl,
   maxH,
-  labWorkflow,
-  labWorkflowTabs,
   className = "md:col-span-6 xl:col-span-6",
 }: {
   apiUrl: string;
   maxH?: number;
-  /** Strategy Lab's AI proposal workflow, shown below the strategy library. */
-  labWorkflow?: ReactNode;
-  /** Its filter tabs, shown at the top of the tile. */
-  labWorkflowTabs?: ReactNode;
   className?: string;
 }) {
   const t = useT();
   // Strategy Lab: one entry per strategy with every run, one request per
   // server page (GET /v1/research/strategies).
   const [labOffset, setLabOffset] = useState(0);
-  const [includeUntested, setIncludeUntested] = useState(false);
-  const strategies = useLoad([apiUrl, labOffset, includeUntested], async (getToken, force) => {
+  // The library lists tested strategies only; never-tested research ideas
+  // have their own view (GET /v1/research/strategy-ideas).
+  const [labView, setLabView] = useState<"tested" | "ideas" | "archived">("tested");
+  const strategies = useLoad([apiUrl, labOffset, labView], async (getToken, force) => {
     const token = await getToken();
-    return apiGet<LabPage>(apiUrl, strategiesPath(labOffset, includeUntested), token, force);
+    return apiGet<LabPage>(
+      apiUrl,
+      strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived"),
+      token,
+      force,
+    );
   });
+  const archiveToken = useToken();
+  const [archiveDialog, askArchive] = useDialog();
+  const [archiveMessage, setArchiveMessage] = useState<string | null>(null);
+  const redRows = (strategies.data?.strategies ?? []).filter(archiveSuggested);
+  const archiveAllRed = async () => {
+    const answer = await askArchive({
+      message: fill(t.lab.strategy.archive.confirmAll, { n: redRows.length }),
+      confirmLabel: t.lab.strategy.archive.archive,
+    });
+    if (answer === null) return;
+    const token = await archiveToken();
+    let done = 0;
+    for (const row of redRows) {
+      if (!row.candidate_id) continue;
+      try {
+        await labPost(`${apiUrl}${archivePath(row.candidate_id)}`, token);
+        done += 1;
+      } catch {
+        // Refused (e.g. a test started meanwhile): it stays in the list.
+      }
+    }
+    setArchiveMessage(fill(t.lab.strategy.archive.done, { n: done }));
+    strategies.reload();
+  };
   const labRows = strategies.data?.strategies ?? [];
   const labTotal = strategies.data?.total ?? 0;
 
@@ -1567,47 +1742,49 @@ export function StrategyLabTile({
         {/* Filter tabs ("Alla" + steps) at the top; the strategy library
             follows, and the AI research workflow (the proposals the tabs
             filter) sits below the library. */}
-        {labWorkflowTabs && <div className="mb-3">{labWorkflowTabs}</div>}
-        {labWorkflow && (
-          <div className="mb-2">
-            <Label>{t.lab.workflow.library}</Label>
-            <p className="mt-0.5 text-xs text-slate-500">{t.lab.workflow.libraryHint}</p>
-          </div>
-        )}
-        <label className="mb-2 flex w-fit cursor-pointer items-center gap-2 text-xs text-slate-600">
-          {/* Own light checkbox: the native one renders black when unchecked here. */}
-          <span className="relative inline-flex h-4 w-4 shrink-0">
-            <input
-              type="checkbox"
-              checked={includeUntested}
-              onChange={(e) => {
-                setIncludeUntested(e.target.checked);
+        <div className="mb-2">
+          <Label>{t.lab.workflow.library}</Label>
+          <p className="mt-0.5 text-xs text-slate-500">{t.lab.workflow.libraryHint}</p>
+        </div>
+        <div role="tablist" className="mb-2 inline-flex rounded-lg border p-0.5 text-xs" style={{ borderColor: BORDER }}>
+          {(["tested", "ideas", "archived"] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              role="tab"
+              aria-selected={labView === view}
+              onClick={() => {
+                setLabView(view);
                 setLabOffset(0);
+                setArchiveMessage(null);
               }}
-              className="peer h-4 w-4 cursor-pointer appearance-none rounded border bg-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+              className="rounded-md px-2.5 py-1 font-medium transition-colors"
               style={{
-                borderColor: includeUntested ? ACCENT : "#cbd5e1",
-                background: includeUntested ? ACCENT : "#ffffff",
-                outlineColor: ACCENT,
+                background: labView === view ? ACCENT : "transparent",
+                color: labView === view ? "#ffffff" : "#475569",
               }}
-            />
-            {includeUntested && (
-              <svg
-                viewBox="0 0 16 16"
-                className="pointer-events-none absolute inset-0 h-4 w-4 text-white"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2.2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden
-              >
-                <path d="M4 8.5l2.5 2.5L12 5.5" />
-              </svg>
-            )}
-          </span>
-          {t.lab.strategy.includeUntested}
-        </label>
+            >
+              {t.lab.strategy.view[view]}
+            </button>
+          ))}
+        </div>
+        {archiveDialog}
+        {labView === "ideas" ? (
+          <StrategyIdeasList apiUrl={apiUrl} />
+        ) : (
+        <>
+        {labView === "archived" && <p className="mb-2 text-xs text-slate-500">{t.lab.strategy.archive.hint}</p>}
+        {labView === "tested" && redRows.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void archiveAllRed()}
+            className="mb-2 ml-2 rounded-lg border px-2.5 py-1 text-xs font-medium hover:bg-black/[0.03]"
+            style={{ borderColor: BORDER, color: NEG }}
+          >
+            {fill(t.lab.strategy.archive.all, { n: redRows.length })}
+          </button>
+        )}
+        {archiveMessage && <p className="mb-2 text-xs text-slate-600">{archiveMessage}</p>}
         <div className="space-y-2">
           {labRows.length === 0 ? (
             <Status s={strategies} empty={t.lab.strategy.empty} />
@@ -1642,8 +1819,9 @@ export function StrategyLabTile({
             </button>
           </div>
         )}
+        </>
+        )}
 
-        {labWorkflow && <div className="mt-5">{labWorkflow}</div>}
 
         {/* A/B experiments */}
         <div className="mt-5">

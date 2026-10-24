@@ -548,6 +548,9 @@ def batch_summary(entries: list[dict[str, Any]], *, settings: Any = None) -> dic
         "generation": int(first.get("generation") or 0),
         "lineage_root": first.get("lineage_root"),
         "parent_batch_id": first.get("parent_batch_id"),
+        # Archived Research Hub card (research_hub_queue.archive_lineage):
+        # hidden by default, nothing deleted.
+        "archived": bool(first.get("archived_at")),
         "proposal_id": first.get("proposal_id"),
         "profile": first.get("profile"),
         "profile_label": first.get("profile_label"),

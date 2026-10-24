@@ -39,6 +39,9 @@ import {
   profileTests,
   testTone,
   fullValidationOffer,
+  failedCard,
+  visibleCards,
+  archiveLineagePath,
 } from "./research-hub-model.ts";
 
 test("profileStrategyNames: the queue's human names per profile key, once each", () => {
@@ -473,4 +476,19 @@ test("fullValidationOffer: offered only when the newest generation passed on BTC
   assert.equal(fullValidationOffer([...passed, batch("BTC/USD", 1, "failed")], [], "c").state, "not_passed");
   const queued = fullValidationOffer(passed, [{ id: "fv", kind: "candidate_validation", candidate_id: "c", status: "pending" }], "c");
   assert.deepEqual(queued, { state: "queued", entry: { id: "fv", status: "pending" } });
+});
+
+
+test("archived Research Hub cards: hidden by default, failed ones offered for archiving", () => {
+  const card = (state: string, classification: string, archived = false) => ({
+    root: `${state}-${classification}-${archived}`,
+    latest: { archived, state, development: { evidence: { classification, reasons: [] } } } as unknown as HubBatch,
+  });
+  const cards = [card("completed", "failed"), card("completed", "passed"), card("completed", "failed", true), card("running", "incomplete")];
+  assert.deepEqual(visibleCards(cards, false).map((c) => c.root), ["completed-failed-false", "completed-passed-false", "running-incomplete-false"]);
+  assert.deepEqual(visibleCards(cards, true).map((c) => c.root), ["completed-failed-true"]);
+  assert.deepEqual(cards.filter(failedCard).map((c) => c.root), ["completed-failed-false"]);
+  assert.equal(failedCard(card("completed", "blocked")), true);
+  assert.equal(failedCard(card("completed", "insufficient_trades")), false);
+  assert.equal(archiveLineagePath("mf a/b"), "/v1/research/queue/lineages/mf%20a%2Fb/archive");
 });

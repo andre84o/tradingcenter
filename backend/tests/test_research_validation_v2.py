@@ -712,3 +712,25 @@ def test_starta_test_on_a_development_only_profile_never_queues_a_holdout(tmp_pa
     assert [e["symbols"] for e in result["entries"]] == [["BTC/USD"], ["ETH/USD"]]
     # A development-only profile never runs the holdout, for either symbol.
     assert all(not e.get("block") == 5 for e in queue.load()["entries"])
+
+
+def test_a_research_hub_card_is_archived_and_restored_without_deleting(tmp_path):
+    from app.services.research_hub_queue import HubQueueConflict, archive_lineage, queue_batches
+
+    queue = new_queue(tmp_path)
+    first = add_profile_test(queue, profile=PROFILE, symbol=SYMBOL)
+    root = first["lineage_root"]
+    # A waiting block: the card cannot be archived yet.
+    with pytest.raises(HubQueueConflict, match="test_running"):
+        archive_lineage(queue, root, archive=True, actor="owner")
+    for entry in queue.load()["entries"]:
+        queue.update_entry(entry["id"], {"status": "completed", "finished_at": "x"})
+    before = len(queue.load()["entries"])
+    assert archive_lineage(queue, root, archive=True, actor="owner")["archived"] is True
+    entries = queue.load()["entries"]
+    assert len(entries) == before and all(e["archived_by"] == "owner" for e in entries)
+    assert all(b["archived"] for b in queue_batches(queue.load(), settings=SETTINGS))
+    assert archive_lineage(queue, root, archive=False, actor="owner")["archived"] is False
+    assert not any(b["archived"] for b in queue_batches(queue.load(), settings=SETTINGS))
+    with pytest.raises(HubQueueConflict, match="not_archived"):
+        archive_lineage(queue, root, archive=False, actor="owner")

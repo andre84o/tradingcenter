@@ -2704,7 +2704,17 @@ new table. When the queue is unreadable the list is empty.
 (`backend/app/main.py`, assembled in `backend/app/services/strategy_lab.py`,
 read by `PostgresResearchResultsRepository.get_strategy_lab_page`). Paginated
 on the server by strategy, ordered by the latest run (an untested candidate
-by its creation time; untested candidates only with `include_untested`).
+by its creation time; untested candidates only with `include_untested`,
+which the dashboard no longer sends: since 2026-10-24 the library lists
+tested strategies only, and the never-tested candidates — mostly rules the
+research ingestion extracted from videos and other sources, `needs_feature`,
+`draft` or refused before testing — have their own view, "Idéer från
+forskning", from `GET /v1/research/strategy-ideas?limit=100&offset=0`
+(`get_strategy_ideas`: candidates without a `research_experiments` row,
+newest first, with their research source, status, rejection reason and
+required features, and the same `deletion` field as the library). The
+dashboard groups them by source (`ideasBySource`) and says why each is not
+tested (`ideaReason`).
 One request returns the page's strategies, all their runs and windows in
 four SQL queries whatever the page size (identities, candidates with their
 research source, latest Challenger, Promotion Gate decision, PAPER

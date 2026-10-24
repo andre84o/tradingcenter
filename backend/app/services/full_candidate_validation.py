@@ -82,6 +82,8 @@ def full_validation_refusals(
         return ["already_challenger"]
     if status == "validated":
         reasons.append("already_validated")
+    if status == "archived":
+        reasons.append("archived")
     if str(candidate.get("origin_type") or "") != "manual":
         reasons.append("not_a_manual_candidate")
     if str(candidate.get("strategy_type") or "") != "research_rule_spec_v1":

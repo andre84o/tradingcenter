@@ -222,3 +222,52 @@ Implementation notes (frontend):
   cards carry the control next to their status chip.
 
 New card types use the same component and the same `deletion` field.
+
+## Archiving Strategy Lab strategies (2026-10-24)
+
+Archiving is the reversible alternative to deleting a strategy that does
+not work (`backend/app/services/strategy_archive.py`). `POST
+/v1/research/strategies/{candidate_id}/archive` sets
+`strategy_candidates.status = 'archived'` (allowed since migration 033) and
+records the previous status, who and when under
+`validation_summary.archive`; `POST …/unarchive` ("Återställ") puts the
+previous status back and moves the record to
+`validation_summary.archive_history`. Nothing else changes: runs, batches,
+learnings and Knowledge Bank items stay, so a failed idea is still evidence.
+
+Refused (409 `{reason}`), re-checked under a row lock in the archiving
+transaction: `already_archived`, `is_challenger` (a Challenger, promoted, or
+with a `challengers` or `strategy_versions` row) and `test_running` (an
+active Research Hub test or full candidate validation; the API fails closed
+with 503 when the queue is unreadable). An archived candidate is not offered
+a full validation (`archived` refusal).
+
+`GET /v1/research/strategies` leaves archived strategies out unless
+`archived=true` (then only archived ones), and the ideas list leaves them
+out. Each library entry has `archive {archived, allowed, reason}`. Strategy
+Lab shows **Arkivera** / **Återställ** per strategy, a third view
+**Arkiverade**, and **Arkivera alla röda (n)**: after the operator confirms
+it archives every strategy on the page with a red label — "Ej behörig"
+(`not_eligible`) or a red Research Hub outcome (`failed`, `blocked`) on a
+symbol (`archiveSuggested`); a refused one stays. Tests:
+`backend/tests/test_strategy_archive.py` (PostgreSQL case in CI),
+`archiveSuggested` in `strategy-lab-model.test.ts`.
+
+### Archiving Research Hub test cards
+
+A Research Hub card is a lineage of validation batches in the Test-Robot
+queue (the original test and its generations), not a candidate, so it is
+archived in the queue: `POST /v1/research/queue/lineages/{lineage_root}/archive`
+(`research_hub_queue.archive_lineage`) stamps `archived_at` and
+`archived_by` on every block entry of the lineage under the queue lock;
+`…/unarchive` removes them. Refused (409 `{reason}`) while any of its blocks
+waits or runs (`test_running`), and restoring a card that is not archived
+(`not_archived`). Nothing else changes: results, AI analyses, learnings,
+holdout exposure and the candidate stay, and a new "Starta test" of the
+profile sees the archived test as before. Each batch view carries
+`archived`. The hub hides archived cards (`visibleCards`), shows **Visa
+arkiverade (n)** and, for failed cards (newest generation finished with
+development evidence `failed` or `blocked`, `failedCard`), **Arkivera alla
+underkända (n)** after a confirmation; the test popup has **Arkivera** /
+**Återställ**. Archiving a card does not archive its Strategy Lab strategy,
+or the reverse. Test: `test_a_research_hub_card_is_archived_and_restored_without_deleting`.

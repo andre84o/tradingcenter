@@ -18,6 +18,11 @@ import {
   challengerStep,
   fullValidationPath,
   type LabPromotion,
+  ideaReason,
+  ideasBySource,
+  strategyIdeasPath,
+  type StrategyIdea,
+  archiveSuggested,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -159,4 +164,44 @@ test("challengerStep: where a strategy stands on the way to Challenger", () => {
     id: "c", source_kind: "manual", strategy_version: "v", latest_event: null, promotion_decision: null, paper_activated: false,
   } }), "challenger");
   assert.equal(fullValidationPath("a/b"), "/v1/research/strategies/a%2Fb/full-validation");
+});
+
+
+test("strategy ideas: grouped by source, each with why it is not tested", () => {
+  const idea = (id: string, source: string | null, status: string, extra: Partial<StrategyIdea> = {}): StrategyIdea => ({
+    id, candidate_id: id, full_name: id, strategy_number: null, lineage: "research-video-x", title: null,
+    status, final_status: status, rejection_reason: null, required_features: [], created_at: null,
+    source_id: source, source_type: "video", source_title: source ? `Video ${source}` : null, source_filename: null,
+    ...extra,
+  });
+  const ideas = [idea("a", "s1", "needs_feature"), idea("b", "s2", "draft"), idea("c", "s1", "rejected"), idea("d", null, "queued_backtest")];
+  assert.deepEqual(ideasBySource(ideas).map((g) => [g.key, g.title, g.ideas.map((i) => i.id)]), [
+    ["s1", "Video s1", ["a", "c"]],
+    ["s2", "Video s2", ["b"]],
+    ["no-source", null, ["d"]],
+  ]);
+  assert.deepEqual(ideas.map(ideaReason), ["needs_feature", "draft", "rejected", "other"]);
+  assert.equal(strategyIdeasPath(0), "/v1/research/strategy-ideas?limit=100&offset=0");
+});
+
+
+test("archiveSuggested: red strategies (not eligible or a red Hub result) that may be archived", () => {
+  const base = strategy();
+  const verdict = (symbol: string, classification: string) => ({
+    batch_id: symbol, candidate_id: "c", generation: 0, symbol, state: "completed",
+    progress: { done: 4, total: 4 }, development_blocks: [1, 2, 3, 4], classification, reasons: [],
+  });
+  const allowed: { archived: boolean; allowed: boolean; reason: string | null } = { archived: false, allowed: true, reason: null };
+  const s = (reusability: string, batches: ReturnType<typeof verdict>[], archive = allowed) => ({
+    ...base, archive,
+    reusability: { ...base.reusability, status: reusability as typeof base.reusability.status },
+    research_hub: { ...base.research_hub, batches },
+  });
+  assert.equal(archiveSuggested(s("not_eligible", [])), true);
+  assert.equal(archiveSuggested(s("reusable_for_testing", [verdict("BTC/USD", "passed"), verdict("ETH/USD", "failed")])), true);
+  assert.equal(archiveSuggested(s("reusable_for_testing", [verdict("BTC/USD", "passed"), verdict("ETH/USD", "passed")])), false);
+  assert.equal(archiveSuggested(s("reusable_for_testing", [verdict("BTC/USD", "insufficient_trades")])), false);
+  assert.equal(archiveSuggested(s("not_eligible", [], { archived: false, allowed: false, reason: "is_challenger" })), false);
+  assert.equal(archiveSuggested(s("not_eligible", [], { archived: true, allowed: false, reason: "already_archived" })), false);
+  assert.equal(strategiesPath(0, false, 20, true), "/v1/research/strategies?limit=20&offset=0&archived=true");
 });
