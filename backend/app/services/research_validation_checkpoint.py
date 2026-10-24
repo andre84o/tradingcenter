@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
-from typing import Any
+from typing import Any, Mapping
 
 from app.config import Settings
 from app.services.research_feature_engine import (
@@ -53,12 +53,43 @@ def _execution_genome_for_checkpoint(
     return normalized
 
 
+KRAKEN_SPOT_HISTORY = {"venue": "kraken", "market_type": "SPOT"}
+
+
+def _history_source_key(
+    history_source: Mapping[str, Any] | None,
+) -> dict[str, str] | None:
+    """The conditional checkpoint key for a non-Kraken history (P7)."""
+    if history_source is None:
+        return None
+    venue = str(history_source.get("venue") or "").strip().lower()
+    market_type = str(history_source.get("market_type") or "").strip().upper()
+    if not venue or market_type not in {"SPOT", "FUTURES"}:
+        raise ValueError("history_source needs a venue and SPOT or FUTURES")
+    if venue == "kraken" and market_type == "SPOT":
+        return None
+    key = {"venue": venue, "market_type": market_type}
+    for optional in ("price_kind", "table", "version"):
+        if history_source.get(optional):
+            key[optional] = str(history_source[optional])
+    return key
+
+
 def validation_checkpoint_fingerprint(
     *,
     candidate: dict[str, Any],
     settings: Settings,
     benchmark_interval: int = 240,
+    history_source: Mapping[str, Any] | None = None,
 ) -> str:
+    """Execution-semantic identity of one candidate validation.
+
+    ``history_source`` names the history a validation reads (P7). Kraken
+    SPOT history (``historical_candles``), the default, adds nothing, so
+    every Kraken checkpoint stays byte-identical; any other venue or market
+    type adds ``market.history_source`` and can never match a Kraken
+    checkpoint.
+    """
     payload = {
         "checkpoint_version": CHECKPOINT_VERSION,
         "validation_version": "research-validation-v1",
@@ -111,6 +142,9 @@ def validation_checkpoint_fingerprint(
             "quant_min_candles": settings.quant_min_candles,
         },
     }
+    source = _history_source_key(history_source)
+    if source is not None:
+        payload["market"]["history_source"] = source
     anchor = getattr(settings, "research_walk_forward_anchor", "train")
     if anchor != "train":
         # Different window placement: checkpoints of the default placement
