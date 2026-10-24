@@ -24,6 +24,8 @@ import {
   type StrategyIdea,
   archiveSuggested,
   strategyCopyText,
+  paperOnlyBlockers,
+  challengerReasonText,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -217,4 +219,18 @@ test("strategyCopyText: what clicking a strategy's name copies", () => {
     "Kerstin Nyström #280 · multi-factor-trend-a-4h",
   );
   assert.equal(strategyCopyText({ ...base, strategy_full_name: null, title: null, strategy_number: null, lineage: "x" }), "x");
+});
+
+
+test("paperOnlyBlockers: only PAPER stops full validation", () => {
+  assert.deepEqual(paperOnlyBlockers(["paper_incompatible:research_exit_policy_x", "paper_incompatible:y"]), [
+    "research_exit_policy_x",
+    "y",
+  ]);
+  assert.equal(paperOnlyBlockers(["paper_incompatible:x", "eth_usd_failed"]), null);
+  assert.equal(paperOnlyBlockers([]), null);
+  assert.equal(
+    challengerReasonText("paper_incompatible:x", { paper_incompatible: "Ej körbar i PAPER: {v}" }, {}),
+    "Ej körbar i PAPER: x",
+  );
 });

@@ -333,11 +333,30 @@ export function challengerReasonText(
   outcome: Record<string, string>,
 ): string {
   if (reasons[code]) return reasons[code];
+  // "paper_incompatible:<what PAPER lacks>" and similar "<kind>:<value>" codes.
+  const { key, value } = splitReason(code);
+  if (value !== null && reasons[key]) return reasons[key].replace("{v}", value);
   const symbol = /^(btc|eth)_usd_(.+)$/.exec(code);
   if (symbol) return `${symbol[1].toUpperCase()}/USD: ${outcome[symbol[2]] ?? symbol[2].replace(/_/g, " ")}`;
   return code.replace(/_/g, " ");
 }
 
+
+/**
+ * What PAPER lacks when that is the only reason full validation is not
+ * offered (the Research Hub tests passed): shown in place of "Kör full
+ * validering". null when anything else also stops it.
+ */
+export function paperOnlyBlockers(refusals: readonly string[]): string[] | null {
+  if (refusals.length === 0) return null;
+  const missing: string[] = [];
+  for (const code of refusals) {
+    const { key, value } = splitReason(code);
+    if (key !== "paper_incompatible") return null;
+    if (value) missing.push(value);
+  }
+  return missing;
+}
 
 /** A never-tested candidate (mostly a rule extracted from a research source). */
 export type StrategyIdea = {

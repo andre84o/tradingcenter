@@ -2690,6 +2690,14 @@ loaded; "queued" while a `candidate_validation` job waits or runs, from the
 job). It calls the same API, so the backend refuses what Strategy Lab
 refuses (for example `paper_incompatible:*`), shown as text.
 
+When `paper_incompatible:*` codes are the only refusals (the Research Hub
+tests passed, only PAPER support is missing), Strategy Lab shows in place of
+"Kör full validering" a short "Stöds inte i PAPER än", with what PAPER
+lacks in its tooltip (`paperOnlyBlockers`); with any other
+refusal it lists every reason as before (`challengerReasonText` renders
+`paper_incompatible:<x>` as "Ej körbar i PAPER: <x>"). Display only; the
+backend refusal is unchanged.
+
 No migration and no lowered gate. Tests: `backend/tests/test_full_candidate_validation.py`,
 the full-validation cases in `test_research_orchestrator.py`,
 `test_breakout_trend_candidates.py` and `test_strategy_lab.py`,

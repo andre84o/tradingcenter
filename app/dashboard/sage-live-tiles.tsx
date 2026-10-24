@@ -36,6 +36,7 @@ import {
   type StrategyIdeasPage,
   challengerPreviewPath,
   challengerReasonText,
+  paperOnlyBlockers,
   challengerStep,
   fullValidationPath,
   promoteChallengerPath,
@@ -1295,6 +1296,7 @@ function ChallengerPath({
   const id = s.candidate_id;
 
   const reasonText = (code: string) => challengerReasonText(code, cp.reasons as Record<string, string>, short);
+  const paperBlockers = paperOnlyBlockers(s.promotion?.full_validation_refusals ?? []);
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setMessage(null);
@@ -1339,7 +1341,18 @@ function ChallengerPath({
           {busy ? cp.running : cp.runFull}
         </button>
       )}
-      {step === "refused" && (
+      {step === "refused" && paperBlockers && (
+        // Only PAPER stops it: say so where "Kör full validering" would be.
+        // What PAPER lacks is in the tooltip.
+        <span
+          className="inline-block rounded-lg px-3 py-1.5 text-sm font-medium"
+          style={{ background: "#f7f0df", color: AMBER }}
+          title={paperBlockers.length > 0 ? fill(cp.paperMissing, { v: paperBlockers.join(", ") }) : undefined}
+        >
+          {cp.paperBlocked}
+        </span>
+      )}
+      {step === "refused" && !paperBlockers && (
         <div className="text-xs text-slate-600">
           <p>{cp.notOffered}</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
