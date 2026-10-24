@@ -24,6 +24,9 @@ import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
+  hasActiveTest,
+  STRATEGY_LAB_POLL_ACTIVE_MS,
+  STRATEGY_LAB_POLL_MS,
   archivePath,
   archiveSuggested,
   unarchivePath,
@@ -1624,15 +1627,25 @@ export function StrategyLabTile({
   // The library lists tested strategies only; never-tested research ideas
   // have their own view (GET /v1/research/strategy-ideas).
   const [labView, setLabView] = useState<"tested" | "ideas" | "archived">("tested");
-  const strategies = useLoad([apiUrl, labOffset, labView], async (getToken, force) => {
-    const token = await getToken();
-    return apiGet<LabPage>(
-      apiUrl,
-      strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived"),
-      token,
-      force,
-    );
-  });
+  // Re-read by itself, so finished tests show their new figures, graph and
+  // Research Hub outcome without a page reload; faster while a test runs.
+  const [labPollMs, setLabPollMs] = useState(STRATEGY_LAB_POLL_MS);
+  const strategies = useLoad(
+    [apiUrl, labOffset, labView],
+    async (getToken, force) => {
+      const token = await getToken();
+      return apiGet<LabPage>(
+        apiUrl,
+        strategiesPath(labOffset, false, STRATEGY_LAB_PAGE_SIZE, labView === "archived"),
+        token,
+        force,
+      );
+    },
+    labView === "ideas" ? undefined : labPollMs,
+  );
+  useEffect(() => {
+    setLabPollMs(hasActiveTest(strategies.data?.strategies ?? []) ? STRATEGY_LAB_POLL_ACTIVE_MS : STRATEGY_LAB_POLL_MS);
+  }, [strategies.data]);
   const archiveToken = useToken();
   const [archiveDialog, askArchive] = useDialog();
   const [archiveMessage, setArchiveMessage] = useState<string | null>(null);

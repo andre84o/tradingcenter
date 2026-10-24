@@ -2714,7 +2714,7 @@ forskning", from `GET /v1/research/strategy-ideas?limit=100&offset=0`
 newest first, with their research source, status, rejection reason and
 required features, and the same `deletion` field as the library). The
 dashboard groups them by source (`ideasBySource`) and says why each is not
-tested (`ideaReason`).
+tested (`ideaReason`). The library re-reads itself (2026-10-24): every 60 s, every 20 s while a strategy on the page has a Research Hub job waiting or running or a full validation queued (`hasActiveTest`), so a finished test shows its new figures, graph and outcome without a page reload; the ideas view does not poll.
 One request returns the page's strategies, all their runs and windows in
 four SQL queries whatever the page size (identities, candidates with their
 research source, latest Challenger, Promotion Gate decision, PAPER
