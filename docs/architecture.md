@@ -2709,7 +2709,13 @@ promotion or Challenger decision is derived from it.
    decision; `POST /v1/research/strategies/{candidate_id}/full-validation`
    re-checks it and only **appends a queue entry** (`kind:
    "candidate_validation"`, `add_full_validation` under the queue lock, 409
-   with the refusals otherwise). The API never runs a test.
+   with the refusals otherwise). The API never runs a test. While the
+   entry waits, "Vägen till Challenger" and the Research Hub test popup
+   show "Kör nu" for it right below the queued message (2026-10-25; the
+   same `POST /v1/research/queue/{entry_id}/run-now` and phases as a card,
+   `promotion.full_validation_entry.run_now_requested_at`), because its own
+   Research Hub card is an older-style card far down the list and was not
+   found on a phone.
 2. The Test-Robot runs that entry like a plain runner `validate`: the tested
    version (family, spec, approved overrides) on BTC/USD and ETH/USD over
    `RESEARCH_VALIDATION_START_DATE`..`END_DATE` (2019-01-01..2026-07-01), the

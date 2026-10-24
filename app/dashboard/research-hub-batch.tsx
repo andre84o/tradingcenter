@@ -44,6 +44,7 @@ import {
   declineRequest,
   fullValidationOffer,
   fullValidationRequest,
+  jobRunNow,
   hubCopyText,
   archiveLineagePath,
   archiveLineageRequest,
@@ -273,6 +274,9 @@ export function BatchDetail({
   // the queue cannot tell that PAPER will refuse the strategy, and the
   // general error line at the bottom of the popup is off screen on a phone.
   const [fvRefusals, setFvRefusals] = useState<string[] | null>(null);
+  // "Kör nu" for a queued full validation, in its own box (its error too).
+  const [fvRunSending, setFvRunSending] = useState(false);
+  const [fvRunError, setFvRunError] = useState<string | null>(null);
   // "Testa på <symbol>" (an approved variant on another standard symbol):
   // its own error line in its box, visible on a phone.
   const [vsBusy, setVsBusy] = useState<string | null>(null);
@@ -461,6 +465,35 @@ export function BatchDetail({
                 {fill(offer.entry.status === "running" ? cp.validating : cp.queued, { entry: offer.entry.id })}
               </p>
             )}
+            {offer.state === "queued" && (() => {
+              const job = jobs.find((j) => j.id === offer.entry.id);
+              if (!job) return null;
+              return (
+                <div className="-mx-3 mt-2 -mb-3">
+                  <RunNowControl
+                    view={jobRunNow(job)}
+                    sending={fvRunSending}
+                    disabled={busy}
+                    onRunNow={async () => {
+                      setFvRunSending(true);
+                      setFvRunError(null);
+                      try {
+                        await send(`${apiUrl}${runNowPath(job.id)}`, runNowRequest(await requireAccessToken(supabase)));
+                        onChanged(fill(tr.card.runNowToast, { entry: job.id }));
+                      } catch (err) {
+                        setFvRunError(fill(tr.card.runNowError, { error: err instanceof Error ? err.message : String(err) }));
+                        setFvRunSending(false);
+                      }
+                    }}
+                  />
+                  {fvRunError && (
+                    <p className="px-3 pb-3 text-xs" style={{ color: SAGE.NEG }}>
+                      {fvRunError}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             {offer.state === "not_passed" && (
               <p className="mt-1 text-xs text-slate-600">
                 {cp.notOffered}{" "}
