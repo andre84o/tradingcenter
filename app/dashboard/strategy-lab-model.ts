@@ -124,8 +124,57 @@ export type LabStrategy = {
     available: boolean;
     profile: { key: string; label: string; spec_version: string; exact: boolean } | null;
     jobs: LabHubJob[];
+    /** This candidate's validation batches, newest generation first (absent on older APIs). */
+    batches?: LabHubBatch[];
   };
 };
+
+/** What one Research Hub validation batch concluded (development blocks only, never the holdout). */
+export type LabHubBatch = {
+  batch_id: string;
+  candidate_id: string | null;
+  generation: number;
+  symbol: string | null;
+  state: string | null;
+  progress: { done: number; total: number } | null;
+  development_blocks: number[];
+  classification: string | null;
+  reasons: string[];
+};
+
+/**
+ * The Research Hub outcome Strategy Lab labels a strategy with: the newest
+ * generation's batch per symbol. A strategy tested only in the Hub has no
+ * full candidate validation, so this, not the candidate status, says how
+ * its tests went.
+ */
+export function hubOutcomes(s: Pick<LabStrategy, "research_hub">): LabHubBatch[] {
+  const seen = new Set<string>();
+  const out: LabHubBatch[] = [];
+  for (const batch of s.research_hub.batches ?? []) {
+    const key = batch.symbol ?? "";
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(batch);
+  }
+  return out.sort((a, b) => (a.symbol ?? "").localeCompare(b.symbol ?? ""));
+}
+
+export function hubOutcomeTone(classification: string | null): StatusTone {
+  switch (classification) {
+    case "passed":
+      return "pos";
+    case "failed":
+    case "blocked":
+      return "neg";
+    case "insufficient_trades":
+    case "insufficient_data":
+    case "gate_unavailable":
+      return "warn";
+    default:
+      return "neutral";
+  }
+}
 
 export type LabPage = {
   version: string;

@@ -2612,6 +2612,20 @@ are runs of the same strategy, never separate strategies. Experiments
 without a candidate (baselines, or a candidate that was deleted) are grouped
 by `lineage` and shown with an unknown origin.
 
+**Research Hub outcome (2026-10-24).** Each entry's `research_hub.batches`
+lists the candidate's validation batches (Research Validation v2), newest
+generation first: `hub_batch_verdict` of the queue's own `batch_summary`
+(the development blocks' evidence class `passed`, `failed`,
+`insufficient_trades`, `insufficient_data`, `gate_unavailable`, `blocked` or
+`incomplete`; never the holdout, never the candidate row). The dashboard
+shows the newest generation per symbol as chips under the strategy
+(`hubOutcomes`) and in its Research Hub section, and says "no full candidate
+validation yet" when the candidate is still `draft`. A Test-Robot run no
+longer writes the candidate status (see "Candidate validation is frozen once
+promoted"), so for a strategy tested only in the Hub this, not the candidate
+status, is how its tests went. Computed per request from the queue file; no
+new table. When the queue is unreadable the list is empty.
+
 **API.** `GET /v1/research/strategies?limit=20&offset=0[&include_untested=true]`
 (`backend/app/main.py`, assembled in `backend/app/services/strategy_lab.py`,
 read by `PostgresResearchResultsRepository.get_strategy_lab_page`). Paginated

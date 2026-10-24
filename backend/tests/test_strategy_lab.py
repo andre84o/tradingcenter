@@ -521,7 +521,8 @@ def test_single_run_and_orphan_lineage() -> None:
     run = strategy["history"]["runs"][0]
     assert run["timeframe_minutes"] is None
     assert run["metrics"]["return_pct"] == "2.0"
-    assert strategy["research_hub"] == {"available": False, "profile": None, "jobs": []}
+    assert strategy["research_hub"] == {"available": False, "profile": None, "jobs": [],
+                                       "batches": []}
 
 
 def test_experiment_metrics_prefers_walk_forward_strategy_block() -> None:
@@ -574,5 +575,42 @@ def test_strategy_without_hub_profile() -> None:
         queue_jobs=[],
     )
 
-    assert strategy["research_hub"] == {"available": True, "profile": None, "jobs": []}
+    assert strategy["research_hub"] == {"available": True, "profile": None, "jobs": [],
+                                       "batches": []}
     assert strategy["history"]["run_count"] == 0
+
+
+def test_a_strategy_shows_its_research_hub_outcome_not_the_holdout(trend_v3) -> None:
+    # Strategy Lab labels a Research Hub-tested strategy by its batches'
+    # development evidence (hub_batch_verdict), never by the candidate
+    # row's status or the holdout block.
+    from app.services.strategy_lab import hub_batch_verdict
+
+    summary = {
+        "batch_id": "b-g0", "candidate_id": str(CANDIDATE_ID), "generation": 0,
+        "symbol": "BTC/USD", "state": "completed", "progress": {"done": 5, "total": 5},
+        "development": {"blocks": [1, 2, 3, 4],
+                        "evidence": {"classification": "passed",
+                                     "reasons": ["risk_adjusted_challenger_gates_passed"]}},
+        "holdout": {"metrics": {"trade_count": 2}, "used_for_ai": False},
+    }
+    verdict = hub_batch_verdict(summary)
+    assert verdict["classification"] == "passed"
+    assert verdict["development_blocks"] == [1, 2, 3, 4]
+    assert "holdout" not in verdict
+    other = {**verdict, "batch_id": "x", "candidate_id": "someone-else"}
+    newer = {**verdict, "batch_id": "b-g1", "generation": 1, "classification": "failed"}
+    raw = {
+        "total": 1,
+        "identities": [{"candidate_id": CANDIDATE_ID, "orphan_lineage": None,
+                        "experiment_count": 0, "last_tested_at": NOW}],
+        "candidates": [_runner_candidate(trend_v3, status="rejected")],
+        "experiments": [],
+        "windows": [],
+    }
+    page = strategy_lab_page(raw, queue_jobs=[], limit=20, offset=0,
+                             hub_batches=[verdict, other, newer])
+    [strategy] = page["strategies"]
+    assert [b["batch_id"] for b in strategy["research_hub"]["batches"]] == ["b-g1", "b-g0"]
+    assert strategy_lab_page(raw, queue_jobs=[], limit=20, offset=0)["strategies"][0][
+        "research_hub"]["batches"] == []

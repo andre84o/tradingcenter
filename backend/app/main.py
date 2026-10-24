@@ -123,7 +123,11 @@ from app.services.research_hub_queue import (
     request_run_now,
     reset_job,
 )
-from app.services.research_validation_batches import batch_analysis_views
+from app.services.research_validation_batches import (
+    batch_analysis_views,
+    batch_entries,
+    batch_summary,
+)
 from app.services.operator_deletion import (
     HAS_DEPENDENT_TESTS,
     RESOURCE_RESEARCH_HUB_TEST,
@@ -321,7 +325,7 @@ from app.services.research_repository import (
 from app.services.research_results_repository import (
     ResearchResultsRepositoryError,
 )
-from app.services.strategy_lab import strategy_lab_page
+from app.services.strategy_lab import hub_batch_verdict, strategy_lab_page
 from app.services.strategy_registry import (
     get_research_strategy_genome,
     get_strategy_definition,
@@ -2628,8 +2632,17 @@ async def research_strategies(
         jobs = queue_jobs(queue_payload)
     except Exception:
         queue_payload, jobs = None, None
+    hub_batches = None
+    if queue_payload is not None:
+        try:
+            hub_batches = [
+                hub_batch_verdict(batch_summary(entries))
+                for entries in batch_entries(queue_payload).values()
+            ]
+        except Exception:
+            hub_batches = None
     page = strategy_lab_page(
-        raw, queue_jobs=jobs, limit=limit, offset=offset
+        raw, queue_jobs=jobs, limit=limit, offset=offset, hub_batches=hub_batches
     )
     await _add_strategy_deletions(page["strategies"], queue_payload)
     return page

@@ -25,6 +25,8 @@ import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { agentDisplayName, agentFullLabel, agentLineageLabel } from "./agent-identity";
 import {
   hubLink,
+  hubOutcomes,
+  hubOutcomeTone,
   labStrategyName,
   latestRun,
   periodLabel,
@@ -955,6 +957,7 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
       })
     : null;
   const meta = [s.lineage, s.history.symbols.join(", ") || null, runs, created].filter(Boolean).join(" · ");
+  const outcomes = hubOutcomes(s);
   return (
     <Expandable
       card
@@ -991,6 +994,21 @@ function LabStrategyRow({ s, apiUrl, onDeleted }: { s: LabStrategy; apiUrl: stri
           <span className="block truncate text-xs text-slate-500" title={meta}>
             {meta}
           </span>
+          {/* How the strategy's Research Hub tests went (development blocks,
+              newest generation per symbol); not the candidate status. */}
+          {outcomes.length > 0 && (
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              <span>{ls.hubOutcome.title}</span>
+              {outcomes.map((b) => (
+                <Chip key={b.batch_id} tone={hubOutcomeTone(b.classification)}>
+                  {fill(ls.hubOutcome.chip, {
+                    symbol: b.symbol ?? "—",
+                    outcome: labelFor(ls.hubOutcome.short, b.classification ?? "incomplete"),
+                  })}
+                </Chip>
+              ))}
+            </span>
+          )}
           {run && <RunMetrics run={run} />}
         </span>
       }
@@ -1016,6 +1034,8 @@ function LabStrategyDetail({ s }: { s: LabStrategy }) {
   const source = o.source as { title?: string | null; url?: string | null; filename?: string | null } | null;
   const sourceText = source?.title || source?.filename || null;
   const link = hubLink(s);
+  const outcomes = hubOutcomes(s);
+  const classification = t.researchHub.batch.classification as Record<string, string>;
   const rows: { k: string; v: ReactNode }[] = [
     {
       k: ls.origin.createdBy,
@@ -1094,6 +1114,11 @@ function LabStrategyDetail({ s }: { s: LabStrategy }) {
             </span>
           )}
         </div>
+        {/* Tested only in the Research Hub: no full candidate validation, so
+            the outcome comes from the Hub tests (row chips and below). */}
+        {outcomes.length > 0 && (s.candidate_status === "draft" || s.candidate_status === null) && (
+          <p className="mt-1 text-xs text-slate-600">{ls.hubOutcome.noFullValidation}</p>
+        )}
         {r.reasons.length > 0 && (
           <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs text-slate-600">
             {r.reasons.map((code) => (
@@ -1107,6 +1132,22 @@ function LabStrategyDetail({ s }: { s: LabStrategy }) {
       {/* Research Hub: links only; tests and approvals stay in the Hub */}
       <div>
         <Label>{ls.sections.researchHub}</Label>
+        {outcomes.length > 0 && (
+          <ul className="mb-2 space-y-1 text-xs text-slate-600">
+            {outcomes.map((b) => (
+              <li key={b.batch_id} className="flex flex-wrap items-center gap-2">
+                <Chip tone={hubOutcomeTone(b.classification)}>{b.symbol ?? "—"}</Chip>
+                <span>{b.classification ? (classification[b.classification] ?? b.classification) : "—"}</span>
+                <span className="text-slate-500">
+                  {fill(ls.hubOutcome.detail, {
+                    generation: b.generation,
+                    blocks: b.development_blocks.join("–") || "—",
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
         {link.kind === "jobs" && (
           <div className="flex flex-wrap gap-2">
             {link.jobs.map((job) => (

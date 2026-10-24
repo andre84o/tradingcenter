@@ -571,6 +571,26 @@ def _experiment_row(
     }
 
 
+def hub_batch_verdict(summary: dict[str, Any]) -> dict[str, Any]:
+    """The Research Hub outcome of one validation batch as Strategy Lab
+    shows it: the development blocks' evidence class from the batch's own
+    summary (``research_validation_batches.batch_summary``), never the
+    holdout and never the candidate row's status."""
+    development = _dict(summary.get("development"))
+    evidence = _dict(development.get("evidence"))
+    return {
+        "batch_id": summary.get("batch_id"),
+        "candidate_id": _text(summary.get("candidate_id")),
+        "generation": int(summary.get("generation") or 0),
+        "symbol": summary.get("symbol"),
+        "state": summary.get("state"),
+        "progress": summary.get("progress"),
+        "development_blocks": development.get("blocks") or [],
+        "classification": _text(evidence.get("classification")),
+        "reasons": [str(r) for r in evidence.get("reasons") or []],
+    }
+
+
 def build_strategy(
     *,
     identity: dict[str, Any],
@@ -578,6 +598,7 @@ def build_strategy(
     experiments: list[dict[str, Any]],
     windows: dict[str, list[dict[str, Any]]],
     queue_jobs: list[dict[str, Any]] | None,
+    hub_batches: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """One Strategy Lab entry: identity, origin, runs, status, Hub links.
 
@@ -683,6 +704,16 @@ def build_strategy(
             "available": queue_jobs is not None,
             "profile": profile,
             "jobs": linked,
+            # This candidate's validation batches (Research Validation v2),
+            # newest generation first: what the strategy's Research Hub
+            # tests concluded (hub_batch_verdict).
+            "batches": sorted(
+                (
+                    b for b in hub_batches or []
+                    if candidate_id is not None and b.get("candidate_id") == candidate_id
+                ),
+                key=lambda b: (-int(b.get("generation") or 0), str(b.get("symbol") or "")),
+            ),
         },
     }
 
@@ -693,9 +724,11 @@ def strategy_lab_page(
     queue_jobs: list[dict[str, Any]] | None,
     limit: int,
     offset: int,
+    hub_batches: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble ``get_strategy_lab_page`` rows into Strategy Lab entries,
-    in the repository's page order."""
+    in the repository's page order. ``hub_batches`` are
+    ``hub_batch_verdict`` rows of every validation batch in the queue."""
     candidates = {str(c["id"]): c for c in raw.get("candidates") or []}
     by_candidate: dict[str, list[dict[str, Any]]] = {}
     by_lineage: dict[str, list[dict[str, Any]]] = {}
@@ -727,6 +760,7 @@ def strategy_lab_page(
                 experiments=experiments,
                 windows=windows,
                 queue_jobs=queue_jobs,
+                hub_batches=hub_batches,
             )
         )
     total = int(raw.get("total") or 0)

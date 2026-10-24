@@ -13,6 +13,8 @@ import {
   strategiesPath,
   timeframeLabel,
   type LabStrategy,
+  hubOutcomes,
+  hubOutcomeTone,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -111,4 +113,28 @@ test("hub hash round-trips a job id or profile key", () => {
   assert.equal(parseHubHash("#sg-research-hub"), null);
   assert.equal(parseHubHash(""), null);
   assert.equal(parseHubHash("#research-hub/job/%E0%A4%A"), null);
+});
+
+
+test("hubOutcomes: newest generation per symbol, never more than one per symbol", () => {
+  const batch = (symbol: string, generation: number, classification: string) => ({
+    batch_id: `${symbol}-g${generation}`, candidate_id: "c", generation, symbol,
+    state: "completed", progress: { done: 4, total: 4 }, development_blocks: [1, 2, 3, 4],
+    classification, reasons: [],
+  });
+  const s = strategy();
+  s.research_hub = {
+    ...s.research_hub,
+    // The API sends the newest generation first.
+    batches: [batch("ETH/USD", 1, "failed"), batch("BTC/USD", 0, "passed"), batch("ETH/USD", 0, "passed")],
+  };
+  assert.deepEqual(
+    hubOutcomes(s).map((b) => [b.symbol, b.generation, b.classification]),
+    [["BTC/USD", 0, "passed"], ["ETH/USD", 1, "failed"]],
+  );
+  assert.deepEqual(hubOutcomes({ research_hub: { ...s.research_hub, batches: undefined } }), []);
+  assert.equal(hubOutcomeTone("passed"), "pos");
+  assert.equal(hubOutcomeTone("insufficient_trades"), "warn");
+  assert.equal(hubOutcomeTone("failed"), "neg");
+  assert.equal(hubOutcomeTone(null), "neutral");
 });

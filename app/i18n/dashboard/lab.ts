@@ -394,6 +394,21 @@ export const lab = {
         challenger: "Challenger {version} · {event}",
         candidateStatus: "Kandidatstatus: {status}",
       },
+      hubOutcome: {
+        title: "Research Hub-resultat",
+        chip: "{symbol}: {outcome}",
+        detail: "generation {generation} · block {blocks}",
+        noFullValidation: "Ingen full kandidatvalidering än: statusen ovan kommer från Research Hub-testen, inte från kandidaten.",
+        short: {
+          passed: "klarar kraven",
+          failed: "klarar inte kraven",
+          insufficient_trades: "för få trades",
+          insufficient_data: "data saknas",
+          gate_unavailable: "fönsterdata saknas",
+          blocked: "stoppad",
+          incomplete: "pågår",
+        },
+      },
       hub: {
         note: "Tester startas och AI-förslag godkänns i Research Hub.",
         openJob: "Öppna test",
@@ -945,6 +960,21 @@ export const lab = {
         no: "no",
         challenger: "Challenger {version} · {event}",
         candidateStatus: "Candidate status: {status}",
+      },
+      hubOutcome: {
+        title: "Research Hub result",
+        chip: "{symbol}: {outcome}",
+        detail: "generation {generation} · blocks {blocks}",
+        noFullValidation: "No full candidate validation yet: the status above comes from the Research Hub tests, not from the candidate.",
+        short: {
+          passed: "meets the criteria",
+          failed: "fails the criteria",
+          insufficient_trades: "too few trades",
+          insufficient_data: "missing data",
+          gate_unavailable: "missing window data",
+          blocked: "stopped",
+          incomplete: "running",
+        },
       },
       hub: {
         note: "Tests are started and AI proposals approved in the Research Hub.",
