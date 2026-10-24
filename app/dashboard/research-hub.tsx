@@ -71,6 +71,9 @@ import {
   notifyTestFinished,
   archiveLineagePath,
   archiveLineageRequest,
+  archiveChainPath,
+  unarchiveChainPath,
+  failedChain,
   failedCard,
   visibleCards,
   startRequest,
@@ -461,27 +464,36 @@ export function ResearchHub({
   // jobs keep their chain cards.
   const jobs = { ...queue, data: queue.data?.jobs };
   const allBatchCards = useMemo(() => lineageCards(queue.data?.batches ?? []), [queue.data]);
+  // Older cards (chains of step jobs) follow the same archive filter.
+  const allChains = useMemo(() => jobChains(legacyJobs(queue.data?.jobs ?? [])), [queue.data]);
   // Archived cards only with "Visa arkiverade"; "Arkivera alla underkända"
   // archives every failed card after a confirmation (nothing is deleted).
   const [showArchived, setShowArchived] = useState(false);
   const batchCards = useMemo(() => visibleCards(allBatchCards, showArchived), [allBatchCards, showArchived]);
-  const archivedCount = allBatchCards.filter((c) => c.latest.archived).length;
+  const archivedCount =
+    allBatchCards.filter((c) => c.latest.archived).length + allChains.filter((c) => c.latest.archived).length;
   const failedCards = allBatchCards.filter(failedCard);
+  const failedChains = allChains.filter(failedChain);
+  const failedTotal = failedCards.length + failedChains.length;
   const [archiveDialog, askArchive] = useDialog();
   const archiveFailed = async () => {
     const answer = await askArchive({
-      message: fill(tr.archive.confirmAll, { n: failedCards.length }),
+      message: fill(tr.archive.confirmAll, { n: failedTotal }),
       confirmLabel: tr.archive.archive,
     });
     if (answer === null) return;
     const token = await requireAccessToken(supabase);
     let done = 0;
-    for (const card of failedCards) {
+    const urls = [
+      ...failedCards.map((card) => archiveLineagePath(card.root)),
+      ...failedChains.map((chain) => archiveChainPath(chain.latest.id)),
+    ];
+    for (const url of urls) {
       try {
-        await send(`${apiUrl}${archiveLineagePath(card.root)}`, archiveLineageRequest(token));
+        await send(`${apiUrl}${url}`, archiveLineageRequest(token));
         done += 1;
       } catch {
-        // Refused (a block started meanwhile): the card stays.
+        // Refused (a block or step started meanwhile): the card stays.
       }
     }
     setToast(fill(tr.archive.done, { n: done }));
@@ -528,7 +540,10 @@ export function ResearchHub({
   const blocks = profile?.blocks ?? [];
   const firstStep = blocks[0] ?? profile?.steps[0] ?? null;
   const lastStep = blocks[blocks.length - 1] ?? firstStep;
-  const chains = useMemo(() => jobChains(legacyJobs(queue.data?.jobs ?? [])), [queue.data]);
+  const chains = useMemo(
+    () => allChains.filter((c) => Boolean(c.latest.archived) === showArchived),
+    [allChains, showArchived],
+  );
   // A link to a block job opens its batch.
   const linkedBatch = (queue.data?.jobs ?? []).find((j) => j.id === openId && j.batch_id)?.batch_id ?? null;
   const batchId = openBatch ?? linkedBatch;
@@ -709,14 +724,14 @@ export function ResearchHub({
 
       {archiveDialog}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-        {!showArchived && failedCards.length > 0 && (
+        {!showArchived && failedTotal > 0 && (
           <button
             type="button"
             onClick={() => void archiveFailed()}
             className="rounded-lg border px-2.5 py-1 font-medium hover:bg-black/[0.03]"
             style={{ borderColor: SAGE.BORDER, color: SAGE.NEG }}
           >
-            {fill(tr.archive.all, { n: failedCards.length })}
+            {fill(tr.archive.all, { n: failedTotal })}
           </button>
         )}
         {(archivedCount > 0 || showArchived) && (
@@ -730,7 +745,9 @@ export function ResearchHub({
           </button>
         )}
       </div>
-      {showArchived && batchCards.length === 0 && <p className="mt-2 text-xs text-slate-500">{tr.archive.empty}</p>}
+      {showArchived && batchCards.length === 0 && chains.length === 0 && (
+        <p className="mt-2 text-xs text-slate-500">{tr.archive.empty}</p>
+      )}
       <div className="mt-3 grid grid-cols-1 gap-3 @md:grid-cols-2 @5xl:grid-cols-4">
         {batchCards.map((card) => {
           const firstBlock = card.latest.blocks[0]?.entry_id ?? null;
@@ -1001,6 +1018,24 @@ function ResearchHubDetail({
           </p>
         </div>
         <span className="flex items-center gap-2">
+          {/* Arkivera / Återställ the whole older card (every step). */}
+          {(chain.latest.archived || (chain.latest.status !== "pending" && chain.latest.status !== "running")) && (
+            <button
+              type="button"
+              disabled={changing}
+              onClick={() =>
+                void change(
+                  (chain.latest.archived ? unarchiveChainPath : archiveChainPath)(chain.latest.id),
+                  archiveLineageRequest,
+                  chain.latest.archived ? tr.archive.restoredToast : tr.archive.archivedToast,
+                )
+              }
+              className="rounded-md border px-2 py-1 text-xs font-medium text-slate-600 hover:bg-black/[0.03] disabled:opacity-60"
+              style={{ borderColor: SAGE.BORDER }}
+            >
+              {chain.latest.archived ? tr.archive.restore : tr.archive.archive}
+            </button>
+          )}
           <Chip tone={jobTone(state)}>{tr.status[state]}</Chip>
           <button
             type="button"

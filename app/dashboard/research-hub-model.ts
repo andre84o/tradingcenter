@@ -82,6 +82,8 @@ export type HubJob = {
   error?: { step?: string | null; reason?: string | null; returncode?: number | null } | null;
   /** "candidate_validation": a full candidate validation (absent otherwise). */
   kind?: string | null;
+  /** Archived test card (archive_chain / archive_lineage). */
+  archived?: boolean;
   candidate_id?: string | null;
   missing_data?: string[] | null;
   parameter_overrides?: Record<string, string> | null;
@@ -821,4 +823,13 @@ export function failedCard(card: { latest: Pick<HubBatch, "archived" | "state" |
 export function hubCopyText(name: string, number: number | null | undefined, key: string | null | undefined): string {
   const head = `${name}${number ? ` #${number}` : ""}`;
   return key && key !== name ? `${head} · ${key}` : head;
+}
+
+
+export const archiveChainPath = (entryId: string) => `/v1/research/queue/${encodeURIComponent(entryId)}/archive`;
+export const unarchiveChainPath = (entryId: string) => `/v1/research/queue/${encodeURIComponent(entryId)}/unarchive`;
+
+/** An older card (a chain of step jobs) whose latest step was rejected or failed. */
+export function failedChain(chain: { latest: Pick<HubJob, "archived" | "status"> }): boolean {
+  return !chain.latest.archived && (chain.latest.status === "rejected" || chain.latest.status === "failed");
 }

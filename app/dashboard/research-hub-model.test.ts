@@ -47,6 +47,8 @@ import {
   startStatus,
   testActive,
   hubCopyText,
+  failedChain,
+  archiveChainPath,
 } from "./research-hub-model.ts";
 
 test("profileStrategyNames: the queue's human names per profile key, once each", () => {
@@ -533,4 +535,14 @@ test("startStatus: Starta test is disabled once BTC and ETH are already started"
 test("hubCopyText: what clicking a Research Hub test's name copies", () => {
   assert.equal(hubCopyText("Lisa Jönsson", 328, "multi-factor-trend-a-4h-adx"), "Lisa Jönsson #328 · multi-factor-trend-a-4h-adx");
   assert.equal(hubCopyText("trend-following", null, "trend-following"), "trend-following");
+});
+
+
+test("failedChain: an older card whose latest step was rejected or failed", () => {
+  const chain = (status: string, archived = false) => ({ latest: { status, archived } as HubJob });
+  assert.equal(failedChain(chain("rejected")), true);
+  assert.equal(failedChain(chain("failed")), true);
+  assert.equal(failedChain(chain("completed")), false);
+  assert.equal(failedChain(chain("rejected", true)), false);
+  assert.equal(archiveChainPath("trend-following-btc-usd-s0"), "/v1/research/queue/trend-following-btc-usd-s0/archive");
 });

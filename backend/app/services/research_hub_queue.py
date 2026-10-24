@@ -368,6 +368,8 @@ def queue_jobs(
                 ),
                 "parameter_overrides": entry.get("parameter_overrides"),
                 "parent_id": entry.get("parent_id"),
+                # Archived test card (archive_lineage / archive_chain).
+                "archived": bool(entry.get("archived_at")),
                 "strategy_full_name": name.get("full_name"),
                 "strategy_number": name.get("strategy_number"),
                 "result": result,
@@ -1054,6 +1056,51 @@ def archive_lineage(
                 entry.pop("archived_at", None)
                 entry.pop("archived_by", None)
         return {"lineage_root": str(lineage_root), "archived": archive, "entries": len(members)}
+
+    return queue.update(mutate)
+
+
+def archive_chain(
+    queue: Queue,
+    entry_id: str,
+    *,
+    archive: bool,
+    actor: str,
+) -> dict[str, Any]:
+    """Archive or restore an older (pre-Research Validation v2) Research Hub
+    card: the test chain of queue entries linked by ``parent_id`` that the
+    entry belongs to. Same rules as ``archive_lineage``: nothing deleted,
+    refused while a step waits or runs, or when nothing is archived."""
+    from app.services.research_queue import QueueEntryNotFound
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        legacy = {e["id"]: e for e in payload["entries"] if not is_batch_entry(e)}
+        if entry_id not in legacy:
+            raise QueueEntryNotFound(entry_id)
+
+        def root_of(entry: dict[str, Any]) -> str:
+            seen = {entry["id"]}
+            while entry.get("parent_id") in legacy and entry["parent_id"] not in seen:
+                entry = legacy[entry["parent_id"]]
+                seen.add(entry["id"])
+            return entry["id"]
+
+        root = root_of(legacy[entry_id])
+        members = [e for e in legacy.values() if root_of(e) == root]
+        if archive:
+            active = [e["id"] for e in members if e.get("status") in ("pending", "running")]
+            if active:
+                raise HubQueueConflict(f"test_running: {', '.join(active[:3])}")
+            stamp = {"archived_at": now_iso(), "archived_by": actor}
+            for entry in members:
+                entry.update(stamp)
+        else:
+            if not any(e.get("archived_at") for e in members):
+                raise HubQueueConflict("not_archived")
+            for entry in members:
+                entry.pop("archived_at", None)
+                entry.pop("archived_by", None)
+        return {"chain_root": root, "archived": archive, "entries": len(members)}
 
     return queue.update(mutate)
 

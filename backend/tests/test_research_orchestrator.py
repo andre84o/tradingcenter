@@ -696,3 +696,24 @@ def test_a_full_validation_of_another_candidate_fails_closed(tmp_path, monkeypat
                                    limit=None, entry=None))
     [entry] = queue.load()["entries"]
     assert entry["status"] == "failed" and "not the requested" in entry["error"]["detail"]
+
+
+def test_an_older_research_hub_card_is_archived_as_a_whole_chain(tmp_path):
+    # Pre-v2 cards are chains of step jobs linked by parent_id (2026-10-24).
+    from app.services.research_hub_queue import HubQueueConflict, archive_chain, queue_jobs
+
+    queue = _queue(tmp_path, _entry(id="a-s0", status="rejected"),
+                   _entry(id="a-s1", status="pending", parent_id="a-s0"),
+                   _entry(id="other", status="rejected"))
+    with pytest.raises(HubQueueConflict, match="test_running"):
+        archive_chain(queue, "a-s0", archive=True, actor="owner")
+    queue.update_entry("a-s1", {"status": "completed"})
+    assert archive_chain(queue, "a-s1", archive=True, actor="owner") == {
+        "chain_root": "a-s0", "archived": True, "entries": 2,
+    }
+    jobs = {j["id"]: j for j in queue_jobs(queue.load())}
+    assert jobs["a-s0"]["archived"] and jobs["a-s1"]["archived"] and not jobs["other"]["archived"]
+    archive_chain(queue, "a-s0", archive=False, actor="owner")
+    assert not any(j["archived"] for j in queue_jobs(queue.load()))
+    with pytest.raises(HubQueueConflict, match="not_archived"):
+        archive_chain(queue, "a-s0", archive=False, actor="owner")

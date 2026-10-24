@@ -271,3 +271,14 @@ development evidence `failed` or `blocked`, `failedCard`), **Arkivera alla
 underkända (n)** after a confirmation; the test popup has **Arkivera** /
 **Återställ**. Archiving a card does not archive its Strategy Lab strategy,
 or the reverse. Test: `test_a_research_hub_card_is_archived_and_restored_without_deleting`.
+
+Older cards (before Research Validation v2: a chain of step jobs linked by
+`parent_id`) are archived the same way as a whole chain:
+`POST /v1/research/queue/{entry_id}/archive` with any job of the chain
+(`research_hub_queue.archive_chain`) stamps every step; `…/unarchive`
+restores them. Same refusals (`test_running` while a step waits or runs,
+`not_archived`), each job in `GET /v1/research/queue` carries `archived`, the
+hub filters the chains with the same **Visa arkiverade** toggle, counts them
+in **Arkivera alla underkända** when the latest step was rejected or failed
+(`failedChain`), and the step popup has **Arkivera** / **Återställ**. Test:
+`test_an_older_research_hub_card_is_archived_as_a_whole_chain`.

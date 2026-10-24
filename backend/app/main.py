@@ -3461,6 +3461,41 @@ async def research_queue_lineage_unarchive(
     return _lineage_archive(lineage_root, archive=False, user=user)
 
 
+@protected_api.post("/research/queue/{entry_id}/archive")
+async def research_queue_chain_archive(
+    entry_id: str,
+    user=Depends(require_authenticated_user),
+):
+    """Research Hub "Arkivera" on an older test card (a chain of step
+    jobs); nothing is deleted. 409 while a step waits or runs."""
+    return _chain_archive(entry_id, archive=True, user=user)
+
+
+@protected_api.post("/research/queue/{entry_id}/unarchive")
+async def research_queue_chain_unarchive(
+    entry_id: str,
+    user=Depends(require_authenticated_user),
+):
+    return _chain_archive(entry_id, archive=False, user=user)
+
+
+def _chain_archive(entry_id: str, *, archive: bool, user: dict):
+    from app.services.research_hub_queue import archive_chain
+
+    settings = get_settings()
+    try:
+        return archive_chain(
+            _research_queue(settings), entry_id, archive=archive,
+            actor=str(user.get("email") or user.get("id")),
+        )
+    except QueueEntryNotFound as exc:
+        raise HTTPException(status_code=404, detail="Test not found") from exc
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail={"reason": str(exc).split(":")[0]}) from exc
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
+
+
 def _lineage_archive(lineage_root: str, *, archive: bool, user: dict):
     from app.services.research_hub_queue import archive_lineage
 
