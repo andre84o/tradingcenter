@@ -1,8 +1,8 @@
 # Multi-venue: verifierad nulägesrapport och integrationsordning (P0)
 
 Status: **levande statusrapport. Aktuellt (2026-10-25): P1–P7, P8a, P8b och
-P8c1 är mergade till `main` och driftsatta; P8c2 (PR #451) är öppen, inte
-mergad. LIVE är av, alla futures-flaggor är av, ingen agent har futures- eller
+P8c1 är mergade till `main` och driftsatta; P8c2 är mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt
+och aldrig körd. LIVE är av, alla futures-flaggor är av, ingen agent har futures- eller
 SHORT-behörighet, futures-workern är inte startad och ingen OKX-historik är
 importerad.** Se "1. Nuläge" och "6. Integrationsordning". Själva dokumentet
 är dokumentation; det ändrar ingen handelslogik, inget schema och ingen
@@ -62,7 +62,7 @@ Aktuellt per 2026-10-25. Driftraderna är rapporterade av VPS-sessionen
 | --- | --- | --- |
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
-| P8c2 (futures i candidate validation, walk-forward och checkpoints) | PLANNED; **PR #451 öppen, inte mergad** | Ingen research-väg använder OKX-historik eller futures-motorn förrän P8c2 är mergad |
+| P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt** | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn; ingen körning gjord, ingen historik importerad |
 | API | **Aktuellt: `445395f7`** (= `c5e6802f` + Strategy Lab BTC+ETH-committen), via `api_release_switch.py` (`API_RELEASE_VERIFIED`); tidpunkt för bytet inte angiven (UNKNOWN). Releasen stagad och låst. | Varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, så `api-verified` motsvarar den körande releasen; inte bekräftat med `inventory` efter P3. Historik nedan. |
 | Workers och watchdog | **Aktuellt: alla aktiva workers och `worker-watchdog` på `c5e6802f`** (workers sedan 2026-10-24 23:43), via `worker_release_switch.py` (`WORKER_RELEASE_VERIFIED`); releasen stagad och låst | Rapporterat av VPS-sessionen. Futures-workern har ingen enhet och är inte startad (P10). |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `445395f7`**, bytta 2026-10-25 00:12:51 | Rapporterat av VPS-sessionen |
@@ -285,7 +285,7 @@ Aktuellt 2026-10-25. Överstruket är åtgärdat och mergat; kvarvarande punkter
 - ~~Backtesten kan inte hantera SHORT och saknar funding, margin och
   likvidation.~~ Motorn finns sedan P8c1 (PR #450), se "Futures- och
   SHORT-backtest (P8c1)"; candidate validation och walk-forward använder den
-  först med P8c2 (PR #451, öppen, inte mergad).
+  i P8c2:s skript (mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt); Kraken-valideringen läser fortfarande bara Kraken.
 - ~~Avgiften är 40 bps för alla börser.~~ Sedan P8b har avgiften en ägare per
   börs och marknadstyp, se "Avgifter per börs i backtest (P8b)". OKX-värdena
   (`RESEARCH_OKX_SPOT_TAKER_FEE_RATE`, `PAPER_FUTURES_TAKER_FEE_RATE`) är inte
@@ -848,7 +848,7 @@ så varje Kraken-kontrollpunkt är byte-identisk (låst med fyra gyllene
 fingeravtryck räknade med koden före P7); varje annan historik lägger till
 `market.history_source` och kan aldrig matcha en Kraken-kontrollpunkt. Ingen
 research-väg skickar ännu något annat än standard: att läsa OKX-historiken i
-candidate validation och walk-forward är P8c2 (PR #451, öppen, inte mergad).
+futures-validering gör bara P8c2:s skript (mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt).
 
 Data är bara research-evidens: inget här prissätter en PAPER-order, ger en
 behörighet eller ändrar PAPER, Risk Guard eller LIVE. Migration 111 körs med
@@ -870,7 +870,7 @@ OKX-historik aldrig matchar Kraken, PostgreSQL: idempotent och CHECK).
 P8 delas i tre PR:er efter ägarens beslut 2026-10-24: P8a (identitet och
 grind), P8b (avgifter per börs i backtest), P8c (futures- och SHORT-backtest
 på OKX-historiken). P8c delades sedan i P8c1 (motorn, PR #450) och P8c2
-(kopplingen till validation, PR #451, öppen).
+(kopplingen till validation, PR #451, (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt).
 
 Migration 112 (`112_strategy_venue_identity.sql`):
 
@@ -942,8 +942,8 @@ använder verifierade kontovärden och ett saknat värde vägrar backtesten.
   rör aldrig en Kraken-checkpoint, och utan verifierat värde vägrar det.
 - Research validation läser i dag bara Kraken SPOT-historik
   (`historical_candles`) och tar därför Kraken-avgiften; att läsa
-  OKX-historiken och skicka dess `history_source` är P8c2 (PR #451, öppen,
-  inte mergad).
+  OKX-historiken och skicka dess `history_source` gör bara P8c2:s skript
+  (mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt).
 
 Ingen ändring av PAPER, Risk Guard, behörigheter eller LIVE, ingen migration.
 Tester: `backend/tests/test_backtest_fees.py`.
@@ -952,7 +952,7 @@ Tester: `backend/tests/test_backtest_fees.py`.
 
 Status: **IMPLEMENTED, mergad (PR #450, `c5e6802f`), driftsatt** med
 worker-releasen `c5e6802f` (2026-10-24 23:43); ingen research-väg anropar
-motorn förrän P8c2 (PR #451, öppen, inte mergad).
+motorn utom P8c2:s manuella skript (mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt).
 
 `backend/app/services/futures_backtest.py` (`run_futures_backtest`) spelar
 upp färdiga öppna/stäng-signaler på stängda OKX FUTURES-candles. Motorn är
@@ -995,11 +995,78 @@ skickas in för körningen och sparas i resultatet.
 
 Ingen migration och ingen import körs. Riktiga OKX-körningar kräver
 importerad historik (P7, ägarens beslut per körning; ingen importerad) och
-kopplingen i P8c2 (PR #451, öppen, inte mergad).
+kopplingen i P8c2 (mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt).
 Tester: `backend/tests/test_futures_backtest.py` (handräknade LONG- och
 SHORT-affärer, funding med PAPER-tecknet, stopp och gap, take-profit,
 likvidation vid 3x, avvisade nivåer, varje vägran, P8b-avgiften och att
 motorn bara importerar ren kontraktsmatematik).
+
+### Futures-validering (P8c2)
+
+`backend/app/services/futures_research_validation.py` kopplar P8c1-motorn
+till de befintliga research-delarna; `backend/scripts/validate_futures_candidate.py`
+kör den. Ägarens beslut 2026-10-24:
+
+- **Exits:** exit-regler (ANY), stop-loss och take-profit från genomets
+  `research_entry_risk` och maximal hålltid (`research_max_hold_minutes`,
+  annars samma stilgräns som SPOT-replay: swing 4320, day 1080 minuter). En
+  strategi med `research_exit_policy` (trailing, ATR-trail, partial exit)
+  vägras (`futures_exit_policy_not_supported`); utan `research_entry_risk`
+  vägras den (`entry_risk_required`, varje futures-öppning kräver stopp), och
+  struktur-stoppet (`structure-20-atr-research-v1`, byggt på tidigare lows)
+  vägras för SHORT.
+- **Kontraktsvillkor:** läses live från OKX:s publika API (instrument och
+  positionsnivåer) när körningen startar och sparas i resultatet och i
+  checkpoint-fingeravtrycket. Kan de inte läsas vägras körningen.
+  Fundingintervallet tas från den lagrade fundinghistoriken och måste vara
+  jämnt (`funding_interval_inconsistent`); ingenting gissas.
+- **Grind:** fönstren byggs med `build_walk_forward_windows` och
+  research-inställningarna, sammanfattningen med `summarize_walk_forward`
+  och domen med den oförändrade `challenger_eligibility`. Jämförelserna går
+  genom samma motor och kostnader: håll från första testcandlen (köp och
+  håll för LONG, sälj och håll för SHORT) och SMA-trend på samma sida (20 ×
+  4 h i bascandles, bara tidigare stängningar). Resultatet märks
+  `okx:FUTURES` och LONG/SHORT och blandas aldrig med Kraken-resultat.
+  Inget skrivs till kandidaten, Challenger Registry eller Champion, och P8a
+  stoppar en futures-Champion (`promotion =
+  futures_champion_requires_owner_decision`).
+- **Start:** skriptet är torrkörning som standard: det kontrollerar
+  kandidaten, avgiften (P8b), kontraktet och den lagrade historiken och
+  skriver ut planen utan att köra något. `--apply` kör walk-forward,
+  checkpointar varje färdigt fönster och skriver ut resultatet. Mer än 90
+  dagar kräver `--long-range-approved`, ägarens beslut per körning.
+  `--leverage` 1–3 (standard 1), `--capital` per testfönster (standard 100
+  som Kraken-research; kontrakt är hela lotter, så för lite kapital syns som
+  `size_below_minimum` och ger inga affärer). Test-Robot och Research Hub
+  kopplas i en senare PR.
+
+Motorn fick i P8c2 maximal hålltid (`max_hold_minutes`, stängning vid
+första candle-stängningen på eller efter gränsen) och `require_stop_loss`,
+som bara jämförelserna stänger av; en strategi öppnar aldrig utan stopp.
+`window_metrics` ger varje fönsters rad i den form `summarize_walk_forward`
+och challenger-grinden läser.
+
+Signalerna kommer från den oförändrade regelutvärderingen
+(`evaluate_registered_strategy` över `prepare_multitimeframe_backtest`,
+exit före entry) på OKX FUTURES trade-candles; reglerna utvärderas som de är
+skrivna och sidan kommer bara från `rule_spec.direction`. Historiken läses
+bara ur `venue_historical_candles` och `venue_funding_history` med de nya
+läsarna `PostgresVenueHistoryRepository.get_candles_between` och
+`get_funding_between`; ingen tidsram syntetiseras, inget fylls i och en
+saknad tidsram vägrar (`trade_history_missing`). Checkpoints sparas i
+`research_validation_checkpoints` under ett fingeravtryck vars
+`history_source` (P7) anger OKX FUTURES, sida, hävstång, kapital, period
+och kontraktsvillkor, så det aldrig matchar en Kraken-checkpoint och ändrade
+villkor aldrig återanvänder ett fönster. Kandidatvalideringen för Kraken är
+oförändrad: en SHORT-strategi parkeras där som tidigare.
+
+Ingen migration. Ingen OKX-historik är importerad och ingen körning är
+gjord; en riktig körning kräver import (P7) och ägarens beslut.
+Tester: `backend/tests/test_futures_research_validation.py` (vägrade
+genomer, sidan från specen, LONG och SHORT genom den oförändrade grinden,
+checkpoint och återanvändning, fingeravtryck, saknad mark-candle, ojämn
+funding, för lite kapital, overifierad avgift, skriptets torrkörning och
+gränser, PostgreSQL-läsarna).
 
 ## 6. Integrationsordning
 
@@ -1018,7 +1085,7 @@ tester; inget mergas utan ägarens godkännande.
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED, mergad (PR #445), migration 110 körd och driftsatt på `fdb8f7b5` (2026-10-24)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. **IMPLEMENTED, mergad (PR #446, `e8a239f8`), driftsatt på `0163ccca` (2026-10-24)**, se "Marknadstypsfilter för läsare (P6)". | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. **IMPLEMENTED, mergad (PR #447), migration 111 körd och driftsatt på `a7810056` (2026-10-24); ingen OKX-historik importerad**, se "OKX-historik (P7)". | P2, P6 |
-| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. Delad efter ägarens beslut 2026-10-24. **P8a mergad (PR #448, `a97b58cb`), migration 112 körd, driftsatt på `a97b58cb` (2026-10-24 22:52)**, se "Börs och marknadstyp på strategier (P8a)". **P8b mergad (PR #449, `3b3c80cd`; ingen migration), driftsatt med `c5e6802f`**, se "Avgifter per börs i backtest (P8b)". **P8c1 mergad (PR #450, `c5e6802f`; ingen migration), driftsatt på `c5e6802f` (workers 2026-10-24 23:43)**, se "Futures- och SHORT-backtest (P8c1)". **P8c2** (kopplingen till candidate validation, walk-forward och checkpoints): **PR #451 öppen, inte mergad.** | P7 |
+| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. Delad efter ägarens beslut 2026-10-24. **P8a mergad (PR #448, `a97b58cb`), migration 112 körd, driftsatt på `a97b58cb` (2026-10-24 22:52)**, se "Börs och marknadstyp på strategier (P8a)". **P8b mergad (PR #449, `3b3c80cd`; ingen migration), driftsatt med `c5e6802f`**, se "Avgifter per börs i backtest (P8b)". **P8c1 mergad (PR #450, `c5e6802f`; ingen migration), driftsatt på `c5e6802f` (workers 2026-10-24 23:43)**, se "Futures- och SHORT-backtest (P8c1)". **P8c2** (kopplingen till candidate validation, walk-forward och checkpoints): **mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt**, se "Futures-validering (P8c2)". | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
 | 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; apt-fixen i `capability-repair-agent.yml` (granskning). PLANNED. ~~Verktyg för att byta och rulla tillbaka worker-releaser~~: klart, `deploy/worker_release_switch.py` (`a154e01d`), används sedan 2026-10-24. | P5 |
 | 11 | **P11** | B (+D) | Börs per agent via utökning av `agent_trading_permissions` (ingen ny tabell), per-agent-börs i colony, kassa per valuta (alternativ A). Möjliggör samtidig Kraken + OKX; aktiveras inte förrän verifierad. | P1–P3, ägarbeslut |
@@ -1154,7 +1221,7 @@ Aktuellt (2026-10-25):
   **öppet**.
 - Ny `inventory`-körning efter P3 för att bekräfta releaser, ledger och
   flaggor: **inte gjord**.
-- Granskning och merge av P8c2 (PR #451): **öppet**.
+- P8c2 (PR #451): **mergad 2026-10-25 (`24c9a47c`)**; driftsättning och en första körning (efter import) kräver ägarens beslut.
 - Beslut om OKX-historikimport (period, instrument) och om verifierade
   OKX-avgifter (`RESEARCH_OKX_SPOT_TAKER_FEE_RATE`,
   `PAPER_FUTURES_TAKER_FEE_RATE`): **öppet**, inget satt eller importerat.

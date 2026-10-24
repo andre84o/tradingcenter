@@ -343,7 +343,7 @@ Då var migration 106 och 107 installerade och migration 108 inte installerad.
 | A | Klar |
 | B | Mergad och driftsatt |
 | C | Mergad (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 körd 2026-10-24 efter ägarens godkännande. Kompletterad av P3 (gemensamt kapital), P4 (marknadsrisk på ökningar) och P5 (stop-loss/take-profit, migration 110). Driftsatt **utan anropare**: inga futures-order skapas, futures-workern har ingen systemd-enhet och alla futures-flaggor är av. |
-| D | Pågår: P6 (marknadstypsfilter), P7 (OKX-historik, migration 111), P8a (börs och marknadstyp på strategier, migration 112), P8b (avgift per börs) och P8c1 (futures-backtestmotor) är mergade och driftsatta. P8c2 (futures-validering) är PR #451, inte mergad. Ingen OKX-historik är importerad. |
+| D | Pågår: P6 (marknadstypsfilter), P7 (OKX-historik, migration 111), P8a (börs och marknadstyp på strategier, migration 112), P8b (avgift per börs) och P8c1 (futures-backtestmotor) är mergade och driftsatta. P8c2 (futures-validering) är mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt och aldrig körd. Ingen OKX-historik är importerad. |
 | E | Inte påbörjad (P9 UI-fält, P10 systemd-enhet och watchdog för futures-workern). |
 
 Branchen `claude/brave-ritchie-gheoyr` behöver inte längre granskas: Fas C
@@ -710,7 +710,7 @@ Futures-strategier promoveras aldrig automatiskt till aktiv futures-Champion.
 - P8c1 (PR #450): en ren futures-backtestmotor för LONG/SHORT. Den
   återanvänder futures PAPER-modellens kontraktsmatematik och räknar i
   priskurrencyn utan avvecklingsväxling.
-- P8c2 (PR #451, öppen): kopplar motorn till walk-forward, checkpoints och den
+- P8c2 (PR #451, (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt): kopplar motorn till walk-forward, checkpoints och den
   oförändrade challenger-grinden via ett skript med torrkörning som standard.
 - Kraken-valideringen är oförändrad; där parkeras SHORT-strategier fortfarande.
 
@@ -2003,7 +2003,7 @@ P-nummer tilldelar inte GitHub-PR-nummer eller migrationsnummer.
 | P8a | Börs och marknadstyp på strategier; ingen futures-Champion | #448 | 112 | Mergad, migration körd, driftsatt |
 | P8b | Backtestavgift per börs | #449 | — | Mergad och driftsatt |
 | P8c1 | Futures-backtestmotor LONG/SHORT | #450 | — | Mergad och driftsatt |
-| P8c2 | Futures-validering (walk-forward, checkpoints, grind) | #451 | — | Öppen, inte mergad |
+| P8c2 | Futures-validering (walk-forward, checkpoints, grind) | #451 | — | Mergad (`24c9a47c`, 2026-10-25), inte driftsatt, aldrig körd |
 
 Fas C mergades före P-ordningen (PR #424). Migration 108 kördes 2026-10-24.
 

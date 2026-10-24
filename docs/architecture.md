@@ -711,7 +711,8 @@ re-testable once short execution and a short-capable backtest adapter
 exist; that requeue is a separate, explicit change. Status 2026-10-25: the
 futures PAPER engine exists without a caller and no agent has a SHORT
 permission; the OKX futures LONG/SHORT backtest engine exists (P8c1, PR #450)
-but is not wired into candidate validation (P8c2, PR #451, not merged), so
+is used only by the manual futures validation script (P8c2, PR #451, merged
+2026-10-25, never run), not by Kraken candidate validation, so
 parked candidates stay parked (`docs/okx-futures-long-short.md`, "Phases"). **Nothing here enables
 short trading or changes PAPER/LIVE, Risk Guard, orders or activation.**
 
@@ -5237,7 +5238,7 @@ This is deliberately more useful than merely reporting "0 trades" and then chang
 
 A separate `public.historical_candles` table keeps research archives isolated from live market data.
 
-OKX history (P7, migration 111) lives in its own tables, `venue_historical_candles` (SPOT trade; FUTURES trade, mark and index candles, in the instrument's own price currency) and `venue_funding_history`, filled only by `backend/scripts/import_okx_history.py` (dry-run by default, more than 31 days only with `--long-range-approved`). `historical_candles` and every Kraken research checkpoint are unchanged: `validation_checkpoint_fingerprint` adds `market.history_source` only for a non-Kraken history. Status 2026-10-25: migration 111 is applied, but no OKX history has been imported. The P8c1 futures backtest engine (`app/services/futures_backtest.py`, PR #450) reads no database itself; wiring OKX history into candidate validation, walk-forward and checkpoints is P8c2 (PR #451, open, not merged), so no research path reads these tables yet. Contract: `docs/multi-venue-inventory.md`, "OKX-historik (P7)".
+OKX history (P7, migration 111) lives in its own tables, `venue_historical_candles` (SPOT trade; FUTURES trade, mark and index candles, in the instrument's own price currency) and `venue_funding_history`, filled only by `backend/scripts/import_okx_history.py` (dry-run by default, more than 31 days only with `--long-range-approved`). `historical_candles` and every Kraken research checkpoint are unchanged: `validation_checkpoint_fingerprint` adds `market.history_source` only for a non-Kraken history. Status 2026-10-25: migration 111 is applied, but no OKX history has been imported. The P8c1 futures backtest engine (`app/services/futures_backtest.py`, PR #450) reads no database itself; only the manual futures validation script of P8c2 (`backend/scripts/validate_futures_candidate.py`, PR #451, merged 2026-10-25, not deployed, never run) reads these tables; Kraken candidate validation does not. Contract: `docs/multi-venue-inventory.md`, "OKX-historik (P7)".
 
 Current Kraken coverage:
 

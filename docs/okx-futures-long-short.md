@@ -8,7 +8,7 @@ P7 OKX history tables and import script (PR #447, migration 111), P8a
 strategy venue identity and the futures-Champion guard (PR #448, migration
 112), P8b backtest fee per venue (PR #449) and P8c1 futures backtest engine
 (PR #450) are merged and deployed; P8c2 (futures validation, PR #451) is
-open and not merged. Phase E (UI, P9; futures worker systemd unit, P10) is
+merged (`24c9a47c`, 2026-10-25) but not deployed or run. Phase E (UI, P9; futures worker systemd unit, P10) is
 not done.
 
 Migrations on the VPS, all with `--apply-explicit …
@@ -969,8 +969,8 @@ stop-loss, take-profit and liquidation on mark candles, loses the isolated
 margin on liquidation and reports in the price currency without settlement
 FX (`assumptions.settlement_fx = not_applied`; the X-Perps settlement is
 USDC, which is not USD). The engine reads no database; wiring it into
-candidate validation, walk-forward and checkpoints is P8c2 (PR #451, not
-merged), and no OKX history has been imported (P7 import is the owner's
+candidate validation, walk-forward and checkpoints is P8c2 (PR #451,
+merged 2026-10-25, a manual script, not deployed or run), and no OKX history has been imported (P7 import is the owner's
 decision per run), so no real OKX futures backtest has run.
 
 Since P8a (migration 112) every strategy version carries a venue and market
