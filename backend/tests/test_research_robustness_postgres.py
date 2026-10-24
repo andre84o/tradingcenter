@@ -27,7 +27,12 @@ from app.services.walk_forward import summarize_walk_forward
 from tests.robustness_fixtures import START, walk_forward
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
-pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
+# Shares the session-cached walk_forward() backtests with the other
+# robustness modules; keep them on one pytest-xdist worker (--dist loadgroup).
+pytestmark = [
+    pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set"),
+    pytest.mark.xdist_group("robustness_walk_forward"),
+]
 EXCHANGE = "robustness-test"
 GUARDED_TABLES = ("trades", "risk_evaluations", "execution_orders", "paper_strategy_activations",
                   "agent_strategy_assignments", "challengers")

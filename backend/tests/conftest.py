@@ -1,4 +1,42 @@
+import os
+
 import pytest
+
+
+def pytest_configure(config):
+    """Give each pytest-xdist worker its own copy of the migrated test DB.
+
+    Test modules read ``TEST_DATABASE_URL`` at import time, which happens
+    after this hook, so pointing the variable at a per-worker clone keeps
+    the database-backed modules isolated from each other when ``pytest -n``
+    runs them in parallel. Without xdist (or without a test database) this
+    does nothing and the suite runs against ``TEST_DATABASE_URL`` as before.
+    """
+
+    worker = getattr(config, "workerinput", {}).get("workerid")
+    url = os.getenv("TEST_DATABASE_URL")
+    if not worker or not url:
+        return
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    template = conninfo_to_dict(url)["dbname"]
+    clone = f"{template}_{worker}"
+    with psycopg.connect(
+        make_conninfo(url, dbname="postgres"), autocommit=True
+    ) as conn:
+        conn.execute(
+            sql.SQL("drop database if exists {} with (force)").format(
+                sql.Identifier(clone)
+            )
+        )
+        conn.execute(
+            sql.SQL("create database {} template {}").format(
+                sql.Identifier(clone), sql.Identifier(template)
+            )
+        )
+    os.environ["TEST_DATABASE_URL"] = make_conninfo(url, dbname=clone)
 
 
 @pytest.fixture(autouse=True)

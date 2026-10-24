@@ -76,4 +76,7 @@ jobs:
         env:
           TEST_DATABASE_URL: >-
             postgresql://tradingcenter:tradingcenter@127.0.0.1:5432/tradingcenter
-        run: pytest -q
+        # One xdist worker per CPU; tests/conftest.py gives each worker its
+        # own clone of the migrated database. loadgroup keeps modules that
+        # share a cached backtest fixture (xdist_group) on one worker.
+        run: pytest -q -n auto --dist loadgroup

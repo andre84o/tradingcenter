@@ -32,6 +32,10 @@ from app.services.strategy_lab_learning import analyze_entry
 from app.services.strategy_lab_proposals import learning_view
 from tests.robustness_fixtures import walk_forward
 
+# Shares the session-cached walk_forward() backtests with the other
+# robustness modules; keep them on one pytest-xdist worker (--dist loadgroup).
+pytestmark = pytest.mark.xdist_group("robustness_walk_forward")
+
 ROOT = Path(__file__).resolve().parents[1]
 BTC = UUID("11111111-1111-4111-8111-111111111111")
 ETH = UUID("22222222-2222-4222-8222-222222222222")

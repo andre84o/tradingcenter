@@ -37,9 +37,9 @@ def test_invalid_values_fail_closed(value):
         )
 
 
-def _run(genome: dict, mode=BacktestMode.RESEARCH) -> dict:
+def _run(genome: dict, mode=BacktestMode.RESEARCH, candles: int = 1200) -> dict:
     return run_multitimeframe_backtest(
-        candle_sets={15: _candles(15, 1200)},
+        candle_sets={15: _candles(15, candles)},
         genome=genome,
         symbol="BTC/USD",
         base_interval_minutes=15,
@@ -88,8 +88,10 @@ def test_field_is_rejected_outside_research_mode():
         "take_profit_rr": 2.0,
         "research_max_hold_minutes": 43200,
     }
+    # The refusal does not depend on the series length; a short series
+    # keeps the test from replaying 1200 candles first.
     with pytest.raises(ValueError, match="research_max_hold_minutes"):
-        _run(genome, mode=BacktestMode.FAITHFUL)
+        _run(genome, mode=BacktestMode.FAITHFUL, candles=200)
 
 
 def test_checkpoint_identity_and_validation_cover_the_field():

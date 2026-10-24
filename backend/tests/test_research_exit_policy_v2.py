@@ -453,9 +453,9 @@ def _plain_research_genome(**extra):
     return genome
 
 
-def _run_plain(genome):
+def _run_plain(genome, candles=1200):
     return run_multitimeframe_backtest(
-        candle_sets={15: _wave(1200)}, genome=genome, symbol="BTC/USD", base_interval_minutes=15,
+        candle_sets={15: _wave(candles)}, genome=genome, symbol="BTC/USD", base_interval_minutes=15,
         initial_capital_usd=Decimal("100"), fee_bps=Decimal("10"), slippage_bps=Decimal("5"),
         mode=BacktestMode.RESEARCH, evaluation_interval_minutes=15, history_candles=120, min_candles=40,
     )
@@ -478,5 +478,7 @@ def test_research_max_hold_overrides_the_style_hold():
 
 @pytest.mark.parametrize("value", [0, -5, 1.5, "60", True])
 def test_research_max_hold_fails_closed(value):
+    # The refusal does not depend on the series length; a short series
+    # keeps each case from replaying 1200 candles first.
     with pytest.raises(ValueError, match="research_max_hold_minutes"):
-        _run_plain(_plain_research_genome(research_max_hold_minutes=value))
+        _run_plain(_plain_research_genome(research_max_hold_minutes=value), candles=200)
