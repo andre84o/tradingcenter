@@ -391,3 +391,4 @@ export function archiveSuggested(s: Pick<LabStrategy, "archive" | "reusability" 
   if (s.reusability.status === "not_eligible") return true;
   return hubOutcomes(s).some((b) => hubOutcomeTone(b.classification) === "neg");
 }
+

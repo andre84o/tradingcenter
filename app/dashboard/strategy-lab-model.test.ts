@@ -205,3 +205,4 @@ test("archiveSuggested: red strategies (not eligible or a red Hub result) that m
   assert.equal(archiveSuggested(s("not_eligible", [], { archived: true, allowed: false, reason: "already_archived" })), false);
   assert.equal(strategiesPath(0, false, 20, true), "/v1/research/strategies?limit=20&offset=0&archived=true");
 });
+

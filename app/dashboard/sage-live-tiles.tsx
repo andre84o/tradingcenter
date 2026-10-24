@@ -54,7 +54,7 @@ import {
   type LabRun,
   type LabStrategy,
 } from "./strategy-lab-model";
-import { openInResearchHub } from "./research-hub-model";
+import { TEST_FINISHED_EVENT, openInResearchHub } from "./research-hub-model";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
@@ -1633,6 +1633,15 @@ export function StrategyLabTile({
       force,
     );
   });
+  // No polling: re-read when the Research Hub sees a test finish, so its
+  // new figures, graph and outcome show up then.
+  const reloadStrategies = useRef(strategies.reload);
+  reloadStrategies.current = strategies.reload;
+  useEffect(() => {
+    const reload = () => reloadStrategies.current();
+    window.addEventListener(TEST_FINISHED_EVENT, reload);
+    return () => window.removeEventListener(TEST_FINISHED_EVENT, reload);
+  }, []);
   const archiveToken = useToken();
   const [archiveDialog, askArchive] = useDialog();
   const [archiveMessage, setArchiveMessage] = useState<string | null>(null);

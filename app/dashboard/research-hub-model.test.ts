@@ -42,6 +42,10 @@ import {
   failedCard,
   visibleCards,
   archiveLineagePath,
+  activeJobIds,
+  someJobFinished,
+  startStatus,
+  testActive,
 } from "./research-hub-model.ts";
 
 test("profileStrategyNames: the queue's human names per profile key, once each", () => {
@@ -458,7 +462,9 @@ test("profileTests: the original BTC/ETH test per profile for the Strategi picke
   assert.equal(bothTested([{ symbol: "BTC/USD", state: "completed", classification: "passed" },
     { symbol: "ETH/USD", state: "running", classification: "incomplete" }]), false);
   assert.deepEqual(tests.map(testTone), ["pos", "warn"]);
-  assert.equal(testTone({ symbol: "BTC/USD", state: "running", classification: null }), "neutral");
+  // A waiting or running test is yellow, so it is not started again by mistake.
+  assert.equal(testTone({ symbol: "BTC/USD", state: "running", classification: null }), "warn");
+  assert.equal(testTone({ symbol: "BTC/USD", state: "failed", classification: null }), "neg");
 });
 
 
@@ -491,4 +497,33 @@ test("archived Research Hub cards: hidden by default, failed ones offered for ar
   assert.equal(failedCard(card("completed", "blocked")), true);
   assert.equal(failedCard(card("completed", "insufficient_trades")), false);
   assert.equal(archiveLineagePath("mf a/b"), "/v1/research/queue/lineages/mf%20a%2Fb/archive");
+});
+
+
+test("someJobFinished: Strategy Lab reloads when a waiting or running job finished", () => {
+  const before = activeJobIds([
+    { id: "a", status: "running" }, { id: "b", status: "pending" }, { id: "c", status: "completed" },
+  ]);
+  assert.deepEqual([...before].sort(), ["a", "b"]);
+  assert.equal(someJobFinished(before, activeJobIds([{ id: "a", status: "running" }, { id: "b", status: "running" }])), false);
+  assert.equal(someJobFinished(before, activeJobIds([{ id: "a", status: "completed" }, { id: "b", status: "running" }])), true);
+  // A job removed from the queue counts as gone, too.
+  assert.equal(someJobFinished(before, activeJobIds([{ id: "b", status: "pending" }])), true);
+  assert.equal(someJobFinished(new Set(), activeJobIds([{ id: "x", status: "running" }])), false);
+});
+
+
+test("startStatus: Starta test is disabled once BTC and ETH are already started", () => {
+  const t = (symbol: string, state: string) => ({ symbol, state, classification: null });
+  const symbols = ["BTC/USD", "ETH/USD"];
+  assert.equal(startStatus([], symbols).state, "ready");
+  assert.deepEqual(startStatus([t("BTC/USD", "pending")], symbols), {
+    state: "partial", started: ["BTC/USD"], remaining: ["ETH/USD"],
+  });
+  assert.equal(startStatus([t("BTC/USD", "running"), t("ETH/USD", "completed")], symbols).state, "started");
+  // A failed test may be queued again.
+  assert.equal(startStatus([t("BTC/USD", "failed"), t("ETH/USD", "completed")], symbols).state, "partial");
+  assert.equal(testActive(t("BTC/USD", "in_progress")), true);
+  assert.equal(testActive(t("BTC/USD", "completed")), false);
+  assert.equal(testActive(t("BTC/USD", "failed")), false);
 });
