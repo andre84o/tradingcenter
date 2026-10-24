@@ -32,6 +32,14 @@ at the 5 USD minimum notional, so Risk Guard may reject entries with
 `risk_policy_below_min_notional` until a validated generation raises
 `entry_cash_pct`.
 
+Observed 2026-10-24 (read-only database check on the VPS): she has not
+traded at all since activation. Her BUY attempts were rejected 150 times
+with `risk_policy_below_min_notional` (last 2026-10-23 16:14 CEST), and
+her latest decisions are HOLD below her own `entry_threshold` 0.48 (BTC
+0.341, ETH 0.028). Raising her size is a separate decision on the fixed
+policy or a validated generation, not something to change in Risk Guard
+to make her trade.
+
 Agent #1 (`conservative-day`, G0) is the first PAPER agent that decides,
 learns and develops her own strategy. It is a bounded experiment with one
 agent; agents #2–#5, LIVE and Research Replay of the seed lineages are
