@@ -1735,7 +1735,7 @@ class PostgresAgentAdvisorRepository:
               where decision_id = ap.decision_id
                 and agent_id = ap.agent_id
                 and side = 'buy' and execution_mode = 'paper'
-                and simulated = true
+                and simulated = true and market_type = 'SPOT'
             ) o
             cross join lateral (
               select count(*)::int as fill_count
@@ -1745,6 +1745,7 @@ class PostgresAgentAdvisorRepository:
                 and eo.agent_id = ap.agent_id
                 and eo.side = 'buy' and eo.execution_mode = 'paper'
                 and eo.simulated = true and ef.side = 'buy'
+                and eo.market_type = 'SPOT' and ef.market_type = 'SPOT'
             ) f
             group by ap.agent_id, ap.genome_fingerprint, ap.strategy_version_id
             """,

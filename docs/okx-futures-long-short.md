@@ -525,6 +525,17 @@ These intentionally still count futures rows:
 | `paper_activation` open-position counts (activation and revocation) | Same: any open position blocks. |
 | `apply_fill` SPOT close (`delete ... where agent_id and symbol`) | Unfiltered but cannot match: futures symbols contain `:`. |
 
+### Readers of `trades`, `position_episodes` and `execution_fills` (P6)
+
+Every reader of these tables in `app/` and `scripts/` now either filters
+`market_type = 'SPOT'` (learning, replay, the dashboard's trade list, the
+advisor's execution view, Agent #1's entry count, the analysis scripts) or
+is market-neutral on purpose (one decision's provenance, one order's fills,
+trades by id from SPOT-only learning outcomes, the per-agent cooldown).
+`backend/tests/test_market_type_readers.py` enforces it for every new
+reader. Full list: `docs/multi-venue-inventory.md`, "Marknadstypsfilter för
+läsare (P6)".
+
 ### Currency
 
 - Prices stay in the instrument's `price_currency`; PnL, fees, funding and

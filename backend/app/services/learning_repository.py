@@ -251,6 +251,9 @@ class PostgresLearningRepository:
                           from public.trades
                          where execution_mode = 'paper'
                            and simulated = true
+                           -- P6: SPOT learning assumes a buy opens; futures
+                           -- learning is phase D.
+                           and market_type = 'SPOT'
                          order by agent_id, symbol,
                                   created_at, id
                         """
@@ -1382,6 +1385,7 @@ class PostgresLearningRepository:
                             on r.decision_id = t.decision_id
                          where t.id = any(%s::uuid[])
                            and t.side = 'buy'
+                           and t.market_type = 'SPOT'
                          order by
                             array_position(
                                 %s::uuid[],

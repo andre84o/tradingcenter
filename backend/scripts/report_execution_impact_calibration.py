@@ -99,6 +99,9 @@ async def _load_samples(
                 ) okx on true
                 where eo.execution_mode = 'paper'
                   and eo.simulated is true
+                  -- P6: a SPOT book calibration; futures fills are priced
+                  -- from the OKX futures book.
+                  and ef.market_type = 'SPOT'
                 order by ef.filled_at desc, ef.id desc
                 limit %s
                 """,

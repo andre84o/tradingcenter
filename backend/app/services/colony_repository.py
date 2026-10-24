@@ -334,6 +334,8 @@ class SupabaseColonyRepository:
                     "gross_notional_usd,opened_at"
                 ),
                 "execution_mode": "eq.paper",
+                # P6: replay assumes SPOT (a buy opens).
+                "market_type": "eq.SPOT",
                 "opened_at": f"lte.{end_at.isoformat()}",
                 "order": "opened_at.asc,created_at.asc",
                 "limit": str(limit),
