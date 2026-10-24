@@ -31,10 +31,12 @@ _spec.loader.exec_module(step5b)
 SPEC_VERSION = "multi-factor-trend-candidates-v1"
 FOUR_HOUR_SPEC_VERSION = "multi-factor-trend-candidates-v2"
 ISOLATED_SPEC_VERSION = "multi-factor-trend-candidates-v3"
+V1_1_SPEC_VERSION = "multi-factor-trend-candidates-v4"
 SPEC_VERSIONS = {
     SPEC_VERSION: {"frozen": True},
     FOUR_HOUR_SPEC_VERSION: {"frozen": True},
     ISOLATED_SPEC_VERSION: {"frozen": True},
+    V1_1_SPEC_VERSION: {"frozen": True},
 }
 RISK_LINEAGE = "macro-swing"
 SIGNAL_INTERVAL = 60
@@ -145,6 +147,8 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         return [_build_a_4h_candidate()]
     if spec_version == ISOLATED_SPEC_VERSION:
         return _build_a_4h_isolated_candidates()
+    if spec_version == V1_1_SPEC_VERSION:
+        return [_build_v1_1_4h_candidate()]
     seed = step5b._seed_genome(RISK_LINEAGE)
     risk = {key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed}
     risk.update(RISK_OVERRIDES)
@@ -445,6 +449,190 @@ def _build_a_4h_isolated_candidates() -> list[dict[str, Any]]:
     return result
 
 
+# multi_factor_trend_v1.1_4h: a separately frozen, operator-specified
+# successor of the 4h A (v2) aimed at more trades. Unlike v3 it changes
+# several mechanisms at once, so it is compared with v2 as a whole
+# strategy, never as evidence about any single change.
+V1_1_STRATEGY = "multi_factor_trend_v1.1_4h"
+V1_1_HYPOTHESIS_ID = "multi-factor-trend-v1-1-4h-operator-2026-10-24"
+
+
+def _v1_1_history_gate(
+    feature_key: str,
+    expression: dict[str, Any],
+    primitives: list[str],
+    rationale: str,
+) -> dict[str, Any]:
+    gate = _history_gate(feature_key, expression, primitives, rationale)
+    gate["history_spec"]["parameter_provenance"]["hypothesis_id"] = V1_1_HYPOTHESIS_ID
+    return gate
+
+
+def _close_not_below_ema50(bars: int) -> dict[str, Any]:
+    def side(lag: int) -> dict[str, Any]:
+        if lag == 0:
+            return {"op": "gte", "args": [{"field": "close"}, {"feature": "ema_50"}]}
+        return {
+            "op": "gte",
+            "args": [
+                {"lag": {"field": "close", "bars": lag}},
+                {"lag": {"feature": "ema_50", "bars": lag}},
+            ],
+        }
+
+    return {"op": "and", "args": [side(lag) for lag in range(bars)]}
+
+
+def _build_v1_1_4h_candidate() -> dict[str, Any]:
+    """multi_factor_trend_v1.1_4h, built on a copy of the unchanged 4h A.
+
+    Risk sizing, cost model, markets and LONG-only research authority come
+    from v2 unchanged; entry gates, the stop and every exit are this
+    version's own. The research quality score (0-100) is not an execution
+    gate: every hard rule decides, and replay records each rejection.
+    """
+    candidate = deepcopy(_build_a_4h_candidate())
+    genome = candidate["genome"]
+    rules = genome["rule_spec"]
+    candidate["label"] = "V11"
+    candidate["lineage"] = "multi-factor-trend-v1-1-4h"
+    candidate["title"] = "Multi-factor trend v1.1: trend / ADX / volume / regime (4h)"
+    genome["lineage"] = candidate["lineage"]
+
+    adapters_4h = rules["feature_adapters"]
+    di = adapters()["mft_plus_di_dominant_60"]
+    di["feature_key"] = "mft_plus_di_dominant_240"
+    adapters_4h["mft_plus_di_dominant_240"] = di
+    adx_key = "mft_adx_14_rising_2_240"
+    adapters_4h[adx_key] = _v1_1_history_gate(
+        adx_key,
+        {
+            "op": "gt",
+            "args": [
+                {"feature": "adx_14"},
+                {"lag": {"feature": "adx_14", "bars": 2}},
+            ],
+        },
+        ["adx_14"],
+        "4h ADX(14) must be higher than two closed 4h bars earlier",
+    )
+    ema50_key = "mft_close_not_below_ema50_3_240"
+    adapters_4h[ema50_key] = _v1_1_history_gate(
+        ema50_key,
+        _close_not_below_ema50(3),
+        ["candle_close", "ema_50"],
+        "No close below its bar's EMA50 on the last three closed 4h bars",
+    )
+    health_key = "mft_two_closes_below_ema20_240"
+    adapters_4h[health_key] = _v1_1_history_gate(
+        health_key,
+        {
+            "op": "and",
+            "args": [
+                {"op": "lt", "args": [{"field": "close"}, {"feature": "ema_20"}]},
+                {
+                    "op": "lt",
+                    "args": [
+                        {"lag": {"field": "close", "bars": 1}},
+                        {"lag": {"feature": "ema_20", "bars": 1}},
+                    ],
+                },
+            ],
+        },
+        ["candle_close", "ema_20"],
+        "Exit on two consecutive CLOSED 4h closes below each bar's EMA20",
+    )
+    rules["entry_rules"] = [
+        # First rule determines the signal timeframe in the Test-Robot.
+        _rule(REGIME_INTERVAL, "rsi_14", "gt", 40),
+        _rule(REGIME_INTERVAL, "rsi_14", "lt", 70),
+        _rule(REGIME_INTERVAL, "mft_ema_bullish_240", "eq", True),
+        _rule(REGIME_INTERVAL, "adx_14", "gt", 18),
+        _rule(REGIME_INTERVAL, "mft_plus_di_dominant_240", "eq", True),
+        _rule(REGIME_INTERVAL, adx_key, "eq", True),
+        _rule(REGIME_INTERVAL, "volume_ratio_20", "gte", 1.25),
+        _rule(REGIME_INTERVAL, "nearest_resistance_distance_atr", "gte", 2.2),
+        _rule(REGIME_INTERVAL, "choppiness_14", "lt", 61.8),
+        _rule(REGIME_INTERVAL, ema50_key, "eq", True),
+    ]
+    rules["exit_rules"] = [_rule(REGIME_INTERVAL, health_key, "eq", True)]
+
+    # Initial stop: the 20-bar closed low minus 0.35 ATR, tightened to
+    # entry - 2.30 ATR when farther away; closer than 1.10 ATR rejects.
+    genome["research_entry_risk"] = {
+        "policy_version": "structure-20-atr-research-v1",
+        "atr_timeframe_minutes": REGIME_INTERVAL,
+        "reference": "low_20",
+        "buffer_atr_multiple": 0.35,
+        "min_distance_atr": 1.10,
+        "max_distance_atr": 2.30,
+        "cap_distance_atr": 2.30,
+        "take_profit_rr": None,
+    }
+    # 45% out at +1.4R, rest's stop to +0.2R, then a 2.0 ATR trail from the
+    # highest high, active from the same +1.4R as the scale-out.
+    genome["research_exit_policy"] = {
+        "policy_version": "research-exit-policy-v2",
+        "partial_exit": {"trigger_r": 1.4, "fraction": 0.45},
+        "breakeven": {"trigger_r": 1.4, "offset_r": 0.2},
+        "atr_trail": {
+            "atr_multiple": 2.0,
+            "atr_timeframe": REGIME_INTERVAL,
+            "activation_r": 1.4,
+        },
+    }
+    genome["research_max_hold_minutes"] = 30 * REGIME_INTERVAL
+
+    provenance = candidate["evidence"]["provenance"]
+    provenance["spec_version"] = V1_1_SPEC_VERSION
+    provenance["strategy"] = V1_1_STRATEGY
+    provenance["hypothesis_id"] = V1_1_HYPOTHESIS_ID
+    provenance["hypothesis_source"] = (
+        "Operator-specified successor of the 4h Multi-factor A, written after "
+        "its 2020-2026 results (including the holdout) were seen; exploratory"
+    )
+    provenance["variant"] = "V11"
+    provenance["derived_from"] = {
+        "lineage": "multi-factor-trend-a-4h",
+        "spec_version": FOUR_HOUR_SPEC_VERSION,
+    }
+    provenance["known_simplifications"] = {
+        "market": "Kraken spot LONG only; BTC/USD and ETH/USD",
+        "indicator_timeframes": (
+            "4h RSI(14), EMA20/50, ADX(14), DI(14), volume/SMA20, "
+            "Choppiness(14), confirmed pivot resistance"
+        ),
+        "resistance": "point-in-time confirmed nearest pivot; missing level rejects",
+        "swing_low": "lowest low of the last 20 closed 4h candles (low_20)",
+        "score": "research quality score not implemented; not an execution gate",
+        "exit": (
+            "structure stop capped at 2.3 x 4h ATR (min 1.1) / 45% at +1.4R, "
+            "stop +0.2R / 2.0 x 4h ATR trail from +1.4R / 2 closes < EMA20 / 30 bars"
+        ),
+    }
+    candidate["hypothesis"]["statement"] = (
+        "Looser 4h trend gates with ADX, volume, choppiness and EMA50 regime "
+        "filters, a capped structure stop and a scale-out exit may give more "
+        "trades than the 4h Multi-factor A without a large drawdown"
+    )
+    candidate["hypothesis"]["uncertainties"].extend([
+        "Historical 2025-26 holdout was already viewed; development blocks only",
+        "Several mechanisms change at once; no single change is identified",
+    ])
+    fingerprint = canonical_fingerprint({
+        "spec_version": V1_1_SPEC_VERSION,
+        "genome": genome,
+        "provenance": provenance,
+    })
+    candidate["fingerprint"] = fingerprint
+    candidate["id"] = uuid5(
+        NAMESPACE_URL, "tradingcenter:multi-factor-trend:" + fingerprint
+    )
+    candidate["evidence"]["manual_design_fingerprint"] = fingerprint
+    candidate["evidence"]["design_version"] = V1_1_SPEC_VERSION
+    return candidate
+
+
 COMMANDS = {
     name: step5b.COMMANDS[name]
     for name in ("plan", "create", "validate", "persist", "diagnose", "report")
@@ -452,7 +640,7 @@ COMMANDS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h), A (4h) and isolated 4h tests; no PAPER/LIVE rights")
+    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h), A (4h), isolated 4h tests and v1.1 (4h); no PAPER/LIVE rights")
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--only", help="Candidate label A, B or C")
     parser.add_argument("--candidate", help="Diagnostic candidate label")
@@ -464,7 +652,7 @@ def main() -> None:
     parser.add_argument("--output")
     parser.add_argument("--diagnosis-file")
     parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--spec", choices=("v1", "v2", "v3"), default="v1")
+    parser.add_argument("--spec", choices=("v1", "v2", "v3", "v4"), default="v1")
     args = parser.parse_args()
 
     spec_version = f"multi-factor-trend-candidates-{args.spec}"

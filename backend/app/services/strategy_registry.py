@@ -350,7 +350,7 @@ _ENTRY_RISK_KEYS = frozenset(
 _STRUCTURE_ENTRY_RISK_KEYS = frozenset({
     "policy_version", "atr_timeframe_minutes", "reference",
     "buffer_atr_multiple", "min_distance_atr", "max_distance_atr",
-    "take_profit_rr",
+    "take_profit_rr", "cap_distance_atr",
 })
 
 
@@ -608,6 +608,14 @@ def normalize_research_entry_risk(
         upper = _finite_decimal(spec.get("max_distance_atr"), "max_distance_atr")
         if buffer < ZERO or lower <= ZERO or upper < lower:
             raise ValueError("research_entry_risk.invalid_structure_atr_distance")
+        # Optional cap: a structure stop farther than cap_distance_atr is
+        # tightened to exactly that distance instead of rejected. Absent
+        # (every pre-existing spec), the bounds reject as before.
+        cap = spec.get("cap_distance_atr")
+        if cap is not None:
+            cap = _finite_decimal(cap, "cap_distance_atr")
+            if not lower <= cap <= upper:
+                raise ValueError("research_entry_risk.invalid_structure_atr_cap")
         take_profit_rr = spec.get("take_profit_rr")
         if take_profit_rr is not None:
             take_profit_rr = _finite_decimal(
@@ -623,6 +631,7 @@ def normalize_research_entry_risk(
             "min_distance_atr": str(lower),
             "max_distance_atr": str(upper),
             "take_profit_rr": None if take_profit_rr is None else str(take_profit_rr),
+            **({} if cap is None else {"cap_distance_atr": str(cap)}),
         }
 
     unknown = set(spec) - _ENTRY_RISK_KEYS

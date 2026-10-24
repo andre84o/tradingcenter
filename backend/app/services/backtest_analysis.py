@@ -1877,6 +1877,7 @@ def build_structure_20_atr_entry_risk_plan(
     min_distance_atr: Decimal,
     max_distance_atr: Decimal,
     take_profit_rr: Decimal | None,
+    cap_distance_atr: Decimal | None = None,
 ) -> EntryRiskPlan:
     """Research-only structure stop, on a closed 20-bar range.
 
@@ -1885,6 +1886,9 @@ def build_structure_20_atr_entry_risk_plan(
     highest high of the 20 / 10 closed candles before the latest one, from
     the replay's feature history (the breakout level). Missing references,
     invalid long stops or out-of-range ATR distances reject the entry.
+    With ``cap_distance_atr`` a structure stop farther away than that is
+    raised to entry - cap x ATR (the tighter of the two) before the range
+    check; a stop closer than ``min_distance_atr`` still rejects.
     """
     if reference not in {"high_20", "low_20", *_PRIOR_HIGH_REFERENCES}:
         raise ValueError("invalid structure reference")
@@ -1892,6 +1896,10 @@ def build_structure_20_atr_entry_risk_plan(
         raise ValueError("invalid structure parameters")
     if min_distance_atr <= ZERO or max_distance_atr < min_distance_atr:
         raise ValueError("invalid structure ATR range")
+    if cap_distance_atr is not None and not (
+        min_distance_atr <= cap_distance_atr <= max_distance_atr
+    ):
+        raise ValueError("invalid structure ATR cap")
 
     def plan(context: dict[str, Any]) -> dict[str, Any]:
         price = _optional_decimal(context.get("price"))
@@ -1917,6 +1925,10 @@ def build_structure_20_atr_entry_risk_plan(
         ):
             return {"approved": False, "reason": "missing_structure_atr_reference"}
         stop = boundary - buffer_atr_multiple * atr
+        capped = False
+        if cap_distance_atr is not None and price - stop > cap_distance_atr * atr:
+            stop = price - cap_distance_atr * atr
+            capped = True
         risk = price - stop
         if stop <= ZERO or risk <= ZERO or risk >= price:
             return {"approved": False, "reason": "invalid_long_structure_stop"}
@@ -1938,6 +1950,10 @@ def build_structure_20_atr_entry_risk_plan(
             "structure_reference": reference,
             "structure_reference_price_usd": boundary,
             "structure_stop_distance_atr": distance,
+            **(
+                {"structure_stop_capped": capped}
+                if cap_distance_atr is not None else {}
+            ),
         }
 
     return plan
@@ -1960,6 +1976,10 @@ def build_research_entry_risk_plan(
             max_distance_atr=Decimal(normalized["max_distance_atr"]),
             take_profit_rr=(
                 None if take_profit_rr is None else Decimal(take_profit_rr)
+            ),
+            cap_distance_atr=(
+                None if normalized.get("cap_distance_atr") is None
+                else Decimal(normalized["cap_distance_atr"])
             ),
         )
     return build_atr_entry_risk_plan(

@@ -1735,6 +1735,9 @@ def _entry_risk_rejection_detail(
     buffer = finite_decimal(spec.get("buffer_atr_multiple"))
     if boundary is not None and atr is not None and atr > ZERO and buffer is not None:
         stop = boundary - buffer * atr
+        cap = finite_decimal(spec.get("cap_distance_atr"))
+        if cap is not None and price - stop > cap * atr:
+            stop = price - cap * atr
         detail["stop_distance_atr"] = str((price - stop) / atr)
     return detail
 
