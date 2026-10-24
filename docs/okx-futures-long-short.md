@@ -6,8 +6,13 @@ execution engine) is merged to `main` (PR #424, merge commit `0f0ec8b7`,
 `107_futures_market_type_and_trading_permissions.sql` is applied on the VPS
 (verified by the read-only inventory run 39838169618, 2026-10-22); migration
 `108_futures_paper_execution.sql` has not been applied and needs the owner's
-separate approval. No VPS service runs phase C code yet (the trading services
-run `b1bca989`). Verified VPS state: `docs/multi-venue-inventory.md`.** Nothing in
+separate approval. Since 2026-10-22 22:06 UTC the API, colony and
+realtime-execution run `2f581d58` (after PR #429), which contains the phase C
+code: its SPOT-side changes (free cash, SPOT filters, `apply_fill` against the
+locked cash) are in production, the futures engine has no caller and no
+futures rows exist. This was reported by the VPS session that moved them and
+is not yet confirmed by an `inventory` run; the inventory run 39838169618
+still shows `b1bca989`. Verified VPS state: `docs/multi-venue-inventory.md`.** Nothing in
 this document enables futures trading: every futures flag is off by default,
 no agent has a futures permission, agent decisions cannot produce a futures
 order, no systemd unit runs the futures worker, and LIVE stays locked.
@@ -75,14 +80,23 @@ Consequences:
   the views disagree on contract terms or the account view is missing. The
   USD PAPER ledger must value USDC through a fail-closed USDC/USD rate, never
   1:1 (`docs/multi-venue-inventory.md`, "Valutaväxling (USDC/USD)").
-- **Not yet wired into the phase C engine.**
-  `futures_paper_market_data.OKXFuturesMarketDataProvider` builds terms from
-  the public instrument list, which reports `USD`. The safe setting is
-  therefore `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES=USDC`: the public `USD`
-  is then not verified and `contract_model_blockers` blocks every futures
-  add, so nothing can be booked in USD 1:1. Switching the provider to the
-  account view is required before futures activation (with the USDC/USD
-  aggregation decision, P2/P11).
+- **Wired into the phase C engine.**
+  `futures_paper_market_data.OKXFuturesMarketDataProvider` prices with the
+  account view when `OKX_FUTURES_ACCOUNT_READ_ENABLED` (the worker builds the
+  read-only account client), and `PAPER_FUTURES_EXECUTION_ENABLED` requires
+  that flag. Every OPEN/INCREASE is blocked by a contract blocker when the
+  account view is missing (`account_instrument_view_missing`) or unreachable
+  (`account_instrument_unavailable:<code>`), when it disagrees with the
+  public contract terms (`contract_terms_disagree:<field>`), when its fee
+  group is missing (`fee_group_missing`) or its rates cannot be read
+  (`account_fee_unavailable:<code>`), or when
+  `PAPER_FUTURES_MAKER_FEE_RATE` / `PAPER_FUTURES_TAKER_FEE_RATE` differ from
+  the account's fee group (`fee_rates_differ_from_account`). Reduces, closes,
+  funding and liquidation are never blocked by these. Set
+  `OKX_FUTURES_VERIFIED_SETTLE_CURRENCIES=USDC`; the public `USD` is then
+  never a verified settlement. Aggregating USDC into the USD capital base
+  keeps the USDC/USD source decision of `docs/multi-venue-inventory.md`
+  (P2/P11).
 - Funding exists and must be simulated: `OKX_FUTURES_FUNDING_MODEL=periodic`
   is the matching setting.
 - Fees: the account's fee group 7 gives maker 2 bps and taker 5 bps
@@ -711,7 +725,9 @@ has a stable code from `RejectCode`.
 `python -m app.workers.futures_paper` (from `backend/`). Requires
 `DATABASE_BACKEND=postgres` and `OKX_FUTURES_MARKET_DATA_ENABLED=true` (which
 itself requires PAPER, `EXCHANGE_PROVIDER=paper` and LIVE off). Each cycle
-(15 s pause between cycles) it records an OKX public instrument and market snapshot per
+(15 s pause between cycles) it records an OKX instrument snapshot (the
+account view when `OKX_FUTURES_ACCOUNT_READ_ENABLED`, else the public one)
+and a public market snapshot per
 `OKX_FUTURES_SYMBOLS` symbol (funding and equity valuation read those rows);
 it then runs funding accrual (also for episodes closed within the funding
 look-back, so it runs even when nothing is open) and, when futures positions
@@ -777,7 +793,7 @@ by this change. Validated at startup (`Settings._validate_paper_futures_executio
 
 | Setting | Default | Bounds / meaning |
 | --- | --- | --- |
-| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Allowed only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false` and `OKX_FUTURES_MARKET_DATA_ENABLED=true`. Gates OPEN/INCREASE only; reduces, closes, funding and liquidation never depend on it. |
+| `PAPER_FUTURES_EXECUTION_ENABLED` | `false` | Allowed only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false`, `OKX_FUTURES_MARKET_DATA_ENABLED=true` and `OKX_FUTURES_ACCOUNT_READ_ENABLED=true` (settlement currency and fee group come from the account view). Gates OPEN/INCREASE only; reduces, closes, funding and liquidation never depend on it. |
 | `PAPER_FUTURES_MAKER_FEE_RATE` | unset | -0.001..0.01, fraction of notional; negative = rebate. Unset = unverified. |
 | `PAPER_FUTURES_TAKER_FEE_RATE` | unset | 0..0.01. Unset (or maker unset) = `fee_schedule_unverified`, which blocks every futures fill. |
 | `PAPER_FUTURES_SLIPPAGE_BPS` | `5` | 0..500. |

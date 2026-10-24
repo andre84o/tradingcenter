@@ -62,10 +62,31 @@ def test_paper_futures_execution_requires_futures_market_data():
         settings(paper_futures_execution_enabled=True)
 
 
+ACCOUNT_READ = {
+    "okx_futures_account_read_enabled": True,
+    "okx_readonly_api_key": "KEY-abcdef",
+    "okx_readonly_api_secret": "SECRET-123456",
+    "okx_readonly_api_passphrase": "PASS-xyz",
+}
+
+
+def test_paper_futures_execution_requires_the_account_view():
+    # Settlement currency (USDC for this account; the public list says USD)
+    # and fee group come from the account view.
+    with pytest.raises(
+        ValidationError, match="requires OKX_FUTURES_ACCOUNT_READ_ENABLED=true"
+    ):
+        settings(
+            paper_futures_execution_enabled=True,
+            okx_futures_market_data_enabled=True,
+        )
+
+
 def test_paper_futures_execution_allowed_only_in_simulated_paper():
     enabled = settings(
         paper_futures_execution_enabled=True,
         okx_futures_market_data_enabled=True,
+        **ACCOUNT_READ,
     )
     assert enabled.paper_futures_execution_enabled is True
     assert enabled.live_trading_enabled is False

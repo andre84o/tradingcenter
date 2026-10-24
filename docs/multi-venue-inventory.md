@@ -128,10 +128,12 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
    Rättas utan omstart med `api_release_switch.py adopt` (separat PR,
    `docs/api-release-operations.md`): plan först, sedan `--apply`;
    bekräftas med inventory-raden `state.api_verified_matches_running=yes`.
-2. **Fas C körs inte någonstans**; SPOT-tjänsterna kör `b1bca989` (före
-   PR #424). Det är förenligt med att det inte finns några futures-rader.
-   Fas C:s SPOT-ändringar (fritt kapital, SPOT-filter, `apply_fill` mot låst
-   kassa) når drift först när tjänsterna flyttas till en senare release.
+2. **Fas C:s SPOT-ändringar är i drift sedan 2026-10-22 22:06Z** (rapporterat
+   av VPS-sessionen som flyttade dem, ännu inte bekräftat med `inventory`):
+   api, colony och realtime-execution kör `2f581d58` (efter PR #429), som
+   innehåller Fas C. Fritt kapital, SPOT-filter och `apply_fill` mot låst
+   kassa gäller alltså; futures-motorn har ingen anropare och det finns inga
+   futures-rader. Tabellen ovan är ögonblicksbilden från run 39838169618.
 3. **Bara Kraken Spot är aktiv** (`MARKET_DATA_PROVIDER` osatt, ingen
    OKX-omställning). Risken att byta börs med öppna positioner (avsnitt 3,
    punkt 1) är just nu teoretisk: det finns 0 öppna positioner.
@@ -285,6 +287,15 @@ Krav oavsett källa: kursen sparas som en egen observation med källa,
 observations- och mottagningstid, bid/ask och kvalitet; koppling från varje
 beslut/fill som använt den; åldersspärr; fail-closed (saknad kurs blockerar
 riskökning, aldrig ett påhittat 1:1); USD och USDC är olika valutor.
+
+**Avräkningsvaluta för X-Perps (verifierat 2026-10-22, PR #433 och
+uppföljaren):** OKX:s publika instrumentlista säger `USD`, kontovyn säger
+`USDC` för det här kontot. Futures-motorns marknadsdata prissätter därför med
+kontovyn (`OKX_FUTURES_ACCOUNT_READ_ENABLED`, krav för
+`PAPER_FUTURES_EXECUTION_ENABLED`); saknas den, eller är den oense med den
+publika listan eller med de inställda avgifterna, spärras alla futures-ökningar
+(aldrig minskningar). Futures-PnL bokförs alltså i USDC och växlas med
+oraklet ovan; valet av källa för aggregeringen (A + C) står kvar.
 
 ## 5. Ägarmatris
 
