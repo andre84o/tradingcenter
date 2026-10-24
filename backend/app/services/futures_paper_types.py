@@ -96,6 +96,12 @@ class RejectCode(StrEnum):
     # context fails closed. Agent #1's fixed policy has no futures sizing.
     ENTRY_PROTECTIONS_MISSING = "entry_protections_missing"
     AUTONOMOUS_POLICY_FUTURES = "autonomous_policy_futures_unsupported"
+    # P4 market-risk caps on adds (owner's decision 2026-10-24).
+    MARKET_LIMITS_MISSING = "market_limits_missing"
+    SPREAD_CAP = "spread_above_cap"
+    SLIPPAGE_CAP = "slippage_above_cap"
+    FUNDING_RATE_UNKNOWN = "funding_rate_unknown"
+    FUNDING_RATE_CAP = "funding_rate_above_cap"
 
 
 class LiquidityRole(StrEnum):

@@ -182,9 +182,9 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
   automatiska stängningen. SPOT-skyddet hoppar uttryckligen över futures
   (`paper_protective_execution.py:111-114`), och 108 tillåter bara
   `origin` `agent_decision` och `liquidation` (`108:105-115`).
-- Risk Guard saknar tak för spread, slippage/djup och funding-ränta, och
-  minsta avstånd till likvidationspriset (`RejectCode.LIQUIDATION_PENDING`
-  används aldrig).
+- ~~Risk Guard saknar tak för spread, slippage/djup och funding-ränta, och
+  minsta avstånd till likvidationspriset.~~ Åtgärdat i P4, se
+  "Marknadsrisk på futures-ökningar (P4)".
 - ~~Kolonins dagliga förlust, drawdown, cooldown, PROBATION och Agent #1-policyn
   gäller inte futures-ökningar.~~ Åtgärdat i P3, se "Gemensamt kapital och
   skydd (P3)".
@@ -551,6 +551,41 @@ futures-ökningar, Agent #1, att inget fångar en position, colonyns
 futures-vy) och `test_futures_add_waits_for_the_agents_cooldown` i
 `backend/tests/test_futures_paper_engine_postgres.py` (PostgreSQL).
 
+### Marknadsrisk på futures-ökningar (P4)
+
+Ägarens beslut 2026-10-24. Ingen migration. Gäller bara OPEN/INCREASE;
+minskning, stängning och likvidation läser inga av gränserna.
+
+| Gräns | Värde | Inställning (kan bara skärpas) | Avslag |
+| --- | --- | --- | --- |
+| Spread `(ask − bid) / mitt` | ≤ 10 bps | `PAPER_FUTURES_MAX_SPREAD_BPS` (0–10] | `spread_above_cap` |
+| Slippage: planerat snittpris mot mitt, mot handlaren | ≤ 20 bps | `PAPER_FUTURES_MAX_SLIPPAGE_BPS` (0–20] | `slippage_above_cap` |
+| Funding-ränta som positionens sida **betalar**, per period | ≤ 0,1 % | `PAPER_FUTURES_MAX_PAYING_FUNDING_RATE` [0–0,001] | `funding_rate_above_cap` |
+| Likvidationspris från mark efter ökningen | ≥ 15 % | `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT` [0,15–1) | `position_below_maintenance_margin` |
+
+- LONG betalar när räntan är positiv, SHORT när den är negativ; den
+  mottagande sidan stoppas aldrig. Med `periodic_verified` och ingen
+  publicerad ränta nekas ökningen (`funding_rate_unknown`): ingen publicerad
+  ränta är inte "ingen funding". `none_verified` behöver ingen ränta.
+- Ett okänt likvidationspris nekas, utom för en LONG med hävstång ≤ 1 som
+  inte kan likvideras (modellen sparar då inget pris).
+- **Top-of-book-reserven**: en ökning kräver en färsk orderbok med djup
+  (`no_liquidity` annars). `PAPER_FUTURES_ALLOW_TOP_OF_BOOK_FILL` gäller nu
+  bara minskning, stängning och likvidation, så en position aldrig fastnar.
+- Saknas gränserna nekas ökningen (`market_limits_missing`). Alla värden kommer
+  ur samma marknadsdata och fyllnader som planen räknades fram ur.
+- **Den godkända riskbedömningen sparas**: ordens `submitted`-händelse
+  (`execution_order_events.details.risk.risk_guard`) har nu hela beslutet,
+  pre-trade, planens tak, inträdesskydden (P3) och marknadsrisken, inte bara
+  avslagen.
+
+Kod: `futures_risk_guard.FuturesMarketLimits` och `evaluate_market_risk`
+(anropas från `evaluate_futures_plan`), `futures_paper_model` (ökning utan
+orderbok), `futures_paper_engine` (gränser och sparad bedömning). Tester:
+`backend/tests/test_futures_market_risk.py`, `test_top_of_book_fill_only_for_reducing`
+i `test_futures_paper_model.py` och
+`test_approved_risk_evaluation_is_stored_with_the_order` (PostgreSQL).
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -564,7 +599,7 @@ tester; inget mergas utan ägarens godkännande.
 | 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. **IMPLEMENTED (PR #429)**, se "ExecutionContext (P1)". | 0b |
 | 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED, mergad (PR #438), migration 109 körd och driftsatt på `a154e01d` (2026-10-24)**, se "Börsidentitet och proveniens (P2)". | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. **IMPLEMENTED, mergad (PR #442), driftsatt på `852e0945` (2026-10-24)**, se "Gemensamt kapital och skydd (P3)". | P1 |
-| 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. | P3 |
+| 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. **IMPLEMENTED (PR öppen, ej mergad)**, se "Marknadsrisk på futures-ökningar (P4)". | P3 |
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. | P2, P6 |

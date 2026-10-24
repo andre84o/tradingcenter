@@ -55,6 +55,7 @@ from app.services.futures_paper_types import (
 )
 from app.services.futures_risk_guard import (
     FuturesAgentFacts,
+    FuturesMarketLimits,
     evaluate_futures_plan,
     evaluate_futures_pre_trade,
 )
@@ -321,10 +322,32 @@ class FuturesPaperExecutionEngine:
                     futures_unrealized_pnl_usd=futures_upnl,
                     entry_context=entry_context,
                     now=now,
+                    market_limits=FuturesMarketLimits.from_settings(
+                        self.settings
+                    ),
                 )
                 if not decision.approved:
                     return await reject(decision.reason, decision.snapshot)
+            else:
+                decision = None
 
+            # P4: the approved risk evaluation is stored with the order (its
+            # ``submitted`` event), not only the refusals.
+            plan = replace(
+                plan,
+                risk_snapshot={
+                    **plan.risk_snapshot,
+                    "risk_guard": {
+                        "approved": True,
+                        "pre_trade": dict(pre.snapshot),
+                        "plan": (
+                            dict(decision.snapshot)
+                            if decision is not None
+                            else None
+                        ),
+                    },
+                },
+            )
             return await state.apply(plan)
 
     # Funding --------------------------------------------------------------

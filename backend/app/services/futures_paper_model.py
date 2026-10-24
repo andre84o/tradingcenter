@@ -695,13 +695,9 @@ def simulate_fills(
                 spec, book.asks if buys else book.bids, buys=buys,
                 contracts=contracts, limit_price=limit_price, bps=bps,
             )
-        price = top_price()
-        if not params.allow_top_of_book_fill or price is None:
-            raise _fail(RejectCode.NO_LIQUIDITY, "no order book")
-        return _single_fill(
-            spec, price, buys=buys, contracts=contracts,
-            limit_price=limit_price, bps=bps, source="top_of_book",
-        )
+        # P4 (owner's decision 2026-10-24): an add needs real book depth;
+        # the top-of-book fallback is only for reducing a position.
+        raise _fail(RejectCode.NO_LIQUIDITY, "order book required for an add")
 
     # Risk-reducing: never trap a position, never invent a price.
     if book is not None and _fresh(now, book.observed_at, max_age):

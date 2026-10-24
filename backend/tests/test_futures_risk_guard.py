@@ -9,6 +9,8 @@ from app.domain.trading import OrderSide, PositionEffect, PositionSide
 from app.services.futures_paper_types import (
     ExecutionPlan,
     FeeSchedule,
+    FillSlice,
+    LiquidityRole,
     FuturesAccountState,
     FuturesMarketInputs,
     FuturesOrderRequest,
@@ -21,6 +23,7 @@ from app.services.futures_paper_types import (
 )
 from app.services.futures_risk_guard import (
     FuturesAgentFacts,
+    FuturesMarketLimits,
     evaluate_futures_plan,
     evaluate_futures_pre_trade,
     futures_agent_facts_from_row,
@@ -218,11 +221,21 @@ def plan(
     before=None,
     contracts_after=D("20"),
     reduce_only=False,
+    fill_price=None,
+    liquidation=None,
 ):
     req = req or request(leverage=leverage)
+    long = req.side is PositionSide.LONG
+    adds = req.effect in (PositionEffect.OPEN, PositionEffect.INCREASE)
+    buys = long == adds
+    # One fill at the touch and a liquidation price 40 % away: inside every
+    # P4 market-risk cap unless a test says otherwise.
+    price = fill_price or (D("50001") if buys else D("49999"))
+    if liquidation is None:
+        liquidation = D("30000") if long else D("70000")
     return ExecutionPlan(
         request=req,
-        order_side=OrderSide.BUY,
+        order_side=OrderSide.BUY if buys else OrderSide.SELL,
         reduce_only=reduce_only,
         instrument_id="X",
         metadata_fingerprint="fp",
@@ -230,7 +243,20 @@ def plan(
         settle_currency="USD",
         requested_contracts=req.contracts,
         filled_contracts=req.contracts,
-        fills=(),
+        fills=(
+            FillSlice(
+                contracts=req.contracts,
+                base_quantity=req.contracts * D("0.001"),
+                price_native=price,
+                reference_price_native=price,
+                liquidity_role=LiquidityRole.TAKER,
+                fee_settle=fee,
+                fee_usd=fee,
+                slippage_cost_usd=D("0"),
+                realized_pnl_settle=D("0"),
+                realized_pnl_usd=D("0"),
+            ),
+        ),
         ledger=(),
         position_before=before,
         position_after=PositionAfter(
@@ -241,7 +267,7 @@ def plan(
             leverage=leverage,
             initial_margin_usd=margin_delta,
             maintenance_margin_usd=D("4"),
-            liquidation_price_native=None,
+            liquidation_price_native=liquidation,
         ),
         cash_delta_usd=-fee,
         reserved_margin_delta_usd=margin_delta,
@@ -273,6 +299,8 @@ def check(the_plan, **kwargs):
         params_max_combined_exposure_pct=D("1"),
         entry_context=entry_context(),
         now=NOW,
+        inputs=inputs(),
+        market_limits=FuturesMarketLimits(),
     )
     values.update(kwargs)
     return evaluate_futures_plan(**values)

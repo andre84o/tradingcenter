@@ -651,14 +651,22 @@ def test_reduces_survive_unknown_funding_blockers_and_missing_tiers_but_need_fee
     )
 
 
-def test_top_of_book_fill_when_book_missing():
-    p = plan(request(), inp=inputs(order_book=None))
-    assert len(p.fills) == 1 and p.fills[0].reference_price_native == D("60000.1")
-    assert p.market_snapshot["fill_source"] == "top_of_book"
-    no_tob = replace(PARAMS, allow_top_of_book_fill=False)
-    assert code_of(lambda: plan(request(), inp=inputs(order_book=None), params=no_tob)) == (
+def test_top_of_book_fill_only_for_reducing():
+    # P4 (owner's decision 2026-10-24): an add needs real book depth, even
+    # with the top-of-book fallback allowed.
+    assert code_of(lambda: plan(request(), inp=inputs(order_book=None))) == (
         RejectCode.NO_LIQUIDITY
     )
+    # A reduce without a book still fills at the fresh top of book.
+    pos = position(contracts="10")
+    acct = account(reserved=str(pos.initial_margin_usd))
+    close = request(effect=PositionEffect.CLOSE, contracts="10", leverage=None)
+    p = plan(close, acct=acct, pos=pos, inp=inputs(order_book=None))
+    assert len(p.fills) == 1
+    assert p.market_snapshot["fill_source"] == "top_of_book"
+    no_tob = replace(PARAMS, allow_top_of_book_fill=False)
+    p = plan(close, acct=acct, pos=pos, inp=inputs(order_book=None), params=no_tob)
+    assert p.market_snapshot["fill_source"] == "mark_fallback"
 
 
 def test_reduce_fallback_at_mark():
