@@ -30,6 +30,9 @@ from app.services.walk_forward_runner import (
     build_walk_forward_execution_protocol,
     execute_walk_forward,
 )
+from tests.prepared_backtests import REPLAY_GROUP, prepared_series
+
+pytestmark = REPLAY_GROUP
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 EXIT_POLICY = {
@@ -287,8 +290,9 @@ def test_runner_fails_closed_when_argument_differs_from_genome(
 
 
 def _run(genome: dict, **kwargs) -> dict:
+    candles = _candles(15, 1200)
     return run_multitimeframe_backtest(
-        candle_sets={15: _candles(15, 1200)},
+        candle_sets={15: candles},
         genome=genome,
         symbol="BTC/USD",
         base_interval_minutes=15,
@@ -299,6 +303,7 @@ def _run(genome: dict, **kwargs) -> dict:
         evaluation_interval_minutes=15,
         history_candles=120,
         min_candles=40,
+        prepared=prepared_series(candles, interval=15),
         **kwargs,
     )
 

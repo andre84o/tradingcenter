@@ -1015,8 +1015,11 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app.main:app --reload --port 8100
-pytest
+pytest                                  # or, in parallel as CI: pytest -q -n auto --dist loadgroup
 ```
+
+With `TEST_DATABASE_URL` set, the parallel run clones the migrated test
+database once per worker (`<db>_gw0`, `<db>_gw1`, …; needs CREATEDB rights).
 
 ### Windows desktop
 

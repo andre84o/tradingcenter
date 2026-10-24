@@ -17,6 +17,9 @@ from app.services.strategy_registry import (
     research_max_hold_minutes_for_genome,
 )
 from tests.test_research_exit_and_entry_risk import _candles, _genome
+from tests.prepared_backtests import REPLAY_GROUP, prepared_series
+
+pytestmark = REPLAY_GROUP
 
 
 def test_default_follows_trading_style_when_absent():
@@ -37,9 +40,10 @@ def test_invalid_values_fail_closed(value):
         )
 
 
-def _run(genome: dict, mode=BacktestMode.RESEARCH) -> dict:
+def _run(genome: dict, mode=BacktestMode.RESEARCH, count: int = 1200) -> dict:
+    candles = _candles(15, count)
     return run_multitimeframe_backtest(
-        candle_sets={15: _candles(15, 1200)},
+        candle_sets={15: candles},
         genome=genome,
         symbol="BTC/USD",
         base_interval_minutes=15,
@@ -50,6 +54,7 @@ def _run(genome: dict, mode=BacktestMode.RESEARCH) -> dict:
         evaluation_interval_minutes=15,
         history_candles=120,
         min_candles=40,
+        prepared=prepared_series(candles, interval=15),
     )
 
 
@@ -88,8 +93,10 @@ def test_field_is_rejected_outside_research_mode():
         "take_profit_rr": 2.0,
         "research_max_hold_minutes": 43200,
     }
+    # The refusal does not depend on the series length; a short series
+    # keeps the test from replaying 1200 candles first.
     with pytest.raises(ValueError, match="research_max_hold_minutes"):
-        _run(genome, mode=BacktestMode.FAITHFUL)
+        _run(genome, mode=BacktestMode.FAITHFUL, count=200)
 
 
 def test_checkpoint_identity_and_validation_cover_the_field():

@@ -20,6 +20,10 @@ from app.services.monte_carlo_stress import (
 from app.services.research_trade_sample import extract_trade_sample
 from tests.robustness_fixtures import walk_forward
 
+# Shares the session-cached walk_forward() backtests with the other
+# robustness modules; keep them on one pytest-xdist worker (--dist loadgroup).
+pytestmark = pytest.mark.xdist_group("robustness_walk_forward")
+
 START = datetime(2024, 1, 1, tzinfo=timezone.utc)
 EXPERIMENT = {"id": "e1", "symbol": "BTC/USD"}
 
