@@ -205,8 +205,9 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
 - ~~Ingen OKX-historik (spot, futures-candles, mark/index, funding).~~ Importen
   finns sedan P7, se "OKX-historik (P7)"; ingen data är importerad förrän
   ägaren beslutar en körning, och research läser den först i P8.
-- Backtesten kan inte hantera SHORT och saknar funding, margin och likvidation;
-  avgiften är 40 bps för alla börser.
+- Backtesten kan inte hantera SHORT och saknar funding, margin och likvidation
+  (P8c). ~~Avgiften är 40 bps för alla börser.~~ Sedan P8b har avgiften en
+  ägare per börs och marknadstyp, se "Avgifter per börs i backtest (P8b)".
 - ~~`strategy_versions`, challengers och Champion saknar börs och marknadstyp;
   promotion-grinden kontrollerar inte börs.~~ Åtgärdat i P8a, se "Börs och
   marknadstyp på strategier (P8a)".
@@ -797,6 +798,39 @@ ingen backfill, NULL = Kraken SPOT, varje avslag, oförändrat Kraken-beslut,
 PostgreSQL: standardvärdet för nya rader, triggern vägrar futures-Champion
 och byte av marknad, aldrig Kraken FUTURES).
 
+### Avgifter per börs i backtest (P8b)
+
+En enda ägare för backtestavgiften per sida:
+`backend/app/services/backtest_fees.py` (`backtest_fee`, `backtest_fee_bps`).
+Ägarens beslut 2026-10-24: Kraken behåller 40 bps byte-identiskt, OKX
+använder verifierade kontovärden och ett saknat värde vägrar backtesten.
+
+| Marknad | Avgift | Inställning |
+|---|---|---|
+| Kraken SPOT (och NULL) | oförändrad | `PAPER_FEE_BPS` (40) |
+| OKX SPOT | verifierad taker-avgift | `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (andel, 0..0.01, ej satt) |
+| OKX FUTURES | samma som futures PAPER-fyllningar | `PAPER_FUTURES_TAKER_FEE_RATE` (andel, ej satt) |
+
+- En backtest fyller som taker (den försiktiga sidan); maker-avgifter används
+  inte här.
+- Ej satt OKX-värde ger `BacktestFeeUnavailable` med `backtest_fee_unverified`;
+  Kraken FUTURES och okända börser ger `backtest_market_unsupported`. Ingen
+  reserv till Kraken-avgiften eller till den andra OKX-avgiften.
+- Research candidate validation, walk-forward-protokollet
+  (`build_walk_forward_execution_protocol`) och checkpoint-fingeravtrycket
+  läser avgiften bara härifrån; ett test vägrar att de läser
+  `paper_fee_bps` direkt. Kraken-resultat, protokoll och checkpoints är
+  oförändrade (de gyllene fingeravtrycken från P7 gäller).
+- Checkpoint-fingeravtrycket för en OKX-historik (`history_source`) bär den
+  upplösta avgiften: ett ändrat OKX-värde ogiltigförklarar OKX-checkpoints men
+  rör aldrig en Kraken-checkpoint, och utan verifierat värde vägrar det.
+- Research validation läser i dag bara Kraken SPOT-historik
+  (`historical_candles`) och tar därför Kraken-avgiften; att läsa
+  OKX-historiken och skicka dess `history_source` är P8c.
+
+Ingen ändring av PAPER, Risk Guard, behörigheter eller LIVE, ingen migration.
+Tester: `backend/tests/test_backtest_fees.py`.
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -814,7 +848,7 @@ tester; inget mergas utan ägarens godkännande.
 | 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED, mergad (PR #445), migration 110 körd och driftsatt på `fdb8f7b5` (2026-10-24)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. **IMPLEMENTED, mergad (PR #446), driftsatt på `0163ccca` (2026-10-24)**, se "Marknadstypsfilter för läsare (P6)". | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. **IMPLEMENTED, mergad (PR #447), migration 111 körd och driftsatt på `a7810056` (2026-10-24); ingen OKX-historik importerad**, se "OKX-historik (P7)". | P2, P6 |
-| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. **P8a IMPLEMENTED (PR öppen, ej mergad; migration 112 ej körd)**, se "Börs och marknadstyp på strategier (P8a)"; P8b och P8c återstår. | P7 |
+| 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. **P8a IMPLEMENTED, mergad (PR #448, `a97b58cb`); migration 112 och driftsättning beställda av VPS-sessionen**, se "Börs och marknadstyp på strategier (P8a)". **P8b IMPLEMENTED (PR öppen, ej mergad; ingen migration)**, se "Avgifter per börs i backtest (P8b)". P8c återstår. | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
 | 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; verktyg för att byta och rulla tillbaka worker-releaser; apt-fixen i `capability-repair-agent.yml` (granskning). | P5 |
 | 11 | **P11** | B (+D) | Börs per agent via utökning av `agent_trading_permissions` (ingen ny tabell), per-agent-börs i colony, kassa per valuta (alternativ A). Möjliggör samtidig Kraken + OKX; aktiveras inte förrän verifierad. | P1–P3, ägarbeslut |

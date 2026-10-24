@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.config import Settings
 from app.domain.models import BacktestMode
+from app.services.backtest_fees import backtest_fee_bps
 from app.services.backtest import run_multitimeframe_backtest
 from app.services.research_direction import (
     is_parked_direction,
@@ -1394,6 +1395,9 @@ async def validate_strategy_candidate(
         await progress_callback(payload)
 
     benchmark_interval = 240
+    # Research validation reads Kraken SPOT history only (historical_candles),
+    # so it charges the Kraken SPOT fee; the owner is app.services.backtest_fees.
+    fee_bps = backtest_fee_bps(settings)
     checkpoint_fingerprint = validation_checkpoint_fingerprint(
         candidate=candidate,
         settings=settings,
@@ -1591,7 +1595,7 @@ async def validate_strategy_candidate(
                     "symbol": symbol,
                     "base_interval_minutes": base_interval,
                     "initial_capital_usd": Decimal("100"),
-                    "fee_bps": settings.paper_fee_bps,
+                    "fee_bps": fee_bps,
                     "slippage_bps": settings.paper_slippage_bps,
                     "mode": BacktestMode.RESEARCH,
                     "evaluation_interval_minutes": evaluation_interval,
@@ -1853,7 +1857,7 @@ async def validate_strategy_candidate(
                     symbol=symbol,
                     base_interval_minutes=base_interval,
                     initial_capital_usd=RESEARCH_WINDOW_CAPITAL_USD,
-                    fee_bps=settings.paper_fee_bps,
+                    fee_bps=fee_bps,
                     slippage_bps=settings.paper_slippage_bps,
                     mode=BacktestMode.RESEARCH,
                     evaluation_interval_minutes=evaluation_interval,

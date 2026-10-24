@@ -312,7 +312,12 @@ def test_kraken_checkpoints_are_byte_identical(name, interval):
 
 
 def test_okx_history_never_matches_a_kraken_checkpoint():
-    settings = Settings(_env_file=None)
+    # OKX needs verified fees since P8b (an unset rate refuses).
+    settings = Settings(
+        _env_file=None,
+        research_okx_spot_taker_fee_rate="0.001",
+        paper_futures_taker_fee_rate="0.0005",
+    )
     candidate = CANDIDATES["weighted"]
     fingerprints = {
         validation_checkpoint_fingerprint(candidate=candidate, settings=settings, history_source=source)

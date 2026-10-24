@@ -14,6 +14,7 @@ from uuid import UUID
 
 from app.config import Settings, get_settings
 from app.domain.models import BacktestMode
+from app.services.backtest_fees import backtest_fee_bps
 from app.services.backtest import (
     REPLAY_SEMANTICS_LEGACY,
     REPLAY_SEMANTICS_LIVE_ALIGNED,
@@ -129,7 +130,7 @@ def build_walk_forward_execution_protocol(
         ),
         "min_candles": int(settings.quant_min_candles),
         "initial_capital_usd": "100",
-        "fee_bps": str(settings.paper_fee_bps),
+        "fee_bps": str(backtest_fee_bps(settings)),
         "slippage_bps": str(settings.paper_slippage_bps),
         "max_volume_participation_pct": str(
             settings.research_max_volume_participation_pct
