@@ -210,6 +210,47 @@ def evaluate_market_risk(
     return None, audit
 
 
+def evaluate_protective_levels(
+    *,
+    plan: ExecutionPlan,
+    inputs: FuturesMarketInputs | None,
+) -> tuple[str | None, dict[str, Any]]:
+    """Stop-loss / take-profit of the position after an add (P5).
+
+    LONG: liquidation < stop-loss < mark < take-profit; SHORT mirrored. The
+    stop-loss is required, the take-profit optional. Mark is the trigger
+    price of the monitor (``run_protective_exits``).
+    """
+    after = plan.position_after
+    stop, take = after.stop_loss_price_native, after.take_profit_price_native
+    market = inputs.market if inputs is not None else None
+    audit: dict[str, Any] = {
+        "stop_loss_price_native": str(stop) if stop is not None else None,
+        "take_profit_price_native": str(take) if take is not None else None,
+    }
+    if stop is None:
+        return RejectCode.STOP_LOSS_REQUIRED, audit
+    if market is None or market.mark_price is None:
+        return RejectCode.MARKET_MISSING, audit
+    mark = market.mark_price
+    liquidation = after.liquidation_price_native
+    if PositionSide(after.side) is PositionSide.LONG:
+        valid = (
+            stop < mark
+            and (liquidation is None or stop > liquidation)
+            and (take is None or take > mark)
+        )
+    else:
+        valid = (
+            stop > mark
+            and (liquidation is None or stop < liquidation)
+            and (take is None or take < mark)
+        )
+    if not valid:
+        return RejectCode.PROTECTIVE_LEVELS_INVALID, audit
+    return None, audit
+
+
 def genome_max_position_pct(genome: Mapping[str, Any] | None) -> Decimal:
     """``max_position_pct`` exactly as ``risk.evaluate_risk`` reads it."""
     try:
@@ -416,6 +457,17 @@ def evaluate_futures_pre_trade(
         PositionEffect.CLOSE,
     }:
         return decide(False, RejectCode.INVALID_INTENT)
+    # P5: a protective exit only closes; a reduce never carries levels.
+    if (
+        request.origin is OrderOrigin.PROTECTIVE_EXIT
+        and request.effect is not PositionEffect.CLOSE
+    ):
+        return decide(False, RejectCode.INVALID_INTENT)
+    if not _adds_exposure(request) and (
+        request.stop_loss_price_native is not None
+        or request.take_profit_price_native is not None
+    ):
+        return decide(False, RejectCode.INVALID_INTENT)
 
     if not _adds_exposure(request):
         # Reduce/close/liquidation: permissions and the flag never trap a
@@ -621,6 +673,15 @@ def evaluate_futures_plan(
     snapshot["market_risk"] = market_audit
     if market_reject is not None:
         return decide(False, str(market_reject))
+
+    # P5: the position must leave with a stop-loss between its liquidation
+    # price and mark, and any take-profit on the other side of mark.
+    levels_reject, levels_audit = evaluate_protective_levels(
+        plan=plan, inputs=inputs
+    )
+    snapshot["protective_levels"] = levels_audit
+    if levels_reject is not None:
+        return decide(False, str(levels_reject))
 
     permission = evaluate_trading_permission(
         permissions,

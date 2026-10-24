@@ -178,10 +178,10 @@ USDC-AUD/BRL/PLN/SGD/TRY). BTC-USDC och ETH-USDC är `live`.
 
 **Futures (beslut 3 och 7)**
 
-- Ingen stop-loss eller take-profit för futures; likvidation är den enda
-  automatiska stängningen. SPOT-skyddet hoppar uttryckligen över futures
-  (`paper_protective_execution.py:111-114`), och 108 tillåter bara
-  `origin` `agent_decision` och `liquidation` (`108:105-115`).
+- ~~Ingen stop-loss eller take-profit för futures; likvidation är den enda
+  automatiska stängningen.~~ Åtgärdat i P5, se "Stop-loss och take-profit
+  för futures (P5)" (SPOT-skyddet hoppar fortfarande över futures; futures
+  har en egen monitor).
 - ~~Risk Guard saknar tak för spread, slippage/djup och funding-ränta, och
   minsta avstånd till likvidationspriset.~~ Åtgärdat i P4, se
   "Marknadsrisk på futures-ökningar (P4)".
@@ -586,6 +586,63 @@ orderbok), `futures_paper_engine` (gränser och sparad bedömning). Tester:
 i `test_futures_paper_model.py` och
 `test_approved_risk_evaluation_is_stored_with_the_order` (PostgreSQL).
 
+### Stop-loss och take-profit för futures (P5)
+
+Migration 110 (`110_futures_protective_exits.sql`, additiv, ingen backfill):
+`paper_positions.stop_loss_price_native` och `take_profit_price_native`
+(bara FUTURES, > 0, i positionens priskurrency), en ny `origin`
+`protective_exit` på `execution_orders` och `execution_fills` (FUTURES,
+reduce-only, utan agentbeslut, som `liquidation`) och
+`execution_fills.futures_market_snapshot_id` (FK till
+`futures_market_snapshots`, bara FUTURES).
+
+- **En OPEN måste ha en stop-loss** (`stop_loss_required`). Nivåerna ligger på
+  ordern (`FuturesOrderRequest.stop_loss_price_native`,
+  `take_profit_price_native`) och sparas på positionen. LONG:
+  likvidationspris < stop-loss < mark < take-profit; SHORT spegelvänt
+  (`protective_levels_invalid`). Take-profit är valfri. En INCREASE utan
+  nivåer behåller positionens; med nivåer ersätter den dem (då krävs
+  stop-loss igen). En minskning bär aldrig nivåer (`invalid_intent`) och
+  behåller positionens.
+- **Monitorn** (`FuturesPaperExecutionEngine.run_protective_exits`, i
+  futures-workern före likvidationskontrollen, isolerad från den) stänger
+  hela positionen när **mark** når stop-loss (LONG `mark <= SL`, SHORT
+  `mark >= SL`) eller take-profit. Den kräver ingen flagga, ingen behörighet
+  och inget agentbeslut, så en position fastnar aldrig. Ett saknat eller
+  gammalt mark (äldre än `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS`)
+  rapporteras som `unknown` och utlöser aldrig något. Triggern kontrolleras
+  igen inne i agentlåset; idempotensnyckeln är
+  `protective_exit:<episod>:<kontrakt>`, så en omstart aldrig stänger två
+  gånger och en delvis fyllnad avslutas i nästa cykel. Utlösningen
+  (orsak, mark, nivåer) sparas på ordern (`risk.protective_exit`).
+- Bara monitorn skapar en `protective_exit`; `execute` vägrar den från
+  anropare (precis som likvidationer).
+- **Fyllnad → marknadsobservation**: `OKXFuturesMarketDataProvider` ger id:t
+  för den sparade `futures_market_snapshots`-raden
+  (`FuturesMarketInputs.market_snapshot_id`), och varje futures-fyllnad
+  sparar det i `futures_market_snapshot_id` (NULL när inget sparades, t.ex.
+  i tester).
+- Fingeravtrycket för idempotens tar med nivåerna bara när de är satta, så
+  inga tidigare sparade fingeravtryck ändras.
+
+Driftsättning: migration 110 körs med `--apply-explicit
+110_futures_protective_exits.sql --acknowledge-legacy-ledger` först efter
+ägarens godkännande. Koden kan driftsättas före 110 utan effekt (futures-
+motorn har ingen anropare och colony läser inga nya kolumner), men varje
+futures-skrivning misslyckas tills 110 är körd; 110 måste alltså vara körd
+innan futures-motorn får en anropare.
+
+Tester: `backend/tests/test_futures_protective_exits.py` (migrationens
+kontrakt, nivåkrav och -ordning för LONG och SHORT, minskningar, fingeravtryck,
+trigger på mark, gammalt mark, workerns ordning) och i
+`backend/tests/test_futures_paper_engine_postgres.py`:
+`test_stop_loss_closes_without_flag_permission_or_decision` (flaggan av,
+behörigheten återkallad, origin, observationens id, idempotens),
+`test_take_profit_closes_a_short`,
+`test_stale_mark_never_triggers_a_protective_exit`,
+`test_open_needs_a_valid_stop_loss_and_increase_keeps_it` och
+`test_callers_cannot_submit_a_protective_exit`.
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -600,7 +657,7 @@ tester; inget mergas utan ägarens godkännande.
 | 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED, mergad (PR #438), migration 109 körd och driftsatt på `a154e01d` (2026-10-24)**, se "Börsidentitet och proveniens (P2)". | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. **IMPLEMENTED, mergad (PR #442), driftsatt på `852e0945` (2026-10-24)**, se "Gemensamt kapital och skydd (P3)". | P1 |
 | 4 | **P4** | D | Futures Risk Guard: spread, slippage/djup, funding-ränta, minsta likvidationsavstånd, beslut om top-of-book-reserven, spara godkänd riskbedömning. **IMPLEMENTED (PR öppen, ej mergad)**, se "Marknadsrisk på futures-ökningar (P4)". | P3 |
-| 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. | P2, P4 |
+| 5 | **P5** | C | Futures stop-loss/take-profit (ny `OrderOrigin`, migration 110), koppling från fill till `futures_market_snapshots.id`; fungerar utan flagga och behörighet. **IMPLEMENTED (PR öppen, ej mergad; migration 110 ej körd)**, se "Stop-loss och take-profit för futures (P5)". | P2, P4 |
 | 6 | **P6** | E | Marknadstypsfilter i alla konsumenter av `trades`, `position_episodes` och fills. Måste mergas innan futures skriver `trades`. | P1 |
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. | P2, P6 |
 | 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. | P7 |
@@ -612,7 +669,9 @@ tester; inget mergas utan ägarens godkännande.
 aktivering):
 
 - skyddande stängning (stop-loss, take-profit, likvidation, manuell CLOSE)
-  fungerar när flaggan är av och behörigheten återkallad (test i P5);
+  fungerar när flaggan är av och behörigheten återkallad (test i P5: gjort,
+  `test_stop_loss_closes_without_flag_permission_or_decision` och
+  `test_revoked_permission_still_allows_close`, PostgreSQL);
 - migreringsordning 107 → 108 → 110 verifierad med `inventory`;
 - kapitalreservation, likvidation (inkl. tunn orderbok och insolvens) och
   funding (inkl. efter stängning) verifierade mot PostgreSQL;

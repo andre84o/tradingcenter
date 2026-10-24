@@ -40,6 +40,7 @@ from app.services.futures_paper_types import (
     FuturesMarketInputs,
     FuturesOrderRequest,
     OrderBook,
+    OrderOrigin,
     RejectCode,
 )
 from app.services.market_data.okx_futures import (
@@ -416,9 +417,15 @@ class World:
         leverage: str | None = None,
         key: str | None = None,
         decision_id: str | None = None,
+        stop_loss: str | None = None,
+        take_profit: str | None = None,
     ) -> FuturesOrderRequest:
         if decision_id is None:
             decision_id = await _decision(self.agent_id, inst.symbol)
+        adds = effect in (OPEN, INCREASE)
+        if adds and stop_loss is None and effect is OPEN:
+            # P5: an OPEN needs a stop-loss; 10 % from the fixtures' 1000 mark.
+            stop_loss = "900" if side is LONG else "1100"
         return FuturesOrderRequest(
             agent_id=self.agent_id,
             symbol=inst.symbol,
@@ -428,6 +435,8 @@ class World:
             idempotency_key=key or f"test:{uuid4()}",
             decision_id=decision_id,
             leverage=D(leverage) if leverage is not None else None,
+            stop_loss_price_native=D(stop_loss) if stop_loss else None,
+            take_profit_price_native=D(take_profit) if take_profit else None,
         )
 
     async def run(self, inst, side, effect, contracts, *, leverage=None, engine=None, **kw):
@@ -1473,5 +1482,154 @@ def test_thin_book_liquidation_is_recorded_partial_and_finished_later():
         )
         assert [row["sequence"] for row in rows] == [0, 1]
         assert await world.repository.reconcile(world.agent_id) == []
+
+    run(body)
+
+
+# P5: stop-loss / take-profit -------------------------------------------------------
+
+
+async def _stored_snapshot(inst: Instrument, now: datetime) -> int:
+    row = await _one(
+        """
+        insert into public.futures_market_snapshots (
+          venue, internal_symbol, instrument_id, price_currency, mark_price,
+          mark_observed_at, funding_status, source, observed_at
+        ) values ('okx', %s, %s, 'USD', 890, %s, 'no_rate_published', 'test', %s)
+        returning id
+        """,
+        (inst.symbol, inst.instrument_id, now, now),
+    )
+    return int(row["id"])
+
+
+def test_stop_loss_closes_without_flag_permission_or_decision():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        opened = await world.run(
+            inst, LONG, OPEN, "20", leverage="2", stop_loss="900", take_profit="1100"
+        )
+        episode = opened.position_episode_id
+        position = (await _positions(world.agent_id))[inst.symbol]
+        assert position["stop_loss_price_native"] == D("900")
+        assert position["take_profit_price_native"] == D("1100")
+
+        # Between the levels nothing happens.
+        report = await world.engine().run_protective_exits()
+        assert episode not in {i["position_episode_id"] for i in report["closed"]}
+
+        # Mark falls through the stop; flag off and permission revoked.
+        await _revoke(world.agent_id)
+        snapshot_id = await _stored_snapshot(inst, world.now)
+        world.provider.set(replace(_gap(inst, world.now, "890"), market_snapshot_id=snapshot_id))
+        engine = world.engine(paper_futures_execution_enabled=False)
+        report = await engine.run_protective_exits()
+        mine = [i for i in report["closed"] if i["position_episode_id"] == episode]
+        assert len(mine) == 1 and mine[0]["reason"] == "stop_loss"
+        assert await _positions(world.agent_id) == {}
+        order = await _one(
+            "select * from public.execution_orders where id = %s", (mine[0]["order_id"],)
+        )
+        assert order["origin"] == "protective_exit" and order["decision_id"] is None
+        assert order["position_effect"] == "CLOSE" and order["status"] == "filled"
+        fill = await _one(
+            "select * from public.execution_fills where order_id = %s", (order["id"],)
+        )
+        assert fill["origin"] == "protective_exit"
+        assert fill["futures_market_snapshot_id"] == snapshot_id
+
+        # Idempotent: a second run finds nothing to close.
+        counts = await _counts(world.agent_id)
+        await engine.run_protective_exits()
+        assert await _counts(world.agent_id) == counts
+        await world.clean()
+
+    run(body)
+
+
+def test_take_profit_closes_a_short():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        opened = await world.run(
+            inst, SHORT, OPEN, "20", leverage="2", stop_loss="1100", take_profit="950"
+        )
+        world.provider.set(_gap(inst, world.now, "940"))
+        report = await world.engine().run_protective_exits()
+        mine = [
+            i for i in report["closed"]
+            if i["position_episode_id"] == opened.position_episode_id
+        ]
+        assert len(mine) == 1 and mine[0]["reason"] == "take_profit"
+        assert await _positions(world.agent_id) == {}
+        await world.clean()
+
+    run(body)
+
+
+def test_stale_mark_never_triggers_a_protective_exit():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        opened = await world.run(inst, LONG, OPEN, "20", leverage="2", stop_loss="900")
+        world.provider.set(
+            inst.inputs(world.now, market=inst.market(world.now, mark="850", mark_age=600))
+        )
+        counts = await _counts(world.agent_id)
+        report = await world.engine().run_protective_exits()
+        assert opened.position_episode_id in {
+            i["position_episode_id"] for i in report["unknown"]
+        }
+        assert await _counts(world.agent_id) == counts
+        await world.clean()
+
+    run(body)
+
+
+def test_open_needs_a_valid_stop_loss_and_increase_keeps_it():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        req = await world.request(inst, LONG, OPEN, "20", leverage="2")
+        missing = await world.engine().execute(replace(req, stop_loss_price_native=None))
+        assert missing.reject_code == RejectCode.STOP_LOSS_REQUIRED
+        above_mark = await world.run(inst, LONG, OPEN, "20", leverage="2", stop_loss="1001")
+        assert above_mark.reject_code == RejectCode.PROTECTIVE_LEVELS_INVALID
+        below_liquidation = await world.run(
+            inst, LONG, OPEN, "20", leverage="2", stop_loss="400"
+        )
+        assert below_liquidation.reject_code == RejectCode.PROTECTIVE_LEVELS_INVALID
+
+        assert (await world.run(inst, LONG, OPEN, "20", leverage="2", stop_loss="900")).status == "filled"
+        assert (await world.run(inst, LONG, INCREASE, "10")).status == "filled"
+        position = (await _positions(world.agent_id))[inst.symbol]
+        assert position["stop_loss_price_native"] == D("900")
+        assert (
+            await world.run(inst, LONG, INCREASE, "10", stop_loss="950", take_profit="1200")
+        ).status == "filled"
+        position = (await _positions(world.agent_id))[inst.symbol]
+        assert position["stop_loss_price_native"] == D("950")
+        assert position["take_profit_price_native"] == D("1200")
+        # A reduce never carries levels, and keeps the position's.
+        reduce_with_levels = await world.run(inst, LONG, REDUCE, "10", stop_loss="800")
+        assert reduce_with_levels.reject_code == RejectCode.INVALID_INTENT
+        assert (await world.run(inst, LONG, REDUCE, "10")).status == "filled"
+        position = (await _positions(world.agent_id))[inst.symbol]
+        assert position["stop_loss_price_native"] == D("950")
+        await world.clean()
+
+    run(body)
+
+
+def test_callers_cannot_submit_a_protective_exit():
+    async def body():
+        inst = Instrument()
+        world = await _world(inst)
+        req = await world.request(inst, LONG, CLOSE, "20")
+        with pytest.raises(FuturesExecutionError):
+            await world.engine().execute(
+                replace(req, origin=OrderOrigin.PROTECTIVE_EXIT, decision_id=None)
+            )
 
     run(body)

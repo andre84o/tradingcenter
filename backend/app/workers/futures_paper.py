@@ -56,7 +56,10 @@ async def run_cycle(
     market_data: Any,
     now: datetime,
 ) -> dict[str, Any]:
-    report: dict[str, Any] = {"snapshots": [], "funding": None, "liquidation": None}
+    report: dict[str, Any] = {
+        "snapshots": [], "funding": None, "protective_exits": None,
+        "liquidation": None,
+    }
     for symbol in settings.okx_futures_symbol_list:
         try:
             await market_data.market_inputs(symbol, now=now)
@@ -73,6 +76,16 @@ async def run_cycle(
     except Exception as exc:
         _log(f"funding_failed error={type(exc).__name__}: {exc}")
         report["funding"] = {"error": type(exc).__name__}
+    # P5: stop-loss / take-profit before the liquidation check (a stop-loss
+    # lies above the liquidation price); each step isolated as above.
+    try:
+        if await engine.repository.list_open_futures_positions():
+            report["protective_exits"] = await engine.run_protective_exits(
+                now=now
+            )
+    except Exception as exc:
+        _log(f"protective_exit_failed error={type(exc).__name__}: {exc}")
+        report["protective_exits"] = {"error": type(exc).__name__}
     try:
         if await engine.repository.list_open_futures_positions():
             report["liquidation"] = await engine.run_liquidations(now=now)

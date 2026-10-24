@@ -102,6 +102,9 @@ class RejectCode(StrEnum):
     SLIPPAGE_CAP = "slippage_above_cap"
     FUNDING_RATE_UNKNOWN = "funding_rate_unknown"
     FUNDING_RATE_CAP = "funding_rate_above_cap"
+    # P5: an add must leave the position with a valid stop-loss.
+    STOP_LOSS_REQUIRED = "stop_loss_required"
+    PROTECTIVE_LEVELS_INVALID = "protective_levels_invalid"
 
 
 class LiquidityRole(StrEnum):
@@ -119,6 +122,8 @@ class OrderType(StrEnum):
 class OrderOrigin(StrEnum):
     AGENT_DECISION = "agent_decision"
     LIQUIDATION = "liquidation"
+    # P5: a CLOSE made by the stop-loss / take-profit monitor (migration 110).
+    PROTECTIVE_EXIT = "protective_exit"
 
 
 class LedgerEntryType(StrEnum):
@@ -216,6 +221,9 @@ class FuturesMarketInputs:
     fx: Mapping[tuple[str, str], FxQuote] = field(default_factory=dict)
     contract_blockers: tuple[str, ...] = ()
     as_of: datetime | None = None
+    # futures_market_snapshots.id of ``market`` when it was stored (P5); a
+    # fill records the observation it was priced from.
+    market_snapshot_id: int | None = None
 
 
 class FuturesMarketDataProvider(Protocol):
@@ -270,6 +278,9 @@ class FuturesPositionState:
     instrument_metadata_fingerprint: str
     opened_at: datetime
     last_funding_at: datetime | None = None
+    # P5 protective levels in the price currency (migration 110).
+    stop_loss_price_native: Decimal | None = None
+    take_profit_price_native: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -308,6 +319,11 @@ class FuturesOrderRequest:
     limit_price_native: Decimal | None = None
     origin: OrderOrigin = OrderOrigin.AGENT_DECISION
     reason: str = ""
+    # P5: protective levels in the price currency. An OPEN must set a
+    # stop-loss; an INCREASE may replace the position's levels (unset keeps
+    # them); a reduce never carries them.
+    stop_loss_price_native: Decimal | None = None
+    take_profit_price_native: Decimal | None = None
 
     @property
     def market_type(self) -> MarketType:
@@ -361,6 +377,8 @@ class PositionAfter:
     initial_margin_usd: Decimal
     maintenance_margin_usd: Decimal
     liquidation_price_native: Decimal | None
+    stop_loss_price_native: Decimal | None = None
+    take_profit_price_native: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -544,6 +562,16 @@ def request_fingerprint(request: FuturesOrderRequest) -> str:
         "limit_price_native": _canonical_decimal(request.limit_price_native),
         "origin": OrderOrigin(request.origin).value,
     }
+    # P5 levels join the identity only when set, so every fingerprint stored
+    # before them is unchanged.
+    if request.stop_loss_price_native is not None:
+        payload["stop_loss_price_native"] = _canonical_decimal(
+            request.stop_loss_price_native
+        )
+    if request.take_profit_price_native is not None:
+        payload["take_profit_price_native"] = _canonical_decimal(
+            request.take_profit_price_native
+        )
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

@@ -30,7 +30,7 @@ from decimal import Decimal
 from typing import Any, Callable, Mapping
 
 from app.domain.models import ExecutionMode
-from app.domain.trading import PositionEffect
+from app.domain.trading import PositionEffect, PositionSide
 from app.services.futures_paper_model import (
     FuturesExecutionParams,
     build_execution_plan,
@@ -101,6 +101,39 @@ def _rejection_details(
     if request.leverage is not None:
         details.setdefault("leverage", str(request.leverage))
     return details
+
+
+def _protective_trigger(
+    position: FuturesPositionState,
+    inputs: FuturesMarketInputs | None,
+    params: FuturesExecutionParams,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """``{"reason", "mark", ...}`` when mark reached a level, ``None`` when
+    not, ``{"unknown": code}`` when the mark is missing or stale."""
+    market = inputs.market if inputs is not None else None
+    if market is None or market.mark_price is None or market.mark_observed_at is None:
+        return {"unknown": RejectCode.MARKET_MISSING.value}
+    age = Decimal(str((now - market.mark_observed_at).total_seconds()))
+    if age > Decimal(params.reduce_fallback_max_age_seconds):
+        return {"unknown": RejectCode.MARKET_STALE.value}
+    mark = market.mark_price
+    stop, take = position.stop_loss_price_native, position.take_profit_price_native
+    long = PositionSide(position.side) is PositionSide.LONG
+    reason = None
+    if stop is not None and (mark <= stop if long else mark >= stop):
+        reason = "stop_loss"
+    elif take is not None and (mark >= take if long else mark <= take):
+        reason = "take_profit"
+    if reason is None:
+        return None
+    return {
+        "reason": reason,
+        "mark": str(mark),
+        "mark_observed_at": market.mark_observed_at.isoformat(),
+        "stop_loss_price_native": str(stop) if stop is not None else None,
+        "take_profit_price_native": str(take) if take is not None else None,
+    }
 
 
 class FuturesPaperExecutionEngine:
@@ -175,10 +208,14 @@ class FuturesPaperExecutionEngine:
 
     async def execute(self, request: FuturesOrderRequest) -> ExecutionResult:
         self._assert_paper_only()
-        if OrderOrigin(request.origin) is OrderOrigin.LIQUIDATION:
+        if OrderOrigin(request.origin) in {
+            OrderOrigin.LIQUIDATION,
+            OrderOrigin.PROTECTIVE_EXIT,
+        }:
             raise FuturesExecutionError(
                 RejectCode.INVALID_INTENT,
-                "Liquidations are created only by the liquidation monitor",
+                "Liquidations and protective exits are created only by "
+                "their monitors",
             )
         now = self.clock()
         adds = _adds(request)
@@ -482,6 +519,116 @@ class FuturesPaperExecutionEngine:
         if accruals:
             async with self.repository.lock_agent(position.agent_id) as state:
                 report["applied"] += await state.apply_funding(accruals)
+
+    # Stop-loss / take-profit (P5) ------------------------------------------
+
+    async def run_protective_exits(
+        self, *, now: datetime | None = None
+    ) -> dict[str, Any]:
+        """Close positions whose mark reached their stop-loss or take-profit.
+
+        Like liquidation it needs no flag, permission or agent decision: a
+        position is never trapped. The trigger is re-checked inside the
+        agent lock on the locked position; the close is idempotent per
+        episode and remaining size (``protective_exit:{episode}:{contracts}``),
+        so a restart never closes twice and a partial fill is finished in a
+        later cycle. A missing or stale mark is reported, never a trigger.
+        """
+        self._assert_paper_only()
+        now = now or self.clock()
+        params = self.params
+        report: dict[str, Any] = {
+            "checked": 0, "closed": [], "unknown": [], "failed": [],
+        }
+        for candidate in await self.repository.list_open_futures_positions():
+            if (
+                candidate.stop_loss_price_native is None
+                and candidate.take_profit_price_native is None
+            ):
+                continue
+            report["checked"] += 1
+            inputs, error = await self._inputs(candidate.symbol, now)
+            trigger = _protective_trigger(candidate, inputs, params, now)
+            if trigger is None:
+                continue
+            if trigger.get("unknown"):
+                report["unknown"].append(
+                    {
+                        "position_episode_id": candidate.position_episode_id,
+                        "reason": error or trigger["unknown"],
+                    }
+                )
+                continue
+            try:
+                result = await self._protective_close(
+                    candidate, inputs, params, now
+                )
+            except Exception as exc:
+                report["failed"].append(
+                    {
+                        "position_episode_id": candidate.position_episode_id,
+                        "reason": getattr(exc, "code", type(exc).__name__),
+                    }
+                )
+                continue
+            if result is not None:
+                report["closed"].append(result)
+        return report
+
+    async def _protective_close(
+        self,
+        candidate: FuturesPositionState,
+        inputs: FuturesMarketInputs,
+        params: FuturesExecutionParams,
+        now: datetime,
+    ) -> dict[str, Any] | None:
+        async with self.repository.lock_agent(candidate.agent_id) as state:
+            position = state.position(candidate.symbol)
+            if (
+                position is None
+                or position.position_episode_id
+                != candidate.position_episode_id
+            ):
+                return None
+            trigger = _protective_trigger(position, inputs, params, now)
+            if trigger is None or trigger.get("unknown"):
+                return None
+            request = FuturesOrderRequest(
+                agent_id=position.agent_id,
+                symbol=position.symbol,
+                side=position.side,
+                effect=PositionEffect.CLOSE,
+                contracts=position.contracts,
+                idempotency_key=(
+                    f"protective_exit:{position.position_episode_id}:"
+                    f"{position.contracts.normalize()}"
+                ),
+                decision_id=None,
+                origin=OrderOrigin.PROTECTIVE_EXIT,
+                reason=f"{trigger['reason']} at mark {trigger['mark']}",
+            )
+            if await state.find_order(request.client_order_id) is not None:
+                return None
+            plan = build_execution_plan(
+                request=request,
+                account=state.account,
+                position=position,
+                inputs=inputs,
+                params=params,
+                now=now,
+            )
+            plan = replace(
+                plan,
+                risk_snapshot={**plan.risk_snapshot, "protective_exit": trigger},
+            )
+            result = await state.apply(plan)
+            return {
+                "position_episode_id": position.position_episode_id,
+                "symbol": position.symbol,
+                "reason": trigger["reason"],
+                "order_id": result.order_id,
+                "filled_contracts": str(plan.filled_contracts),
+            }
 
     # Liquidation ----------------------------------------------------------
 

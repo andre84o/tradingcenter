@@ -1405,6 +1405,18 @@ def build_execution_plan(
             entry_price=average_after, initial_margin_usd=initial_after,
             position=position, adds=adds,
         )
+        # P5: an add sets the levels it carries (OPEN) or keeps the
+        # position's when it carries none (INCREASE); a reduce keeps them.
+        stop_loss_after = position.stop_loss_price_native if position else None
+        take_profit_after = (
+            position.take_profit_price_native if position else None
+        )
+        if adds and (
+            request.stop_loss_price_native is not None
+            or request.take_profit_price_native is not None
+        ):
+            stop_loss_after = request.stop_loss_price_native
+            take_profit_after = request.take_profit_price_native
         position_after = PositionAfter(
             side=side,
             contracts=contracts_after,
@@ -1414,6 +1426,8 @@ def build_execution_plan(
             initial_margin_usd=initial_after,
             maintenance_margin_usd=maintenance_after,
             liquidation_price_native=liquidation_after,
+            stop_loss_price_native=stop_loss_after,
+            take_profit_price_native=take_profit_after,
         )
     else:
         position_after = PositionAfter(
@@ -1435,6 +1449,7 @@ def build_execution_plan(
         "price_currency": _ccy(spec.price_currency),
         "settle_currency": _ccy(spec.settle_currency),
         "fill_source": raw_fills[0].source,
+        "futures_market_snapshot_id": inputs.market_snapshot_id,
         "fees": {
             "maker_rate": str(fees.maker_rate),
             "taker_rate": str(fees.taker_rate),

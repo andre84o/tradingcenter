@@ -757,6 +757,31 @@ has a stable code from `RejectCode`.
   informational; the monitor decides on health, not on that price.
 - Liquidation does not depend on the flag or on a permission.
 
+### Stop-loss and take-profit (P5)
+
+Migration 110. Contract and tests: `docs/multi-venue-inventory.md`,
+"Stop-loss och take-profit för futures (P5)".
+
+- An OPEN must carry a stop-loss (`stop_loss_required`); the levels are
+  `FuturesOrderRequest.stop_loss_price_native` / `take_profit_price_native`
+  in the price currency and are stored on the position
+  (`paper_positions.stop_loss_price_native`, `take_profit_price_native`).
+  The plan stage checks LONG `liquidation < stop-loss < mark < take-profit`,
+  SHORT mirrored (`protective_levels_invalid`; take-profit optional). An
+  INCREASE without levels keeps the position's, with levels replaces them; a
+  REDUCE/CLOSE never carries levels (`invalid_intent`) and keeps them.
+- `run_protective_exits` (worker, before the liquidation monitor, isolated
+  from it) closes the whole position when **mark** reaches the stop-loss or
+  take-profit: `origin = 'protective_exit'`, no decision, idempotency key
+  `protective_exit:<episode>:<contracts>`, trigger re-checked inside the
+  agent lock, the trigger stored on the order (`risk.protective_exit`). It
+  needs no flag, permission or decision. A mark missing or older than
+  `PAPER_FUTURES_REDUCE_FALLBACK_MAX_AGE_SECONDS` is reported `unknown` and
+  never triggers. Callers cannot submit a protective exit.
+- Every futures fill stores the `futures_market_snapshots.id` it was priced
+  from (`execution_fills.futures_market_snapshot_id`), when the provider
+  stored one.
+
 ### Worker
 
 `python -m app.workers.futures_paper` (from `backend/`). Requires
@@ -768,7 +793,8 @@ and a public market snapshot per
 `OKX_FUTURES_SYMBOLS` symbol (funding and equity valuation read those rows);
 it then runs funding accrual (also for episodes closed within the funding
 look-back, so it runs even when nothing is open) and, when futures positions
-are open, the liquidation monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
+are open, the stop-loss/take-profit monitor (P5) and then the liquidation
+monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
 says, so an open position is never left unmonitored. The two steps are
 isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. **No systemd unit
 is installed in phase C** (phase E); an open position is monitored only while
@@ -822,6 +848,21 @@ Apply on the VPS only with the ledger-safe command (`docs/migration-ledger-legac
 ```bash
 --apply-explicit 108_futures_paper_execution.sql --acknowledge-legacy-ledger
 ```
+
+### Migration 110
+
+`backend/postgres/migrations/110_futures_protective_exits.sql` (P5),
+additive; every existing row satisfies every new CHECK as it is.
+
+| Table | Change |
+| --- | --- |
+| `paper_positions` | `stop_loss_price_native`, `take_profit_price_native` (> 0, FUTURES only). |
+| `execution_orders` | `origin` also `protective_exit` (FUTURES, reduce-only); `decision_id` nullable for FUTURES `liquidation` and `protective_exit`. |
+| `execution_fills` | Same `origin` and `decision_id` rules; `futures_market_snapshot_id` (FK `futures_market_snapshots`, FUTURES only). |
+
+Apply on the VPS only with
+`--apply-explicit 110_futures_protective_exits.sql --acknowledge-legacy-ledger`,
+after the owner's approval and before the futures engine gets a caller.
 
 ### Futures PAPER settings
 
