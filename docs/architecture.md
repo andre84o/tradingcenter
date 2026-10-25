@@ -2026,7 +2026,12 @@ Test-Robot runs them with `backend/scripts/run_futures_short_candidates.py`:
 Kraken price history through the futures engine with OKX futures costs,
 funding not modelled, Kraken gaps carried over; labelled
 `kraken-price:okx-futures-costs`, never written to `research_experiments` or
-`futures_research_validations`, no AI batch analysis. Contract:
+`futures_research_validations`, no AI batch analysis. `GET /v1/research/queue`
+carries `direction` on each batch and job (`short` for these profiles, `long`
+otherwise), and the dashboard marks such cards with a SHORT badge and a note
+(Kraken prices, OKX futures costs, funding not modelled, sell-and-hold as the
+comparison, never OKX evidence; `isShortBatch` in `research-hub-model.ts`).
+Contract:
 `docs/multi-venue-inventory.md`, "SHORT i Research Hub på Kraken-historik".
 
 ### Challenger eligibility

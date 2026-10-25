@@ -330,6 +330,7 @@ def queue_jobs(
                     else entry.get("profile_label") or entry["strategy_family"]
                 ),
                 "source": "strategy_lab" if lab else ("profile" if profile else "operator"),
+                "direction": (profile or {}).get("direction", "long"),
                 "strategy_lab_proposal_id": entry.get("strategy_lab_proposal_id"),
                 # The last step of a Strategy Lab strategy is its holdout:
                 # discovery never saw data or results from that period.

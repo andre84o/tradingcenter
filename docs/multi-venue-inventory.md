@@ -1460,8 +1460,10 @@ och LIVE använder bara OKX-data.
 
 Tester: `backend/tests/test_futures_short_research_hub.py`.
 
-Nästa steg enligt ägaren (2026-10-25): dashboardens märkning av SHORT-kort
-(sell-and-hold som jämförelse, "funding ej modellerad") och därefter
+Dashboarden märker SHORT-kort (`direction` på batcher och jobb i
+`GET /v1/research/queue`): SHORT-märke på kortet och en förklaring i
+detaljvyn (Kraken-pris, OKX-kostnad, funding ej modellerad, sell-and-hold som
+jämförelse, aldrig OKX-bevis). Nästa steg enligt ägaren (2026-10-25):
 "alternativ 2": en strategi med regler för både LONG och SHORT, där positionen
 uttryckligen stängs innan den öppnas åt andra hållet (aldrig en implicit
 vändning), med krav per sida. Inte påbörjat.
