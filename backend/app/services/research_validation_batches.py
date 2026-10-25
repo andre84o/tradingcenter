@@ -434,11 +434,21 @@ def combined_gate(entries: list[dict[str, Any]], *, settings: Any = None) -> dic
         name for name, item in (gate.get("checks") or {}).items()
         if isinstance(item, dict) and item.get("passed") is False
     )
+    eligible, reason = bool(gate.get("eligible")), gate.get("reason")
+    # A two-sided strategy also needs every side net positive (owner's rule
+    # 2026-10-25); one-sided windows carry no per-side figures.
+    from app.services.futures_backtest import side_check
+
+    sides = side_check(renumbered)
+    if sides is not None and not sides["passed"]:
+        eligible, reason = False, "side_net_negative"
+        failed = sorted({*failed, "side_net_positive"})
     return {
         "available": True,
         "version": gate.get("version") or settings.research_challenger_eligibility_version,
-        "eligible": bool(gate.get("eligible")),
-        "reason": gate.get("reason"),
+        "eligible": eligible,
+        "reason": reason,
+        "side_check": sides,
         "failed_checks": failed,
         "paths": gate.get("paths"),
         "window_count": len(renumbered),

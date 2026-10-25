@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
+from app.services.futures_backtest import side_check
 from app.services.futures_research_validation import (
     KRAKEN_PROXY_MARKET,
     FuturesValidationRefused,
@@ -171,6 +172,13 @@ def validation_summary(results: dict[str, dict[str, Any]], refused: dict[str, st
         challenger_eligibility(per_symbol=per_symbol, settings=settings)
         if per_symbol and not refused else {"eligible": False, "reason": "symbol_refused"}
     )
+    sides = side_check([
+        window for value in per_symbol.values()
+        for window in (value["walk_forward"].get("windows") or [])
+    ])
+    if sides is not None and not sides["passed"] and eligibility.get("eligible"):
+        # Two-sided: every side must be net positive on its own.
+        eligibility = {**eligibility, "eligible": False, "reason": "side_net_negative"}
     fingerprints = sorted({value["checkpoint_fingerprint"] for value in per_symbol.values()})
     summary = {
         "validation_version": VALIDATION_VERSION,
@@ -180,6 +188,7 @@ def validation_summary(results: dict[str, dict[str, Any]], refused: dict[str, st
         "per_symbol": per_symbol,
         "refused_symbols": refused,
         "challenger_eligibility": eligibility,
+        "side_check": sides,
         "rejection_reason": (
             None if eligibility.get("eligible")
             else (next(iter(refused.values())) if refused else eligibility.get("reason"))
@@ -231,13 +240,29 @@ async def cmd_validate(args, candidates) -> dict[str, Any]:
             "reused_windows": summary["checkpointing"]["reused_windows"],
             "saved_windows": summary["checkpointing"]["saved_windows"],
             "checkpoint_fingerprint": summary["checkpointing"]["fingerprint"],
-            "windows": step5b.gate_windows(summary, sorted(results)),
+            "windows": gate_rows(summary, sorted(results)),
         }
         outcomes.append(outcome)
         print("candidate_validated " + " ".join(
             f"{key}={value}" for key, value in outcome.items() if key != "windows"
         ), flush=True)
     return {"validated": outcomes}
+
+
+def gate_rows(summary: dict[str, Any], symbols: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """step 5b's gate rows plus each window's per-side figures, which the
+    batch gate needs for a two-sided strategy's side check."""
+    rows = step5b.gate_windows(summary, symbols)
+    for symbol, items in rows.items():
+        windows = ((summary["per_symbol"].get(symbol) or {}).get("walk_forward") or {}).get(
+            "windows") or []
+        by_index = {(w.get("window") or {}).get("index"): w for w in windows}
+        for row in items:
+            source = by_index.get(row["window"].get("index")) or {}
+            by_side = (source.get("strategy") or {}).get("by_side")
+            if by_side is not None:
+                row["strategy"]["by_side"] = by_side
+    return rows
 
 
 def symbol_metrics(results: list[dict[str, Any]], *, test_days: int) -> dict[str, Any]:
