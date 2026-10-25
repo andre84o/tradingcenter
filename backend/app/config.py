@@ -383,6 +383,10 @@ class Settings(BaseSettings):
     paper_automatic_rollback_enabled: bool = False
     paper_champion_health_halt_enabled: bool = False
     paper_champion_execution_enabled: bool = False
+    # Owner decision 2026-10-25: an agent with an active operator strategy
+    # assignment (scripts/assign_agent_strategy.py) runs that research
+    # strategy in PAPER without the Champion path. Off = such an agent holds.
+    paper_operator_strategy_execution_enabled: bool = False
     paper_experiment_runtime_enabled: bool = False
 
     cors_allowed_origins: str = "http://localhost:3000"

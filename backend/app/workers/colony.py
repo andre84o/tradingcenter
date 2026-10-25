@@ -48,6 +48,11 @@ from app.services.learning_analysis_repository import (
     PostgresLearningAnalysisRepository,
 )
 from app.services.paper_activation import paper_action_authorized
+from app.services.operator_strategy import (
+    PostgresOperatorStrategyRepository,
+    attach_operator_assignments,
+    operator_paper_authorized,
+)
 from app.services.paper_capital import account_free_cash_usd, underlying_asset
 from app.services.paper_experiment_repository import (
     PaperExperimentRepositoryError,
@@ -167,6 +172,23 @@ def _runtime_decision_context(
         ],
         "snapshots": snapshot_refs,
     }
+
+
+async def _operator_assignments(settings: Any) -> dict[str, Any]:
+    """Active operator strategy assignments (agent id -> strategy version
+    id). Off, not PostgreSQL or unreadable (migration 114 missing) = none:
+    such an agent then holds like any research genome without authority."""
+    if not getattr(settings, "paper_operator_strategy_execution_enabled", False):
+        return {}
+    if str(settings.database_backend).strip().lower() != "postgres" or not settings.database_url:
+        return {}
+    try:
+        return await PostgresOperatorStrategyRepository(
+            database_url=settings.database_url
+        ).active_assignments()
+    except Exception as exc:  # noqa: BLE001 - fail closed, never stop the colony
+        print(f"[colony] operator assignments unavailable error={type(exc).__name__}: {exc}", flush=True)
+        return {}
 
 
 def _lifecycle_processing_allowed(agent: dict[str, Any]) -> bool:
@@ -1539,6 +1561,9 @@ async def run_once() -> None:
         swing_max_hold_minutes=settings.swing_max_hold_minutes,
     )
     exchange = settings.market_data_provider.lower()
+    # Operator strategy assignments (migration 114), read once per cycle and
+    # put on each agent row where it is read; unreadable = none (fail closed).
+    operator_assignments = await _operator_assignments(settings)
     # Before any protective-exit processing or new agent decision: refuse
     # to start when an open SPOT position cannot be priced by the active
     # venue (both directions; the OKX direction keeps its cutover guard).
@@ -1739,6 +1764,11 @@ async def run_once() -> None:
             ]
             if refreshed_agents:
                 agent = refreshed_agents[0]
+            attach_operator_assignments([agent], operator_assignments)
+            operator_authorized = operator_paper_authorized(
+                agent,
+                enabled=bool(getattr(settings, "paper_operator_strategy_execution_enabled", False)),
+            )
 
             autonomous = await _autonomous_trader_state(
                 agent=agent,
@@ -1863,7 +1893,7 @@ async def run_once() -> None:
                     execution_role == "champion"
                     and activation_status
                     in {"ACTIVE", "DRAINING", "SUSPENDED"}
-                )
+                ) or operator_authorized
 
                 decision_as_of = utc_now()
                 quant_context = (
@@ -1935,7 +1965,7 @@ async def run_once() -> None:
 
                 history_runtime = None
                 if (
-                    execution_role == "champion"
+                    (execution_role == "champion" or operator_authorized)
                     and genome_uses_history_engine(genome)
                 ):
                     history_runtime = (

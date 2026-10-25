@@ -104,6 +104,17 @@ def _authority_failure_reason(
     strategy_version_id = agent.get(
         "strategy_version_id"
     )
+    if str(agent.get("execution_role") or "") == "operator":
+        # An operator-assigned strategy (migration 114): the colony only
+        # builds history once operator_paper_authorized held; re-checked
+        # here against the assignment on the row (fail closed).
+        from app.config import get_settings
+        from app.services.operator_strategy import operator_paper_authorized
+
+        enabled = bool(getattr(get_settings(), "paper_operator_strategy_execution_enabled", False))
+        if not operator_paper_authorized(agent, enabled=enabled):
+            return "paper_feature_history_unavailable"
+        return None
     activation_strategy_version_id = agent.get(
         "paper_activation_strategy_version_id"
     )

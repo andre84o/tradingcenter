@@ -105,3 +105,4 @@
 111_okx_history.sql
 112_strategy_venue_identity.sql
 113_futures_research_validations.sql
+114_operator_strategy_assignments.sql

@@ -2492,6 +2492,60 @@ Regime-controlled activation remains a later, separately versioned policy. v1 do
 
 Promotion Gate v2 is functionally frozen after hardening, with one deliberate change since: `promotion-gate-v2` (2026-10-20) accepts the risk-adjusted path of `challenger-eligibility-v2` as an alternative to the raw benchmark comparison (see "`promotion_gate_v2` – riskjusterad väg"). Historical promotion evidence fails closed unless net PnL, execution-cost evidence, drawdown evidence, window consistency and retrospective regime evidence are present; bad economics, excessive drawdown or poor window consistency cannot promote. The current Shadow floors of 192 matured observations and 24 actionable signals per side are explicitly provisional and uncalibrated. They may only change through the separate Evidence Calibration process after genuinely independent forward evidence exists. Exception, by explicit operator decision on 2026-10-20 rather than calibration: daily strategies use the daily Shadow with its own floors of 60 daily observations and 10 actionable signals per side (see "Daily Shadow" above). These are equally provisional and uncalibrated.
 
+## Operator strategy assignment (migration 114)
+
+**Owner decision 2026-10-25:** PAPER is the test environment, so the
+operator may give an agent a validated research strategy directly, without
+the Champion path (Promotion Gate, PAPER Shadow, activation), to see how it
+trades on live prices. `backend/app/services/operator_strategy.py`,
+`backend/scripts/assign_agent_strategy.py`.
+
+- **Only the operator assigns.** `assign_agent_strategy.py assign
+  --agent-number N --strategy-number M --operator <id> --motivation "…"` is a
+  dry run that prints the agent, the strategy, the new plan
+  (`agent_plan.explain_genome`) and every refusal; `--operator-approved`
+  writes. `revert` restores the agent exactly; `show` prints its current
+  plan. No agent, evolution step, advisor or AI writes an assignment.
+- **What an assignment does.** In one transaction under the agent's row
+  lock: freezes the strategy's `strategy_versions` row (creating
+  `operator-candidate-<id>` for a validated candidate without one), records
+  the previous genome, strategy version, role, trading style and hold limit in
+  `operator_strategy_assignments` (at most one active row per agent), and
+  swaps the agent's genome in place for the frozen `config_snapshot` with
+  `execution_role = 'operator'`. The agent keeps its id, number, capital,
+  lineage, lifecycle and Risk Guard policy; the hold limit becomes the
+  strategy's `research_max_hold_minutes`.
+- **Refused** (`assignment_refusals`): not an active PAPER agent, Agent #1
+  (reserved for the autonomous trader), the Champion, open positions (flat
+  first, like a Champion upgrade), a candidate that is not validated /
+  challenger / promoted or not `research_rule_spec_v1`, a non-SPOT strategy
+  version or a non-long direction (futures and SHORT are a later, separately
+  reviewed step), and anything PAPER cannot run as validated
+  (`strategy_lab_paper_capabilities.genome_blockers`: PAPER's activation
+  check, the fast-cadence and synthetic-timeframe gaps).
+- **PAPER execution.** The colony reads the active assignments once per
+  cycle (`_operator_assignments`; off, not PostgreSQL or unreadable = none)
+  and lets an `operator` agent run its research genome only while
+  `PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED` is true and the agent's
+  `strategy_version_id` equals its active assignment
+  (`operator_paper_authorized`); otherwise the genome holds, as any research
+  genome without authority. The paper feature history accepts the same
+  check. Risk Guard, the research entry risk, research exits, the ATR trail
+  and hold limits are those a Champion gets; nothing Champion-specific
+  (Promotion Gate, health halt, automatic rollback, `champion_history`)
+  applies. An operator agent goes through the normal lifecycle and may
+  reproduce like a Champion: its children keep the `evolution` role
+  (`reproduction_events.parent_execution_role` accepts `operator`).
+- **Migration 114** (`114_operator_strategy_assignments.sql`, additive):
+  the table and the widened `agents.execution_role` and
+  `reproduction_events.parent_execution_role` checks. Apply it before moving
+  the workers that read it (colony) and before using the script: Deploy VPS
+  `migrate` with that file, or `--apply-explicit
+  114_operator_strategy_assignments.sql --acknowledge-legacy-ledger`.
+- Tests: `backend/tests/test_operator_strategy.py` (authority and flag,
+  fail-closed colony read, feature history, refusals, script dry run,
+  approval and revert, migration, a PostgreSQL round trip).
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.
