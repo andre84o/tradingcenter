@@ -1479,10 +1479,47 @@ Tester: `backend/tests/test_futures_short_research_hub.py`.
 Dashboarden märker SHORT-kort (`direction` på batcher och jobb i
 `GET /v1/research/queue`): SHORT-märke på kortet och en förklaring i
 detaljvyn (Kraken-pris, OKX-kostnad, funding ej modellerad, sell-and-hold som
-jämförelse, aldrig OKX-bevis). Nästa steg enligt ägaren (2026-10-25):
-"alternativ 2": en strategi med regler för både LONG och SHORT, där positionen
-uttryckligen stängs innan den öppnas åt andra hållet (aldrig en implicit
-vändning), med krav per sida. Inte påbörjat.
+jämförelse, aldrig OKX-bevis).
+
+### Strategier med LONG och SHORT (alternativ 2, ägarens beslut 2026-10-25)
+
+Status: motorn, planen och kraven per sida IMPLEMENTED i repot; ingen
+migration, ingen profil än (nästa PR, när ägaren valt LONG-sidan). Ägarens
+val: en agent med en strategi som har regler för båda riktningarna, går LONG
+i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
+åt andra hållet, och ingen position vänds automatiskt.
+
+- **Genomet:** `rule_spec.direction = "both"` och `two_sided`
+  (`two-sided-v1`) med två kompletta genom, `long` och `short`, var och ett med
+  egna regler, `futures_risk`/stopp, exits och maxtid
+  (`futures_research_validation._two_sided_plan`). Sidorna måste besluta på
+  samma basljus (`two_sided_invalid: timeframe mismatch`); fel version, saknad
+  sida eller fel riktning i en sida vägras. `both` utan `two_sided` vägras
+  som förut (`direction_not_explicit`), och SPOT-vägen parkerar det som all
+  icke-LONG.
+- **Signalerna:** varje sida utvärderas med sitt eget genom; signalerna märks
+  med sida och maxtid och slås ihop per ljus (`_two_sided_signals`).
+- **Motorn** (`futures_backtest.py`, `both_sides`): en öppningssignal från
+  den andra sidan stänger den hållna positionen (`opposite_signal`, egen
+  affär med egen avgift); den nya sidan öppnas tidigast på ett senare ljus om
+  dess entry fortfarande gäller, aldrig på samma ljus. Öppningar från båda
+  sidorna på samma ljus tar ut varandra (`both_sides_signalled`). En exit
+  gäller bara den hållna sidans position. Varje signal måste ange sida
+  (`signal_side_missing`). Envägskörningar påverkas inte.
+- **Jämförelser:** buy-and-hold och den tvåsidiga SMA-trenden (LONG över,
+  SHORT under, samma stäng-först-regel).
+- **Krav per sida** (`side_check`, `two-sided-side-check-v1`): varje sida som
+  handlat måste ha positiv netto-PnL över alla fönster tillsammans, så att en
+  bra sida inte döljer en förlorande. Gäller i resultatet (`side_check`), i
+  Research Hub-runnern och i batchgrinden (`combined_gate`: `eligible = false`,
+  `reason = side_net_negative`, `failed_checks` + `side_net_positive`), utöver
+  den oförändrade challenger-grinden. Fönsterraderna bär `by_side`.
+- **Inte än:** en tvåsidig OKX-validering kan inte lagras i
+  `futures_research_validations` (CHECK `direction in ('long','short')`;
+  `record_direction_invalid`); ingen PAPER, Risk Guard, behörighet eller LIVE.
+  I PAPER krävs senare att agenten har behörighet för både LONG och SHORT.
+
+Tester: `backend/tests/test_futures_two_sided.py`.
 
 ### Futures-motorn v2: stopp, delutgång, trailing och risk-% (ägarens beslut 2026-10-25)
 
