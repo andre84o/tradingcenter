@@ -144,8 +144,19 @@ FULL_INTERPRETATIONS = [
 ]
 
 
-def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> dict[str, Any]:
-    """Bearish Trend Short v1 on 4h (owner's strategy 1)."""
+def bearish_trend_short(
+    *, regime_1d: bool = True, variant: str = "approx", stop_cap: bool = False
+) -> dict[str, Any]:
+    """Bearish Trend Short v1 on 4h (owner's strategy 1).
+
+    ``stop_cap`` (full variant only, the owner's choice of 2026-10-25 after
+    the first Research Hub test, where ~95 % of the entries were refused
+    because the 20-bar swing high lay more than 2.3 ATR away): "cap 2.3"
+    read as a ceiling, so a farther swing stop is placed at 2.3 ATR and only
+    a stop closer than 1.1 ATR refuses the entry. A new frozen version; the
+    uncapped v2-full stays as it was."""
+    if stop_cap and variant != "full":
+        raise ValueError("stop_cap applies to the full variant only")
     tf = 240
     adapters = {
         "short_ema20_below_ema50": _compare(
@@ -196,7 +207,8 @@ def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> d
         genome.pop("research_entry_risk")
         genome["futures_risk"] = _full_risk(
             stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
-                  "min_atr": "1.1", "max_atr": "2.3"},
+                  "min_atr": "1.1", "max_atr": "2.3",
+                  **({"over_max": "cap"} if stop_cap else {})},
             partial_exit={"at_r": "1.4", "fraction": "0.45"},
             lock_r="0.2",
             trail={"atr_multiple": "2.0", "activation_r": "1.4"},
@@ -204,11 +216,18 @@ def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> d
             exit_confirm_bars=2,
             exit_signal_action="close",
         )
+        cap_note = (
+            ["stop: a swing stop farther than 2.3 ATR is placed at 2.3 ATR (owner: \"cap 2.3\"); "
+             "only a stop closer than 1.1 ATR refuses the entry"] if stop_cap else []
+        )
         return {
-            "key": "bearish-trend-short-v2-full",
-            "title": "Bearish Trend Short v1 (4h, v2-full)",
+            "key": "bearish-trend-short-v3-full-cap" if stop_cap else "bearish-trend-short-v2-full",
+            "title": (
+                "Bearish Trend Short v1 (4h, v3 stop cap)" if stop_cap
+                else "Bearish Trend Short v1 (4h, v2-full)"
+            ),
             "genome": genome,
-            "approximations": FULL_INTERPRETATIONS + (
+            "approximations": FULL_INTERPRETATIONS + cap_note + (
                 [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
             ),
         }

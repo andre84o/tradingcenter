@@ -1423,8 +1423,24 @@ och LIVE använder bara OKX-data.
 - **Profiler** (`research_test_profiles.PROFILES`, `direction = "short"`,
   `is_short_profile`): `futures-short-bearish-trend-4h` (Bearish Trend Short v1,
   4h, utan det valfria 1d-regimfiltret), `futures-short-overbought-fade-1h` och
-  `futures-short-overbought-fade-15m`, alla `v2-full`, BTC/USD och ETH/USD.
-  `GET /v1/research/profiles` visar dem med `direction`.
+  `futures-short-overbought-fade-15m`, alla `v2-full`, och
+  `futures-short-bearish-trend-4h-v3` (spec `v3-4h`, samma regler med
+  stopptak, nedan), BTC/USD och ETH/USD. `GET /v1/research/profiles` visar dem
+  med `direction`.
+- **Första testet (ägaren, 2026-10-25, `futures-short-bearish-trend-4h` g0,
+  kandidat `2f7a77e3`):** alla 10 block klara utan fel eller vägrade block,
+  men nästan inga affärer: BTC 1 affär i block 1–4 (+0,8 USD på 100 USD per
+  fönster) och 2 i holdout (−0,4 USD), ETH 0. Grinden underkänd
+  (`minimum_trades`; ETH också `positive_mean_return`). Orsak: av ungefär 150
+  SHORT-signaler på BTC avvisades nästan alla av stoppbandet, eftersom
+  20-staplars swing-high i en nedtrend låg mer än 2,3 ATR bort.
+- **Stopptak (ägarens val 2026-10-25, "1"):** ägarens "cap 2.3" läses som
+  ett tak: `futures_risk.stop.over_max = "cap"` placerar ett swing-stopp som
+  ligger längre bort än `max_atr` på `max_atr`, och bara ett stopp närmare än
+  `min_atr` avvisas. Det är en ny fryst version (Bearish Trend Short v3,
+  profil `futures-short-bearish-trend-4h-v3`); `v2-4h` och dess resultat är
+  oförändrade. Overbought Fade har samma tvetydighet ("max 1.8"), men taket
+  gäller bara Bearish Trend tills ägaren beslutar annat.
 - **Runner** `backend/scripts/run_futures_short_candidates.py` (i
   `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
   `create --apply` lagrar strategin som fryst `manual`-utkast första gången den
@@ -1489,8 +1505,9 @@ Status: IMPLEMENTED i repot; ingen migration. Steg 3 i ägarens beslut
 - **`futures_risk` (policy `futures-risk-v1`) i genomet**, validerad av
   `futures_risk_for_genome`: stopp `atr` eller `swing` (bortom högsta high
   för SHORT / lägsta low för LONG över de senaste `lookback_bars` stängda
-  bas-ljusen plus `buffer_atr` × ATR(14); en entry vars stopp ligger utanför
-  `min_atr`..`max_atr` avvisas), `take_profit_rr`, `partial_exit`,
+  bas-ljusen plus `buffer_atr` × ATR(14); en entry vars stopp ligger närmare
+  än `min_atr` avvisas, och längre bort än `max_atr` också, utom med
+  `over_max = "cap"` som lägger stoppet på `max_atr`), `take_profit_rr`, `partial_exit`,
   `lock_r`, `trail`, `risk_per_trade_pct` (högst 5 %), `exit_confirm_bars`
   (exit-reglerna måste gälla så många utvärderade ljus i rad) och
   `exit_signal_action` (`close` eller `partial`). Okända nycklar och värden

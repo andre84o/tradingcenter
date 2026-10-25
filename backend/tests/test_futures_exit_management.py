@@ -174,6 +174,24 @@ def test_swing_stop_is_above_the_recent_high_and_refused_outside_its_atr_band():
     assert long_signal.stop_loss_pct == (D("101") - (D("98") - D("0.7"))) / D("101") * 100
 
 
+def test_a_capped_swing_stop_is_placed_at_its_ceiling_instead_of_refused():
+    rows = _rows(["101", "103", "102", "100"], ["99", "100", "99", "98"])
+    capped = futures_risk_for_genome({"futures_risk": risk(stop={
+        "type": "swing", "lookback_bars": 3, "buffer_atr": 0.35, "min_atr": 1.1,
+        "max_atr": 2.3, "over_max": "cap"})})
+    # 3.7 / 1 ATR = 3.7 ATR > 2.3: placed at 2.3 ATR = 2.3 % of 100.
+    signal = _futures_risk_signal(capped, side=SHORT, price=D("100"),
+                                  snapshot={"atr_14": "1"}, bars=rows, index=3)
+    assert signal.stop_loss_pct == D("2.3")
+    # Too close still refuses: (103 + 0.35 x 5 - 100) / 5 = 0.95 ATR < 1.1.
+    assert _futures_risk_signal(capped, side=SHORT, price=D("100"), snapshot={"atr_14": "5"},
+                                bars=rows, index=3) is None
+    with pytest.raises(FuturesValidationRefused):
+        futures_risk_for_genome({"futures_risk": risk(stop={
+            "type": "swing", "lookback_bars": 3, "min_atr": 1, "max_atr": 2,
+            "over_max": "widen"})})
+
+
 def test_a_genome_with_futures_risk_needs_no_research_entry_risk():
     genome = {"strategy_type": "research_rule_spec_v1", "futures_risk": risk(),
               "rule_spec": {"direction": "short", "entry_rules": [

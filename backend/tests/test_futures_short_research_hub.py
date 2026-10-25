@@ -187,6 +187,7 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
     orchestrator = _module("run_research_orchestrator")
     assert sorted(SHORT_PROFILES) == [
         "futures-short-bearish-trend-4h",
+        "futures-short-bearish-trend-4h-v3",
         "futures-short-overbought-fade-15m",
         "futures-short-overbought-fade-1h",
     ]
@@ -247,3 +248,12 @@ def test_hub_cards_carry_the_direction():
     long = validation_batch_entries("mean-reversion", symbol="BTC/USD", existing_ids=set())
     assert batch_summary(short)["direction"] == "short"
     assert batch_summary(long)["direction"] == "long"
+
+
+def test_bearish_v3_caps_the_stop_and_leaves_v2_frozen():
+    [v2] = runner.load_candidates("v2-4h")
+    [v3] = runner.load_candidates("v3-4h")
+    assert v2["id"] != v3["id"]
+    assert "over_max" not in v2["genome"]["futures_risk"]["stop"]
+    assert v3["genome"]["futures_risk"]["stop"]["over_max"] == "cap"
+    assert v2["genome"]["rule_spec"] == v3["genome"]["rule_spec"]
