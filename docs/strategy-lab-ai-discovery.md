@@ -155,7 +155,7 @@ status ("Holdout evidence status").
 - Before each call the run reserves the call's maximum cost ("AI cost cap"); a call that does not fit is not made.
 - A budget block is recorded as a skip (`skip_reason` starting with `strategy_lab_budget`, shown as a budget stop); a provider error is recorded as a failure.
 - The prompt names the catalog, the universe, the evidence, the earlier ideas and a JSON schema. It asks for at most `STRATEGY_LAB_MAX_PROPOSALS_PER_RUN` (default 2) proposals and for lessons on the tested Strategy Lab strategies.
-- Since prompt v5 (2026-10-25) it also names what PAPER runs (`[PAPER]`) and the tempo spread to cover (`[TEMPO]`); see "PAPER capabilities and tempo".
+- Since prompt v5 (2026-10-25) it also names what PAPER runs (`[PAPER]`) and the tempo spread to cover (`[TEMPO]`); v6 adds the least-tried PAPER-ready timeframes (`[TEMPO].prova_tidsramar`); see "PAPER capabilities and tempo".
 
 **Validation** (`backend/app/services/strategy_lab_spec.py`,
 `strategy-lab-spec-v1`). Anything outside the following is refused; nothing
@@ -195,20 +195,37 @@ PAPER's activation check (`paper_activation.paper_runtime_compatibility`)
 whether it would run it. When PAPER learns a rule, that check changes, and
 with it the list, its `fingerprint`, the prompt and every proposal's label,
 with no further step. On 2026-10-25 PAPER runs everything except
-`breakeven`, `partial_exit` and a new capability, on 15m, 1h, 4h and 1d.
+`breakeven`, `partial_exit` and a new capability, on 15m, 30m, 1h, 4h and 1d.
 
 Two checks the activation check does not make are added here, and are
 removed here once PAPER supports them and its check says so:
 
 - `research_evaluation_interval_not_paper_supported`: a 1m or 5m genome is validated deciding on every closed signal candle (`research_evaluation_interval_minutes`), while PAPER decides on its runtime poll (`strategy_registry.research_evaluation_interval_for_genome`). Champion activation does not refuse such a genome today; that gap is PAPER's, outside this change.
-- `synthetic_research_timeframe_not_paper_supported:<tf>`: 30m and 3h are synthesized research candles (`research_timeframe_synthesis.SYNTHETIC_TIMEFRAME_SOURCES`), which imply no PAPER support, and the market-data client has no 3h interval.
+- `synthetic_research_timeframe_not_paper_supported:<tf>`: a synthesized research timeframe (`research_timeframe_synthesis.SYNTHETIC_TIMEFRAME_SOURCES`) that the market-data feed cannot fetch natively (`config.MARKET_DATA_CANDLE_INTERVALS`). Today that is 3h: there is no Kraken 3h interval, so PAPER has no 3h candles.
+
+**30m is PAPER-ready (owner decision 2026-10-25).** Research builds 30m
+from two 15m candles; PAPER fetches Kraken's native 30m candle
+(`research_history_runtime`). Before the change this was measured on the
+VPS, read-only, with PAPER's own Kraken client and the research synthesis:
+359 of 359 closed 30m candles per symbol (BTC/USD and ETH/USD,
+2026-10-18 05:00Z – 2026-10-25 16:00Z, the 720-row limit of Kraken's
+public OHLC) were identical in open, high, low, close and volume (0 bps),
+UTC-aligned; as a long-range baseline of how Kraken's intervals agree,
+1h equalled four 15m candles exactly on all 52 508 (BTC/USD) and 52 477
+(ETH/USD) stored hours 2019–2024. The synthetic candles themselves still
+grant nothing: PAPER trades on the native candle that the measurement
+showed to be the same.
 
 **Prompt.** `[PAPER]` lists `kan_kora`, `kan_inte_kora` and the timeframes
 on each side. `[TEMPO]` describes the tempos (fast 1m–15m, medium 30m–4h,
 slow 1d), counts the earlier proposals per tempo and lists the testable
-tempos with the fewest first (`prioritera`); rules 10 and 11 of the system
-prompt ask for PAPER-runnable strategies where the evidence allows and for
-proposals spread over `prioritera`, never inventing support for a tempo.
+tempos with the fewest first (`prioritera`). Since prompt v6 it also lists
+`prova_tidsramar`: the testable timeframes PAPER can run, least used by
+earlier proposals first (on 2026-10-25 no proposal had used 15m, 30m or
+1d, so they come before 1h and 4h). Rules 10 and 11 of the system prompt
+ask for PAPER-runnable strategies where the evidence allows, for proposals
+spread over `prioritera` and for a timeframe early in `prova_tidsramar`,
+never inventing support for a tempo or a timeframe.
 Nothing in the schema or the validation changed: a proposal PAPER cannot
 run is still valid.
 
@@ -560,7 +577,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 
 - `backend/tests/test_strategy_lab_spec.py`: validation, fingerprints, compilation, executability in the research backtest, no look-ahead, no PAPER authority.
 - `test_strategy_lab_discovery.py`: mocked DeepSeek answers, gates, budget reservation and release, retries, duplicates, holdout filter v2 (holdout periods and undated verdicts excluded), universe.
-- `test_strategy_lab_paper_capabilities.py`: the capability list comes from PAPER's own check (a rule PAPER learns changes the list, the fingerprint and an existing proposal's label), readiness per compiled timeframe, fast and synthetic timeframes, tempos and the `prioritera` order, `[PAPER]`/`[TEMPO]` in the prompt and the run summary, a new PAPER rule makes the next run a new analysis, packs without capabilities unchanged, the dashboard view.
+- `test_strategy_lab_paper_capabilities.py`: the capability list comes from PAPER's own check (a rule PAPER learns changes the list, the fingerprint and an existing proposal's label), readiness per compiled timeframe, fast and synthetic timeframes (30m ready only while the feed has a native 30m interval, 3h never), tempos, the `prioritera` order and `prova_tidsramar`, `[PAPER]`/`[TEMPO]` in the prompt and the run summary, a new PAPER rule makes the next run a new analysis, packs without capabilities unchanged, the dashboard view.
 - `test_strategy_lab_one_minute.py`: 1m steps and windows, build and cadence, EMA200 warm-up, queue validation, robot environment, missing 1m data.
 - `test_strategy_comparison.py`: identical-condition rule, blockers, deltas, grades, verdicts, suggestions without queuing.
 - `test_research_evidence_status.py`: development/validation, chain-unseen, exposed and unverified holdouts, chains across proposals and cited results.

@@ -7,6 +7,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.domain.models import ExecutionMode
 
+# Candle intervals (minutes) the runtime market-data feed can fetch and
+# store; QUANT_TIMEFRAMES, MACRO_STRUCTURE_TIMEFRAMES and the candle
+# interval must be one of them. There is no 3h interval.
+MARKET_DATA_CANDLE_INTERVALS = frozenset({1, 5, 15, 30, 60, 240, 1440, 10080, 21600})
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -1014,17 +1019,7 @@ class Settings(BaseSettings):
                     "KRAKEN_WEBSOCKET_URL must be a WebSocket URL"
                 )
 
-        if self.market_data_candle_interval_minutes not in {
-            1,
-            5,
-            15,
-            30,
-            60,
-            240,
-            1440,
-            10080,
-            21600,
-        }:
+        if self.market_data_candle_interval_minutes not in MARKET_DATA_CANDLE_INTERVALS:
             raise ValueError("Unsupported market-data candle interval")
 
         if self.market_data_candle_write_limit <= 0:
@@ -1049,17 +1044,7 @@ class Settings(BaseSettings):
                 "QUANT_HISTORY_CANDLES must be >= QUANT_MIN_CANDLES"
             )
 
-        supported_intervals = {
-            1,
-            5,
-            15,
-            30,
-            60,
-            240,
-            1440,
-            10080,
-            21600,
-        }
+        supported_intervals = MARKET_DATA_CANDLE_INTERVALS
         if not self.quant_timeframe_list:
             raise ValueError("QUANT_TIMEFRAMES cannot be empty")
         if any(

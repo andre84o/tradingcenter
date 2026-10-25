@@ -96,7 +96,7 @@ AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
 # A skip for budget reasons starts with this, so the dashboard can say so.
 BUDGET_SKIP_PREFIX = "strategy_lab_budget"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v5"
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v6"
 MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
@@ -140,7 +140,9 @@ SYSTEM_PROMPT = (
     "tillåten (den märks och PAPER lär sig regeln först om strategin klarar "
     "testerna). (11) [TEMPO] delar strategier i snabb, medel och långsam: "
     "sprid förslagen över tempona i [TEMPO].prioritera, i den ordningen, när "
-    "evidensen räcker; hitta aldrig på stöd för ett tempo. "
+    "evidensen räcker, och välj hellre en tidsram tidigt i "
+    "[TEMPO].prova_tidsramar (PAPER-körbara tidsramar som sällan prövats); "
+    "hitta aldrig på stöd för ett tempo eller en tidsram. "
     "Svara endast med ett JSON-objekt enligt [SCHEMA]."
 )
 
@@ -663,7 +665,7 @@ def build_evidence_pack(
 
         paper = {
             "paper": prompt_block(paper_capabilities),
-            "tempo": tempo_block(previous, universe_minutes),
+            "tempo": tempo_block(previous, universe_minutes, paper_capabilities),
             "_paper_fingerprint": paper_capabilities["fingerprint"],
         }
     return {

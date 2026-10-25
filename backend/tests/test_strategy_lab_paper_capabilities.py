@@ -48,11 +48,25 @@ def test_capabilities_come_from_papers_own_check():
             "comparison_rule", "confirmation_timeframe", "exit_rule"} <= set(caps["supported"])
     assert set(caps["not_supported"]) == {"breakeven", "partial_exit", "new_capability"}
     assert caps["not_supported"]["breakeven"] == ["research_exit_policy_not_paper_supported:breakeven"]
-    # Below 15m PAPER decides on its runtime poll, not every closed candle;
-    # 30m and 3h are synthesized research candles.
-    assert caps["timeframes_supported"] == ["15m", "1h", "4h", "1d"]
+    # Below 15m PAPER decides on its runtime poll, not every closed candle.
+    # 3h is a synthesized research candle the feed has no interval for; 30m
+    # is synthesized too, but PAPER fetches Kraken's native 30m candle.
+    assert caps["timeframes_supported"] == ["15m", "30m", "1h", "4h", "1d"]
     assert caps["timeframes_not_supported"]["5m"] == [CADENCE_BLOCKER]
     assert caps["timeframes_not_supported"]["3h"] == ["synthetic_research_timeframe_not_paper_supported:3h"]
+    assert set(caps["timeframes_not_supported"]) == {"1m", "5m", "3h"}
+
+
+def test_a_synthetic_timeframe_is_paper_ready_only_where_the_feed_has_it(monkeypatch):
+    from app.services import strategy_lab_paper_capabilities as module
+
+    thirty = normalize_proposal(raw_proposal(timeframes=[30]), universe={"BTC/USD": [30], "ETH/USD": [30]},
+                                evidence_refs={"R1"})["spec"]
+    assert proposal_paper_readiness(thirty)["paper_ready"] is True
+    # Without a native 30m interval it would be blocked like 3h.
+    monkeypatch.setattr(module, "MARKET_DATA_CANDLE_INTERVALS", frozenset({1, 5, 15, 60, 240, 1440}))
+    _paper_capabilities.cache_clear()
+    assert proposal_paper_readiness(thirty)["missing"] == ["timeframe:30m"]
 
 
 def test_a_rule_paper_learns_changes_the_list_and_its_fingerprint(monkeypatch):
@@ -106,6 +120,15 @@ def test_tempos():
     assert tempo_block(previous, {"BTC/USD": [60]})["prioritera"] == ["medium"]
 
 
+def test_untried_paper_ready_timeframes_come_first():
+    previous = [{"timeframes": ["1h"]}, {"timeframes": ["4h"]}, {"timeframes": ["4h"]}]
+    block = tempo_block(previous, {"BTC/USD": [5, 15, 30, 60, 180, 240, 1440]}, paper_capabilities())
+    # 5m and 3h are not PAPER-ready and are left out; never-tried first.
+    assert [f["tidsram"] for f in block["prova_tidsramar"]] == ["15m", "30m", "1d", "1h", "4h"]
+    assert block["prova_tidsramar"][-1] == {"tidsram": "4h", "tidigare_forslag": 2}
+    assert "prova_tidsramar" not in tempo_block(previous, {"BTC/USD": [30]})
+
+
 def discover(repo, providers):
     return asyncio.run(run_discovery(
         settings=settings(), repository=repo, reader=Reader(), providers=providers,
@@ -119,7 +142,7 @@ def test_discovery_tells_the_ai_what_paper_runs_and_which_tempo_to_cover():
     assert outcome["status"] == "completed"
     prompt = providers.calls[0]["prompt"]
     assert "[PAPER]" in prompt and "breakeven" in prompt.split("[PAPER]")[1].split("[TEMPO]")[0]
-    assert "[TEMPO]" in prompt and "prioritera" in prompt
+    assert "[TEMPO]" in prompt and "prioritera" in prompt and "prova_tidsramar" in prompt
     assert "[PAPER]" in providers.calls[0]["system"]
     summary = repo.runs[0]["evidence_summary"]
     assert summary["paper_capabilities"]["fingerprint"] == paper_capabilities()["fingerprint"]

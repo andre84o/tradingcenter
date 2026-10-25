@@ -23,12 +23,17 @@ decides on its runtime poll (``strategy_registry.research_evaluation_interval_fo
 "PAPER/LIVE keep the runtime poll"). Such a strategy would trade
 differently in PAPER than it was tested, so it is not labelled PAPER-ready
 (``research_evaluation_interval_not_paper_supported``). Likewise a rule on a
-synthesized research timeframe (30m from 15m, 3h from 60m,
-``research_timeframe_synthesis.SYNTHETIC_TIMEFRAME_SOURCES``): synthetic
-candles are research-only and imply no PAPER support (AGENTS.md), and the
-market-data client has no 3h interval
-(``synthetic_research_timeframe_not_paper_supported:<tf>``). Remove these
-checks here when PAPER runs them and its activation check says so.
+synthesized research timeframe (``research_timeframe_synthesis.SYNTHETIC_TIMEFRAME_SOURCES``)
+that the market-data feed cannot fetch natively
+(``config.MARKET_DATA_CANDLE_INTERVALS``): 3h has no Kraken interval, so
+PAPER has no 3h candles (``synthetic_research_timeframe_not_paper_supported:3h``).
+30m is the exception the owner decided on 2026-10-25: PAPER fetches
+Kraken's native 30m candle (``research_history_runtime``), which covers
+the same complete UTC-aligned bucket the research synthesis builds from
+two 15m candles; the parity was measured on Kraken data before the
+change (``docs/strategy-lab-ai-discovery.md``, "PAPER capabilities and
+tempo"). Remove these checks here when PAPER runs them and its activation
+check says so.
 
 Labels only: nothing here grants or refuses PAPER, changes a gate, a test,
 the autopilot or a Champion. Activation keeps its own unchanged check.
@@ -41,6 +46,7 @@ from functools import lru_cache
 from hashlib import sha256
 from typing import Any
 
+from app.config import MARKET_DATA_CANDLE_INTERVALS
 from app.services.research_timeframe_synthesis import SYNTHETIC_TIMEFRAME_SOURCES
 from app.services.strategy_registry import required_timeframes_for_genome
 from app.services.strategy_lab_spec import (
@@ -170,7 +176,11 @@ def genome_blockers(genome: dict[str, Any]) -> list[str]:
         required = required_timeframes_for_genome(genome)
     except (ValueError, TypeError):
         required = []
-    out += [f"{SYNTHETIC_BLOCKER}:{timeframe_label(int(tf))}" for tf in required if int(tf) in SYNTHETIC_TIMEFRAME_SOURCES]
+    out += [
+        f"{SYNTHETIC_BLOCKER}:{timeframe_label(int(tf))}"
+        for tf in required
+        if int(tf) in SYNTHETIC_TIMEFRAME_SOURCES and int(tf) not in MARKET_DATA_CANDLE_INTERVALS
+    ]
     return sorted(set(out))
 
 
@@ -280,23 +290,44 @@ def prompt_block(capabilities: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def tempo_block(previous: list[dict[str, Any]], universe_minutes: dict[str, list[int]]) -> dict[str, Any]:
+def tempo_block(
+    previous: list[dict[str, Any]],
+    universe_minutes: dict[str, list[int]],
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """The [TEMPO] block: the three tempos, the earlier proposals per tempo
-    and the testable tempos with the fewest, which this run should cover."""
+    and the testable tempos with the fewest, which this run should cover.
+
+    With ``capabilities`` it also lists the testable timeframes PAPER can
+    run, least used by earlier proposals first (``prova_tidsramar``), so a
+    timeframe nobody has tried (30m on 2026-10-25) comes first."""
     from collections import Counter
 
     counts: Counter[str] = Counter()
+    used: Counter[int] = Counter()
     for p in previous:
-        for tempo in tempos_of([_minutes(t) for t in p.get("timeframes") or [] if _minutes(t)]):
+        frames = [m for m in (_minutes(t) for t in p.get("timeframes") or []) if m]
+        used.update(frames)
+        for tempo in tempos_of(frames):
             counts[tempo] += 1
     testable = {t for tfs in universe_minutes.values() for t in tfs}
     available = [t for t in TEMPOS if any(tf in testable for tf in TEMPO_TIMEFRAMES[t])]
     least = sorted(available, key=lambda t: (counts[t], TEMPOS.index(t)))
-    return {
+    block: dict[str, Any] = {
         "tempon": {t: TEMPO_DESCRIPTION[t] for t in TEMPOS},
         "tidigare_per_tempo": {t: counts[t] for t in TEMPOS},
         "prioritera": least,
     }
+    if capabilities is not None:
+        ready = set(capabilities["timeframes_supported"])
+        frames = sorted(
+            (tf for tf in testable if timeframe_label(tf) in ready),
+            key=lambda tf: (used[tf], tf),
+        )
+        block["prova_tidsramar"] = [
+            {"tidsram": timeframe_label(tf), "tidigare_forslag": used[tf]} for tf in frames
+        ]
+    return block
 
 
 def _minutes(label: Any) -> int | None:

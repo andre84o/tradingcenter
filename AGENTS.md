@@ -79,7 +79,7 @@ generation activation without a per-agent PAPER Shadow and rollback.
 - The cap is global for one candidate validation because symbols are processed sequentially.
 - Research timeframe synthesis is explicit and allow-listed in `app.services.research_timeframe_synthesis`; v1 supports 30m-from-15m and 180m-from-60m using complete UTC-aligned closed-candle buckets only.
 - Normal candidate validation and the shared process-pool runner MUST use the same synthesis loader/aggregation semantics. Do not reintroduce a separate synthetic-candle implementation.
-- Synthetic research candles are in-memory only and do not grant or imply PAPER/LIVE runtime support.
+- Synthetic research candles are in-memory only and do not grant or imply PAPER/LIVE runtime support. The one measured exception is the Strategy Lab label for 30m (owner decision 2026-10-25): PAPER trades on Kraken's native 30m candle, which was shown identical to the 15m→30m synthesis (`docs/strategy-lab-ai-discovery.md`, "PAPER capabilities and tempo"); 3h stays unsupported because the feed has no 3h interval.
 - BTC/USD and ETH/USD validation is sequential at the symbol level. Do not assume 3 workers per symbol simultaneously.
 
 ## Checkpoints and resume
