@@ -35,6 +35,7 @@ from app.services.research_hub_queue import (
     queue_jobs,
     remove_job,
     request_run_now,
+    reset_job,
 )
 from app.services.research_queue import Queue
 from app.services.research_test_profiles import (
@@ -537,6 +538,23 @@ def test_8_remove_and_run_now_act_on_the_whole_batch(tmp_path):
     with pytest.raises(HubQueueConflict):
         remove_job(queue, first["id"])  # a batch with results stays as the record
 
+
+
+def test_8_run_now_after_kor_igen_marks_the_reset_block_and_its_batch(tmp_path):
+    # Production 2026-10-25: "Kör igen" sets run_now_requested_at to None and
+    # "Kör nu" used setdefault, so the reset block was never picked by
+    # `run --requested` and held the later blocks behind it.
+    queue = new_queue(tmp_path)
+    first = add_profile_test(queue, profile=PROFILE, symbol=SYMBOL)
+    queue.update_entry(first["id"], {"status": "failed", "error": {"step": "report", "returncode": 1}})
+    reset_job(queue, first["id"])
+    assert queue.load()["entries"][0]["run_now_requested_at"] is None
+    marked = request_run_now(queue, first["id"])
+    assert marked["run_now_requested_at"]
+    assert all(e.get("run_now_requested_at") for e in queue.load()["entries"])
+    # Idempotent: a second "Kör nu" keeps the first mark.
+    again = request_run_now(queue, first["id"])
+    assert again["run_now_requested_at"] == marked["run_now_requested_at"]
 
 # --- 9. PAPER/LIVE protections unchanged -------------------------------------------
 

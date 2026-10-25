@@ -715,12 +715,15 @@ def request_run_now(queue: Queue, entry_id: str) -> dict[str, Any]:
             raise HubQueueConflict(
                 f"{entry_id} is {entry['status']}; only a pending job can run now"
             )
-        entry.setdefault("run_now_requested_at", now_iso())
+        # "Kör igen" (reset_job) leaves run_now_requested_at = None, not
+        # absent: a falsy mark is set, a set one is kept (idempotent).
+        if not entry.get("run_now_requested_at"):
+            entry["run_now_requested_at"] = now_iso()
         if is_batch_entry(entry):
             # The whole batch runs now, still block by block.
             for other in batch_of(payload, entry):
-                if other["status"] in RUN_NOW_STATUSES:
-                    other.setdefault("run_now_requested_at", entry["run_now_requested_at"])
+                if other["status"] in RUN_NOW_STATUSES and not other.get("run_now_requested_at"):
+                    other["run_now_requested_at"] = entry["run_now_requested_at"]
         return dict(entry)
 
     entry = queue.update(mutate)

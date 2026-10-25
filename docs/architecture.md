@@ -977,7 +977,11 @@ only entries with `run_now_requested_at`, same user, same release pin and
 same run lock as the nightly run. A click during a run writes the file
 again, so one more run follows; if the nightly run holds the lock, the
 requested run exits and the nightly run takes the pending job. Starting an
-entry clears `run_now_requested_at`, and so does "Kör igen".
+entry clears `run_now_requested_at`, and so does "Kör igen". "Kör nu" sets
+the mark whenever it is empty (`None` after "Kör igen" counts as empty) and
+keeps an existing one; until 2026-10-25 it used `setdefault`, so "Kör igen"
+followed by "Kör nu" left the block unmarked, `run --requested` skipped it
+and the later blocks of its batch waited behind it for the nightly run.
 `setup-research-orchestrator.sh` installs and pins both services and
 enables the path unit; `bootstrap-vps.sh` enables it with the nightly flag. **Installed on the VPS on
 2026-10-21:** API on `1f6eb8f` (Deploy VPS `deploy-api`, `DEPLOY_API_OK
