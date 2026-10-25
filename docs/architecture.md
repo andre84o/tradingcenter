@@ -2559,6 +2559,33 @@ Each genome controls:
 - maximum event-risk threshold;
 - trading style.
 
+### Agent plan (read-only, 2026-10-25)
+
+Owner request: see how each PAPER agent trades and what its plan is. The
+agent popup in the colony tile has a **Plan** tab (between Översikt and
+Handelshistorik) backed by `GET /v1/agents/{agent_id}/plan`
+(`backend/app/services/agent_plan.py`, read-only, PostgreSQL).
+
+- **Explained from the genome, never hand-written.** `explain_genome` turns
+  the genome the agent runs into codes with values: the strategy kind
+  (`weighted_signal`: the AI-weighted seed genomes; `rule_spec`: fixed
+  research rules; `two_sided`; `other`), direction and market, timeframes,
+  whether it pays for AI calls, what makes it buy (score threshold and
+  weights, higher-timeframe bias, news veto, or each entry rule with its
+  comparison adapter written out, e.g. `ema_20 < ema_50`), what makes it
+  sell (exit score or rules, stop, target, ATR trail, breakeven, partial
+  exit, the futures swing stop, profit lock and exit confirmation) and its
+  risk (risk per trade, largest position, entry cash, drawdown stop,
+  cooldown, max hold; a seed genome's hold limit comes from the agent row).
+  Fields it does not recognise are listed under "Övriga inställningar"
+  rather than guessed at. A changed genome is a changed plan.
+- **Latest decisions.** The ten newest `agent_decisions` rows with action,
+  score and the stored `rationale_summary`.
+- **Words.** The dashboard words every code in Swedish and English
+  (`t.colony.agent.plan`, `app/dashboard/agent-plan-model.ts`).
+- Nothing here changes an agent, a genome, Risk Guard or PAPER. Tests:
+  `backend/tests/test_agent_plan.py`, `app/dashboard/agent-plan-model.test.ts`.
+
 ### Human agent names (presentation only)
 
 Migration `089_agent_human_names.sql` adds `agents.first_name`,

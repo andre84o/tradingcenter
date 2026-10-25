@@ -1,0 +1,98 @@
+// The agent plan (GET /v1/agents/{id}/plan, backend app.services.agent_plan):
+// how an agent trades, explained from the genome it runs. Pure mapping from
+// the backend's codes and values to the dashboard's words (app/i18n); no
+// rule is written here, so a changed genome is a changed plan.
+
+export type PlanItem = { code: string; values: Record<string, unknown> };
+
+export type AgentPlan = {
+  version: string;
+  kind: "weighted_signal" | "rule_spec" | "two_sided" | "other" | "unknown";
+  strategy_type?: string | null;
+  lineage?: string | null;
+  trading_style?: string | null;
+  direction?: "long" | "short" | "both";
+  market?: "spot" | "futures";
+  uses_ai?: boolean | null;
+  timeframes?: { primary: number | null; confirmation: number[] };
+  entry_logic?: string;
+  entry: PlanItem[];
+  exit: PlanItem[];
+  risk: PlanItem[];
+  parameters: Record<string, string | number | boolean>;
+  sides?: { long?: AgentPlan; short?: AgentPlan };
+};
+
+export type PlanDecision = {
+  created_at: string | null;
+  symbol: string | null;
+  action: string | null;
+  confidence: number | null;
+  score: number | null;
+  rationale: string | null;
+};
+
+export type AgentPlanResponse = {
+  agent: {
+    id: string;
+    agent_number: number | null;
+    full_name: string | null;
+    lineage: string | null;
+    status: string | null;
+    execution_mode: string | null;
+    execution_role: string;
+    strategy_version_id: string | null;
+  };
+  plan: AgentPlan;
+  decisions: PlanDecision[];
+};
+
+export function agentPlanPath(agentId: string): string {
+  return `/v1/agents/${encodeURIComponent(agentId)}/plan`;
+}
+
+/** Minutes as the dashboard writes a timeframe: 15m, 4h, 1d. */
+export function timeframeLabel(minutes: unknown): string {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0) return "—";
+  if (m % 1440 === 0) return `${m / 1440}d`;
+  if (m % 60 === 0) return `${m / 60}h`;
+  return `${m}m`;
+}
+
+/** A hold limit in minutes as hours or days: 1080 → "18 h", 7200 → "5 d". */
+export function holdLabel(minutes: unknown): string {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0) return "—";
+  if (m % 1440 === 0) return `${m / 1440} d`;
+  if (m % 60 === 0) return `${m / 60} h`;
+  return `${m} min`;
+}
+
+type ItemWords = {
+  item: Record<string, string>;
+  bias: Record<string, string>;
+  or: string;
+};
+
+/**
+ * One plan item in words: the item's template with its values filled in.
+ * Timeframes and hold limits are written as 4h / 18 h; a missing value is
+ * "—"; an unknown code shows the code and its values rather than nothing.
+ */
+export function planItemText(item: PlanItem, words: ItemWords): string {
+  const template = words.item[item.code];
+  const v = item.values ?? {};
+  const value = (key: string): string => {
+    const raw = v[key];
+    if (raw === undefined || raw === null) return "—";
+    if (key === "timeframe") return timeframeLabel(raw);
+    if (key === "biases" && Array.isArray(raw)) return raw.map((b) => words.bias[String(b)] ?? String(b)).join(words.or);
+    return String(raw);
+  };
+  if (!template) {
+    const parts = Object.keys(v).map((k) => `${k} ${value(k)}`);
+    return [item.code.replace(/_/g, " "), ...parts].join(" · ");
+  }
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => (key === "hold" ? holdLabel(v.minutes) : value(key)));
+}

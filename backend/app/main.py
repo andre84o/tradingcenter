@@ -199,6 +199,11 @@ from app.services.agent_replay_repository import (
     AgentReplayRepositoryError,
     PostgresAgentReplayRepository,
 )
+from app.services.agent_plan import (
+    AgentPlanRepositoryError,
+    PostgresAgentPlanRepository,
+    agent_plan_view,
+)
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.auth import (
     AuthenticationError,
@@ -955,6 +960,23 @@ async def market_regime_latest(symbol: str | None = None):
         "regime": row["regime"] or {},
         "execution_authority": False,
     }
+
+
+@protected_api.get("/agents/{agent_id}/plan")
+async def agent_plan(agent_id: UUID):
+    """How an agent trades, explained from the genome it runs, with its
+    latest decisions (app.services.agent_plan). Read-only."""
+    settings = get_settings()
+    if settings.database_backend.strip().lower() != "postgres" or not settings.database_url:
+        raise HTTPException(status_code=409, detail="Agent plan requires PostgreSQL")
+    repository = PostgresAgentPlanRepository(database_url=settings.database_url)
+    try:
+        row = await repository.agent_plan(agent_id=agent_id)
+    except AgentPlanRepositoryError as exc:
+        raise HTTPException(status_code=503, detail="Agent plan unavailable") from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return agent_plan_view(row)
 
 
 @protected_api.get("/agent-replay/timeline")

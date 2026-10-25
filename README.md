@@ -705,6 +705,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/research_direction.py` — one side per candidate; short and ambiguous candidates are parked as `needs_feature` / `short_side_execution` (never rejected for their side, never converted to long).
 - `backend/app/services/research_document_analysis.py` — PDF/EPUB books: section-by-section extraction with checkpoints, cost reservation, citation/parameter checks and a deterministic merge (`docs/research-document-books.md`).
 - `backend/app/services/research_feature_builder.py` — feature resolution.
+- `backend/app/services/agent_plan.py` — the agent's plan, read-only: `GET /v1/agents/{agent_id}/plan` explains the genome an agent runs (strategy kind, when it buys, when it sells, risk, whether it pays for AI) and its latest decisions; shown in the agent popup's **Plan** tab. See `docs/architecture.md`, "Agent plan".
 - `backend/app/services/research_feature_engine.py` — deterministic feature execution.
 - `backend/app/services/research_validation.py` — historical candidate validation.
 - `backend/app/services/walk_forward.py` / `walk_forward_runner.py` — walk-forward evaluation and persisted observational selection-bias evidence.

@@ -74,6 +74,14 @@ import { InfoPopover } from "./info-popover";
 import { useDialog } from "./dialog";
 import { CopyName } from "./copy-name";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
+import {
+  agentPlanPath,
+  planItemText,
+  timeframeLabel as planTimeframeLabel,
+  type AgentPlan,
+  type AgentPlanResponse,
+  type PlanItem,
+} from "./agent-plan-model";
 
 const ACCENT = SAGE.ACCENT;
 const POS = SAGE.POS;
@@ -4109,7 +4117,7 @@ function ColonyAgentDetail({
   const tt = t.colony.tile;
   const te = t.colony.enums;
   const lc = t.common.enums.lifecycle;
-  const [tab, setTab] = useState<"overview" | "trades">("overview");
+  const [tab, setTab] = useState<"overview" | "plan" | "trades">("overview");
   const equity = num(a.net_equity_usd) ?? 0;
   const birth = num(a.birth_capital_usd) ?? 0;
   const pnl = equity - birth;
@@ -4160,6 +4168,7 @@ function ColonyAgentDetail({
       <div className="flex shrink-0 gap-1 rounded-lg p-1" style={{ background: SURFACE_ALT }} role="tablist" aria-label={ta.tabsAria}>
         {([
           { key: "overview", label: ta.overview },
+          { key: "plan", label: ta.plan.tab },
           { key: "trades", label: ta.trades },
         ] as const).map((item) => (
           <button
@@ -4190,6 +4199,8 @@ function ColonyAgentDetail({
       >
         {tab === "trades" ? (
           <ColonyAgentHistory apiUrl={apiUrl} agentId={a.id} lineage={a.lineage} />
+        ) : tab === "plan" ? (
+          <ColonyAgentPlan apiUrl={apiUrl} agentId={a.id} />
         ) : (
           <div className="space-y-3">
       {/* capability */}
@@ -4288,6 +4299,124 @@ function ColonyAgentDetail({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * "Plan" tab of an agent (GET /v1/agents/{id}/plan): how the agent trades,
+ * explained from the genome it runs (strategy, when it buys, when it sells,
+ * risk) and its latest decisions with their reasons. Read-only.
+ */
+function ColonyAgentPlan({ apiUrl, agentId }: { apiUrl: string; agentId: string }) {
+  const t = useT();
+  const tp = t.colony.agent.plan;
+  const dateLocale = useDateLocale();
+  const result = useLoad([apiUrl, agentId], async (getToken, force) =>
+    apiGet<AgentPlanResponse>(apiUrl, agentPlanPath(agentId), await getToken(), force),
+  );
+  if (result.loading && !result.data) return <p className="text-xs text-slate-500">{tp.loading}</p>;
+  if (result.error || !result.data) {
+    return <p className="text-xs" style={{ color: NEG }}>{fill(tp.error, { error: result.error ?? "—" })}</p>;
+  }
+  const { agent, plan, decisions } = result.data;
+  return (
+    <div className="space-y-3">
+      <AgentPlanSections plan={plan} role={agent.execution_role} />
+      <DetailSection title={tp.decisions}>
+        {decisions.length === 0 ? (
+          <p className="text-xs text-slate-500">{tp.noDecisions}</p>
+        ) : (
+          <ul className="space-y-1.5 text-xs">
+            {decisions.map((d, i) => (
+              <li key={`${d.created_at}-${i}`} className="text-slate-700">
+                <span className="tabular-nums text-slate-500">
+                  {d.created_at ? new Date(d.created_at).toLocaleString(dateLocale, { dateStyle: "short", timeStyle: "short" }) : "—"}
+                </span>{" "}
+                <span className="font-medium">
+                  {d.symbol ?? "—"} · {labelFor(tp.action, d.action ?? "")}
+                </span>
+                {d.score !== null ? <span className="tabular-nums text-slate-500"> · {fill(tp.score, { score: d.score.toFixed(2) })}</span> : null}
+                {d.rationale ? <p className="text-slate-600">{d.rationale}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </DetailSection>
+    </div>
+  );
+}
+
+function AgentPlanSections({ plan, role, side }: { plan: AgentPlan; role?: string; side?: "long" | "short" }) {
+  const t = useT();
+  const tp = t.colony.agent.plan;
+  const words = { item: tp.item as Record<string, string>, bias: tp.bias as Record<string, string>, or: tp.or };
+  const list = (items: PlanItem[]) => (
+    <ul className="list-disc space-y-0.5 pl-4 text-xs text-slate-700">
+      {items.map((item, i) => (
+        <li key={`${item.code}-${i}`}>{planItemText(item, words)}</li>
+      ))}
+    </ul>
+  );
+  const kindText =
+    plan.kind === "other"
+      ? fill(tp.kind.other, { type: plan.strategy_type ?? "—" })
+      : (tp.kind as Record<string, string>)[plan.kind] ?? plan.kind;
+  const tf = plan.timeframes;
+  if (plan.kind === "two_sided" && plan.sides) {
+    return (
+      <div className="space-y-3">
+        <DetailSection title={tp.strategy}>
+          <p className="text-xs text-slate-700">{kindText}</p>
+        </DetailSection>
+        {(["long", "short"] as const).map((s) =>
+          plan.sides?.[s] ? (
+            <div key={s} className="space-y-3">
+              <p className="text-xs font-semibold text-slate-800">{tp.side[s]}</p>
+              <AgentPlanSections plan={plan.sides[s]!} side={s} />
+            </div>
+          ) : null,
+        )}
+        {plan.risk.length > 0 && <DetailSection title={tp.risk}>{list(plan.risk)}</DetailSection>}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {!side && (
+        <DetailSection title={tp.strategy}>
+          <p className="text-xs text-slate-700">{kindText}</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {plan.direction && <Chip tone={plan.direction === "short" ? "warn" : "neutral"}>{tp.direction[plan.direction]}</Chip>}
+            {plan.market && <Chip>{tp.market[plan.market]}</Chip>}
+            {role && <Chip tone={role === "champion" ? "accent" : "neutral"}>{labelFor(tp.role, role)}</Chip>}
+          </div>
+          {tf?.primary ? (
+            <p className="mt-1.5 text-xs text-slate-600">
+              {fill(tp.timeframes, {
+                primary: planTimeframeLabel(tf.primary),
+                confirm: tf.confirmation.length > 0 ? fill(tp.confirm, { list: tf.confirmation.map(planTimeframeLabel).join(", ") }) : "",
+              })}
+            </p>
+          ) : null}
+          {plan.uses_ai != null && <p className="mt-0.5 text-xs text-slate-600">{plan.uses_ai ? tp.usesAi : tp.noAi}</p>}
+        </DetailSection>
+      )}
+      {plan.entry.length > 0 && (
+        <DetailSection title={tp.buy}>
+          <p className="mb-1 text-[11px] text-slate-500">{plan.entry_logic === "any" ? tp.anyRule : tp.allRules}</p>
+          {list(plan.entry)}
+        </DetailSection>
+      )}
+      {plan.exit.length > 0 && <DetailSection title={tp.sell}>{list(plan.exit)}</DetailSection>}
+      {!side && plan.risk.length > 0 && <DetailSection title={tp.risk}>{list(plan.risk)}</DetailSection>}
+      {Object.keys(plan.parameters ?? {}).length > 0 && (
+        <DetailSection title={tp.parameters}>
+          <p className="text-xs text-slate-600">
+            {Object.entries(plan.parameters).map(([k, v]) => `${k}: ${String(v)}`).join(" · ")}
+          </p>
+        </DetailSection>
+      )}
     </div>
   );
 }
