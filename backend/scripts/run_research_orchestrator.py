@@ -588,10 +588,11 @@ def _on_sigterm(signum, frame):  # pragma: no cover - signal handler
 
 def _costs() -> dict[str, Any]:
     from app.config import get_settings
+    from app.services.backtest_fees import backtest_fee_bps
 
     settings = get_settings()
     return {
-        "fee_bps_per_side": float(settings.paper_fee_bps),
+        "fee_bps_per_side": float(backtest_fee_bps(settings)),
         "slippage_bps_per_side": float(settings.paper_slippage_bps),
     }
 

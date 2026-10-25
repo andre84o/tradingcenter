@@ -1,8 +1,10 @@
 """P8b: backtest fee per venue and market type.
 
 docs/multi-venue-inventory.md, "Avgifter per börs i backtest (P8b)". Kraken
-SPOT keeps PAPER_FEE_BPS byte-identically; OKX needs an operator-verified
-rate and refuses without one; no fallback across venues.
+SPOT keeps PAPER_FEE_BPS byte-identically unless
+RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES (owner's decision 2026-10-25: Kraken
+history, OKX futures costs); OKX needs an operator-verified rate and refuses
+without one; no fallback across venues.
 """
 import ast
 from decimal import Decimal
@@ -41,6 +43,45 @@ def test_kraken_spot_is_paper_fee_bps():
     assert str(backtest_fee_bps(settings)) == str(settings.paper_fee_bps)
     fee = backtest_fee(_settings(paper_fee_bps="25"))
     assert (fee.fee_bps, fee.market, fee.source) == (Decimal("25"), "kraken:SPOT", "PAPER_FEE_BPS")
+
+
+OKX_COSTS = {"research_backtest_fee_market": "okx:FUTURES",
+             "paper_futures_taker_fee_rate": "0.0005",
+             "paper_futures_maker_fee_rate": "0.0002"}
+
+
+def test_kraken_history_can_be_charged_the_okx_futures_fee():
+    settings = _settings(paper_fee_bps="10", **OKX_COSTS)
+    fee = backtest_fee(settings)
+    assert (fee.fee_bps, fee.market) == (Decimal("5"), "kraken:SPOT")
+    assert fee.source.startswith("PAPER_FUTURES_TAKER_FEE_RATE")
+    assert backtest_fee_bps(settings, venue="kraken", market_type="SPOT") == Decimal("5")
+    protocol = build_walk_forward_execution_protocol(settings, genome=CANDIDATE["genome"])
+    assert Decimal(protocol["fee_bps"]) == Decimal("5")
+
+
+def test_okx_costs_refuse_without_the_futures_rate_and_move_the_checkpoint():
+    # No fallback to PAPER_FEE_BPS (Kraken PAPER's own fee).
+    with pytest.raises(BacktestFeeUnavailable) as refused:
+        backtest_fee(_settings(research_backtest_fee_market="okx:FUTURES"))
+    assert (refused.value.reason_code, refused.value.market) == (
+        "backtest_fee_unverified", "okx:FUTURES")
+    with pytest.raises(BacktestFeeUnavailable):
+        validation_checkpoint_fingerprint(
+            candidate=CANDIDATE, settings=_settings(research_backtest_fee_market="okx:FUTURES"))
+    kraken_fee = validation_checkpoint_fingerprint(
+        candidate=CANDIDATE, settings=_settings(paper_fee_bps="10"))
+    okx_fee = validation_checkpoint_fingerprint(
+        candidate=CANDIDATE, settings=_settings(paper_fee_bps="10", **OKX_COSTS))
+    assert okx_fee != kraken_fee
+    # Under OKX costs Kraken PAPER's fee no longer moves the checkpoint.
+    assert validation_checkpoint_fingerprint(
+        candidate=CANDIDATE, settings=_settings(paper_fee_bps="25", **OKX_COSTS)) == okx_fee
+
+
+def test_research_fee_market_is_validated():
+    with pytest.raises(ValueError, match="RESEARCH_BACKTEST_FEE_MARKET"):
+        _settings(research_backtest_fee_market="okx:SPOT")
 
 
 def test_okx_rates_are_verified_settings_in_bps():
@@ -105,6 +146,7 @@ RESEARCH_FEE_MODULES = (
     "app/services/research_validation.py",
     "app/services/research_validation_checkpoint.py",
     "app/services/walk_forward_runner.py",
+    "scripts/run_research_orchestrator.py",
 )
 
 

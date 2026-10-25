@@ -345,6 +345,12 @@ class Settings(BaseSettings):
     # None means unverified and refuses such a backtest; Kraken backtests
     # keep PAPER_FEE_BPS.
     research_okx_spot_taker_fee_rate: Decimal | None = None
+    # Which market's fee research on Kraken SPOT history charges
+    # (app.services.backtest_fees). "kraken:SPOT" = PAPER_FEE_BPS;
+    # "okx:FUTURES" = PAPER_FUTURES_TAKER_FEE_RATE, the owner's decision of
+    # 2026-10-25 (Kraken prices, OKX costs, LONG and SHORT); refuses when
+    # that rate is unset. Part of the checkpoint identity through the fee.
+    research_backtest_fee_market: str = "kraken:SPOT"
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
@@ -1698,6 +1704,10 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "PAPER_FUTURES_TAKER_FEE_RATE must be between 0 and 0.01"
+            )
+        if self.research_backtest_fee_market not in {"kraken:SPOT", "okx:FUTURES"}:
+            raise ValueError(
+                "RESEARCH_BACKTEST_FEE_MARKET must be kraken:SPOT or okx:FUTURES"
             )
         spot = self.research_okx_spot_taker_fee_rate
         if spot is not None and not Decimal("0") <= spot <= Decimal("0.01"):

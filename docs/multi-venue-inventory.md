@@ -1036,12 +1036,21 @@ och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (verifierade från kontot,
 
 En enda ägare för backtestavgiften per sida:
 `backend/app/services/backtest_fees.py` (`backtest_fee`, `backtest_fee_bps`).
-Ägarens beslut 2026-10-24: Kraken behåller 40 bps byte-identiskt, OKX
-använder verifierade kontovärden och ett saknat värde vägrar backtesten.
+Ägarens beslut 2026-10-24: Kraken behåller `PAPER_FEE_BPS` byte-identiskt,
+OKX använder verifierade kontovärden och ett saknat värde vägrar backtesten.
+**Ägarens beslut 2026-10-25:** research på Kraken-historik (Test-Robot,
+Research Hub, Strategy Lab, candidate validation, `POST /v1/backtest/run`)
+ska räkna med OKX FUTURES taker-avgiften, för LONG och SHORT, eftersom PAPER
+och LIVE ska handla på OKX. Det styrs av `RESEARCH_BACKTEST_FEE_MARKET`
+(`kraken:SPOT` = `PAPER_FEE_BPS`, standard; `okx:FUTURES` =
+`PAPER_FUTURES_TAKER_FEE_RATE`, vägrar utan den). Status: i koden, inte satt
+på VPS:en än. Avgiften ingår i checkpoint-fingeravtrycket, så
+Kraken-checkpoints från före bytet (10 bps) återanvänds inte, och resultat
+före och efter jämförs inte. PAPER på Kraken behåller `PAPER_FEE_BPS`.
 
 | Marknad | Avgift | Inställning |
 |---|---|---|
-| Kraken SPOT (och NULL) | oförändrad | `PAPER_FEE_BPS` (40) |
+| Kraken SPOT-historik (och NULL) | `PAPER_FEE_BPS` (produktion 10), eller med `RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES` OKX FUTURES taker | `PAPER_FEE_BPS` resp. `PAPER_FUTURES_TAKER_FEE_RATE` (0.0005; ej satt = vägran) |
 | OKX SPOT | verifierad taker-avgift | `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (andel, 0..0.01, ej satt) |
 | OKX FUTURES | samma som futures PAPER-fyllningar | `PAPER_FUTURES_TAKER_FEE_RATE` (andel, ej satt) |
 
@@ -1053,13 +1062,15 @@ använder verifierade kontovärden och ett saknat värde vägrar backtesten.
 - Research candidate validation, walk-forward-protokollet
   (`build_walk_forward_execution_protocol`) och checkpoint-fingeravtrycket
   läser avgiften bara härifrån; ett test vägrar att de läser
-  `paper_fee_bps` direkt. Kraken-resultat, protokoll och checkpoints är
-  oförändrade (de gyllene fingeravtrycken från P7 gäller).
+  `paper_fee_bps` direkt. Med standardvärdet är Kraken-resultat, protokoll
+  och checkpoints oförändrade (de gyllene fingeravtrycken från P7 gäller);
+  med `okx:FUTURES` bär de OKX-avgiften och får nya fingeravtryck.
 - Checkpoint-fingeravtrycket för en OKX-historik (`history_source`) bär den
   upplösta avgiften: ett ändrat OKX-värde ogiltigförklarar OKX-checkpoints men
   rör aldrig en Kraken-checkpoint, och utan verifierat värde vägrar det.
 - Research validation läser i dag bara Kraken SPOT-historik
-  (`historical_candles`) och tar därför Kraken-avgiften; att läsa
+  (`historical_candles`) och tar avgiften enligt
+  `RESEARCH_BACKTEST_FEE_MARKET`; att läsa
   OKX-historiken och skicka dess `history_source` gör bara P8c2:s skript
   (mergad, PR #451; manuellt skript, ingen driftsatt tjänst).
 
@@ -1653,7 +1664,9 @@ Aktuellt (2026-10-25):
 - ~~Installerade `/usr/local/sbin/tradingcenter-deploy` saknade
   `PAPER_FUTURES_WORKER_ENABLED`~~ ominstallerad 2026-10-25 13:19:11Z
   (ägaren), identisk med `deploy/tradingcenter-deploy`; nästa `inventory`
-  bör visa 34 flaggor.
+  bör visa 34 flaggor. Listan har sedan 2026-10-25 även
+  `RESEARCH_BACKTEST_FEE_MARKET` (35); den installerade kopian visar den
+  först när ägaren installerat om skriptet: **öppet**.
 - Ny skrivskyddad `inventory` efter bytet till `f75a2cc7`: **öppet**.
 - ~~P8c2 (PR #451): driftsättning och en första körning (efter import).~~
   Mergad (med #453 och #454) och körd manuellt två gånger 2026-10-25 från

@@ -726,8 +726,10 @@ Futures-strategier promoveras aldrig automatiskt till aktiv futures-Champion.
   vägrar en futures-Champion och byte av Champion över börs- eller
   marknadsgränser.
 - P8b (PR #449): backtestavgiften kommer från en enda ägare per börs och
-  marknadstyp. Kraken behåller `PAPER_FEE_BPS` oförändrat; OKX kräver ett
-  verifierat värde, annars vägras backtesten. Aktuellt (2026-10-25): OKX
+  marknadstyp. OKX kräver ett verifierat värde, annars vägras backtesten.
+  Ägarens beslut 2026-10-25: research på Kraken-historik ska räkna med OKX
+  FUTURES-avgiften (LONG och SHORT), via `RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES`
+  (i koden, inte satt än); PAPER på Kraken behåller `PAPER_FEE_BPS`. Aktuellt (2026-10-25): OKX
   FUTURES-avgiften är verifierad från kontot och satt (taker 0.0005, maker
   0.0002); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` är inte satt.
 - P8c1 (PR #450): en ren futures-backtestmotor för LONG/SHORT. Den
