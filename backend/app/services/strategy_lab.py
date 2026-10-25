@@ -664,6 +664,16 @@ def hub_batch_verdict(summary: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _number(value: Any) -> float | None:
+    """A batch aggregate figure as a number: ``batch_summary`` stores them as
+    decimal strings ("0.586"), which neither ``min`` nor negation may use."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None  # NaN is unknown
+
+
 def passed_ranking(hub_batches: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Strategy Lab "Klarar kraven (BTC + ETH)": every candidate whose newest
     generation finished and passed on BTC/USD and ETH/USD (the same rule as
@@ -679,10 +689,10 @@ def passed_ranking(hub_batches: list[dict[str, Any]]) -> dict[str, dict[str, Any
         rows = [newest.get(symbol) for symbol in REQUIRED_SYMBOLS]
         if not all(r and r.get("state") == "completed" and r.get("classification") == "passed" for r in rows):
             continue
-        sharpes = [r.get("window_sharpe") for r in rows]
+        sharpes = [_number(r.get("window_sharpe")) for r in rows]
         ranking[candidate_id] = {
             "min_window_sharpe": min(sharpes) if all(v is not None for v in sharpes) else None,
-            "trade_count": sum(int(r.get("trade_count") or 0) for r in rows),
+            "trade_count": sum(int(_number(r.get("trade_count")) or 0) for r in rows),
             "generation": int(rows[0].get("generation") or 0),
         }
     return ranking

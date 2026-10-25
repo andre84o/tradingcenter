@@ -674,3 +674,26 @@ def test_passed_ranking_needs_both_symbols_of_the_newest_generation_and_sorts_by
     # b's weaker symbol (0.9) beats a's (0.6), whatever a's BTC figure.
     assert [s["candidate_id"] for s in ordered] == ["b", "a"]
     assert ordered[0]["passed"]["min_window_sharpe"] == 0.9
+
+
+def test_passed_ranking_reads_the_decimal_strings_batch_summaries_store() -> None:
+    # batch_summary stores the development aggregate as decimal strings; the
+    # "Klarar kraven" view answered 500 on them ("bad operand type for unary
+    # -: 'str'"), and min() compared them as text.
+    from app.services.strategy_lab import passed_order, passed_ranking
+
+    def batch(cid, symbol, sharpe, trades="24"):
+        return {"candidate_id": cid, "symbol": symbol, "generation": 0, "state": "completed",
+                "classification": "passed", "window_sharpe": sharpe, "trade_count": trades}
+
+    ranking = passed_ranking([
+        batch("a", "BTC/USD", "0.663"), batch("a", "ETH/USD", "0.586"),
+        batch("b", "BTC/USD", "10.5"), batch("b", "ETH/USD", "0.597"),
+        batch("c", "BTC/USD", "0.9"), batch("c", "ETH/USD", None),
+    ])
+    assert ranking["a"] == {"min_window_sharpe": 0.586, "trade_count": 48, "generation": 0}
+    # As numbers, not text: "10.5" < "0.597" as strings.
+    assert ranking["b"]["min_window_sharpe"] == 0.597
+    assert ranking["c"]["min_window_sharpe"] is None
+    ordered = passed_order([{"candidate_id": "a"}, {"candidate_id": "b"}, {"candidate_id": "c"}], ranking)
+    assert [s["candidate_id"] for s in ordered] == ["b", "a", "c"]

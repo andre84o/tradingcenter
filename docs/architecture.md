@@ -2688,7 +2688,10 @@ newest test (`passed_order`); each entry carries `passed`
 (`min_window_sharpe`, `trade_count`, `generation`) and the card shows it.
 The figures come from `hub_batch_verdict`, which now also returns the
 development aggregate's `window_sharpe` and `trade_count`, never the
-holdout. The list is read whole (`get_strategy_lab_page(candidate_ids=…)`,
+holdout. `batch_summary` stores those as decimal strings; `passed_ranking`
+reads them as numbers (`_number`; before 2026-10-25 the tab answered 500,
+"bad operand type for unary -: 'str'", and `min` compared the strings as
+text). The list is read whole (`get_strategy_lab_page(candidate_ids=…)`,
 at most 100) and sorted and paged in the API; without a readable queue it
 answers 503 instead of an empty list. It is a ranking only: no PAPER,
 promotion or Challenger decision is derived from it.
