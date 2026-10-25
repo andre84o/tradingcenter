@@ -218,6 +218,12 @@ export const research = {
       holdout: "holdout",
     },
     empty: "Inga test i kön än. Välj strategi och symbol och klicka på \"Starta test\".",
+    validatedView: {
+      show: "Visa validerade ({n})",
+      empty: "Inga validerade strategier.",
+      validated: "Validerad",
+      challenger: "Challenger",
+    },
     archive: {
       show: "Visa arkiverade ({n})",
       hide: "Visa aktiva tester",
@@ -459,6 +465,12 @@ export const research = {
       holdout: "holdout",
     },
     empty: "No tests queued yet. Choose a strategy and symbol and click \"Start test\".",
+    validatedView: {
+      show: "Show validated ({n})",
+      empty: "No validated strategies.",
+      validated: "Validated",
+      challenger: "Challenger",
+    },
     archive: {
       show: "Show archived ({n})",
       hide: "Show active tests",

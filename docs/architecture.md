@@ -2764,7 +2764,12 @@ newest generation (`fullValidationOffer`: that candidate's newest generation
 loaded; "queued" while a `candidate_validation` job waits or runs, from the
 `kind` and `candidate_id` that `GET /v1/research/queue` now returns per
 job). It calls the same API, so the backend refuses what Strategy Lab
-refuses (for example `paper_incompatible:*`). An approved variant's popup
+refuses (for example `paper_incompatible:*`). Once the strategy is `validated` (or a
+Challenger) the box shows that result instead of the button
+(`fullValidationOffer` with the batch's `strategy_status`: "Full validering
+klar och godkänd" or "redan Challenger"), and "Full validering klar men
+underkänd" when a finished full validation left it `rejected`; the card
+itself moves to **Visa validerade** (`docs/deletion.md`). An approved variant's popup
 also has "Testa på <symbol>" for the other standard symbol (see "A variant
 on the other standard symbol" under Research Validation v2), so the variant
 can pass on both symbols before this offer appears. The queue cannot know that
