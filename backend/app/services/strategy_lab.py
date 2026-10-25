@@ -679,10 +679,16 @@ def passed_ranking(hub_batches: list[dict[str, Any]]) -> dict[str, dict[str, Any
         rows = [newest.get(symbol) for symbol in REQUIRED_SYMBOLS]
         if not all(r and r.get("state") == "completed" and r.get("classification") == "passed" for r in rows):
             continue
-        sharpes = [r.get("window_sharpe") for r in rows]
+        # The batch summary stores figures as strings ("1.1304"): compare them
+        # as numbers, never lexicographically, and keep None when any is
+        # missing or unreadable.
+        sharpes = [_decimal(r.get("window_sharpe")) for r in rows]
+        trades = [_decimal(r.get("trade_count")) for r in rows]
         ranking[candidate_id] = {
-            "min_window_sharpe": min(sharpes) if all(v is not None for v in sharpes) else None,
-            "trade_count": sum(int(r.get("trade_count") or 0) for r in rows),
+            "min_window_sharpe": (
+                float(min(sharpes)) if all(v is not None for v in sharpes) else None
+            ),
+            "trade_count": sum(int(v) for v in trades if v is not None),
             "generation": int(rows[0].get("generation") or 0),
         }
     return ranking

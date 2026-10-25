@@ -1429,8 +1429,8 @@ function ChallengerPath({
                   setPreview(await apiGet<ChallengerPreview>(apiUrl, challengerPreviewPath(id), await getToken(), true));
                 })
               }
-              className="rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-black/[0.03] disabled:opacity-60"
-              style={{ borderColor: BORDER }}
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: ACCENT }}
             >
               {busy ? cp.previewing : cp.preview}
             </button>

@@ -2688,7 +2688,12 @@ newest test (`passed_order`); each entry carries `passed`
 (`min_window_sharpe`, `trade_count`, `generation`) and the card shows it.
 The figures come from `hub_batch_verdict`, which now also returns the
 development aggregate's `window_sharpe` and `trade_count`, never the
-holdout. The list is read whole (`get_strategy_lab_page(candidate_ids=…)`,
+holdout. The batch summary stores them as strings (`"1.1304"`);
+`passed_ranking` parses them as numbers before it takes the minimum and
+the sum (a lexicographic minimum would pick `"10.2"` over `"9.5"`) and
+returns `min_window_sharpe` as a number, `null` when either symbol's
+figure is missing or unreadable (the string comparison made `?passed=true`
+return 500 until 2026-10-25). The list is read whole (`get_strategy_lab_page(candidate_ids=…)`,
 at most 100) and sorted and paged in the API; without a readable queue it
 answers 503 instead of an empty list. It is a ranking only: no PAPER,
 promotion or Challenger decision is derived from it.

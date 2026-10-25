@@ -382,6 +382,32 @@ def test_passed_view_lists_only_ranked_strategies(monkeypatch) -> None:
     assert payload["strategies"][0]["passed"] == ranking[str(CANDIDATE_ID)]
 
 
+def test_passed_view_ranks_the_stored_string_sharpes_numerically(monkeypatch) -> None:
+    # The real ranking over batch summaries as the queue stores them: the
+    # development aggregate's figures are strings. This returned 500
+    # (TypeError in passed_order) before passed_ranking parsed them.
+    def summary(symbol, sharpe, trades):
+        return {"batch_id": f"b-{symbol}", "candidate_id": str(CANDIDATE_ID), "generation": 0,
+                "symbol": symbol, "state": "completed",
+                "development": {"evidence": {"classification": "passed", "reasons": []},
+                                "aggregate": {"window_sharpe": sharpe, "trade_count": trades}}}
+
+    summaries = {"btc": summary("BTC/USD", "1.1304", "40"), "eth": summary("ETH/USD", "0.8425", "24")}
+    monkeypatch.setattr(main_module, "batch_entries", lambda payload: {k: k for k in summaries})
+    monkeypatch.setattr(main_module, "batch_summary", lambda key: summaries[key])
+    repository = FakeRepository()
+    client = _client(monkeypatch, repository, FakeQueue(_queue_payload()))
+    try:
+        response = client.get("/v1/research/strategies", params={"passed": "true"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    assert repository.calls[0]["candidate_ids"] == [str(CANDIDATE_ID)]
+    [strategy] = response.json()["strategies"]
+    assert strategy["passed"] == {"min_window_sharpe": 0.8425, "trade_count": 64, "generation": 0}
+
+
 def test_passed_view_is_empty_without_a_passing_strategy_and_fails_closed_without_queue(monkeypatch) -> None:
     repository = FakeRepository()
     monkeypatch.setattr(main_module, "passed_ranking", lambda batches: {})
