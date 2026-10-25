@@ -66,6 +66,9 @@ RUNNER_SCRIPTS: tuple[tuple[str, str], ...] = (
     # (no specs in code; the robot resolves them separately).
     ("run_strategy_lab_candidates.py", "strategy-lab-candidates"),
     ("run_multi_factor_trend_candidates.py", "multi-factor-trend-candidates"),
+    # The owner's SHORT strategies: Kraken price history through the futures
+    # engine with OKX futures costs (labelled; never OKX futures evidence).
+    ("run_futures_short_candidates.py", "futures-short-candidates"),
 )
 
 TEST_STEPS: tuple[dict[str, str | int], ...] = (
@@ -340,7 +343,46 @@ PROFILES: dict[str, dict[str, Any]] = {
         "intelligence_poll_seconds": 900,
         "symbols": ("BTC/USD", "ETH/USD", "XRP/USD", "DOGE/USD"),
     },
+    # The owner's SHORT strategies (2026-10-25): SHORT simulation on Kraken
+    # prices with OKX futures costs, funding not modelled
+    # (scripts/run_futures_short_candidates.py).
+    "futures-short-bearish-trend-4h": {
+        "label": "SHORT · Bearish Trend Short v1 (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T16:00:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v2-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
+    "futures-short-overbought-fade-1h": {
+        "label": "SHORT · Overbought Fade Short (1h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T16:00:00+00:00",
+        "strategy_family": "futures-short-overbought-fade",
+        "spec_version": "v2-1h",
+        "timeframe_minutes": 60,
+        "intelligence_poll_seconds": 3600,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
+    "futures-short-overbought-fade-15m": {
+        "label": "SHORT · Overbought Fade Short (15m) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T16:00:00+00:00",
+        "strategy_family": "futures-short-overbought-fade",
+        "spec_version": "v2-15m",
+        "timeframe_minutes": 15,
+        "intelligence_poll_seconds": 900,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
 }
+
+
+def is_short_profile(key: Any) -> bool:
+    """A fixed profile of the owner's SHORT strategies (Kraken prices, OKX
+    futures costs; scripts/run_futures_short_candidates.py)."""
+    return (PROFILES.get(key) or {}).get("direction") == "short" if isinstance(key, str) else False
 
 
 class ResearchProfileError(ValueError):
@@ -475,6 +517,9 @@ def describe_profiles(
             # Fixed profiles live in code: when the profile was added
             # (its first commit, UTC), shown like a lab strategy's build time.
             "built_at": profile.get("added_at"),
+            # "short": the owner's SHORT strategies on Kraken prices with OKX
+            # futures costs (benchmarks are on the same side).
+            "direction": profile.get("direction", "long"),
         }
         for key, profile in PROFILES.items()
     ]

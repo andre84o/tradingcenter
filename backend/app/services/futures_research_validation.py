@@ -22,7 +22,15 @@ engine (``futures_backtest``) into the existing research validation pieces:
   changed terms never reuse a window.
 
 Contract terms and tiers are read live from OKX by the caller and stored in
-the result. The result is labelled ``okx:FUTURES`` and never mixed with
+the result.
+
+Kraken proxy (owner's decision 2026-10-25): Research Hub tests a SHORT
+strategy on Kraken's long SPOT price history through the same engine, with
+OKX FUTURES costs, mark = trade candles, a fixed proxy contract and funding
+explicitly not modelled. Such a result is labelled ``KRAKEN_PROXY_MARKET``,
+has its own checkpoint identity and is never OKX futures evidence; an OKX
+validation on stored OKX history (above) confirms it before anything goes
+further. The result is labelled ``okx:FUTURES`` and never mixed with
 Kraken results; nothing here writes a candidate, Challenger or Champion
 (P8a refuses a futures Champion anyway) and nothing touches PAPER, Risk
 Guard, permissions or LIVE.
@@ -49,6 +57,8 @@ from app.services.feature_history_contract import (
 )
 from app.services.futures_backtest import (
     ENGINE_VERSION,
+    FUNDING_NOT_MODELLED,
+    FUNDING_PUBLISHED,
     Bar,
     FuturesBacktestConfig,
     FuturesBacktestRefused,
@@ -86,6 +96,11 @@ from app.services.walk_forward import (
 # v1 checkpoints (empty there) are never reused.
 FUTURES_VALIDATION_VERSION = "futures-validation-v2"
 MARKET = "okx:FUTURES"
+KRAKEN_PROXY_MARKET = "kraken-price:okx-futures-costs"
+KRAKEN_PROXY_VERSION = "kraken-proxy-v1"
+# Funding is not modelled on Kraken history; the engine still needs a
+# settlement grid, which every research timeframe divides.
+KRAKEN_PROXY_FUNDING_INTERVAL_MINUTES = 480
 BENCHMARK_SMA_LOOKBACK = 20
 ZERO = Decimal("0")
 HUNDRED = Decimal("100")
@@ -513,22 +528,26 @@ def futures_checkpoint_fingerprint(
     end: datetime,
     contract: Mapping[str, Any],
     initial_capital: Decimal = RESEARCH_WINDOW_CAPITAL_USD,
+    kraken_proxy: bool = False,
 ) -> str:
     terms = hashlib.sha256(
         json.dumps(contract, sort_keys=True).encode()
     ).hexdigest()[:16]
+    version = (
+        f"{FUTURES_VALIDATION_VERSION}|{ENGINE_VERSION}|{symbol}|"
+        f"{side.value}|lev={leverage}|cap={initial_capital}|{start.isoformat()}|"
+        f"{end.isoformat()}|terms={terms}"
+    )
     return validation_checkpoint_fingerprint(
         candidate=dict(candidate),
         settings=settings,
+        # The fee is OKX FUTURES's either way; a Kraken proxy run has its own
+        # price kind and version, so it never matches an OKX checkpoint.
         history_source={
             "venue": "okx",
             "market_type": "FUTURES",
-            "price_kind": "trade",
-            "version": (
-                f"{FUTURES_VALIDATION_VERSION}|{ENGINE_VERSION}|{symbol}|"
-                f"{side.value}|lev={leverage}|cap={initial_capital}|{start.isoformat()}|"
-                f"{end.isoformat()}|terms={terms}"
-            ),
+            "price_kind": "kraken_spot_trade_proxy" if kraken_proxy else "trade",
+            "version": f"{KRAKEN_PROXY_VERSION}|{version}" if kraken_proxy else version,
         },
     )
 
@@ -589,6 +608,65 @@ async def load_futures_history(
     }
 
 
+def kraken_proxy_contract(symbol: str) -> tuple[FuturesInstrumentSpec, list[PositionTier]]:
+    """A fixed linear contract for SHORT research on Kraken prices: fine lots
+    so the research window capital (100 USD) can size, the 3x ceiling and one
+    maintenance tier. Labelled in every result; never an OKX contract."""
+    base, quote = symbol.split(":", 1)[0].split("/")
+    spec = FuturesInstrumentSpec(
+        internal_symbol=symbol, instrument_id=f"KRAKEN-PROXY-{base}-{quote}",
+        instrument_family=f"{base}-{quote}", rule_type="normal", state="live",
+        contract_type="linear", contract_value=Decimal("0.00001"),
+        contract_value_currency=base, contract_multiplier=Decimal("1"),
+        settle_currency=quote, tick_size=Decimal("0.01"), lot_size=Decimal("1"),
+        min_size=Decimal("1"), max_leverage=Decimal("3"), listed_at=None,
+        expires_at=None, raw={"source": KRAKEN_PROXY_VERSION},
+    )
+    tiers = [PositionTier(tier=1, min_size=Decimal("0"), max_size=Decimal("1000000000"),
+                          maintenance_margin_rate=Decimal("0.005"),
+                          initial_margin_rate=None, max_leverage=Decimal("3"))]
+    return spec, tiers
+
+
+async def load_kraken_proxy_history(
+    *,
+    repository: Any,
+    exchange: str,
+    symbol: str,
+    plan: Mapping[str, Any],
+    start: datetime,
+    end: datetime,
+    min_candles: int,
+) -> dict[str, Any]:
+    """Kraken SPOT candles from ``historical_candles`` through the research
+    loader (same synthesis rules), mark = trade candles, no funding."""
+    from app.services.research_timeframe_synthesis import (
+        load_research_timeframe_candles,
+    )
+
+    candle_sets: dict[int, list[dict[str, Any]]] = {}
+    for interval in plan["timeframes"]:
+        warmup = timedelta(minutes=interval * (plan["history_candles"] + 2))
+        loaded = await load_research_timeframe_candles(
+            repository=repository, exchange=exchange, symbol=symbol,
+            target_interval_minutes=interval, start=start - warmup, end=end,
+        )
+        rows = list(loaded["rows"])
+        if len(rows) < min_candles:
+            raise FuturesValidationRefused("trade_history_missing", f"{interval}m")
+        candle_sets[interval] = rows
+    trade = bars_from_rows(candle_sets[plan["base_interval"]])
+    return {
+        "candle_sets": candle_sets,
+        "trade_bars": trade,
+        "mark_bars": trade,
+        "funding": {},
+        "funding_interval_minutes": KRAKEN_PROXY_FUNDING_INTERVAL_MINUTES,
+        "funding_model": FUNDING_NOT_MODELLED,
+        "kraken_proxy": True,
+    }
+
+
 def _window_slice(bars: Sequence[Bar], start: datetime, end: datetime, step: timedelta):
     return [bar for bar in bars if bar.open_time >= start and bar.open_time + step <= end]
 
@@ -611,6 +689,8 @@ async def validate_futures_candidate(
     side = plan["side"]
     base = plan["base_interval"]
     step = timedelta(minutes=base)
+    proxy = bool(history.get("kraken_proxy"))
+    market = KRAKEN_PROXY_MARKET if proxy else MARKET
     config = FuturesBacktestConfig.from_settings(
         settings,
         direction=side,
@@ -619,6 +699,8 @@ async def validate_futures_candidate(
         funding_interval_minutes=history["funding_interval_minutes"],
         leverage=leverage,
         max_hold_minutes=plan["max_hold_minutes"],
+        funding_model=history.get("funding_model", FUNDING_PUBLISHED),
+        history_gaps="carry" if proxy else "refuse",
     )
     benchmark_config = replace(config, require_stop_loss=False, max_hold_minutes=None)
     contract = contract_snapshot(spec, tiers)
@@ -626,7 +708,7 @@ async def validate_futures_candidate(
     fingerprint = futures_checkpoint_fingerprint(
         candidate=candidate, settings=settings, symbol=symbol, side=side,
         leverage=leverage, start=start, end=end, contract=contract,
-        initial_capital=initial_capital,
+        initial_capital=initial_capital, kraken_proxy=proxy,
     )
     stored: dict = {}
     if checkpoint_repository is not None:
@@ -681,7 +763,7 @@ async def validate_futures_candidate(
             raise FuturesValidationRefused(exc.reason_code, exc.detail) from exc
         result = {
             "window": window.as_dict(),
-            "market": MARKET,
+            "market": market,
             "direction": side.value,
             "strategy": window_metrics(strategy),
             "benchmarks": {
@@ -708,7 +790,7 @@ async def validate_futures_candidate(
         "validation_version": FUTURES_VALIDATION_VERSION,
         "engine_version": ENGINE_VERSION,
         "candidate_id": str(candidate_id),
-        "market": MARKET,
+        "market": market,
         "symbol": symbol,
         "direction": side.value,
         "leverage": str(leverage),
@@ -723,7 +805,9 @@ async def validate_futures_candidate(
             "slippage_bps": str(config.slippage_bps),
             "liquidation_fee_rate": str(config.liquidation_fee_rate),
             "funding_interval_minutes": config.funding_interval_minutes,
+            "funding_model": config.funding_model,
         },
+        "price_source": "kraken:SPOT historical_candles" if proxy else "okx:FUTURES trade/mark",
         "accounting_currency": spec.price_currency,
         "settlement_fx": "not_applied",
         "signals": signal_counts,
