@@ -1043,8 +1043,7 @@ Research Hub, Strategy Lab, candidate validation, `POST /v1/backtest/run`)
 ska räkna med OKX FUTURES taker-avgiften, för LONG och SHORT, eftersom PAPER
 och LIVE ska handla på OKX. Det styrs av `RESEARCH_BACKTEST_FEE_MARKET`
 (`kraken:SPOT` = `PAPER_FEE_BPS`, standard; `okx:FUTURES` =
-`PAPER_FUTURES_TAKER_FEE_RATE`, vägrar utan den). Status: i koden, inte satt
-på VPS:en än. Avgiften ingår i checkpoint-fingeravtrycket, så
+`PAPER_FUTURES_TAKER_FEE_RATE`, vägrar utan den). Status: satt på VPS:en 2026-10-25 15:44:48Z (ägarens ja; `tc-env-set`, backup `/etc/tradingcenter/.env.bak-20261025-164448`); research, research-runner, research-review och API omstartade 15:44:48–15:45:12Z och verifierade (`/proc/<pid>/environ`, `backtest_fee` = 5 bps); Test-Robot-enheterna läser den vid nästa start. Avgiften ingår i checkpoint-fingeravtrycket, så
 Kraken-checkpoints från före bytet (10 bps) återanvänds inte, och resultat
 före och efter jämförs inte. PAPER på Kraken behåller `PAPER_FEE_BPS`.
 

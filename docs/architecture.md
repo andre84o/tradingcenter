@@ -5262,7 +5262,7 @@ och Strategy Lab ska räkna med OKX FUTURES taker-avgiften
 för LONG och SHORT, i stället för `PAPER_FEE_BPS` (10 bps), eftersom PAPER och
 LIVE ska handla på OKX. Det styrs av `RESEARCH_BACKTEST_FEE_MARKET`
 (`kraken:SPOT` som standard, `okx:FUTURES` enligt beslutet) i `.env`.
-Status: i koden; inte satt på VPS:en än. Slippage är oförändrad 5 bps.
+Status: satt på VPS:en 2026-10-25 15:44:48Z (ägarens ja; `tc-env-set`, backup `/etc/tradingcenter/.env.bak-20261025-164448`); research, research-runner, research-review och API omstartade 15:44:48–15:45:12Z och verifierade (`/proc/<pid>/environ`, `backtest_fee` = 5 bps); Test-Robot-enheterna läser den vid nästa start. Slippage är oförändrad 5 bps.
 Följder när den är satt:
 
 - Avgiften ingår i checkpoint-identiteten och i walk-forward-protokollet:
