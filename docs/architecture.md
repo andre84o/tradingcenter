@@ -2022,7 +2022,10 @@ both languages). The job, form and approve logic is covered by
 The owner's SHORT strategies (2026-10-25) are fixed profiles with
 `direction = "short"` (`futures-short-bearish-trend-4h`, its capped-stop
 version `futures-short-bearish-trend-4h-v3`, `futures-short-overbought-fade-1h`,
-`futures-short-overbought-fade-15m`). The
+`futures-short-overbought-fade-15m` and their capped `-v3` versions), and the
+two-sided `futures-trend-long-short-4h` (`direction = "both"`: Bullish Trend
+Long + Bearish Trend Short v3, marked "LONG + SHORT"; contract in the
+inventory, "Strategier med LONG och SHORT (alternativ 2)"). The
 Test-Robot runs them with `backend/scripts/run_futures_short_candidates.py`:
 Kraken price history through the futures engine with OKX futures costs,
 funding not modelled, Kraken gaps carried over; labelled

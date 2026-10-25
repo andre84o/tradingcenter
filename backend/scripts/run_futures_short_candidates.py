@@ -1,4 +1,5 @@
-"""The owner's SHORT strategies in the Research Hub, on Kraken price history.
+"""The owner's SHORT and two-sided (LONG + SHORT) strategies in the Research
+Hub, on Kraken price history.
 
 Owner's decision 2026-10-25: a SHORT strategy is tested in the Research Hub
 like any other profile, on Kraken's long SPOT price history, through the
@@ -53,6 +54,7 @@ from app.services.futures_short_strategies import (
     bearish_trend_short,
     candidate_fields,
     overbought_fade_short,
+    trend_long_short,
 )
 from app.services.research_test_profiles import RESEARCH_WINDOW_CAPITAL_USD
 
@@ -73,6 +75,11 @@ STRATEGIES: dict[str, Any] = {
     "v2-4h": lambda: bearish_trend_short(variant="full", regime_1d=False),
     # Owner's choice 2026-10-25: a swing stop beyond 2.3 ATR is capped there.
     "v3-4h": lambda: bearish_trend_short(variant="full", regime_1d=False, stop_cap=True),
+    # Owner's choice 2026-10-25: Overbought Fade's swing stop capped at 1.8 ATR.
+    "v3-1h": lambda: overbought_fade_short(variant="full", timeframe=60, stop_cap=True),
+    "v3-15m": lambda: overbought_fade_short(variant="full", timeframe=15, stop_cap=True),
+    # Alternative 2: Bullish Trend Long (mirror) + Bearish Trend Short v3.
+    "v1-4h": trend_long_short,
     "v2-1h": lambda: overbought_fade_short(variant="full", timeframe=60),
     "v2-15m": lambda: overbought_fade_short(variant="full", timeframe=15),
 }
@@ -184,7 +191,8 @@ def validation_summary(results: dict[str, dict[str, Any]], refused: dict[str, st
         "validation_version": VALIDATION_VERSION,
         "market": KRAKEN_PROXY_MARKET,
         "research_only": True,
-        "direction": "short",
+        # "SHORT" or "both" (a two-sided strategy), from the runs themselves.
+        "direction": ",".join(sorted({r["direction"] for r in results.values()})) or None,
         "per_symbol": per_symbol,
         "refused_symbols": refused,
         "challenger_eligibility": eligibility,

@@ -189,7 +189,10 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
         "futures-short-bearish-trend-4h",
         "futures-short-bearish-trend-4h-v3",
         "futures-short-overbought-fade-15m",
+        "futures-short-overbought-fade-15m-v3",
         "futures-short-overbought-fade-1h",
+        "futures-short-overbought-fade-1h-v3",
+        "futures-trend-long-short-4h",
     ]
     for key in SHORT_PROFILES:
         profile = PROFILES[key]
@@ -197,8 +200,7 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
         assert resolved["script"] == "run_futures_short_candidates.py"
         assert resolved["signal_interval_minutes"] == profile["timeframe_minutes"]
         [built] = runner.load_candidates(profile["spec_version"])
-        assert built["genome"]["rule_spec"]["direction"] == "short"
-        assert built["genome"]["futures_risk"]["policy_version"] == "futures-risk-v1"
+        assert built["genome"]["rule_spec"]["direction"] == profile["direction"]
     assert not is_short_profile("mean-reversion") and not is_short_profile(None)
 
 
@@ -257,3 +259,22 @@ def test_bearish_v3_caps_the_stop_and_leaves_v2_frozen():
     assert "over_max" not in v2["genome"]["futures_risk"]["stop"]
     assert v3["genome"]["futures_risk"]["stop"]["over_max"] == "cap"
     assert v2["genome"]["rule_spec"] == v3["genome"]["rule_spec"]
+
+
+def test_overbought_fade_v3_caps_at_1_8_atr_and_leaves_v2_frozen():
+    for timeframe in ("1h", "15m"):
+        [v2] = runner.load_candidates(f"v2-{timeframe}")
+        [v3] = runner.load_candidates(f"v3-{timeframe}")
+        assert v2["id"] != v3["id"] and v2["genome"]["rule_spec"] == v3["genome"]["rule_spec"]
+        stop = v3["genome"]["futures_risk"]["stop"]
+        assert (stop["over_max"], stop["max_atr"], stop["min_atr"]) == ("cap", "1.8", "0.8")
+        assert "over_max" not in v2["genome"]["futures_risk"]["stop"]
+
+
+def test_the_two_sided_trend_profile_is_labelled_both():
+    from app.services.research_test_profiles import validation_batch_entries
+    from app.services.research_validation_batches import batch_summary
+
+    entries = validation_batch_entries("futures-trend-long-short-4h", symbol="BTC/USD",
+                                       existing_ids=set())
+    assert batch_summary(entries)["direction"] == "both"

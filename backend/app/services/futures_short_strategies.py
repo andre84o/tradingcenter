@@ -240,10 +240,18 @@ def bearish_trend_short(
 
 
 def overbought_fade_short(
-    *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60
+    *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60,
+    stop_cap: bool = False,
 ) -> dict[str, Any]:
     """Overbought Fade Short on 1h, or 15m in the full variant (owner's
-    strategy 2)."""
+    strategy 2).
+
+    ``stop_cap`` (full variant only, the owner's choice of 2026-10-25, the
+    same principle as Bearish Trend v3): a 20-bar swing stop farther than
+    1.8 ATR is placed at 1.8 ATR; only a stop closer than 0.8 ATR refuses the
+    entry. A new frozen version; v2-full stays as it was."""
+    if stop_cap and variant != "full":
+        raise ValueError("stop_cap applies to the full variant only")
     if timeframe not in (15, 60) or (timeframe == 15 and variant != "full"):
         raise ValueError("Overbought Fade Short runs on 1h, or 15m in the full variant")
     tf = timeframe
@@ -290,7 +298,8 @@ def overbought_fade_short(
         # (the exit rule takes only that partial), then the trail.
         genome["futures_risk"] = _full_risk(
             stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.3",
-                  "min_atr": "0.8", "max_atr": "1.8"},
+                  "min_atr": "0.8", "max_atr": "1.8",
+                  **({"over_max": "cap"} if stop_cap else {})},
             partial_exit={"at_r": "1.0", "fraction": "0.6"},
             lock_r="0.1",
             trail={"atr_multiple": "1.5", "activation_r": "1.0"},
@@ -299,11 +308,17 @@ def overbought_fade_short(
             exit_signal_action="partial",
         )
         label = "15m" if tf == 15 else "1h"
+        cap_note = (
+            ["stop: a swing stop farther than 1.8 ATR is placed at 1.8 ATR (owner's choice "
+             "2026-10-25); only a stop closer than 0.8 ATR refuses the entry"] if stop_cap else []
+        )
         return {
-            "key": f"overbought-fade-short-{label}-v2-full",
-            "title": f"Overbought Fade Short ({label}, v2-full)",
+            "key": (f"overbought-fade-short-{label}-v3-full-cap" if stop_cap
+                    else f"overbought-fade-short-{label}-v2-full"),
+            "title": (f"Overbought Fade Short ({label}, v3 stop cap)" if stop_cap
+                      else f"Overbought Fade Short ({label}, v2-full)"),
             "genome": genome,
-            "approximations": FULL_INTERPRETATIONS + (
+            "approximations": FULL_INTERPRETATIONS + cap_note + (
                 [] if regime_4h else ["regime: 4h close < 4h EMA50 left out"]
             ),
         }
@@ -312,6 +327,121 @@ def overbought_fade_short(
         "title": "Overbought Fade Short (1h, v1-approx)",
         "genome": genome,
         "approximations": approximations,
+    }
+
+
+def _resistance_distance_atr() -> dict[str, Any]:
+    # (nearest resistance - close) / ATR(14): the LONG mirror of the support
+    # distance; no level or no ATR -> unknown, never an entry.
+    return {
+        "feature_key": RESISTANCE_DISTANCE_ATR,
+        "mode": "derived_expression",
+        "value_type": "number",
+        "expression": {"op": "div", "args": [
+            {"op": "sub", "args": [_field("nearest_resistance"), _field("close_price")]},
+            _field("atr_14"),
+        ]},
+        "primitive_features": ["nearest_resistance", "close_price", "atr_14"],
+    }
+
+
+RESISTANCE_DISTANCE_ATR = "long_resistance_distance_atr"
+
+
+def bullish_trend_long() -> dict[str, Any]:
+    """Bullish Trend Long (4h): the owner's choice of 2026-10-25 (option A)
+    for the LONG side of the two-sided trend strategy, Bearish Trend Short v3
+    mirrored. Every rule, stop and exit is the SHORT side's with the sign
+    flipped; RSI 30-60 mirrors around 50 to 40-70; no 1d regime (the SHORT
+    side runs without it too)."""
+    tf = 240
+    adapters = {
+        "long_ema20_above_ema50": _compare(
+            "long_ema20_above_ema50", "gt", _field("ema_20"), _field("ema_50"),
+            ["ema_20", "ema_50"]),
+        "long_close_above_ema20": _compare(
+            "long_close_above_ema20", "gt", _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+        "long_plus_di_above_minus_di": _compare(
+            "long_plus_di_above_minus_di", "gt", _field("plus_di_14"),
+            _field("minus_di_14"), ["plus_di_14", "minus_di_14"]),
+        RESISTANCE_DISTANCE_ATR: _resistance_distance_atr(),
+        "long_close_below_ema20": _compare(
+            "long_close_below_ema20", "lt", _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+    }
+    entry = [
+        _rule(tf, "long_ema20_above_ema50", "eq", True),
+        _rule(tf, "long_close_above_ema20", "eq", True),
+        _rule(tf, "adx_14", "gt", 18),
+        _rule(tf, "long_plus_di_above_minus_di", "eq", True),
+        _rule(tf, "rsi_14", "between", [40, 70]),
+        _rule(tf, RESISTANCE_DISTANCE_ATR, "gte", 1.5),
+    ]
+    exits = [_rule(tf, "long_close_below_ema20", "eq", True)]
+    genome = _genome(
+        lineage="futures-long-bullish-trend", timeframe=tf, entry=entry,
+        exits=exits, adapters=adapters, atr_multiple="2.0",
+        take_profit_rr="1.4", max_hold_bars=30,
+    )
+    genome["rule_spec"]["direction"] = "long"
+    genome.pop("research_entry_risk")
+    genome["futures_risk"] = _full_risk(
+        stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
+              "min_atr": "1.1", "max_atr": "2.3", "over_max": "cap"},
+        partial_exit={"at_r": "1.4", "fraction": "0.45"},
+        lock_r="0.2",
+        trail={"atr_multiple": "2.0", "activation_r": "1.4"},
+        risk_per_trade_pct="0.9",
+        exit_confirm_bars=2,
+        exit_signal_action="close",
+    )
+    return {
+        "key": "bullish-trend-long-v1-mirror",
+        "title": "Bullish Trend Long (4h, mirror of Bearish Trend Short v3)",
+        "genome": genome,
+        "approximations": FULL_INTERPRETATIONS + [
+            "LONG side: Bearish Trend Short v3 mirrored (owner's choice A, 2026-10-25); "
+            "RSI 30-60 mirrored to 40-70; support distance mirrored to resistance distance",
+            "stop: a swing stop farther than 2.3 ATR is placed at 2.3 ATR; only a stop closer "
+            "than 1.1 ATR refuses the entry",
+        ],
+    }
+
+
+def trend_long_short() -> dict[str, Any]:
+    """The owner's two-sided trend strategy (alternative 2, 2026-10-25):
+    Bullish Trend Long (mirror) as the LONG side, Bearish Trend Short v3 as
+    the SHORT side, one 4h strategy that closes before it opens the other
+    way."""
+    long = bullish_trend_long()
+    short = bearish_trend_short(variant="full", regime_1d=False, stop_cap=True)
+    genome = {
+        "lineage": "futures-trend-long-short",
+        "strategy_type": "research_rule_spec_v1",
+        "research_only": True,
+        "trading_style": "swing",
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "both",
+            "entry_rules": [],
+            "exit_rules": [],
+            "required_features": [],
+        },
+        "two_sided": {
+            "version": "two-sided-v1",
+            "long": deepcopy(long["genome"]),
+            "short": deepcopy(short["genome"]),
+        },
+    }
+    return {
+        "key": "trend-long-short-v1",
+        "title": "Trend LONG + SHORT (4h): Bullish Trend Long + Bearish Trend Short v3",
+        "genome": genome,
+        "approximations": ["two-sided: close first, the other side opens on a later candle; "
+                           "each side must be net positive"]
+        + [f"LONG: {item}" for item in long["approximations"]]
+        + [f"SHORT: {item}" for item in short["approximations"]],
     }
 
 
@@ -360,6 +490,6 @@ def candidate_fields(strategy: dict[str, Any]) -> dict[str, Any]:
             },
         },
         "genome": genome,
-        "plan_side": plan["side"].value,
+        "plan_side": "both" if plan.get("two_sided") else plan["side"].value,
         "plan_timeframes": plan["timeframes"],
     }

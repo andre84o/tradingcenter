@@ -1440,7 +1440,12 @@ och LIVE använder bara OKX-data.
   `min_atr` avvisas. Det är en ny fryst version (Bearish Trend Short v3,
   profil `futures-short-bearish-trend-4h-v3`); `v2-4h` och dess resultat är
   oförändrade. Overbought Fade har samma tvetydighet ("max 1.8"), men taket
-  gäller bara Bearish Trend tills ägaren beslutar annat.
+  gäller bara Bearish Trend tills ägaren beslutar annat. **Uppdaterat
+  2026-10-25 (ägarens beslut):** Overbought Fade får samma princip, 20-staplars
+  swing-high, ett stopp längre bort än 1,8 ATR läggs på 1,8 ATR och bara ett
+  stopp närmare än 0,8 ATR avvisas, som ny fryst version v3 (specarna
+  `v3-1h`/`v3-15m`, profilerna `futures-short-overbought-fade-1h-v3` och
+  `-15m-v3`); v2 är oförändrade.
 - **Runner** `backend/scripts/run_futures_short_candidates.py` (i
   `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
   `create --apply` lagrar strategin som fryst `manual`-utkast första gången den
@@ -1483,8 +1488,8 @@ jämförelse, aldrig OKX-bevis).
 
 ### Strategier med LONG och SHORT (alternativ 2, ägarens beslut 2026-10-25)
 
-Status: motorn, planen och kraven per sida IMPLEMENTED i repot; ingen
-migration, ingen profil än (nästa PR, när ägaren valt LONG-sidan). Ägarens
+Status: motorn, planen och kraven per sida IMPLEMENTED (PR #482); profilen
+`futures-trend-long-short-4h` IMPLEMENTED i repot; ingen migration. Ägarens
 val: en agent med en strategi som har regler för båda riktningarna, går LONG
 i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
 åt andra hållet, och ingen position vänds automatiskt.
@@ -1518,6 +1523,22 @@ i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
   `futures_research_validations` (CHECK `direction in ('long','short')`;
   `record_direction_invalid`); ingen PAPER, Risk Guard, behörighet eller LIVE.
   I PAPER krävs senare att agenten har behörighet för både LONG och SHORT.
+
+- **Första tvåsidiga strategin (ägarens val A, 2026-10-25):** "Trend LONG +
+  SHORT (4h)" (`futures_short_strategies.trend_long_short`, spec `v1-4h`,
+  familj `futures-trend-long-short`, profil `futures-trend-long-short-4h`,
+  `direction = "both"`): SHORT-sidan är Bearish Trend Short v3 (stopptak 2,3
+  ATR, utan 1d-regim), LONG-sidan Bullish Trend Long (`bullish_trend_long`),
+  samma strategi spegelvänd: EMA20 > EMA50, close > EMA20, ADX > 18, +DI > −DI,
+  RSI 40–70 (30–60 speglat kring 50), avstånd till närmaste motstånd minst
+  1,5 ATR (`long_resistance_distance_atr`), exit close < EMA20 två staplar i
+  rad, stopp under 20-staplars swing-low − 0,35 ATR med tak 2,3 ATR, 45 % ut
+  vid +1,4R, stopp låst +0,2R, trailing 2,0 ATR, risk 0,9 %, maxtid 30
+  staplar. Den körs i Research Hub som SHORT-profilerna (Kraken-pris,
+  OKX-kostnad, funding ej modellerad); kortet märks "LONG + SHORT"
+  (`direction = both` i `GET /v1/research/queue`, `isTwoSidedBatch`).
+  `profile_direction` ger `long`/`short`/`both`; `is_short_profile` är sant
+  för både `short` och `both` (ingen AI-batchanalys för dem än).
 
 Tester: `backend/tests/test_futures_two_sided.py`.
 

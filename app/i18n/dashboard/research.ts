@@ -349,6 +349,9 @@ export const research = {
       holdoutSkipped:
         "Holdout körs inte: samma strategikedja har redan tittat på holdout-perioden en gång.",
       holdoutRuns: "Holdout-exponering i linjen: {n} körning(ar)",
+      twoSidedBadge: "LONG + SHORT",
+      twoSidedNote:
+        "En strategi med LONG- och SHORT-regler, simulerad på Kraken-priser med OKX:s futures-kostnader. Positionen stängs alltid innan den andra sidan öppnas, tidigast på nästa stapel. Varje sida måste gå med vinst på egen hand för att strategin ska godkännas. Funding är inte modellerad, och jämförelserna är buy-and-hold och SMA-trend åt båda hållen. Resultatet är aldrig OKX-bevis.",
       shortBadge: "SHORT",
       shortNote:
         "SHORT-simulering på Kraken-priser med OKX:s futures-kostnader. Funding är inte modellerad, och Krakens luckor spelas över utan att något fylls i. Jämförelserna är på samma sida: sell-and-hold i stället för buy-and-hold, och SMA-trend nedåt. Resultatet är aldrig OKX-bevis; en strategi som klarar kraven bekräftas på OKX-data med funding innan något går vidare.",
@@ -599,6 +602,9 @@ export const research = {
       holdoutSkipped:
         "The holdout does not run: the same strategy chain already looked at the holdout period once.",
       holdoutRuns: "Holdout exposure in this lineage: {n} run(s)",
+      twoSidedBadge: "LONG + SHORT",
+      twoSidedNote:
+        "One strategy with LONG and SHORT rules, simulated on Kraken prices with OKX futures costs. The position is always closed before the other side opens, at the earliest on the next candle. Each side must be profitable on its own for the strategy to pass. Funding is not modelled, and the benchmarks are buy-and-hold and the SMA trend both ways. The result is never OKX evidence.",
       shortBadge: "SHORT",
       shortNote:
         "SHORT simulation on Kraken prices with OKX futures costs. Funding is not modelled, and Kraken's gaps are replayed over without filling anything. The benchmarks are on the same side: sell-and-hold instead of buy-and-hold, and the SMA trend downwards. The result is never OKX evidence; a strategy that passes is confirmed on OKX data with funding before anything goes further.",

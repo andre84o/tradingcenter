@@ -58,6 +58,7 @@ import {
   runNowRequest,
   runnableEntry,
   isShortBatch,
+  isTwoSidedBatch,
   resettableBlocks,
   type BatchBlockMetrics,
   type HubBatch,
@@ -152,13 +153,13 @@ export function BatchCard({
             {batchName(b)}
             {b.strategy_number ? <span className="ml-1.5 font-normal text-slate-400">#{b.strategy_number}</span> : null}
           </CopyName>
-          {isShortBatch(b) && (
+          {(isShortBatch(b) || isTwoSidedBatch(b)) && (
             <span
               data-testid="research-hub-short-badge"
               className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
               style={{ color: SAGE.AMBER, border: `1px solid ${SAGE.AMBER}` }}
             >
-              {tr.batch.shortBadge}
+              {isTwoSidedBatch(b) ? tr.batch.twoSidedBadge : tr.batch.shortBadge}
             </span>
           )}
         </span>
@@ -365,9 +366,9 @@ export function BatchDetail({
             {b.generation === 0 ? tr.batch.original : fill(tr.batch.generation, { n: b.generation })}
           </p>
           <code className="block break-all font-mono text-[11px] text-slate-500">{b.profile}</code>
-          {isShortBatch(b) && (
+          {(isShortBatch(b) || isTwoSidedBatch(b)) && (
             <p data-testid="research-hub-short-note" className="mt-1 text-xs" style={{ color: SAGE.AMBER }}>
-              {tr.batch.shortNote}
+              {isTwoSidedBatch(b) ? tr.batch.twoSidedNote : tr.batch.shortNote}
             </p>
           )}
         </div>

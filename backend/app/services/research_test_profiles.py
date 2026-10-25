@@ -366,6 +366,38 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
+    "futures-short-overbought-fade-1h-v3": {
+        "label": "SHORT · Overbought Fade Short v3, stopptak 1,8 ATR (1h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T17:00:00+00:00",
+        "strategy_family": "futures-short-overbought-fade",
+        "spec_version": "v3-1h",
+        "timeframe_minutes": 60,
+        "intelligence_poll_seconds": 3600,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
+    "futures-short-overbought-fade-15m-v3": {
+        "label": "SHORT · Overbought Fade Short v3, stopptak 1,8 ATR (15m) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T17:00:00+00:00",
+        "strategy_family": "futures-short-overbought-fade",
+        "spec_version": "v3-15m",
+        "timeframe_minutes": 15,
+        "intelligence_poll_seconds": 900,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
+    # Alternative 2 (owner, 2026-10-25): one 4h strategy with a LONG side
+    # (Bullish Trend Long, mirror) and a SHORT side (Bearish Trend Short v3).
+    "futures-trend-long-short-4h": {
+        "label": "LONG + SHORT · Trend (4h): Bullish Trend Long + Bearish Trend Short v3 [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T17:00:00+00:00",
+        "strategy_family": "futures-trend-long-short",
+        "spec_version": "v1-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "both",
+    },
     "futures-short-overbought-fade-1h": {
         "label": "SHORT · Overbought Fade Short (1h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-25T16:00:00+00:00",
@@ -389,10 +421,18 @@ PROFILES: dict[str, dict[str, Any]] = {
 }
 
 
+def profile_direction(key: Any) -> str:
+    """"long" (every SPOT profile and Strategy Lab), "short" (the owner's SHORT
+    strategies) or "both" (two-sided strategies); the latter two run on
+    Kraken prices with OKX futures costs (scripts/run_futures_short_candidates.py)."""
+    if not isinstance(key, str):
+        return "long"
+    return str((PROFILES.get(key) or {}).get("direction") or "long")
+
+
 def is_short_profile(key: Any) -> bool:
-    """A fixed profile of the owner's SHORT strategies (Kraken prices, OKX
-    futures costs; scripts/run_futures_short_candidates.py)."""
-    return (PROFILES.get(key) or {}).get("direction") == "short" if isinstance(key, str) else False
+    """A futures-engine profile: SHORT or two-sided (LONG + SHORT)."""
+    return profile_direction(key) in ("short", "both")
 
 
 class ResearchProfileError(ValueError):
