@@ -12,9 +12,9 @@ strategy venue identity and the futures-Champion guard (PR #448, migration
 `e7333766`) is merged and has been run manually twice on 2026-10-25 from
 locked releases (see "Current (2026-10-25)" below); it is a manual script,
 not a deployed service. Phase E: P10 (the futures worker's systemd unit,
-setup script, worker flag and watchdog; see "Worker service (P10)") is in the
-repository, not installed on the VPS and not started; the UI (P9) is not
-done.
+setup script, worker flag and watchdog; see "Worker service (P10)") is merged
+(PR #466) and deployed on 2026-10-25: the unit is installed but not enabled
+or started; the UI (P9) is not done.
 
 Migrations on the VPS, all with `--apply-explicit …
 --acknowledge-legacy-ledger` and the owner's approval: 107 (2026-10-22,
@@ -27,13 +27,14 @@ time, CEST = UTC+2, e.g. 110 at 19:21). The ledger has 34 rows, all
 `applied`, checksums equal to the files at the app head, latest 112. There
 is no migration 113.
 
-Deployment: the workers and the watchdog run `c5e6802f`; the API runs
-`d4113848` (2026-10-25) and the Test-Robot units `445395f7`. All contain the phase C code: its
+Deployment: since 2026-10-25 (P10) the API, the workers, the watchdog and
+the Test-Robot units run `4ed60348`. All contain the phase C code: its
 SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
 cash) are in production, the futures engine has no caller and no futures
 rows exist. The futures worker (`python -m app.workers.futures_paper`) has a
-unit in the repository since P10 (`tradingcenter-futures-paper.service`), but
-it is not installed on the VPS and not started. Every futures execution flag is off
+unit since P10 (`tradingcenter-futures-paper.service`), installed and pinned
+to `4ed60348` on the VPS on 2026-10-25 (`disabled`, `inactive`), not started;
+`PAPER_FUTURES_WORKER_ENABLED` is unset. Every futures execution flag is off
 (`PAPER_FUTURES_EXECUTION_ENABLED` and all `OKX_FUTURES_*` unset), no agent
 has a futures or SHORT permission (`agent_trading_permissions` 0 rows,
 reserved margin 0, 0 open positions; inventory #90) and LIVE is off.
@@ -80,9 +81,9 @@ not a separate trading system.
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
 | B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Done: merged (PR #421) and deployed; migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
-| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `c5e6802f`/`445395f7`/`d4113848`); the worker is not installed or started (its unit came with P10) and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
+| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `4ed60348`); the worker is not installed or started (its unit came with P10) and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Partly done: P7 OKX history tables and import (PR #447, migration 111 applied; history imported 2026-10-25, owner-approved), P8a strategy venue identity and futures-Champion guard (PR #448, migration 112 applied), P8b backtest fee per venue (PR #449), P8c1 futures backtest engine (PR #450) merged and deployed. P8c2 futures validation script (walk-forward, checkpoints, gate; PR #451, `24c9a47c`, with #453 and #454) merged; a manual script (not a deployed service), run manually twice 2026-10-25 on candidate `37cb374d` (gate not passed). Open: futures learning |
-| E | UI, regression tests, deployment plan | P10 (worker unit, setup script, worker flag, watchdog; "Worker service (P10)") in the repository, not installed or started on the VPS; UI (P9) not done |
+| E | UI, regression tests, deployment plan | P10 (worker unit, setup script, worker flag, watchdog; "Worker service (P10)") merged and deployed 2026-10-25, unit installed but not started; UI (P9) not done |
 
 The P-numbers are the integration steps of `docs/multi-venue-inventory.md`
 (P1 `ExecutionContext`, PR #429; P2 venue identity, PR #438, migration 109;
@@ -454,7 +455,7 @@ unchanged and have no futures path.
 - No LIVE venue, no OKX order endpoint, no private write call.
 - No systemd unit for the worker in phase C. P10 (phase E) adds one that
   is installed but never enabled or started by a deploy step (see "Worker
-  service (P10)"); not installed on the VPS as of 2026-10-25.
+  service (P10)"); installed on the VPS on 2026-10-25, not started.
 - No UI (phase E, P9, not done). No research, backtest, walk-forward or
   learning for LONG/SHORT in phase C itself; phase D has since added the OKX
   history import (P7), strategy venue identity (P8a), backtest fees per venue
@@ -873,7 +874,7 @@ monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
 says, so an open position is never left unmonitored. The two steps are
 isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. It also
 refuses to start without `PAPER_FUTURES_WORKER_ENABLED=true`. As of
-2026-10-25 it is not installed or started on the VPS; an open position is
+2026-10-25 its unit is installed on the VPS but not enabled or started; an open position is
 monitored only while this worker runs.
 
 ### Worker service (P10)
