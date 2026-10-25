@@ -395,6 +395,21 @@ async def _exercise_postgres_retrieval() -> None:
         lineage=lineage,
         limit=500,
     )
+    # Keyset paging: the second page starts after the first page's last row.
+    first = await repository.find_retrieval_candidates(
+        subject_key=subject_key, symbols=[symbol], timeframes=[timeframe],
+        regimes=[], lineage=lineage, limit=1,
+    )
+    second = await repository.find_retrieval_candidates(
+        subject_key=subject_key, symbols=[symbol], timeframes=[timeframe],
+        regimes=[], lineage=lineage, limit=1,
+        before_created_at=first[0]["created_at"], before_id=str(first[0]["id"]),
+    )
+    assert [r["id"] for r in first + second] == [r["id"] for r in rows[:2]]
+    with pytest.raises(ValueError):
+        await repository.find_retrieval_candidates(
+            subject_key=subject_key, limit=1, before_id=str(first[0]["id"]),
+        )
     persisted_anchor = next(
         row
         for row in rows
@@ -424,3 +439,68 @@ async def _exercise_postgres_retrieval() -> None:
         "promotion": False,
         "live": False,
     }
+
+
+# Keyset paging (2026-10-25: one page of 500 made daily maintenance fail
+# closed once the bank grew) --------------------------------------------------
+
+class _PagedRepository:
+    """Honours the keyset cursor like PostgresKnowledgeRepository."""
+
+    def __init__(self, count: int, *, ignore_cursor: bool = False):
+        from datetime import datetime, timedelta, timezone
+
+        base = datetime(2026, 10, 25, tzinfo=timezone.utc)
+        self.rows = [
+            dict(_item(item_id=f"{index:05d}", subject_key="feature:other",
+                       subject={"kind": "feature", "feature_key": "other",
+                                "dimension": "entry"}),
+                 created_at=base - timedelta(seconds=index))
+            for index in range(count)
+        ]
+        self.ignore_cursor = ignore_cursor
+        self.calls: list[dict] = []
+
+    async def find_retrieval_candidates(self, *, limit, before_created_at=None,
+                                        before_id=None, **_):
+        self.calls.append({"limit": limit, "before_id": before_id})
+        rows = self.rows
+        if before_created_at is not None and not self.ignore_cursor:
+            rows = [r for r in rows
+                    if (r["created_at"], str(r["id"])) < (before_created_at, before_id)]
+        return [dict(r) for r in rows[:limit]]
+
+
+def _retrieve(repository, candidate_limit):
+    return asyncio.run(retrieve_relevant_knowledge(
+        repository=repository, anchor_item=_item(item_id="anchor"),
+        limit=10, candidate_limit=candidate_limit,
+    ))
+
+
+def test_scan_reads_every_page_and_is_complete_under_the_limit():
+    repository = _PagedRepository(1200)
+    result = _retrieve(repository, 10000)
+    assert result["candidate_count"] == 1200
+    assert result["candidate_scan_truncated"] is False
+    assert result["retrieval_complete"] is True
+    assert [c["limit"] for c in repository.calls] == [500, 500, 500]
+    assert repository.calls[0]["before_id"] is None
+    assert repository.calls[1]["before_id"] == "00499"
+
+
+def test_scan_is_truncated_only_when_more_items_exist():
+    exact = _retrieve(_PagedRepository(1000), 1000)
+    assert exact["candidate_count"] == 1000
+    assert exact["retrieval_complete"] is True
+    over = _retrieve(_PagedRepository(1001), 1000)
+    assert over["candidate_count"] == 1000
+    assert over["candidate_scan_truncated"] is True
+    assert over["retrieval_complete"] is False
+
+
+def test_a_repository_that_repeats_a_page_fails_closed():
+    result = _retrieve(_PagedRepository(1200, ignore_cursor=True), 10000)
+    assert result["candidate_scan_truncated"] is True
+    assert result["retrieval_complete"] is False
+    assert result["candidate_count"] == 500
