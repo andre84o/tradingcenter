@@ -240,3 +240,27 @@ def test_script_defaults_to_the_full_variant():
     report = asyncio.run(script.run(args(variant="full", fade_timeframe=15), repository=repo))
     titles = [s["title"] for s in report["strategies"]]
     assert titles == ["Bearish Trend Short v1 (4h, v2-full)", "Overbought Fade Short (15m, v2-full)"]
+
+
+# Testing before storing (validate_futures_candidate.py --strategy) -------------------
+
+import validate_futures_candidate as validate_script  # noqa: E402
+
+
+class _Forbidden:
+    def __getattr__(self, name):
+        raise AssertionError(f"an unsaved strategy test must not call {name}")
+
+
+def test_an_unsaved_strategy_is_tested_without_any_database_write():
+    ns = p8c2.args(candidate_id=None, apply=True, strategy="bearish-trend-short",
+                   variant="full", no_regime=True, fade_timeframe=60)
+    report = asyncio.run(validate_script.run(
+        ns, settings=p8c2.settings(), research_repository=_Forbidden(),
+        history_repository=p8c2.History(), client=p8c2.Client(),
+        checkpoint_repository=_Forbidden(), record_repository=_Forbidden(),
+    ))
+    assert report["stored"] is False
+    assert report["unsaved_strategy"] == "Bearish Trend Short v1 (4h, v2-full)"
+    assert report["result"]["direction"] == PositionSide.SHORT.value
+    assert "record" not in report

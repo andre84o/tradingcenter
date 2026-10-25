@@ -1368,6 +1368,15 @@ Short" 1h).
   (15m). Fade kan köras på 15m. Kvar är tolkningarna i
   `FULL_INTERPRETATIONS` (intervall eller tvetydigt tecken i ägarens text),
   som lagras med kandidaten.
+- **Testa före lagring (ägarens beslut 2026-10-25: "först testa och se om de
+  ger vinst innan vi sparar dem"):** `validate_futures_candidate.py
+  --strategy bearish-trend-short|overbought-fade-short` (med `--variant`,
+  `--fade-timeframe`, `--no-regime`) kör strategin direkt ur koden genom
+  samma futures-validering och skriver bara ut resultatet: ingen kandidat,
+  ingen checkpoint och ingen rad i `futures_research_validations`
+  (`"stored": false`). Sparas strategin senare får den samma id
+  (deterministiskt design-fingeravtryck) och kan valideras igen med
+  `--candidate-id`, då med checkpoints och lagrat resultat.
 - **`backend/scripts/create_futures_short_strategies.py`** visar genomen och
   förenklingarna (torrkörning; `--variant full|approx`,
   `--fade-timeframe 15|60`); `--apply --operator-approved` lagrar dem som
