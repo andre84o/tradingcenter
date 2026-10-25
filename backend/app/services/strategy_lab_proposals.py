@@ -41,6 +41,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.strategy_lab_paper_capabilities import tempos_of
 from app.services.strategy_lab_spec import (
     SPEC_VERSION,
     StrategySpecError,
@@ -1122,6 +1123,15 @@ def learning_view(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _paper_readiness(spec: Any) -> dict[str, Any] | None:
+    from app.services.strategy_lab_paper_capabilities import proposal_paper_readiness
+
+    try:
+        return proposal_paper_readiness(spec)
+    except Exception:  # noqa: BLE001 - an old or odd spec gets no label, the list still loads
+        return None
+
+
 def proposal_view(row: dict[str, Any], *, can_decide: bool) -> dict[str, Any]:
     """The dashboard shape of one proposal (no secrets, no raw AI text)."""
     status = row["status"]
@@ -1146,6 +1156,10 @@ def proposal_view(row: dict[str, Any], *, can_decide: bool) -> dict[str, Any]:
         "revisit": row.get("revisit"),
         "duplicate_of": str(row["duplicate_of"]) if row.get("duplicate_of") else None,
         "complexity": row.get("complexity"),
+        # Computed on every read from PAPER's own check, so a rule PAPER
+        # learns relabels every proposal (strategy_lab_paper_capabilities).
+        "paper_readiness": _paper_readiness(row.get("spec")),
+        "tempos": tempos_of([int(t) for t in row.get("timeframes") or []]),
         "required_capabilities": row.get("required_capabilities") or [],
         "capability_analysis": capability,
         "estimated_code_cost_usd": (

@@ -309,6 +309,20 @@ export type LabProposal = {
   knowledge_refs?: KnowledgeRef[];
   approval_mode?: "operator" | "autopilot";
   autopilot_eligible?: boolean;
+  /** From PAPER's own check on every read (strategy_lab_paper_capabilities); absent on older APIs, null for an unreadable spec. */
+  paper_readiness?: PaperReadiness | null;
+  /** "fast" (1m-15m), "medium" (30m-4h), "slow" (1d); absent on older APIs. */
+  tempos?: Tempo[];
+};
+
+export type Tempo = "fast" | "medium" | "slow";
+
+export type PaperReadiness = {
+  paper_ready: boolean;
+  ready_timeframes: string[];
+  /** Spec elements ("breakeven"), "timeframe:<label>", or raw PAPER codes. */
+  missing: string[];
+  blockers: string[];
 };
 
 export type DiscoveryRun = {
@@ -361,6 +375,20 @@ export type ProposalsResponse = {
 /** The facts of a reference's volatility analysis, in display order; empty
  *  without one. Only states the backend marked worked or failed are named
  *  as results; thin states are listed as too few trades. */
+/**
+ * What PAPER lacks for a proposal, readable: a known element's text,
+ * "tidsramen 5m" for "timeframe:5m", else the raw code.
+ */
+export function paperMissingText(
+  missing: readonly string[],
+  words: Record<string, string> & { timeframe: string },
+): string[] {
+  return missing.map((code) => {
+    if (code.startsWith("timeframe:")) return words.timeframe.replace("{v}", code.slice("timeframe:".length));
+    return words[code] ?? code.replace(/_/g, " ");
+  });
+}
+
 export function volatilityFacts(
   v: KnowledgeRef["volatility"],
   t: { worked: string; failed: string; insufficient: string; notReady: string; experiment: string; quality: string },

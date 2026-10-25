@@ -20,6 +20,7 @@ import {
   multipleTestingWarning,
   newProposalCount,
   newlyReadyIds,
+  paperMissingText,
   riskFacts,
   ruleText,
   sectionOf,
@@ -257,4 +258,13 @@ test("a reference's volatility analysis names only backed results, its experimen
     "experiment 837f8914",
   ]);
   assert.deepEqual(volatilityFacts(null, t, "weak"), []);
+});
+
+test("paperMissingText names what PAPER lacks, timeframes included, and keeps unknown codes", () => {
+  const words = { breakeven: "flytt till breakeven", timeframe: "tidsramen {v}" };
+  assert.deepEqual(
+    paperMissingText(["breakeven", "timeframe:5m", "unresolved_required_features"], words),
+    ["flytt till breakeven", "tidsramen 5m", "unresolved required features"],
+  );
+  assert.deepEqual(paperMissingText([], words), []);
 });

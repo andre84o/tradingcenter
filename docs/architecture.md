@@ -2973,6 +2973,14 @@ PostgreSQL when `TEST_DATABASE_URL` is set).
   cited evidence that exists, no percent figure that is not in the evidence,
   declared new capabilities; duplicate check by spec and logic fingerprint
   and against existing research candidates.
+- **PAPER capabilities and tempo** (`strategy_lab_paper_capabilities.py`,
+  2026-10-25): what PAPER runs is computed from PAPER's own activation
+  check on compiled probe genomes (plus the fast-cadence and synthetic
+  timeframe gaps that check does not catch), shown to the AI as `[PAPER]`
+  with a `[TEMPO]` spread (fast, medium, slow), part of the evidence
+  fingerprint, and returned per proposal as `paper_readiness` and `tempos`
+  ("PAPER-klar" / "Behöver i PAPER"). Labels and a priority nudge only:
+  no proposal is refused for it, and activation keeps its own check.
 - **Approval and build** (`strategy_lab_proposals.py`, migration 095
   tables `strategy_lab_proposals`, `strategy_lab_discovery_runs`, append-only
   `strategy_lab_proposal_events`): operator allow-list checked in the

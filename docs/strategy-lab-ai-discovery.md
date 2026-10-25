@@ -155,6 +155,7 @@ status ("Holdout evidence status").
 - Before each call the run reserves the call's maximum cost ("AI cost cap"); a call that does not fit is not made.
 - A budget block is recorded as a skip (`skip_reason` starting with `strategy_lab_budget`, shown as a budget stop); a provider error is recorded as a failure.
 - The prompt names the catalog, the universe, the evidence, the earlier ideas and a JSON schema. It asks for at most `STRATEGY_LAB_MAX_PROPOSALS_PER_RUN` (default 2) proposals and for lessons on the tested Strategy Lab strategies.
+- Since prompt v5 (2026-10-25) it also names what PAPER runs (`[PAPER]`) and the tempo spread to cover (`[TEMPO]`); see "PAPER capabilities and tempo".
 
 **Validation** (`backend/app/services/strategy_lab_spec.py`,
 `strategy-lab-spec-v1`). Anything outside the following is refused; nothing
@@ -176,6 +177,57 @@ is repaired:
 - Same entry and exit rules as an existing `research_rule_spec_v1` candidate of any origin: not stored.
 - Same `logic_fingerprint` as a stored proposal, meaning the same idea on other symbols or timeframes: stored as `duplicate`, unless the earlier one was rejected or failed and the AI gives `revisit.what_changed` (new evidence).
 - Feature/operator overlap of at least 0.6 with a proposal or candidate: stored in `similar_to`, shown to the operator.
+
+## PAPER capabilities and tempo (`backend/app/services/strategy_lab_paper_capabilities.py`, prompt v5)
+
+Operator decision 2026-10-25: discovery knows which rules PAPER runs today,
+prefers strategies PAPER can run, and stays free to propose others (PAPER
+learns a rule only when a strategy that passed BTC/USD and ETH/USD needs
+it). It also spreads its proposals over three tempos.
+
+**What PAPER runs is computed, never written by hand.**
+`paper_capabilities()` compiles one small probe spec per Strategy Lab
+element (`stop_atr`, `stop_percent`, `no_take_profit`, `max_hold`,
+`exit_rule`, `comparison_rule`, `confirmation_timeframe`, `trailing_stop`,
+`trailing_stop_activation_r`, `breakeven`, `partial_exit`, `new_capability`)
+and one per timeframe with `strategy_lab_spec.compile_genome`, and asks
+PAPER's activation check (`paper_activation.paper_runtime_compatibility`)
+whether it would run it. When PAPER learns a rule, that check changes, and
+with it the list, its `fingerprint`, the prompt and every proposal's label,
+with no further step. On 2026-10-25 PAPER runs everything except
+`breakeven`, `partial_exit` and a new capability, on 15m, 1h, 4h and 1d.
+
+Two checks the activation check does not make are added here, and are
+removed here once PAPER supports them and its check says so:
+
+- `research_evaluation_interval_not_paper_supported`: a 1m or 5m genome is validated deciding on every closed signal candle (`research_evaluation_interval_minutes`), while PAPER decides on its runtime poll (`strategy_registry.research_evaluation_interval_for_genome`). Champion activation does not refuse such a genome today; that gap is PAPER's, outside this change.
+- `synthetic_research_timeframe_not_paper_supported:<tf>`: 30m and 3h are synthesized research candles (`research_timeframe_synthesis.SYNTHETIC_TIMEFRAME_SOURCES`), which imply no PAPER support, and the market-data client has no 3h interval.
+
+**Prompt.** `[PAPER]` lists `kan_kora`, `kan_inte_kora` and the timeframes
+on each side. `[TEMPO]` describes the tempos (fast 1m–15m, medium 30m–4h,
+slow 1d), counts the earlier proposals per tempo and lists the testable
+tempos with the fewest first (`prioritera`); rules 10 and 11 of the system
+prompt ask for PAPER-runnable strategies where the evidence allows and for
+proposals spread over `prioritera`, never inventing support for a tempo.
+Nothing in the schema or the validation changed: a proposal PAPER cannot
+run is still valid.
+
+**Fingerprint.** The capabilities' fingerprint joins the evidence
+fingerprint, so a rule PAPER learns makes the next run a new analysis (one
+AI call), while unchanged knowledge and an unchanged PAPER still cost
+nothing. The first run after deploying v5 is a new analysis for the same
+reason. The run's `evidence_summary` records `paper_capabilities` (version,
+fingerprint and the lists shown) and `tempo`.
+
+**Priority and label.** A proposal PAPER cannot run gets 5 priority points
+less (not added on top of the new-capability penalty); it is never refused,
+and the autopilot is unchanged. `GET /v1/strategy-lab/proposals` returns per
+proposal `paper_readiness` (`paper_ready`, `ready_timeframes`, `missing`:
+the elements and `timeframe:<label>` PAPER lacks, `blockers`: PAPER's raw
+codes) and `tempos`, computed on every read from the proposal's own
+compiled genomes, so a proposal is relabelled as soon as PAPER changes;
+nothing is stored and no migration is needed. The label never grants or
+refuses PAPER: Champion activation keeps its own unchanged check.
 
 ## 1m research profile
 
@@ -428,6 +480,7 @@ mapping in `strategy-lab-proposals-model.ts`, texts in
 Each card shows:
 
 - name, cryptocurrencies, timeframes, indicators, and an "Autonom forskning" chip when the autopilot approved it;
+- the tempo ("Snabb", "Medel", "Långsam") and "PAPER-klar" or "Behöver i PAPER", with a line naming what PAPER lacks ("PAPER kan inte köra den än: flytt till breakeven, tidsramen 5m …"), from `paper_readiness` (`paperMissingText`);
 - a plain explanation, the market problem and the hypothesis (for proposals with a thesis; older ones show why it is proposed), risks and contradicting evidence;
 - per test the Research Learning verdict ("Lovande – testas vidare", "Motbevisad av testet", "För lite underlag");
 - under "Visa forskningsunderlag": the evidence basis and causality, the research sources with section, quote, evidence type and verification label, the earlier tests and Research Learning results used, the evidence against, what is missing, why these rules, when not to use it, what counts as promising, what each test taught (problems, regimes, overfitting) and, collapsed, the technical references (ids and provenance);
@@ -494,6 +547,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 
 - `backend/tests/test_strategy_lab_spec.py`: validation, fingerprints, compilation, executability in the research backtest, no look-ahead, no PAPER authority.
 - `test_strategy_lab_discovery.py`: mocked DeepSeek answers, gates, budget reservation and release, retries, duplicates, holdout filter v2 (holdout periods and undated verdicts excluded), universe.
+- `test_strategy_lab_paper_capabilities.py`: the capability list comes from PAPER's own check (a rule PAPER learns changes the list, the fingerprint and an existing proposal's label), readiness per compiled timeframe, fast and synthetic timeframes, tempos and the `prioritera` order, `[PAPER]`/`[TEMPO]` in the prompt and the run summary, a new PAPER rule makes the next run a new analysis, packs without capabilities unchanged, the dashboard view.
 - `test_strategy_lab_one_minute.py`: 1m steps and windows, build and cadence, EMA200 warm-up, queue validation, robot environment, missing 1m data.
 - `test_strategy_comparison.py`: identical-condition rule, blockers, deltas, grades, verdicts, suggestions without queuing.
 - `test_research_evidence_status.py`: development/validation, chain-unseen, exposed and unverified holdouts, chains across proposals and cited results.

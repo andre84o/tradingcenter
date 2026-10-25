@@ -51,6 +51,7 @@ import {
   multipleTestingWarning,
   newProposalCount,
   newlyReadyIds,
+  paperMissingText,
   riskFacts,
   ruleText,
   statusTone,
@@ -401,9 +402,24 @@ function ProposalCard({
           <p className="text-xs text-slate-500">
             {p.symbols.join(", ")} · {p.timeframe_labels.join(", ")}
           </p>
+          {p.paper_readiness && !p.paper_readiness.paper_ready && p.paper_readiness.missing.length > 0 && (
+            <p className="mt-0.5 text-xs" style={{ color: SAGE.AMBER }}>
+              {fill(w.paper.needsLine, { v: paperMissingText(p.paper_readiness.missing, w.paper.element).join(", ") })}
+            </p>
+          )}
         </div>
         <span className="flex flex-wrap items-center gap-1.5">
           {p.approval_mode === "autopilot" && <Chip tone="accent">{w.research.autopilotBadge}</Chip>}
+          {(p.tempos ?? []).map((tempo) => (
+            <Chip key={tempo}>{w.tempo[tempo]}</Chip>
+          ))}
+          {p.paper_readiness && (
+            <span title={p.paper_readiness.paper_ready ? w.paper.readyTip : undefined}>
+              <Chip tone={p.paper_readiness.paper_ready ? "pos" : "warn"}>
+                {p.paper_readiness.paper_ready ? w.paper.ready : w.paper.needs}
+              </Chip>
+            </span>
+          )}
           {p.status !== "ready_for_test" && <Chip tone="warn">{w.hypothesis}</Chip>}
           <Chip tone={tone}>{w.status[p.status]}</Chip>
           <DeleteControl

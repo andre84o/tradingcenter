@@ -96,7 +96,7 @@ AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
 # A skip for budget reasons starts with this, so the dashboard can say so.
 BUDGET_SKIP_PREFIX = "strategy_lab_budget"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v4"
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v5"
 MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
@@ -135,6 +135,12 @@ SYSTEM_PROMPT = (
     "inte, föreslå ingenting och skriv varför i abstain. (8) Skriv kort och "
     "begripligt på svenska. (9) En regels timeframe är \"signal\" för "
     "strategins egen tidsram; en siffra bara för en HÖGRE bekräftelsetidsram. "
+    "(10) [PAPER] visar vad PAPER kan köra i dag: föredra strategier som PAPER "
+    "kan köra, men en bättre idé som behöver något ur kan_inte_kora är "
+    "tillåten (den märks och PAPER lär sig regeln först om strategin klarar "
+    "testerna). (11) [TEMPO] delar strategier i snabb, medel och långsam: "
+    "sprid förslagen över tempona i [TEMPO].prioritera, i den ordningen, när "
+    "evidensen räcker; hitta aldrig på stöd för ett tempo. "
     "Svara endast med ett JSON-objekt enligt [SCHEMA]."
 )
 
@@ -585,13 +591,17 @@ def build_evidence_pack(
     focus_count: int = 2,
     max_items: int = 40,
     volatility: list[dict[str, Any]] | None = None,
+    paper_capabilities: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Every item with a citable id; deterministic for the fingerprint.
 
     The research items of every kind are ranked for the run's research
     focuses (``strategy_lab_knowledge.select_knowledge``) and capped; the
     market statistics (M) are always included. ``lab_families`` maps a
-    Strategy Lab proposal id or lineage to the families of its rules."""
+    Strategy Lab proposal id or lineage to the families of its rules.
+    ``paper_capabilities`` (``strategy_lab_paper_capabilities``) adds what
+    PAPER runs and the tempo spread; its fingerprint joins the evidence
+    fingerprint, so a new PAPER rule is new knowledge."""
     lab_families = lab_families or {}
     rows: list[dict[str, Any]] = []
     for r in research:
@@ -647,7 +657,17 @@ def build_evidence_pack(
         refs[f"M{n}"] = {"key": f"M:{symbol}", "kind": "M", "item": items[f"M{n}"],
                          "meta": {"symbols": [symbol], "outcome": "insufficient", "source": "market"},
                          "provenance": {"type": "market_statistics", "symbol": symbol}}
+    paper: dict[str, Any] = {}
+    if paper_capabilities is not None:
+        from app.services.strategy_lab_paper_capabilities import prompt_block, tempo_block
+
+        paper = {
+            "paper": prompt_block(paper_capabilities),
+            "tempo": tempo_block(previous, universe_minutes),
+            "_paper_fingerprint": paper_capabilities["fingerprint"],
+        }
     return {
+        **paper,
         "version": DISCOVERY_VERSION,
         "knowledge_version": KNOWLEDGE_VERSION,
         "data_until": DISCOVERY_DATA_END,
@@ -701,8 +721,12 @@ def evidence_fingerprint(pack: dict[str, Any]) -> str:
     # no new knowledge and must not pay for a new analysis.
     previous = [{k: v for k, v in p.items() if k != "status"} for p in pack["previous"]]
     knowledge = pack["_knowledge"] if "_knowledge" in pack else pack["evidence"]
-    return sha256(canonical_json({"evidence": knowledge, "universe": pack["universe"],
-                                  "previous": previous}).encode("utf-8")).hexdigest()
+    basis = {"evidence": knowledge, "universe": pack["universe"], "previous": previous}
+    # What PAPER runs is knowledge too: a rule PAPER learns makes the next
+    # run a new analysis (absent on packs built without it).
+    if pack.get("_paper_fingerprint"):
+        basis["paper_capabilities"] = pack["_paper_fingerprint"]
+    return sha256(canonical_json(basis).encode("utf-8")).hexdigest()
 
 
 def research_item_count(pack: dict[str, Any]) -> int:
@@ -747,6 +771,12 @@ def build_prompt(pack: dict[str, Any], *, max_proposals: int) -> str:
     data = canonical_json({k: pack[k] for k in _PROMPT_KEYS if k in pack})
     if len(data) > MAX_PACK_CHARS:
         data = data[:MAX_PACK_CHARS]
+    # What PAPER runs and the tempo spread (strategy_lab_paper_capabilities).
+    paper = "".join(
+        f"[{label}]{canonical_json(pack[key])}\n"
+        for label, key in (("PAPER", "paper"), ("TEMPO", "tempo"))
+        if pack.get(key)
+    )
     return (
         f"Föreslå högst {max_proposals} nya strategihypoteser och skriv "
         "lärdomar (lessons) om de Strategy Lab-tester som finns under L- och "
@@ -764,6 +794,7 @@ def build_prompt(pack: dict[str, Any], *, max_proposals: int) -> str:
         f"[FOKUS]{canonical_json(pack.get('focus') or [])}\n"
         f"[MOTSTRID]{canonical_json(pack.get('contradictions') or {})}\n"
         f"[NYTT]{canonical_json(pack.get('new_since_last_run') or [])}\n"
+        f"{paper}"
         f"[EVIDENS]{data}\n"
         f"[TIDIGARE]{canonical_json(pack['previous'])}\n"
         f"[SCHEMA]{canonical_json(SCHEMA)}\n"
@@ -816,12 +847,16 @@ def check_duplicate(
 _FAILED = {"rejected", "build_failed"}
 
 
-def _priority(normalized: dict[str, Any], similar: list[dict[str, Any]]) -> int:
+def _priority(normalized: dict[str, Any], similar: list[dict[str, Any]], *, paper_ready: bool = True) -> int:
+    # A strategy PAPER cannot run yet is preferred less, never refused (a
+    # new capability, which PAPER never runs, already costs 5).
+    new_capability = bool(normalized["spec"]["new_capabilities"])
     return (
         10 * len(normalized["supporting_evidence"])
         - 5 * len(normalized["contradicting_evidence"])
         - (10 if similar else 0)
-        - (5 if normalized["spec"]["new_capabilities"] else 0)
+        - (5 if new_capability else 0)
+        - (5 if not paper_ready and not new_capability else 0)
     )
 
 
@@ -926,6 +961,12 @@ async def run_discovery(
             volatility_rows = await _optional(reader, "volatility_profiles", owner_ids=owners)
         except Exception as exc:  # noqa: BLE001
             volatility_rows, volatility_error = [], f"{type(exc).__name__}: {exc}"[:200]
+        from app.services.strategy_lab_paper_capabilities import (
+            paper_capabilities as current_paper_capabilities,
+            proposal_paper_readiness,
+        )
+
+        capabilities = current_paper_capabilities()
         pack = build_evidence_pack(
             universe=universe,
             research=await reader.research_results(owner_ids=owners),
@@ -943,6 +984,7 @@ async def run_discovery(
             previous_keys=previous_keys,
             focus_count=int(getattr(settings, "strategy_lab_focus_count", 2)),
             max_items=int(getattr(settings, "strategy_lab_knowledge_max_items", 30)),
+            paper_capabilities=capabilities,
         )
         fingerprint = evidence_fingerprint(pack)
         summary = {
@@ -960,6 +1002,10 @@ async def run_discovery(
             "new_since_last_run": pack["new_since_last_run"],
             "retrieval_dropped": pack["_dropped"],
             "research_sources": "owner_allow_list" if owners else "none_allowed",
+            # What the AI was told PAPER runs, and the tempo spread it was asked for.
+            "paper_capabilities": {"version": capabilities["version"], "fingerprint": capabilities["fingerprint"],
+                                   **pack["paper"]},
+            "tempo": pack["tempo"],
             # Every candidate item's stable key, so the next run can tell
             # which knowledge is new (a re-extracted source gets a new key).
             "item_keys": pack["_keys"],
@@ -1096,7 +1142,11 @@ async def run_discovery(
                 "evidence_fingerprint": fingerprint,
                 "provider": usage["provider"],
                 "model": usage["model"],
-                "priority": _priority(normalized, dup.get("similar") or []),
+                "priority": _priority(
+                    normalized, dup.get("similar") or [],
+                    paper_ready=(proposal_paper_readiness(normalized["spec"], capabilities=capabilities)
+                                 or {}).get("paper_ready", False),
+                ),
                 "thesis": normalized["thesis"],
                 "focus": normalized["focus"],
                 "knowledge_refs": normalized["knowledge_refs"],
