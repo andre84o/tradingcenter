@@ -49,32 +49,36 @@ def _clean_number(value: float, name: str) -> float:
     return float(value)
 
 
+def _rsi_gains_losses(close: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """Per-candle gains and losses of ``close`` (the first is NaN). The
+    element-wise steps run in numpy: the same IEEE operations as
+    ``diff().clip()``, without pandas' per-call overhead."""
+    values = close.to_numpy(dtype=float)
+    delta = np.empty_like(values)
+    delta[:1] = np.nan
+    np.subtract(values[1:], values[:-1], out=delta[1:])
+    gains = np.where(delta < 0, 0.0, delta)
+    losses = -np.where(delta > 0, 0.0, delta)
+    return pd.Series(gains, index=close.index), pd.Series(losses, index=close.index)
+
+
+def _rsi_from_gains_losses(gains: pd.Series, losses: pd.Series, period: int) -> pd.Series:
+    if period < 2:
+        raise ValueError("RSI period must be at least 2")
+    avg_gain = gains.ewm(alpha=1 / period, adjust=False, min_periods=period).mean().to_numpy()
+    avg_loss = losses.ewm(alpha=1 / period, adjust=False, min_periods=period).mean().to_numpy()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rs = avg_gain / np.where(avg_loss == 0, np.nan, avg_loss)
+        series = 100.0 - (100.0 / (1.0 + rs))
+    series = np.where(avg_loss != 0, series, np.where(avg_gain > 0, 100.0, 50.0))
+    return pd.Series(series, index=gains.index, dtype=float)
+
+
 def _rsi_series(close: pd.Series, period: int) -> pd.Series:
     if period < 2:
         raise ValueError("RSI period must be at least 2")
-    delta = close.diff()
-    gains = delta.clip(lower=0)
-    losses = -delta.clip(upper=0)
-
-    avg_gain = gains.ewm(
-        alpha=1 / period,
-        adjust=False,
-        min_periods=period,
-    ).mean()
-    avg_loss = losses.ewm(
-        alpha=1 / period,
-        adjust=False,
-        min_periods=period,
-    ).mean()
-
-    denominator = avg_loss.replace(0, np.nan)
-    rs = avg_gain / denominator
-    series = 100.0 - (100.0 / (1.0 + rs))
-    series = series.where(
-        avg_loss != 0,
-        np.where(avg_gain > 0, 100.0, 50.0),
-    )
-    return series.astype(float)
+    gains, losses = _rsi_gains_losses(close)
+    return _rsi_from_gains_losses(gains, losses, period)
 
 
 
@@ -520,7 +524,8 @@ def _compute_quant_snapshot_from_frame(
     adx_series, plus_di_series, minus_di_series = _dmi_14_series(high, low, close)
     choppiness_series = _choppiness_14_series(high, low, close)
     adx_14 = adx_series.iloc[-1]
-    rsi_series = _rsi_14_series(close)
+    rsi_gains, rsi_losses = _rsi_gains_losses(close)
+    rsi_series = _rsi_from_gains_losses(rsi_gains, rsi_losses, 14)
     rsi_14 = float(rsi_series.iloc[-1])
     macd = float(macd_series.iloc[-1])
     macd_signal = float(macd_signal_series.iloc[-1])
@@ -710,7 +715,7 @@ def _compute_quant_snapshot_from_frame(
         ),
         **{
             f"rsi_{period}": (
-                float(_rsi_series(close, period).iloc[-1])
+                float(_rsi_from_gains_losses(rsi_gains, rsi_losses, period).iloc[-1])
                 if len(frame) >= period + 1 else None
             )
             for period in (7, 9, 10, 12)

@@ -1571,6 +1571,13 @@ i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
   icke-LONG.
 - **Signalerna:** varje sida utvärderas med sitt eget genom; signalerna märks
   med sida och maxtid och slås ihop per ljus (`_two_sided_signals`).
+  Sidor med samma basintervall, utvärderingsintervall och historik delar en
+  uppsättning Quant-snapshots (2026-10-26; samma indata ger samma
+  snapshots, verifierat identiska signaler), så indikatorerna räknas en
+  gång i stället för en gång per sida. Tillsammans med RSI i numpy
+  (`quant._rsi_gains_losses` / `_rsi_from_gains_losses`: perioderna 7, 9,
+  10, 12 och 14 delar vinster/förluster per snapshot, bitidentiska värden)
+  går en tvåsidig 4h-signalkörning ca 2,8 gånger snabbare.
 - **Motorn** (`futures_backtest.py`, `both_sides`): en öppningssignal från
   den andra sidan stänger den hållna positionen (`opposite_signal`, egen
   affär med egen avgift); den nya sidan öppnas tidigast på ett senare ljus om

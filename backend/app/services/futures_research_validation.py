@@ -405,21 +405,19 @@ def futures_signals(
     start: datetime,
     end: datetime,
     min_candles: int,
+    prepared: Any = None,
 ) -> tuple[dict[datetime, FuturesSignal], dict[str, int]]:
-    """Open/close signals keyed by the base candle they are decided on."""
+    """Open/close signals keyed by the base candle they are decided on.
+
+    ``prepared``: the Quant snapshots of the same candles, base interval,
+    evaluation interval and history (a two-sided strategy computes them once
+    for both sides); None computes them here."""
     if plan.get("two_sided"):
         return _two_sided_signals(plan=plan, candle_sets=candle_sets, symbol=symbol,
                                   start=start, end=end, min_candles=min_candles)
-    prepared = prepare_multitimeframe_backtest(
-        candle_sets=candle_sets,
-        symbol=symbol,
-        base_interval_minutes=plan["base_interval"],
-        evaluation_interval_minutes=plan["evaluation_interval"],
-        history_candles=plan["history_candles"],
-        min_candles=min_candles,
-        evaluation_start=start,
-        evaluation_end=end,
-    )
+    if prepared is None:
+        prepared = _prepare(plan, candle_sets=candle_sets, symbol=symbol, start=start,
+                            end=end, min_candles=min_candles)
     # Rule evaluation is side-agnostic; the SPOT guard refuses anything but
     # "long", so the rules are evaluated as written and the side is applied
     # by the engine (FuturesBacktestConfig.direction).
@@ -476,16 +474,41 @@ def futures_signals(
     return signals, counts
 
 
+def _prepare(plan: Mapping[str, Any], **kwargs: Any) -> Any:
+    return prepare_multitimeframe_backtest(
+        candle_sets=kwargs["candle_sets"],
+        symbol=kwargs["symbol"],
+        base_interval_minutes=plan["base_interval"],
+        evaluation_interval_minutes=plan["evaluation_interval"],
+        history_candles=plan["history_candles"],
+        min_candles=kwargs["min_candles"],
+        evaluation_start=kwargs["start"],
+        evaluation_end=kwargs["end"],
+    )
+
+
+def _snapshot_key(plan: Mapping[str, Any]) -> tuple[Any, ...]:
+    # Everything prepare_multitimeframe_backtest reads from a plan.
+    return (plan["base_interval"], plan["evaluation_interval"], plan["history_candles"])
+
+
 def _two_sided_signals(**kwargs: Any) -> tuple[dict[datetime, Any], dict[str, Any]]:
     """Each side's signals from its own genome, tagged with the side and its
     maximum hold; a candle with signals of both sides carries a tuple (the
-    engine closes before it opens, never both on one candle)."""
+    engine closes before it opens, never both on one candle). Sides with the
+    same base interval, evaluation interval and history share one set of
+    Quant snapshots (identical inputs, so identical snapshots); half the
+    work of computing them per side."""
     plan = kwargs.pop("plan")
     merged: dict[datetime, list[FuturesSignal]] = {}
     counts: dict[str, Any] = {"entries": 0, "exits": 0, "entry_risk_rejections": 0,
                               "by_side": {}}
+    shared: dict[tuple[Any, ...], Any] = {}
     for side, sub in plan["sides"].items():
-        signals, side_counts = futures_signals(plan=sub, **kwargs)
+        key = _snapshot_key(sub)
+        if key not in shared:
+            shared[key] = _prepare(sub, **kwargs)
+        signals, side_counts = futures_signals(plan=sub, prepared=shared[key], **kwargs)
         counts["by_side"][side.value] = side_counts
         for key in ("entries", "exits", "entry_risk_rejections"):
             counts[key] += side_counts[key]

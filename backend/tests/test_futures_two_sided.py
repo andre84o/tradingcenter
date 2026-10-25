@@ -289,3 +289,31 @@ def test_the_hub_shows_trades_wins_and_net_per_side_per_block():
     assert sides["sides"]["LONG"] == {"trades": 4, "wins": 2, "net_pnl_usd": "10"}
     assert sides["sides"]["SHORT"]["net_pnl_usd"] == "-2"
     assert block_sides([{"strategy": {}}]) is None  # one-sided: no per-side row
+
+
+def test_two_sided_sides_share_one_set_of_quant_snapshots(monkeypatch):
+    """Both sides read the same candles with the same history, so the Quant
+    snapshots are computed once; the signals equal computing them per side."""
+    import app.services.futures_research_validation as frv
+    from app.services.futures_short_strategies import candidate_fields, mft_health_long_short
+
+    fields = candidate_fields(mft_health_long_short())
+    plan = futures_strategy_plan({"id": str(fields["candidate_id"]),
+                                  "strategy_type": "research_rule_spec_v1",
+                                  "genome": fields["genome"]})
+    rows = KrakenCandles(gap=False).rows
+    kwargs = dict(candle_sets={240: rows}, symbol=KRAKEN, start=rows[130]["open_time"],
+                  end=rows[-1]["open_time"], min_candles=60)
+    calls = []
+    real = frv.prepare_multitimeframe_backtest
+    monkeypatch.setattr(frv, "prepare_multitimeframe_backtest",
+                        lambda **kw: calls.append(1) or real(**kw))
+    shared = frv.futures_signals(plan=plan, **kwargs)
+    assert len(calls) == 1
+    merged = {}
+    for side, sub in plan["sides"].items():
+        signals, _ = frv.futures_signals(plan=sub, **kwargs)
+        for at, signal in signals.items():
+            merged.setdefault(at, []).append(
+                frv.replace(signal, side=side, max_hold_minutes=sub["max_hold_minutes"]))
+    assert shared[0] == {at: s[0] if len(s) == 1 else tuple(s) for at, s in merged.items()}
