@@ -1343,11 +1343,19 @@ Short" 1h).
   ägarens text som futures-researchvägen kan köra i dag som
   `research_rule_spec_v1`-genom med `direction = short` och ATR-stop,
   märkta `v1-approx`. Jämförelser av två värden (EMA20 < EMA50, close <
-  EMA20, −DI > +DI, close över/under Bollinger, stödavstånd i ATR =
-  (close − `nearest_support`)/`atr_14`) är booleska
+  EMA20, −DI > +DI, close över/under Bollinger) är booleska
   `derived_expression`-adaptrar, samma mekanism som Strategy Lab kompilerar
   `compare_to` till; ett saknat värde gör adaptern okänd och entry
-  misslyckas (fail closed).
+  misslyckas (fail closed). Stödavståndet i ATR = (close −
+  `nearest_support`)/`atr_14` är en numerisk adapter
+  (`short_support_distance_atr`), och ägarens minimum (1,5 resp. 1,2) står i
+  entry-regeln (`gte`). En adapter med en numerisk konstant är inte
+  `auto_implementable` och blir okänd på varje ljus: så såg den första
+  versionen ut, och alla sex valideringskörningar 2026-10-25 (Per, Isak och
+  Dagny × BTC/ETH, kandidaterna `02cc56e1`, `a1ecf5cf`, `cd5e4c02`) fick
+  därför 0 entries. De resultaten säger inget om strategierna. Rättelsen
+  ändrar genomet och därmed kandidat-id:t; de tre gamla kandidaterna ligger
+  kvar som utkast och ska inte valideras igen.
 - **Förenklingar (lagras i `hypothesis.approximations` och
   härkomsten):** ATR-stop (2,0× resp. 1,5×) i stället för stopp ovanför
   swing-high; hela positionen vid 1,4R resp. 1,0R (eller close under
@@ -1386,6 +1394,8 @@ Short" 1h).
 
 Tester: `backend/tests/test_futures_short_strategies.py` (SHORT med stop och
 accepterad av futures-planen, ägarens siffror, adaptrar inkl. fail closed,
+varje adapter `auto_implementable` och upplöst genom samma resolver som
+regelutvärderingen,
 körning genom futures-valideringen som SHORT, skriptets lägen, PostgreSQL).
 
 ### Futures-motorn v2: stopp, delutgång, trailing och risk-% (ägarens beslut 2026-10-25)
