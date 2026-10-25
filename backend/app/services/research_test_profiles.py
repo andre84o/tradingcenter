@@ -402,6 +402,9 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
+    # The 15m Overbought Fade profiles (v2-15m, v3-15m) were removed from the
+    # picker on the owner's request (2026-10-26) after their tests were
+    # deleted; the strategies stay in run_futures_short_candidates.STRATEGIES.
     "futures-short-overbought-fade-1h-v3": {
         "label": "SHORT · Overbought Fade Short v3, stopptak 1,8 ATR (1h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-25T17:00:00+00:00",
@@ -409,16 +412,6 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v3-1h",
         "timeframe_minutes": 60,
         "intelligence_poll_seconds": 3600,
-        "symbols": ("BTC/USD", "ETH/USD"),
-        "direction": "short",
-    },
-    "futures-short-overbought-fade-15m-v3": {
-        "label": "SHORT · Overbought Fade Short v3, stopptak 1,8 ATR (15m) [Kraken-pris, OKX-avgift]",
-        "added_at": "2026-10-25T17:00:00+00:00",
-        "strategy_family": "futures-short-overbought-fade",
-        "spec_version": "v3-15m",
-        "timeframe_minutes": 15,
-        "intelligence_poll_seconds": 900,
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
@@ -475,16 +468,6 @@ PROFILES: dict[str, dict[str, Any]] = {
         "spec_version": "v2-1h",
         "timeframe_minutes": 60,
         "intelligence_poll_seconds": 3600,
-        "symbols": ("BTC/USD", "ETH/USD"),
-        "direction": "short",
-    },
-    "futures-short-overbought-fade-15m": {
-        "label": "SHORT · Overbought Fade Short (15m) [Kraken-pris, OKX-avgift]",
-        "added_at": "2026-10-25T16:00:00+00:00",
-        "strategy_family": "futures-short-overbought-fade",
-        "spec_version": "v2-15m",
-        "timeframe_minutes": 15,
-        "intelligence_poll_seconds": 900,
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },

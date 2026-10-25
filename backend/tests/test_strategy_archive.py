@@ -64,13 +64,19 @@ def test_an_archived_strategy_leaves_the_library_and_comes_back():
                 return {str(i["candidate_id"]) for i in page["identities"] if i["candidate_id"]}
 
             assert str(candidate_id) in ids(await results.get_strategy_lab_page(include_untested=True, limit=100))
+            assert await archive.hidden_ids([str(candidate_id)]) == set()
             await archive.archive(candidate_id=candidate_id, actor="owner", active_test_candidates=set())
+            # The Research Hub picker leaves an archived or deleted strategy out.
+            gone = str(uuid4())
+            assert await archive.hidden_ids([str(candidate_id), gone]) == {str(candidate_id), gone}
+            assert await archive.hidden_ids([]) == set()
             assert str(candidate_id) not in ids(await results.get_strategy_lab_page(include_untested=True, limit=100))
             assert str(candidate_id) in ids(await results.get_strategy_lab_page(
                 include_untested=True, limit=100, archived=True))
             with pytest.raises(ArchiveRefused):
                 await archive.archive(candidate_id=candidate_id, actor="owner", active_test_candidates=set())
             assert (await archive.unarchive(candidate_id=candidate_id, actor="owner"))["status"] == "draft"
+            assert await archive.hidden_ids([str(candidate_id)]) == set()
             assert str(candidate_id) in ids(await results.get_strategy_lab_page(include_untested=True, limit=100))
         finally:
             async with research._connection() as conn:

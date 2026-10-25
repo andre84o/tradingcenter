@@ -107,6 +107,22 @@ class PostgresStrategyArchive:
         finally:
             await conn.close()
 
+    async def hidden_ids(self, candidate_ids: list[str]) -> set[str]:
+        """The ones among ``candidate_ids`` that are archived or deleted (no
+        row any more): the Research Hub leaves such a Strategy Lab strategy
+        out of its picker."""
+        if not candidate_ids:
+            return set()
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select id::text as id from public.strategy_candidates"
+                    " where id = any(%s::uuid[]) and status <> 'archived'",
+                    (candidate_ids,),
+                )
+                kept = {row["id"] for row in await cur.fetchall()}
+        return set(candidate_ids) - kept
+
     async def archive(
         self, *, candidate_id: UUID, actor: str, active_test_candidates: set[str]
     ) -> dict[str, Any]:

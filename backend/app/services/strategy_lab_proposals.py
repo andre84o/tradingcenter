@@ -1212,8 +1212,12 @@ __all__ = [
 ]
 
 
-def lab_profiles_from(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Research Hub profiles of every built (ready_for_test) proposal."""
+def lab_profiles_from(
+    rows: list[dict[str, Any]], *, archived: set[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Research Hub profiles of every built (ready_for_test) proposal,
+    without the strategies in ``archived`` (candidate ids archived or
+    deleted: put away, so the picker leaves them out; 2026-10-26)."""
     from app.services.research_test_profiles import ResearchProfileError, lab_profile
 
     profiles: dict[str, dict[str, Any]] = {}
@@ -1225,7 +1229,7 @@ def lab_profiles_from(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 profile = lab_profile(row, built)
             except (ResearchProfileError, KeyError):
                 continue
-            if profile["symbols"]:
+            if profile["symbols"] and str(profile.get("candidate_id")) not in (archived or set()):
                 profiles[profile["key"]] = profile
     return profiles
 

@@ -1467,7 +1467,10 @@ och LIVE använder bara OKX-data.
 - **Profiler** (`research_test_profiles.PROFILES`, `direction = "short"`,
   `is_short_profile`): `futures-short-bearish-trend-4h` (Bearish Trend Short v1,
   4h, utan det valfria 1d-regimfiltret), `futures-short-overbought-fade-1h` och
-  `futures-short-overbought-fade-15m`, alla `v2-full`, och
+  `futures-short-overbought-fade-15m` (borttagen ur profillistan
+  2026-10-26 tillsammans med `-15m-v3`, på ägarens begäran sedan testerna
+  tagits bort; strategierna `v2-15m`/`v3-15m` finns kvar i
+  `run_futures_short_candidates.STRATEGIES`), alla `v2-full`, och
   `futures-short-bearish-trend-4h-v3` (spec `v3-4h`, samma regler med
   stopptak, nedan), BTC/USD och ETH/USD. `GET /v1/research/profiles` visar dem
   med `direction`.

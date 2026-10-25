@@ -180,3 +180,12 @@ def test_compile_genome_never_reads_an_unclosed_candle_setting():
     genome = compile_genome(proposal["spec"], timeframe=1, lineage="strategy-lab-000000000001")
     assert not any("intrabar" in k or "lookahead" in k or "open_candle" in k for k in genome)
     assert genome["cooldown_minutes"] == 1
+
+
+def test_an_archived_strategy_leaves_the_research_hub_picker():
+    row, _ = _built_one_minute()
+    profiles = lab_profiles_from([row])
+    assert len(profiles) == 1
+    candidate_id = str(next(iter(profiles.values()))["candidate_id"])
+    assert lab_profiles_from([row], archived={candidate_id}) == {}
+    assert lab_profiles_from([row], archived={"someone-else"}) == profiles

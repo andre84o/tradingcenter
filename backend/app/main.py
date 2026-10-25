@@ -3388,7 +3388,22 @@ async def _strategy_lab_profiles(settings) -> dict | None:
         )
     except Exception:
         return None
-    return lab_profiles_from(rows)
+    archived: set[str] = set()
+    if settings.database_backend.strip().lower() == "postgres":
+        from app.services.strategy_archive import PostgresStrategyArchive
+
+        ids = sorted({
+            str(c.get("candidate_id"))
+            for row in rows for c in (row.get("build") or {}).get("candidates") or []
+            if c.get("candidate_id")
+        })
+        try:
+            archived = await PostgresStrategyArchive(
+                database_url=settings.database_url
+            ).hidden_ids(ids)
+        except Exception:
+            archived = set()  # unknown: show them, as before
+    return lab_profiles_from(rows, archived=archived)
 
 
 @protected_api.get("/research/profiles")

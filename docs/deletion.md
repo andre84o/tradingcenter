@@ -235,7 +235,13 @@ records the previous status, who and when under
 `validation_summary.archive`; `POST …/unarchive` ("Återställ") puts the
 previous status back and moves the record to
 `validation_summary.archive_history`. Nothing else changes: runs, batches,
-learnings and Knowledge Bank items stay, so a failed idea is still evidence.
+learnings and Knowledge Bank items stay, so a failed idea is still evidence. An archived or deleted Strategy Lab strategy is also left out of the
+Research Hub's *Strategi* picker (2026-10-26: `lab_profiles_from(...,
+archived=...)`, the ids from `PostgresStrategyArchive.hidden_ids`: archived,
+or no `strategy_candidates` row any more); "Återställ" brings an archived one
+back. The proposal itself stays (`ready_for_test`; proposal deletion is not
+implemented). If the state cannot be read the picker shows the strategy, as
+before.
 
 Refused (409 `{reason}`), re-checked under a row lock in the archiving
 transaction: `already_archived`, `is_challenger` (a Challenger, promoted, or
