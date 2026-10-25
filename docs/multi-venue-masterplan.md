@@ -311,8 +311,9 @@ Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
   market-intel, okx-venue-observer, paper-shadow, quant, realtime-execution,
   research, research-review, research-runner) och worker-watchdogen kör
   `c5e6802f` med fästa drop-ins.
-- API:t kör `abcd9806` sedan 2026-10-25 01:46 UTC (`deploy-api`,
-  `API_RELEASE_VERIFIED`, rollback `445395f7`); vid inventory #90 körde det
+- API:t kör `d4113848` sedan 2026-10-25 10:13 UTC (`deploy-api` körning #92,
+  `API_RELEASE_VERIFIED`, rollback `abcd9806`; dessförinnan `abcd9806` från
+  01:46 UTC); vid inventory #90 körde det
   `445395f7` med `api-verified` = `445395f7`. Test-Robot-enheterna kör
   `445395f7`.
 - `tradingcenter-knowledge-daily` och `-weekly` är inte fästa vid en release
@@ -1158,7 +1159,7 @@ Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
 | Område | Aktuellt läge | Källa |
 | --- | --- | --- |
 | Migrationer | 106–112 körda; ledgern 34 rader, alla `applied`, checksumma = filen, senaste 112 (108–112 körda 2026-10-24, i UTC 14:17:10Z–20:51:10Z, alla med `--apply-explicit … --acknowledge-legacy-ledger`); 69 historiska manifestfiler oregistrerade (avsiktligt) | Inventory #90 |
-| Releaser | Workers och watchdog på `c5e6802f`, Test-Robot på `445395f7` (inventory #90); API på `abcd9806` sedan 2026-10-25 01:46 UTC (`deploy-api`, efter inventory #90); knowledge-daily/-weekly ofästa (känd avvikelse, öppen) | Inventory #90, `API_RELEASE_VERIFIED` |
+| Releaser | Workers och watchdog på `c5e6802f`, Test-Robot på `445395f7` (inventory #90); API på `d4113848` sedan 2026-10-25 10:13 UTC (`deploy-api`, efter inventory #90); knowledge-daily/-weekly ofästa (känd avvikelse, öppen) | Inventory #90, `API_RELEASE_VERIFIED` |
 | `api-verified` | Vid inventory #90 `445395f7`, `api_verified_matches_running=yes`, rollback `c73a93a3`; avvikelsen från 2026-10-22 är bekräftat löst. Deploy-api 01:46 UTC satte pekaren till `abcd9806` (inte inventeringsbekräftat än) | Inventory #90, `API_RELEASE_VERIFIED` |
 | Futures-worker | Inte installerad, inte startad; enhet, setup-skript, flagga och watchdog i repot sedan P10 | Inventory #90, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
 | Futures-flaggor och behörigheter | `PAPER_FUTURES_EXECUTION_ENABLED` och `OKX_FUTURES_*` osatta; avgifterna satta (maker 0.0002, taker 0.0005); 0 behörighetsrader | Inventory #90 |

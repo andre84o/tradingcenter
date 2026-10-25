@@ -28,7 +28,7 @@ time, CEST = UTC+2, e.g. 110 at 19:21). The ledger has 34 rows, all
 is no migration 113.
 
 Deployment: the workers and the watchdog run `c5e6802f`; the API runs
-`abcd9806` (2026-10-25) and the Test-Robot units `445395f7`. All contain the phase C code: its
+`d4113848` (2026-10-25) and the Test-Robot units `445395f7`. All contain the phase C code: its
 SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
 cash) are in production, the futures engine has no caller and no futures
 rows exist. The futures worker (`python -m app.workers.futures_paper`) has a
@@ -80,7 +80,7 @@ not a separate trading system.
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
 | B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Done: merged (PR #421) and deployed; migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
-| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `c5e6802f`/`445395f7`/`abcd9806`); the worker is not installed or started (its unit came with P10) and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
+| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `c5e6802f`/`445395f7`/`d4113848`); the worker is not installed or started (its unit came with P10) and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Partly done: P7 OKX history tables and import (PR #447, migration 111 applied; history imported 2026-10-25, owner-approved), P8a strategy venue identity and futures-Champion guard (PR #448, migration 112 applied), P8b backtest fee per venue (PR #449), P8c1 futures backtest engine (PR #450) merged and deployed. P8c2 futures validation script (walk-forward, checkpoints, gate; PR #451, `24c9a47c`, with #453 and #454) merged; a manual script (not a deployed service), run manually twice 2026-10-25 on candidate `37cb374d` (gate not passed). Open: futures learning |
 | E | UI, regression tests, deployment plan | P10 (worker unit, setup script, worker flag, watchdog; "Worker service (P10)") in the repository, not installed or started on the VPS; UI (P9) not done |
 
