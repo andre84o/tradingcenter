@@ -17,8 +17,9 @@ version (the agent keeps its id, capital, lineage, lifecycle and Risk Guard
 policy) and sets ``execution_role = 'operator'``; the agent must be flat. The
 strategy trades in PAPER only while ``PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED``
 is true. ``revert`` restores the previous genome, version and role exactly.
-Agent #1 and the Champion are refused; futures and SHORT strategies are not
-assignable yet. Nothing here touches LIVE, Risk Guard limits or a Champion.
+The Champion is refused; Agent #1 only with ``--include-agent1`` while the
+autonomous trader is off; futures and SHORT strategies are not assignable
+yet. Nothing here touches LIVE, Risk Guard limits or a Champion.
 """
 
 from __future__ import annotations
@@ -101,6 +102,8 @@ async def run(args: argparse.Namespace, *, repository: Any = None) -> dict[str, 
         open_positions=int(plan.get("open_positions") or 0),
         agent1_id=getattr(settings, "agent1_autonomous_trader_agent_id", None),
         market_type=(version or {}).get("market_type"),
+        include_agent1=bool(getattr(args, "include_agent1", False)),
+        agent1_trader_enabled=bool(getattr(settings, "agent1_autonomous_trader_enabled", False)),
     )
     if plan.get("active_assignment") is not None:
         refusals.append("agent_already_has_an_active_assignment:revert_first")
@@ -135,6 +138,10 @@ def parser() -> argparse.ArgumentParser:
         if name == "assign":
             cmd.add_argument("--strategy-number", type=int, required=True)
             cmd.add_argument("--motivation", default="")
+            cmd.add_argument(
+                "--include-agent1", action="store_true",
+                help="Allow Agent #1 while the autonomous trader is off (owner decision 2026-10-25).",
+            )
         if name != "show":
             cmd.add_argument("--operator", required=True)
             cmd.add_argument("--operator-approved", action="store_true")

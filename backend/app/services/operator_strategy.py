@@ -75,8 +75,15 @@ def assignment_refusals(
     open_positions: int,
     agent1_id: str | None,
     market_type: str | None,
+    include_agent1: bool = False,
+    agent1_trader_enabled: bool = False,
 ) -> list[str]:
-    """Why this assignment may not be made ([] when it may)."""
+    """Why this assignment may not be made ([] when it may).
+
+    Agent #1 is reserved for the autonomous trader. The owner may still give
+    her an operator strategy (``include_agent1``, decision 2026-10-25) while
+    the autonomous trader is off; with it on she is always refused, so the
+    two never run her at once (revert the assignment before enabling it)."""
     from app.services.strategy_lab_paper_capabilities import genome_blockers
 
     reasons: list[str] = []
@@ -84,10 +91,14 @@ def assignment_refusals(
         return ["agent_not_found"]
     if str(agent.get("status") or "") != "active" or str(agent.get("execution_mode") or "") != "paper":
         reasons.append("agent_not_active_paper")
-    if int(agent.get("agent_number") or 0) == 1 or (
+    is_agent1 = int(agent.get("agent_number") or 0) == 1 or bool(
         agent1_id and str(agent.get("id")).lower() == str(agent1_id).lower()
-    ):
-        reasons.append("agent1_is_reserved_for_the_autonomous_trader")
+    )
+    if is_agent1 and (not include_agent1 or agent1_trader_enabled):
+        reasons.append(
+            "agent1_autonomous_trader_is_enabled" if include_agent1
+            else "agent1_is_reserved_for_the_autonomous_trader"
+        )
     if str(agent.get("execution_role") or "evolution") == "champion":
         reasons.append("agent_is_the_champion")
     if open_positions > 0:

@@ -1,6 +1,17 @@
 # Agent #1 Autonomous Trader v1
 
-Status: **active in production since 2026-10-22 13:10 CEST**. Every flag
+**Owner decision 2026-10-25: the experiment ends.** She never traded after
+activation (every BUY was below the 5 USD minimum notional) and G1 failed
+validation. The three `AGENT1_AUTONOMOUS_*` flags are set to `false` (the
+kill switch below) and she gets the validated research strategy #368
+(`multi-factor-trend-a-4h-stop`) through the operator strategy assignment
+(`backend/scripts/assign_agent_strategy.py … --include-agent1`,
+`docs/architecture.md`, "Operator strategy assignment"). Her generations,
+memory and validation runs stay in the database. To resume the experiment,
+first `revert` her assignment, then turn the flags on again; the assignment
+script refuses her while the main flag is on.
+
+Status before that decision: **active in production since 2026-10-22 13:10 CEST**. Every flag
 below is `false` by default; with the flags off the colony, learning worker,
 research runner, Risk Guard and the Champion flow behave exactly as before.
 

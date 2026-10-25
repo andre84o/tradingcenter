@@ -2516,7 +2516,10 @@ trades on live prices. `backend/app/services/operator_strategy.py`,
   lineage, lifecycle and Risk Guard policy; the hold limit becomes the
   strategy's `research_max_hold_minutes`.
 - **Refused** (`assignment_refusals`): not an active PAPER agent, Agent #1
-  (reserved for the autonomous trader), the Champion, open positions (flat
+  (reserved for the autonomous trader; allowed only with `--include-agent1`,
+  the owner's decision of 2026-10-25, and never while
+  `AGENT1_AUTONOMOUS_TRADER_ENABLED` is true: revert her assignment before
+  enabling the autonomous trader), the Champion, open positions (flat
   first, like a Champion upgrade), a candidate that is not validated /
   challenger / promoted or not `research_rule_spec_v1`, a non-SPOT strategy
   version or a non-long direction (futures and SHORT are a later, separately

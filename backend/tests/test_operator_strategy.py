@@ -291,3 +291,21 @@ def test_postgres_assign_and_revert_round_trip():
         assert str(agent_id) not in await repo.active_assignments()
 
     asyncio.run(scenario())
+
+
+def test_agent1_only_with_the_owners_flag_and_never_with_the_autonomous_trader_on():
+    selma = agent(agent_number=1)
+    assert "agent1_is_reserved_for_the_autonomous_trader" in refusals(agent=selma)
+    assert refusals(agent=selma, include_agent1=True) == []
+    assert refusals(agent=selma, include_agent1=True, agent1_trader_enabled=True) == [
+        "agent1_autonomous_trader_is_enabled"]
+    # The flag changes nothing for any other agent.
+    assert refusals(include_agent1=True) == []
+
+
+def test_the_script_passes_the_agent1_flag(monkeypatch):
+    repo = Repo(plan(agent=agent(agent_number=1)))
+    refused = asyncio.run(script.run(args(operator_approved=True), repository=repo))
+    assert "agent1_is_reserved_for_the_autonomous_trader" in refused["refusals"] and not repo.assigned
+    allowed = asyncio.run(script.run(args(operator_approved=True, include_agent1=True), repository=repo))
+    assert allowed["written"] is True and len(repo.assigned) == 1
