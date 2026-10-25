@@ -71,6 +71,8 @@ TEMPO_TIMEFRAMES: dict[str, tuple[int, ...]] = {
     "medium": tuple(t for t in LAB_TIMEFRAMES if 15 < t < 1440),
     "slow": tuple(t for t in LAB_TIMEFRAMES if t >= 1440),
 }
+# Never pushed by [TEMPO] (owner 2026-10-26; tempo_block).
+UNPRIORITISED_TEMPOS = ("fast",)
 TEMPO_DESCRIPTION = {
     "fast": "snabb: 1m-15m, kort hålltid (timmar)",
     "medium": "medel: 30m-4h, hålltid dagar",
@@ -300,7 +302,13 @@ def tempo_block(
 
     With ``capabilities`` it also lists the testable timeframes PAPER can
     run, least used by earlier proposals first (``prova_tidsramar``), so a
-    timeframe nobody has tried (30m on 2026-10-25) comes first."""
+    timeframe nobody has tried (30m on 2026-10-25) comes first; on a tie
+    the longer timeframe first.
+
+    The fast tempo (15m and shorter) is never prioritised or offered for
+    exploration (owner 2026-10-26): it pays the round-trip cost most often
+    and the 15m/1h strategies tested so far lost on costs. The AI may still
+    propose it when the evidence is strong."""
     from collections import Counter
 
     counts: Counter[str] = Counter()
@@ -311,7 +319,8 @@ def tempo_block(
         for tempo in tempos_of(frames):
             counts[tempo] += 1
     testable = {t for tfs in universe_minutes.values() for t in tfs}
-    available = [t for t in TEMPOS if any(tf in testable for tf in TEMPO_TIMEFRAMES[t])]
+    available = [t for t in TEMPOS if t not in UNPRIORITISED_TEMPOS
+                 and any(tf in testable for tf in TEMPO_TIMEFRAMES[t])]
     least = sorted(available, key=lambda t: (counts[t], TEMPOS.index(t)))
     block: dict[str, Any] = {
         "tempon": {t: TEMPO_DESCRIPTION[t] for t in TEMPOS},
@@ -321,8 +330,9 @@ def tempo_block(
     if capabilities is not None:
         ready = set(capabilities["timeframes_supported"])
         frames = sorted(
-            (tf for tf in testable if timeframe_label(tf) in ready),
-            key=lambda tf: (used[tf], tf),
+            (tf for tf in testable if timeframe_label(tf) in ready
+             and tempo_of(tf) not in UNPRIORITISED_TEMPOS),
+            key=lambda tf: (used[tf], -tf),
         )
         block["prova_tidsramar"] = [
             {"tidsram": timeframe_label(tf), "tidigare_forslag": used[tf]} for tf in frames

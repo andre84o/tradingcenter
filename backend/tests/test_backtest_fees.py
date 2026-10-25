@@ -158,3 +158,17 @@ def test_research_reads_the_fee_only_through_backtest_fees(path):
         if isinstance(node, ast.Attribute) and node.attr == "paper_fee_bps"
     ]
     assert direct == [], f"{path} reads paper_fee_bps directly at {direct}"
+
+
+def test_the_ai_cost_text_follows_the_fee_research_charges():
+    from app.services.backtest_fees import research_cost_text
+
+    okx = Settings(_env_file=None, research_backtest_fee_market="okx:FUTURES",
+                   paper_futures_taker_fee_rate=Decimal("0.0005"), paper_slippage_bps=Decimal("5"))
+    assert research_cost_text(okx) == (
+        "5 bps avgift (OKX FUTURES taker) + 5 bps slippage per sida (0,20 % tur och retur)")
+    kraken = Settings(_env_file=None, paper_fee_bps=Decimal("10"), paper_slippage_bps=Decimal("5"))
+    assert research_cost_text(kraken).endswith("(0,30 % tur och retur)")
+    unset = Settings(_env_file=None, research_backtest_fee_market="okx:FUTURES",
+                     paper_futures_taker_fee_rate=None)
+    assert research_cost_text(unset).startswith("avgift ej verifierad")

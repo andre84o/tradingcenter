@@ -96,9 +96,9 @@ AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
 # A skip for budget reasons starts with this, so the dashboard can say so.
 BUDGET_SKIP_PREFIX = "strategy_lab_budget"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v7"
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v8"
 # Part of the evidence fingerprint: a changed focus policy is a new analysis.
-FOCUS_POLICY_VERSION = "strategy-lab-focus-exploration-v1"
+FOCUS_POLICY_VERSION = "strategy-lab-focus-exploration-v2"
 MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
@@ -144,7 +144,9 @@ SYSTEM_PROMPT = (
     "sprid förslagen över tempona i [TEMPO].prioritera, i den ordningen, när "
     "evidensen räcker, och välj hellre en tidsram tidigt i "
     "[TEMPO].prova_tidsramar (PAPER-körbara tidsramar som sällan prövats); "
-    "hitta aldrig på stöd för ett tempo eller en tidsram. "
+    "hitta aldrig på stöd för ett tempo eller en tidsram. Snabbt tempo "
+    "(15m och kortare) prioriteras inte: det betalar kostnaden oftast; föreslå "
+    "det bara när evidensen för just den tidsramen är stark. "
     "(12) Ett fokus med exploration=true är ett utforskningsfokus: en "
     "PAPER-körbar tidsram som sällan prövats och där inget test har "
     "misslyckats för familjen. Där får stödet komma från samma familj på "

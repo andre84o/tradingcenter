@@ -41,6 +41,8 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.config import get_settings
+from app.services.backtest_fees import research_cost_text
 from app.services.research_explain import _record_usage, answer_json
 from app.services.research_parameter_overrides import (
     ALLOWED_PARAMETERS,
@@ -265,7 +267,7 @@ def proposal_payload(
         "period": entry["test_period"],
         **({"teststeg": entry["step"]} if entry.get("profile") else {}),
         "symboler": entry["symbols"],
-        "kostnader": "10 bps avgift + 5 bps slippage per sida (0,30 % tur och retur)",
+        "kostnader": research_cost_text(get_settings()),
         "resultat": {
             "kandidatstatus": result.get("candidate_status"),
             "avvisningsorsak": result.get("rejection_reason"),

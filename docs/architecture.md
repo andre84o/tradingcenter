@@ -5438,6 +5438,11 @@ Följder när den är satt:
   OKX-validering (P8c2) innan något går vidare mot PAPER.
 - Utan satt `PAPER_FUTURES_TAKER_FEE_RATE` vägrar research
   (`backtest_fee_unverified`); ingen reserv till `PAPER_FEE_BPS`.
+- Kostnadsraden som AI:n får (batchanalysens förslag, `research_ai_proposals`)
+  och förklaringen (`research_explain`, prompt `research-explain-v3`) skrivs av
+  `backtest_fees.research_cost_text` ur samma avgift och `PAPER_SLIPPAGE_BPS`
+  (med beslutet: 5 + 5 bps per sida, 0,20 % tur och retur), aldrig en hårdkodad
+  siffra. Före 2026-10-26 stod där alltid 0,30 % (Kraken PAPER).
 
 Med `stop_loss_pct` 1,8 % och `take_profit_rr` 2,0 krävs ungefär 50 %
 vinnande trades för att gå jämnt ut vid 40 + 5 bps, och ungefär 39 % vid

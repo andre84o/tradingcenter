@@ -99,3 +99,26 @@ def backtest_fee_bps(
     market_type: str | None = None,
 ) -> Decimal:
     return backtest_fee(settings, venue=venue, market_type=market_type).fee_bps
+
+
+def _bps_text(value: Decimal) -> str:
+    return format(value.normalize(), "f").replace(".", ",")
+
+
+def research_cost_text(settings: Any) -> str:
+    """The research backtest's cost per side and round trip, in Swedish, for
+    the AI and explanation payloads: the same fee ``backtest_fee`` charges
+    on Kraken SPOT history (OKX FUTURES taker with
+    ``RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES``) plus ``PAPER_SLIPPAGE_BPS``.
+    Never a hard-coded figure; an unverified fee says so instead of a guess."""
+    slippage = Decimal(str(settings.paper_slippage_bps))
+    try:
+        fee = backtest_fee(settings)
+    except BacktestFeeUnavailable:
+        return f"avgift ej verifierad (OKX FUTURES); {_bps_text(slippage)} bps slippage per sida"
+    label = "OKX FUTURES taker" if fee.source != "PAPER_FEE_BPS" else "Kraken PAPER"
+    round_trip = ((fee.fee_bps + slippage) * 2 / Decimal(100)).quantize(Decimal("0.01"))
+    return (
+        f"{_bps_text(fee.fee_bps)} bps avgift ({label}) + {_bps_text(slippage)} bps slippage "
+        f"per sida ({format(round_trip, "f").replace(".", ",")} % tur och retur)"
+    )

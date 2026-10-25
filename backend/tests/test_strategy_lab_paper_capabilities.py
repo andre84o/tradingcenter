@@ -115,7 +115,8 @@ def test_tempos():
     previous = [{"timeframes": ["5m"]}, {"timeframes": ["15m", "1h"]}, {"timeframes": ["4h"]}]
     block = tempo_block(previous, {"BTC/USD": [5, 60, 1440]})
     assert block["tidigare_per_tempo"] == {"fast": 2, "medium": 2, "slow": 0}
-    assert block["prioritera"] == ["slow", "fast", "medium"]
+    # The fast tempo is never prioritised (owner 2026-10-26).
+    assert block["prioritera"] == ["slow", "medium"]
     # A tempo without testable data is never asked for.
     assert tempo_block(previous, {"BTC/USD": [60]})["prioritera"] == ["medium"]
 
@@ -123,8 +124,9 @@ def test_tempos():
 def test_untried_paper_ready_timeframes_come_first():
     previous = [{"timeframes": ["1h"]}, {"timeframes": ["4h"]}, {"timeframes": ["4h"]}]
     block = tempo_block(previous, {"BTC/USD": [5, 15, 30, 60, 180, 240, 1440]}, paper_capabilities())
-    # 5m and 3h are not PAPER-ready and are left out; never-tried first.
-    assert [f["tidsram"] for f in block["prova_tidsramar"]] == ["15m", "30m", "1d", "1h", "4h"]
+    # 5m and 3h are not PAPER-ready, 15m is fast tempo: left out; never-tried
+    # first, the longer timeframe first on a tie.
+    assert [f["tidsram"] for f in block["prova_tidsramar"]] == ["1d", "30m", "1h", "4h"]
     assert block["prova_tidsramar"][-1] == {"tidsram": "4h", "tidigare_forslag": 2}
     assert "prova_tidsramar" not in tempo_block(previous, {"BTC/USD": [30]})
 

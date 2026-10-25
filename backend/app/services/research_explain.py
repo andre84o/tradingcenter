@@ -19,11 +19,14 @@ from typing import Any
 
 import psycopg
 
+from app.config import get_settings
+from app.services.backtest_fees import research_cost_text
+
 EXPLAIN_ROLE = "research_explain"
 AI_USAGE_PURPOSE = "research:explain"
 # Part of the stored answer's identity: a changed prompt or payload gets a
 # new answer instead of reusing one written for another question.
-PROMPT_VERSION = "research-explain-v2"
+PROMPT_VERSION = "research-explain-v3"
 MAX_DATA_CHARS = 8000
 MAX_SUMMARY_INPUT_CHARS = 20000
 
@@ -99,7 +102,7 @@ def experiment_payload(
         "strategy_type": experiment.get("strategy_type"),
         "evaluation_start": experiment.get("evaluation_start"),
         "evaluation_end": experiment.get("evaluation_end"),
-        "costs": "10 bps avgift + 5 bps slippage per sida (0,30 % tur och retur)",
+        "costs": research_cost_text(get_settings()),
         "summary": {
             key: summary[key] for key in _SUMMARY_KEYS if key in summary
         },

@@ -226,6 +226,14 @@ earlier proposals first (on 2026-10-25 no proposal had used 15m, 30m or
 ask for PAPER-runnable strategies where the evidence allows, for proposals
 spread over `prioritera` and for a timeframe early in `prova_tidsramar`,
 never inventing support for a tempo or a timeframe.
+Since prompt v8 (owner 2026-10-26) the fast tempo (15m and shorter,
+`UNPRIORITISED_TEMPOS`) is never in `prioritera` or `prova_tidsramar`, and a
+tie in `prova_tidsramar` puts the longer timeframe first: v7 sorted the
+shorter first, so the exploration focus landed on 15m, the timeframe that
+pays the round-trip cost most often. Rule 11 says fast tempo is not
+prioritised and is proposed only when the evidence for that timeframe is
+strong; the AI may still propose it (nothing in the validation changed).
+`FOCUS_POLICY_VERSION` is `strategy-lab-focus-exploration-v2`.
 Nothing in the schema or the validation changed: a proposal PAPER cannot
 run is still valid.
 
