@@ -77,6 +77,8 @@ import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } fr
 import {
   agentPlanPath,
   decisionOutcome,
+  decisionWhy,
+  strategyHeadline,
   planItemText,
   timeframeLabel as planTimeframeLabel,
   type AgentPlan,
@@ -4338,9 +4340,33 @@ function ColonyAgentPlan({ apiUrl, agentId }: { apiUrl: string; agentId: string 
   if (result.error || !result.data) {
     return <p className="text-xs" style={{ color: NEG }}>{fill(tp.error, { error: result.error ?? "—" })}</p>;
   }
-  const { agent, plan, decisions } = result.data;
+  const { agent, plan, decisions, strategy } = result.data;
+  const headline = strategyHeadline(strategy);
+  const whyWords = {
+    failed: tp.why.failed,
+    exitFired: tp.why.exitFired,
+    belowThreshold: tp.why.belowThreshold,
+    components: tp.why.components,
+    blocked: tp.why.blocked as Record<string, string>,
+  };
   return (
     <div className="space-y-3">
+      {headline && (
+        <div className="rounded-lg px-3 py-2 text-xs" style={{ background: SURFACE_ALT }}>
+          <p className="font-semibold text-slate-800">
+            {strategy?.number ? "" : `${tp.seed}: `}
+            {headline}
+          </p>
+          {strategy?.assigned_by && (
+            <p className="text-slate-500">
+              {fill(tp.assigned, {
+                who: strategy.assigned_by,
+                date: strategy.assigned_at ? new Date(strategy.assigned_at).toLocaleDateString(dateLocale) : "",
+              })}
+            </p>
+          )}
+        </div>
+      )}
       <AgentPlanSections plan={plan} role={agent.execution_role} />
       <DetailSection title={tp.decisions}>
         {decisions.length === 0 ? (
@@ -4370,6 +4396,11 @@ function ColonyAgentPlan({ apiUrl, agentId }: { apiUrl: string; agentId: string 
                   ) : null;
                 })()}
                 {d.rationale ? <p className="text-slate-600">{d.rationale}</p> : null}
+                {decisionWhy(d, whyWords).map((line, j) => (
+                  <p key={j} className="text-slate-500">
+                    {line}
+                  </p>
+                ))}
               </li>
             ))}
           </ul>

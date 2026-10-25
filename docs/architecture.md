@@ -2645,6 +2645,18 @@ Handelshistorik) backed by `GET /v1/agents/{agent_id}/plan`
   second trade (`decisionOutcome`).
 - **Trail wording.** An ATR trail without `activation_r` runs from the buy
   ("Trailing 3 × ATR från köpet").
+- **Which strategy.** `strategy` names what the agent runs: the frozen
+  `strategy_versions` row's source candidate (number, name, family) and, for
+  an operator assignment, who assigned it and when ("#368 Daniel Pettersson ·
+  multi-factor-trend-a-4h-stop · Tilldelad av andre"); an agent without a
+  strategy version shows its seed family ("Startgenom: balanced-day").
+- **Why each decision** (`explain_decision`, from the decision's own
+  `strategy_snapshot`): for research rules every entry condition that did
+  not hold, with the value it saw ("Uppfylls inte: mft_ema_bullish_240 =
+  True (4h) – är false"), and any exit rule that fired; for AI-weighted
+  genomes the score against the entry threshold, the Quant/News/Macro values
+  and every filter or veto that blocked. Read from what the decision stored,
+  never recomputed.
 - **Words.** The dashboard words every code in Swedish and English
   (`t.colony.agent.plan`, `app/dashboard/agent-plan-model.ts`).
 - Nothing here changes an agent, a genome, Risk Guard or PAPER. Tests:

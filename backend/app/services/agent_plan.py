@@ -270,6 +270,58 @@ def explain_genome(genome: Any) -> dict[str, Any]:
     }
 
 
+def explain_decision(snapshot: Any, *, adapters: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Why one stored decision came out as it did, from its own snapshot.
+
+    Research rules (``strategy_registry`` stores every rule's result): each
+    entry rule with the value it saw and whether it held, and the exit rules
+    that fired. AI-weighted genomes: the score against the entry threshold,
+    the component values and every filter or veto that blocked. None when the
+    snapshot says neither (older or other decisions)."""
+    if not isinstance(snapshot, dict):
+        return None
+    adapters = adapters or {}
+
+    def rule(item: dict[str, Any]) -> dict[str, Any]:
+        rendered = _rule_item(
+            {"feature": item.get("feature"), "operator": item.get("operator"),
+             "value": item.get("expected"), "timeframe_minutes": item.get("timeframe_minutes")},
+            adapters,
+        )["values"]
+        actual = item.get("actual")
+        return {"text": rendered.get("text"), "timeframe": rendered.get("timeframe"),
+                "actual": actual if isinstance(actual, (bool, int, float, str)) or actual is None else str(actual),
+                "passed": bool(item.get("passed"))}
+
+    entry = snapshot.get("entry_rules")
+    if isinstance(entry, list) and entry and all(isinstance(i, dict) and "passed" in i for i in entry):
+        exits = [i for i in snapshot.get("exit_rules") or [] if isinstance(i, dict) and i.get("passed")]
+        return {"kind": "rules", "entry": [rule(i) for i in entry], "exit_triggered": [rule(i) for i in exits]}
+
+    if "entry_threshold" in snapshot and "decision_engine" in snapshot:
+        checks: list[dict[str, Any]] = []
+        for key in ("higher_timeframe_entry_filter", "primary_timeframe_entry_filter"):
+            gate = snapshot.get(key)
+            if isinstance(gate, dict) and gate.get("enabled") and not gate.get("passed"):
+                checks.append(_item(key, reason=gate.get("reason")))
+        if snapshot.get("news_veto_applied"):
+            checks.append(_item("news_veto_applied"))
+        if snapshot.get("required_component_veto_applied"):
+            gate = snapshot.get("required_component_gate") or {}
+            checks.append(_item("required_component_veto",
+                                missing=", ".join(gate.get("missing_required_components") or []) or gate.get("reason")))
+        if snapshot.get("critic_veto_applied") or snapshot.get("critic_block_entry"):
+            checks.append(_item("critic_block"))
+        return {
+            "kind": "score",
+            "threshold": _num(snapshot.get("entry_threshold")),
+            "exit_threshold": _num(snapshot.get("exit_threshold")),
+            "components": {k: _num(snapshot.get(k)) for k in ("quant", "news", "macro") if _num(snapshot.get(k)) is not None},
+            "blocked_by": checks,
+        }
+    return None
+
+
 class AgentPlanRepositoryError(RuntimeError):
     pass
 
@@ -296,11 +348,19 @@ class PostgresAgentPlanRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select id, agent_number, full_name, lineage, status, execution_mode,
-                               execution_role, strategy_version_id, trading_style,
-                               max_holding_minutes, genome
-                          from public.agents
-                         where id = %s
+                        select a.id, a.agent_number, a.full_name, a.lineage, a.status,
+                               a.execution_mode, a.execution_role, a.strategy_version_id,
+                               a.trading_style, a.max_holding_minutes, a.genome,
+                               sv.lineage as strategy_lineage, sv.version as strategy_version,
+                               c.strategy_number, c.full_name as strategy_full_name,
+                               c.title as strategy_title,
+                               osa.operator as assigned_by, osa.created_at as assigned_at
+                          from public.agents a
+                          left join public.strategy_versions sv on sv.id = a.strategy_version_id
+                          left join public.strategy_candidates c on c.id = sv.source_candidate_id
+                          left join public.operator_strategy_assignments osa
+                            on osa.agent_id = a.id and osa.status = 'active'
+                         where a.id = %s
                         """,
                         (agent_id,),
                     )
@@ -310,7 +370,7 @@ class PostgresAgentPlanRepository:
                     await cur.execute(
                         """
                         select d.created_at, d.symbol, d.action::text as action, d.confidence,
-                               d.strategy_score, d.rationale_summary,
+                               d.strategy_score, d.rationale_summary, d.strategy_snapshot,
                                r.approved as risk_approved, r.reason as risk_reason,
                                r.approved_notional_usd as risk_notional_usd
                           from public.agent_decisions d
@@ -342,6 +402,21 @@ def agent_plan_view(row: dict[str, Any]) -> dict[str, Any]:
     # A seed genome has no hold limit of its own; PAPER uses the agent's.
     if agent.get("max_holding_minutes") and not any(i["code"] == "max_hold" for i in plan["risk"]):
         plan["risk"].append(_item("max_hold", minutes=agent["max_holding_minutes"]))
+    genome = agent.get("genome") if isinstance(agent.get("genome"), dict) else {}
+    rule_spec = genome.get("rule_spec") if isinstance(genome.get("rule_spec"), dict) else {}
+    adapters = rule_spec.get("feature_adapters") if isinstance(rule_spec.get("feature_adapters"), dict) else {}
+    # Which strategy the agent runs: the frozen version's source candidate
+    # (operator or Champion), else its own seed family.
+    strategy = {
+        "number": agent.get("strategy_number"),
+        "full_name": agent.get("strategy_full_name"),
+        "title": agent.get("strategy_title"),
+        "lineage": agent.get("strategy_lineage") or genome.get("lineage") or agent.get("lineage"),
+        "version": agent.get("strategy_version"),
+        "assigned_by": agent.get("assigned_by"),
+        "assigned_at": agent["assigned_at"].isoformat() if hasattr(agent.get("assigned_at"), "isoformat")
+        else agent.get("assigned_at"),
+    }
     return {
         "agent": {
             "id": str(agent["id"]),
@@ -353,6 +428,7 @@ def agent_plan_view(row: dict[str, Any]) -> dict[str, Any]:
             "execution_role": agent.get("execution_role") or "evolution",
             "strategy_version_id": str(agent["strategy_version_id"]) if agent.get("strategy_version_id") else None,
         },
+        "strategy": strategy,
         "plan": plan,
         "decisions": [
             {
@@ -362,6 +438,7 @@ def agent_plan_view(row: dict[str, Any]) -> dict[str, Any]:
                 "confidence": _num(d.get("confidence")),
                 "score": _num(d.get("strategy_score")),
                 "rationale": d.get("rationale_summary"),
+                "why": explain_decision(d.get("strategy_snapshot"), adapters=adapters),
                 # Risk Guard's outcome: a signal is not a trade.
                 "risk": None if d.get("risk_approved") is None else {
                     "approved": bool(d["risk_approved"]),
@@ -379,5 +456,6 @@ __all__ = [
     "AgentPlanRepositoryError",
     "PostgresAgentPlanRepository",
     "agent_plan_view",
+    "explain_decision",
     "explain_genome",
 ]

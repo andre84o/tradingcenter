@@ -145,6 +145,21 @@ export const colony = {
         or: " eller ",
         action: { buy: "Köp", sell: "Sälj", hold: "Vänta", close: "Stäng" },
         score: "poäng {score}",
+        assigned: "Tilldelad av {who} {date}",
+        seed: "Startgenom",
+        why: {
+          failed: "Uppfylls inte: {text} ({tf}) – är {actual}",
+          exitFired: "Säljregel uppfylld: {text} ({tf})",
+          belowThreshold: "Poängen {score} är under tröskeln {threshold}",
+          components: "Quant {quant} · News {news} · Macro {macro}",
+          blocked: {
+            higher_timeframe_entry_filter: "Trendfiltret blockerar ({reason})",
+            primary_timeframe_entry_filter: "Huvudtidsramen blockerar ({reason})",
+            news_veto_applied: "Nyhetsspärren blockerar",
+            required_component_veto: "En nödvändig del saknas ({missing})",
+            critic_block: "Critic blockerar köp",
+          },
+        },
         outcome: {
           done: "Genomförd",
           doneAmount: "Genomförd ({usd} USD)",
@@ -438,6 +453,21 @@ export const colony = {
         or: " or ",
         action: { buy: "Buy", sell: "Sell", hold: "Hold", close: "Close" },
         score: "score {score}",
+        assigned: "Assigned by {who} {date}",
+        seed: "Seed genome",
+        why: {
+          failed: "Not met: {text} ({tf}) – is {actual}",
+          exitFired: "Sell rule met: {text} ({tf})",
+          belowThreshold: "The score {score} is below the threshold {threshold}",
+          components: "Quant {quant} · News {news} · Macro {macro}",
+          blocked: {
+            higher_timeframe_entry_filter: "The trend filter blocks ({reason})",
+            primary_timeframe_entry_filter: "The primary timeframe blocks ({reason})",
+            news_veto_applied: "The news veto blocks",
+            required_component_veto: "A required component is missing ({missing})",
+            critic_block: "The Critic blocks buying",
+          },
+        },
         outcome: {
           done: "Executed",
           doneAmount: "Executed ({usd} USD)",

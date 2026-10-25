@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import app.main as main_module
 from app.dependencies.auth import require_authenticated_user
 from app.main import app
-from app.services.agent_plan import agent_plan_view, explain_genome
+from app.services.agent_plan import agent_plan_view, explain_decision, explain_genome
 from app.services.agent_strategy import SEED_AGENT_GENOMES
 from app.services.futures_short_strategies import bearish_trend_short_loosened, trend_long_short
 from app.services.strategy_lab_spec import compile_genome, normalize_proposal
@@ -114,7 +114,7 @@ def test_the_view_adds_the_agents_hold_limit_and_its_decisions():
     hold, rejected = view["decisions"]
     assert hold == {"created_at": "2026-10-25T18:00:00+00:00", "symbol": "BTC/USD", "action": "hold",
                     "confidence": 0.41, "score": 0.21, "rationale": "score 0.21 below threshold 0.34",
-                    "risk": None}
+                    "why": None, "risk": None}
     # A BUY signal Risk Guard refused is shown as refused, not as a trade.
     assert rejected["risk"] == {"approved": False, "reason": "trade_cooldown", "notional_usd": 0.0}
 
@@ -148,3 +148,52 @@ def test_api_returns_the_plan_and_404_for_an_unknown_agent(monkeypatch):
         assert _client(monkeypatch, None).get(f"/v1/agents/{uuid4()}/plan").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_a_rule_decision_says_which_condition_failed():
+    genome = bearish_trend_short_loosened()["genome"]
+    adapters = genome["rule_spec"]["feature_adapters"]
+    snapshot = {
+        "strategy_type": "research_rule_spec_v1", "entry_allowed": False,
+        "entry_rules": [
+            {"timeframe_minutes": 240, "feature": "short_ema20_below_ema50", "operator": "eq",
+             "expected": True, "actual": False, "passed": False},
+            {"timeframe_minutes": 240, "feature": "rsi_14", "operator": "between",
+             "expected": [25, 65], "actual": 41.2, "passed": True},
+        ],
+        "exit_rules": [{"timeframe_minutes": 240, "feature": "short_close_above_ema20", "operator": "eq",
+                        "expected": True, "actual": False, "passed": False}],
+    }
+    why = explain_decision(snapshot, adapters=adapters)
+    assert why["kind"] == "rules" and why["exit_triggered"] == []
+    assert why["entry"][0] == {"text": "ema_20 < ema_50", "timeframe": 240, "actual": False, "passed": False}
+    assert why["entry"][1] == {"text": "rsi_14 25–65", "timeframe": 240, "actual": 41.2, "passed": True}
+
+
+def test_a_weighted_decision_shows_score_components_and_blocks():
+    snapshot = {
+        "decision_engine": "python_weighted_v2", "entry_threshold": 0.34, "exit_threshold": 0.3,
+        "quant": 0.21, "news": 0.0, "macro": -1.0,
+        "higher_timeframe_entry_filter": {"enabled": True, "passed": False, "reason": "bias_not_allowed:bearish"},
+        "primary_timeframe_entry_filter": {"enabled": True, "passed": True, "reason": "ok"},
+        "news_veto_applied": False,
+    }
+    why = explain_decision(snapshot)
+    assert why["kind"] == "score" and why["threshold"] == 0.34
+    assert why["components"] == {"quant": 0.21, "news": 0.0, "macro": -1.0}
+    assert why["blocked_by"] == [{"code": "higher_timeframe_entry_filter",
+                                  "values": {"reason": "bias_not_allowed:bearish"}}]
+    assert explain_decision(None) is None and explain_decision({"x": 1}) is None
+
+
+def test_the_view_names_the_assigned_strategy_or_the_seed_family():
+    assigned = agent_plan_view(_row(
+        strategy_number=368, strategy_full_name="Daniel Pettersson", strategy_title="Multi-factor A 4h stop",
+        strategy_lineage="multi-factor-trend-a-4h-stop", strategy_version="v3",
+        assigned_by="andre", assigned_at=datetime(2026, 10, 25, 19, 58, tzinfo=timezone.utc)))
+    assert assigned["strategy"] == {
+        "number": 368, "full_name": "Daniel Pettersson", "title": "Multi-factor A 4h stop",
+        "lineage": "multi-factor-trend-a-4h-stop", "version": "v3", "assigned_by": "andre",
+        "assigned_at": "2026-10-25T19:58:00+00:00"}
+    seed = agent_plan_view(_row())["strategy"]
+    assert seed["number"] is None and seed["lineage"] == "balanced-day" and seed["assigned_by"] is None

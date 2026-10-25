@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { agentPlanPath, decisionOutcome, holdLabel, planItemText, timeframeLabel } from "./agent-plan-model.ts";
+import { agentPlanPath, decisionOutcome, decisionWhy, holdLabel, planItemText, strategyHeadline, timeframeLabel } from "./agent-plan-model.ts";
 
 const words = {
   item: {
@@ -59,4 +59,46 @@ test("decisionOutcome: a refused signal is not a trade", () => {
   assert.equal(decisionOutcome({ risk: null }, ow), null);
   assert.equal(decisionOutcome({ risk: { approved: false, reason: "strategy_hold", notional_usd: 0 } }, ow), null);
   assert.equal(decisionOutcome({}, ow), null);
+});
+
+const whyWords = {
+  failed: "Uppfylls inte: {text} ({tf}) – är {actual}",
+  exitFired: "Säljregel: {text} ({tf})",
+  belowThreshold: "Poängen {score} är under tröskeln {threshold}",
+  components: "Quant {quant} · News {news} · Macro {macro}",
+  blocked: { higher_timeframe_entry_filter: "Trendfiltret blockerar ({reason})" },
+};
+
+test("decisionWhy names the rule that did not hold", () => {
+  const lines = decisionWhy({
+    action: "hold", score: 0,
+    why: { kind: "rules", exit_triggered: [], entry: [
+      { text: "rsi_14 > 20", timeframe: 240, actual: 55.123, passed: true },
+      { text: "mft_ema_bullish_240 = True", timeframe: 240, actual: false, passed: false },
+    ] },
+  }, whyWords);
+  assert.deepEqual(lines, ["Uppfylls inte: mft_ema_bullish_240 = True (4h) – är false"]);
+});
+
+test("decisionWhy explains a weighted HOLD and a blocking filter", () => {
+  const lines = decisionWhy({
+    action: "hold", score: 0.21,
+    why: { kind: "score", threshold: 0.34, exit_threshold: 0.3, components: { quant: 0.21, news: 0, macro: -1 },
+      blocked_by: [{ code: "higher_timeframe_entry_filter", values: { reason: "bearish" } }] },
+  }, whyWords);
+  assert.deepEqual(lines, [
+    "Poängen 0.21 är under tröskeln 0.34",
+    "Quant 0.21 · News 0 · Macro -1",
+    "Trendfiltret blockerar (bearish)",
+  ]);
+  assert.deepEqual(decisionWhy({ action: "buy", score: 1, why: null }, whyWords), []);
+});
+
+test("strategyHeadline names the strategy or its family", () => {
+  assert.equal(strategyHeadline({ number: 368, full_name: "Daniel Pettersson", title: null,
+    lineage: "multi-factor-trend-a-4h-stop", version: "v3", assigned_by: "andre", assigned_at: null }),
+    "#368 Daniel Pettersson · multi-factor-trend-a-4h-stop");
+  assert.equal(strategyHeadline({ number: null, full_name: null, title: null, lineage: "balanced-day",
+    version: null, assigned_by: null, assigned_at: null }), "balanced-day");
+  assert.equal(strategyHeadline(undefined), null);
 });

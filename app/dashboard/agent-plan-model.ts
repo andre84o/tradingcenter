@@ -32,7 +32,103 @@ export type PlanDecision = {
   rationale: string | null;
   /** Risk Guard's outcome; null when the decision never reached it (a HOLD). */
   risk?: { approved: boolean; reason: string | null; notional_usd: number | null } | null;
+  /** Why the strategy decided so, from the decision's own snapshot; absent on older APIs. */
+  why?: DecisionWhy | null;
 };
+
+type RuleCheck = { text: string | null; timeframe: number | null; actual: unknown; passed: boolean };
+
+export type DecisionWhy =
+  | { kind: "rules"; entry: RuleCheck[]; exit_triggered: RuleCheck[] }
+  | {
+      kind: "score";
+      threshold: number | null;
+      exit_threshold: number | null;
+      components: Record<string, number>;
+      blocked_by: PlanItem[];
+    };
+
+export type PlanStrategy = {
+  number: number | null;
+  full_name: string | null;
+  title: string | null;
+  lineage: string | null;
+  version: string | null;
+  assigned_by: string | null;
+  assigned_at: string | null;
+};
+
+type WhyWords = {
+  failed: string;
+  exitFired: string;
+  belowThreshold: string;
+  components: string;
+  blocked: Record<string, string>;
+};
+
+function fmtValue(v: unknown): string {
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : v.toFixed(2);
+  if (v === null || v === undefined) return "—";
+  return String(v);
+}
+
+/**
+ * Why a decision came out as it did, as short lines: for research rules
+ * every entry condition that did not hold ("Uppfylls inte: ema_20 < ema_50
+ * (4h) – är False") and any exit rule that fired; for AI-weighted genomes
+ * the score against the threshold, the components and every filter that
+ * blocked. A BUY whose conditions all held has nothing to explain.
+ */
+export function decisionWhy(
+  d: Pick<PlanDecision, "why" | "action" | "score">,
+  words: WhyWords,
+): string[] {
+  const why = d.why;
+  if (!why) return [];
+  const tf = (minutes: number | null) => timeframeLabel(minutes);
+  if (why.kind === "rules") {
+    const lines = why.exit_triggered.map((r) =>
+      words.exitFired.replace("{text}", r.text ?? "—").replace("{tf}", tf(r.timeframe)),
+    );
+    for (const r of why.entry) {
+      if (r.passed) continue;
+      lines.push(
+        words.failed
+          .replace("{text}", r.text ?? "—")
+          .replace("{tf}", tf(r.timeframe))
+          .replace("{actual}", fmtValue(r.actual)),
+      );
+    }
+    return lines;
+  }
+  const lines: string[] = [];
+  if (d.action === "hold" && d.score !== null && why.threshold !== null && d.score < why.threshold) {
+    lines.push(
+      words.belowThreshold.replace("{score}", d.score.toFixed(2)).replace("{threshold}", why.threshold.toFixed(2)),
+    );
+  }
+  const c = why.components;
+  if (Object.keys(c).length > 0) {
+    lines.push(
+      words.components
+        .replace("{quant}", fmtValue(c.quant))
+        .replace("{news}", fmtValue(c.news))
+        .replace("{macro}", fmtValue(c.macro)),
+    );
+  }
+  for (const item of why.blocked_by) {
+    const template = words.blocked[item.code] ?? item.code.replace(/_/g, " ");
+    lines.push(template.replace(/\{(\w+)\}/g, (_, k: string) => fmtValue(item.values[k])));
+  }
+  return lines;
+}
+
+/** "#368 Daniel Pettersson · multi-factor-trend-a-4h-stop", or the seed family. */
+export function strategyHeadline(strategy: PlanStrategy | null | undefined): string | null {
+  if (!strategy) return null;
+  const name = [strategy.number ? `#${strategy.number}` : null, strategy.full_name].filter(Boolean).join(" ");
+  return [name || null, strategy.lineage].filter(Boolean).join(" · ") || null;
+}
 
 type OutcomeWords = {
   done: string;
@@ -78,6 +174,8 @@ export type AgentPlanResponse = {
     execution_role: string;
     strategy_version_id: string | null;
   };
+  /** Which strategy the agent runs; absent on older APIs. */
+  strategy?: PlanStrategy;
   plan: AgentPlan;
   decisions: PlanDecision[];
 };
