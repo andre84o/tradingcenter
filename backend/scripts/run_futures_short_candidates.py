@@ -54,6 +54,9 @@ from app.services.futures_short_strategies import (
     bearish_trend_short,
     bearish_trend_short_loosened,
     candidate_fields,
+    mft_health_long,
+    mft_health_long_short,
+    mft_health_short,
     overbought_fade_short,
     trend_long_short,
 )
@@ -85,6 +88,11 @@ STRATEGIES: dict[str, Any] = {
     "v3-15m": lambda: overbought_fade_short(variant="full", timeframe=15, stop_cap=True),
     # Alternative 2: Bullish Trend Long (mirror) + Bearish Trend Short v3.
     "v1-4h": trend_long_short,
+    # Owner's two-sided multi-factor-trend-a-4h-health (2026-10-25): each
+    # side alone first (blocks 1-4), then the two-sided candidate.
+    "health-long-4h": mft_health_long,
+    "health-short-4h": mft_health_short,
+    "health-ls-4h": mft_health_long_short,
     "v2-1h": lambda: overbought_fade_short(variant="full", timeframe=60),
     "v2-15m": lambda: overbought_fade_short(variant="full", timeframe=15),
 }

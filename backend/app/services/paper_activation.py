@@ -244,6 +244,11 @@ def paper_runtime_compatibility(
                 if str(exc).startswith("research_exit_policy")
                 else "invalid_research_exit_policy"
             )
+    # futures_risk (stop, trail, sizing) and two_sided are the futures
+    # research engine's; SPOT PAPER runs neither, so a LONG futures genome
+    # would trade without its validated stop and exits.
+    if genome.get("futures_risk") is not None or genome.get("two_sided") is not None:
+        reasons.append("futures_risk_not_paper_supported")
     # Risk Guard executes research_entry_risk for rule-spec Champions
     # (paper_research_exits); anywhere else it is refused.
     if genome.get("research_entry_risk") is not None:

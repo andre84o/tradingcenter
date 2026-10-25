@@ -221,3 +221,57 @@ def test_the_trend_long_short_strategy_plans_both_sides_on_4h():
                                   "strategy_type": "research_rule_spec_v1",
                                   "genome": fields["genome"]})
     assert plan["two_sided"] and plan["base_interval"] == 240
+
+
+# The owner's two-sided multi-factor-trend-a-4h-health (2026-10-25) --------------
+
+def test_mft_health_short_is_the_exact_mirror_of_the_long_side():
+    from app.services.futures_short_strategies import mft_health_long, mft_health_short
+
+    long = mft_health_long()["genome"]
+    short = mft_health_short()["genome"]
+    assert (long["rule_spec"]["direction"], short["rule_spec"]["direction"]) == ("long", "short")
+    assert long["futures_risk"] == short["futures_risk"]  # same stop, trail, risk, max hold
+    assert long["research_max_hold_minutes"] == short["research_max_hold_minutes"] == 30 * 24 * 60
+    risk = long["futures_risk"]
+    assert risk["stop"]["over_max"] == "cap" and risk["stop"]["max_atr"] == "2.5"
+    assert risk["risk_per_trade_pct"] == "0.9" and risk["exit_confirm_bars"] == 2
+    assert risk["trail"] == {"atr_multiple": "3.0", "activation_r": "1.0"}
+    assert "partial_exit" not in risk and "take_profit_rr" not in risk
+
+    def ops(genome):
+        adapters = genome["rule_spec"]["feature_adapters"]
+        return [adapters[r["feature"]]["expression"]["op"] if r["feature"] in adapters
+                else (r["feature"], r["operator"], r["value"])
+                for r in genome["rule_spec"]["entry_rules"] + genome["rule_spec"]["exit_rules"]]
+
+    # EMA20 vs EMA50, close vs EMA20, RSI, distance >= 2 ATR, exit against EMA20.
+    assert ops(long) == ["gt", "gt", ("rsi_14", "between", [20, 80]), "div", "lt"]
+    assert ops(short) == ["lt", "lt", ("rsi_14", "between", [20, 80]), "div", "gt"]
+    distances = [g["rule_spec"]["entry_rules"][3] for g in (long, short)]
+    assert [d["feature"] for d in distances] == ["long_resistance_distance_atr",
+                                                 "short_support_distance_atr"]
+    assert all(d["operator"] == "gte" and d["value"] == 2.0 for d in distances)
+
+
+def test_mft_health_profiles_run_long_short_and_both_through_the_futures_runner():
+    from app.services.futures_short_strategies import candidate_fields, mft_health_long_short
+    from app.services.research_test_profiles import PROFILES, profile_direction
+
+    fields = candidate_fields(mft_health_long_short())
+    assert fields["plan_side"] == "both" and fields["plan_timeframes"] == [240]
+    expected = {"futures-mft-health-long-4h": ("health-long-4h", "long"),
+                "futures-mft-health-short-4h": ("health-short-4h", "short"),
+                "futures-mft-health-long-short-4h": ("health-ls-4h", "both")}
+    for key, (spec, direction) in expected.items():
+        assert PROFILES[key]["spec_version"] == spec and profile_direction(key) == direction
+
+
+def test_spot_paper_refuses_a_futures_long_genome():
+    from app.services.futures_short_strategies import mft_health_long, mft_health_long_short
+    from app.services.paper_activation import paper_runtime_compatibility
+
+    for build in (mft_health_long, mft_health_long_short):
+        ok, reasons = paper_runtime_compatibility(genome=build()["genome"],
+                                                  strategy_type="research_rule_spec_v1")
+        assert not ok and "futures_risk_not_paper_supported" in reasons

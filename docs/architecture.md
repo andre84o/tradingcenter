@@ -2046,7 +2046,13 @@ version `futures-short-bearish-trend-4h-v3`, its loosened-entry v1.1
 `futures-short-overbought-fade-15m` and their capped `-v3` versions), and the
 two-sided `futures-trend-long-short-4h` (`direction = "both"`: Bullish Trend
 Long + Bearish Trend Short v3, marked "LONG + SHORT"; contract in the
-inventory, "Strategier med LONG och SHORT (alternativ 2)"). The
+inventory, "Strategier med LONG och SHORT (alternativ 2)"), and the owner's
+mirrored `multi-factor-trend-a-4h-health` on the futures engine:
+`futures-mft-health-long-4h` (`direction = "long"`, `engine = "futures"`, so
+it is a futures-engine profile and never runs as SPOT),
+`futures-mft-health-short-4h` and the two-sided
+`futures-mft-health-long-short-4h`; SPOT PAPER refuses any genome with
+`futures_risk` or `two_sided` (`futures_risk_not_paper_supported`). The
 Test-Robot runs them with `backend/scripts/run_futures_short_candidates.py`:
 Kraken price history through the futures engine with OKX futures costs,
 funding not modelled, Kraken gaps carried over; labelled

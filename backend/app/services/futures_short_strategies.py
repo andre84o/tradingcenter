@@ -500,6 +500,121 @@ def trend_long_short() -> dict[str, Any]:
     }
 
 
+HEALTH_INTERPRETATIONS = [
+    "original: multi-factor-trend-a-4h-health (LONG only, SPOT research engine)",
+    "RSI(14) 20-80 kept from the original on both sides (symmetric around 50)",
+    "resistance distance: (nearest resistance - close) / ATR(14), Quant's "
+    "nearest_resistance_distance_atr; SHORT mirror (close - nearest support) / ATR(14)",
+    "two closes beyond EMA20: the exit rule must hold on two closed 4h candles in a row "
+    "(exit_confirm_bars = 2) instead of the original's history adapter, same condition",
+    "stop: structure stop (20-bar swing low/high +/- 0.35 ATR) between 1.1 and 2.5 ATR; "
+    "farther than 2.5 ATR is placed at 2.5 ATR (the original's 2.5 x ATR stop), "
+    "closer than 1.1 ATR skips the entry",
+    "trail: 3 x ATR(14) from +1R as the original; the futures engine fixes the "
+    "distance with the entry candle's ATR",
+    "no take-profit, no partial exit (as the original); max hold 30 days (180 x 4h)",
+    "risk per trade: 0.9 % (original 1 %), capped by the margin budget; "
+    "leverage chosen per validation run (1-3x)",
+]
+
+
+def _mft_health_side(side: str) -> dict[str, Any]:
+    """One side of the two-sided multi-factor-trend-a-4h-health (owner's
+    specification 2026-10-25): LONG is the original's rules on the futures
+    engine; SHORT is the exact mirror."""
+    tf = 240
+    long = side == "long"
+    above, below = ("gt", "lt") if long else ("lt", "gt")
+    prefix = f"mft_health_{side}"
+    distance = RESISTANCE_DISTANCE_ATR if long else SUPPORT_DISTANCE_ATR
+    adapters = {
+        f"{prefix}_ema20_vs_ema50": _compare(
+            f"{prefix}_ema20_vs_ema50", above, _field("ema_20"), _field("ema_50"),
+            ["ema_20", "ema_50"]),
+        f"{prefix}_close_vs_ema20": _compare(
+            f"{prefix}_close_vs_ema20", above, _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+        distance: _resistance_distance_atr() if long else _support_distance_atr(),
+        f"{prefix}_close_against_ema20": _compare(
+            f"{prefix}_close_against_ema20", below, _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+    }
+    entry = [
+        _rule(tf, f"{prefix}_ema20_vs_ema50", "eq", True),
+        _rule(tf, f"{prefix}_close_vs_ema20", "eq", True),
+        _rule(tf, "rsi_14", "between", [20, 80]),
+        _rule(tf, distance, "gte", 2.0),
+    ]
+    exits = [_rule(tf, f"{prefix}_close_against_ema20", "eq", True)]
+    genome = _genome(
+        lineage=f"mft-a-4h-health-{side}", timeframe=tf, entry=entry, exits=exits,
+        adapters=adapters, atr_multiple="2.5", take_profit_rr=None, max_hold_bars=180,
+    )
+    genome["rule_spec"]["direction"] = side
+    genome.pop("research_entry_risk")
+    genome["futures_risk"] = _full_risk(
+        stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
+              "min_atr": "1.1", "max_atr": "2.5", "over_max": "cap"},
+        trail={"atr_multiple": "3.0", "activation_r": "1.0"},
+        risk_per_trade_pct="0.9",
+        exit_confirm_bars=2,
+        exit_signal_action="close",
+    )
+    return genome
+
+
+def mft_health_long() -> dict[str, Any]:
+    """multi-factor-trend-a-4h-health, LONG side alone on the futures engine."""
+    return {
+        "key": "mft-a-4h-health-long-v1",
+        "title": "MFT A 4h Health LONG (4h): EMA20 > EMA50, close > EMA20, resistance >= 2 ATR",
+        "genome": _mft_health_side("long"),
+        "approximations": list(HEALTH_INTERPRETATIONS),
+    }
+
+
+def mft_health_short() -> dict[str, Any]:
+    """multi-factor-trend-a-4h-health mirrored: the SHORT side alone."""
+    return {
+        "key": "mft-a-4h-health-short-v1",
+        "title": "MFT A 4h Health SHORT (4h): EMA20 < EMA50, close < EMA20, support >= 2 ATR",
+        "genome": _mft_health_side("short"),
+        "approximations": list(HEALTH_INTERPRETATIONS) + ["SHORT side: the LONG rules mirrored"],
+    }
+
+
+def mft_health_long_short() -> dict[str, Any]:
+    """The owner's two-sided multi-factor-trend-a-4h-health (2026-10-25):
+    the LONG and SHORT sides above in one 4h strategy that closes before it
+    opens the other way."""
+    long, short = mft_health_long(), mft_health_short()
+    genome = {
+        "lineage": "mft-a-4h-health-long-short",
+        "strategy_type": "research_rule_spec_v1",
+        "research_only": True,
+        "trading_style": "swing",
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "both",
+            "entry_rules": [],
+            "exit_rules": [],
+            "required_features": [],
+        },
+        "two_sided": {
+            "version": "two-sided-v1",
+            "long": deepcopy(long["genome"]),
+            "short": deepcopy(short["genome"]),
+        },
+    }
+    return {
+        "key": "mft-a-4h-health-long-short-v1",
+        "title": "MFT A 4h Health LONG + SHORT (4h), mirrored, close before flip",
+        "genome": genome,
+        "approximations": ["two-sided: close first, the other side opens on a later candle; "
+                           "each side must be net positive"] + list(HEALTH_INTERPRETATIONS),
+    }
+
+
 STRATEGIES = {
     "bearish-trend-short": bearish_trend_short,
     "overbought-fade-short": overbought_fade_short,

@@ -434,6 +434,40 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "both",
     },
+    # Owner's two-sided multi-factor-trend-a-4h-health (2026-10-25): LONG and
+    # SHORT alone first, then the two-sided candidate (close before flip).
+    "futures-mft-health-long-4h": {
+        "label": "LONG · MFT A 4h Health, futures-motor (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T21:00:00+00:00",
+        "strategy_family": "mft-a-4h-health-long",
+        "spec_version": "health-long-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "long",
+        # LONG on the futures engine (Kraken prices, OKX costs), not SPOT.
+        "engine": "futures",
+    },
+    "futures-mft-health-short-4h": {
+        "label": "SHORT · MFT A 4h Health spegelvänd (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T21:00:00+00:00",
+        "strategy_family": "mft-a-4h-health-short",
+        "spec_version": "health-short-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
+    "futures-mft-health-long-short-4h": {
+        "label": "LONG + SHORT · MFT A 4h Health tvåsidig (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T21:00:00+00:00",
+        "strategy_family": "mft-a-4h-health-long-short",
+        "spec_version": "health-ls-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "both",
+    },
     "futures-short-overbought-fade-1h": {
         "label": "SHORT · Overbought Fade Short (1h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-25T16:00:00+00:00",
@@ -467,7 +501,10 @@ def profile_direction(key: Any) -> str:
 
 
 def is_short_profile(key: Any) -> bool:
-    """A futures-engine profile: SHORT or two-sided (LONG + SHORT)."""
+    """A futures-engine profile: SHORT, two-sided (LONG + SHORT) or a LONG
+    profile marked ``engine = "futures"``."""
+    if isinstance(key, str) and (PROFILES.get(key) or {}).get("engine") == "futures":
+        return True
     return profile_direction(key) in ("short", "both")
 
 

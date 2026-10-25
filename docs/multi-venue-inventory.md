@@ -1607,6 +1607,31 @@ i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
   `profile_direction` ger `long`/`short`/`both`; `is_short_profile` är sant
   för både `short` och `both` (ingen AI-batchanalys för dem än).
 
+- **Tvåsidig MFT A 4h Health (ägarens specifikation 2026-10-25):**
+  `multi-factor-trend-a-4h-health` (LONG, SPOT-motorn) flyttad till
+  futures-motorn och spegelvänd (`futures_short_strategies._mft_health_side`,
+  `mft_health_long`, `mft_health_short`, `mft_health_long_short`). LONG:
+  EMA20 > EMA50, close > EMA20, RSI 20–80 (behållen från originalet),
+  avstånd till närmaste motstånd minst 2,0 ATR; exit när close < EMA20 på två
+  stängda 4h-ljus i rad (`exit_confirm_bars = 2`, samma villkor som
+  originalets historikadapter). SHORT: exakt spegling (EMA20 < EMA50,
+  close < EMA20, stöd minst 2,0 ATR under, exit två stängningar över EMA20).
+  Gemensamt `futures_risk`: strukturstopp 20-staplars swing ± 0,35 ATR mellan
+  1,1 och 2,5 ATR, längre bort placeras på 2,5 ATR (`over_max = "cap"`,
+  originalets 2,5 × ATR-stopp), närmare än 1,1 ATR hoppar över entryn;
+  trailing 3 × ATR från +1R; inget mål, ingen delvinst; maxtid 30 dagar;
+  risk 0,9 % per affär. Tre profiler, körs i ordning: först varje sida
+  ensam på block 1–4, sedan den tvåsidiga: `futures-mft-health-long-4h`
+  (spec `health-long-4h`, familj `mft-a-4h-health-long`, `direction = long`
+  men `engine = "futures"` så att `is_short_profile` är sant och den aldrig
+  körs som SPOT), `futures-mft-health-short-4h` (`health-short-4h`) och
+  `futures-mft-health-long-short-4h` (`health-ls-4h`, `direction = both`,
+  stäng före vändning, varje sida netto-positiv). Originalets SPOT-kandidat
+  ändras inte. SPOT PAPER vägrar ett genom med `futures_risk` eller
+  `two_sided` (`futures_risk_not_paper_supported` i
+  `paper_runtime_compatibility`), så en LONG futures-strategi aldrig handlas
+  i SPOT PAPER utan sitt validerade stopp.
+
 Tester: `backend/tests/test_futures_two_sided.py`.
 
 ### Futures-motorn v2: stopp, delutgång, trailing och risk-% (ägarens beslut 2026-10-25)
