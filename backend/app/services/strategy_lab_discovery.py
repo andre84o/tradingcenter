@@ -96,7 +96,9 @@ AI_USAGE_PURPOSE = "strategy_lab:discovery"
 AI_USAGE_PREFIX = "strategy_lab:"
 # A skip for budget reasons starts with this, so the dashboard can say so.
 BUDGET_SKIP_PREFIX = "strategy_lab_budget"
-PROMPT_VERSION = "strategy-lab-discovery-prompt-v6"
+PROMPT_VERSION = "strategy-lab-discovery-prompt-v7"
+# Part of the evidence fingerprint: a changed focus policy is a new analysis.
+FOCUS_POLICY_VERSION = "strategy-lab-focus-exploration-v1"
 MAX_PACK_CHARS = 30000
 SIMILAR_AT = 0.6
 
@@ -143,6 +145,12 @@ SYSTEM_PROMPT = (
     "evidensen räcker, och välj hellre en tidsram tidigt i "
     "[TEMPO].prova_tidsramar (PAPER-körbara tidsramar som sällan prövats); "
     "hitta aldrig på stöd för ett tempo eller en tidsram. "
+    "(12) Ett fokus med exploration=true är ett utforskningsfokus: en "
+    "PAPER-körbar tidsram som sällan prövats och där inget test har "
+    "misslyckats för familjen. Där får stödet komma från samma familj på "
+    "andra tidsramar; skriv i tesen att stödet är överfört och att "
+    "tidsramen är otestad, och föreslå hellre ett utforskningsfokus än att "
+    "avstå när de andra fokusen bara har motbevisad evidens. "
     "Svara endast med ett JSON-objekt enligt [SCHEMA]."
 )
 
@@ -648,9 +656,17 @@ def build_evidence_pack(
     volatility_summary = {"read": len(volatility or []), "excluded": excluded,
                           **attach_volatility_profiles(rows, profiles)}
     universe_minutes = universe["symbols"]
+    # The least-tried PAPER-ready timeframes give the exploration focus.
+    tempo = None
+    exploration: list[int] = []
+    if paper_capabilities is not None:
+        from app.services.strategy_lab_paper_capabilities import tempo_block
+
+        tempo = tempo_block(previous, universe_minutes, paper_capabilities)
+        exploration = [m for m in (_minutes(f["tidsram"]) for f in tempo.get("prova_tidsramar") or []) if m]
     selected = select_knowledge(
         rows, universe=universe_minutes, previous_keys=previous_keys,
-        focus_count=focus_count, max_items=max_items,
+        focus_count=focus_count, max_items=max_items, exploration_timeframes=exploration,
     )
     refs = dict(selected["refs"])
     items = {ref: row["item"] for ref, row in refs.items()}
@@ -661,11 +677,11 @@ def build_evidence_pack(
                          "provenance": {"type": "market_statistics", "symbol": symbol}}
     paper: dict[str, Any] = {}
     if paper_capabilities is not None:
-        from app.services.strategy_lab_paper_capabilities import prompt_block, tempo_block
+        from app.services.strategy_lab_paper_capabilities import prompt_block
 
         paper = {
             "paper": prompt_block(paper_capabilities),
-            "tempo": tempo_block(previous, universe_minutes, paper_capabilities),
+            "tempo": tempo,
             "_paper_fingerprint": paper_capabilities["fingerprint"],
         }
     return {
@@ -678,7 +694,8 @@ def build_evidence_pack(
         "universe_minutes": universe_minutes,
         "focus": [
             {"id": f["id"], "family": f["family"], "symbol": f["symbol"],
-             "timeframe": timeframe_label(f["timeframe_minutes"])}
+             "timeframe": timeframe_label(f["timeframe_minutes"]),
+             **({"exploration": True} if f.get("exploration") else {})}
             for f in selected["focuses"]
         ],
         "contradictions": selected["contradictions"],
@@ -728,6 +745,7 @@ def evidence_fingerprint(pack: dict[str, Any]) -> str:
     # run a new analysis (absent on packs built without it).
     if pack.get("_paper_fingerprint"):
         basis["paper_capabilities"] = pack["_paper_fingerprint"]
+        basis["focus_policy"] = FOCUS_POLICY_VERSION
     return sha256(canonical_json(basis).encode("utf-8")).hexdigest()
 
 

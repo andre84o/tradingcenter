@@ -179,3 +179,59 @@ def test_the_dashboard_view_carries_the_label_and_the_tempo():
     assert view["paper_readiness"]["missing"] == ["timeframe:5m"]
     # An unreadable spec gets no label instead of breaking the list.
     assert proposal_view({**stored_proposal(), "spec": {"timeframes": ["x"]}}, can_decide=False)["paper_readiness"] is None
+
+
+# --- exploration focus (owner request 2026-10-25) ---------------------------------------
+
+def _row(kind, families, outcome, timeframes=(), symbols=()):
+    return {"key": f"{kind}:{families}:{outcome}:{timeframes}", "kind": kind,
+            "meta": {"families": list(families), "outcome": outcome,
+                     "timeframes": list(timeframes), "symbols": list(symbols)}}
+
+
+def test_an_exploration_focus_goes_to_an_untried_timeframe_nobody_failed_on():
+    from app.services.strategy_lab_knowledge import research_focuses
+
+    rows = [
+        _row("T", ["trend"], "falsified", [240], ["BTC/USD"]),
+        _row("T", ["trend"], "falsified", [240], ["ETH/USD"]),
+        _row("S", ["trend"], "insufficient"),
+        _row("L", ["breakout"], "not_supported", [60], ["BTC/USD"]),
+    ]
+    universe = {"BTC/USD": [30, 60, 240, 1440], "ETH/USD": [30, 60, 240, 1440]}
+    focuses = research_focuses(rows, universe=universe, count=2, exploration_timeframes=[1440, 30])
+    knowledge = [f for f in focuses if not f.get("exploration")]
+    [explore] = [f for f in focuses if f.get("exploration")]
+    assert len(knowledge) == 2 and explore["id"] == "F3"
+    assert (explore["family"], explore["symbol"], explore["timeframe_minutes"]) == ("trend", "BTC/USD", 1440)
+    # Where the family failed, another family takes the same untried
+    # timeframe; once every family failed there, the next timeframe.
+    rows.append(_row("T", ["trend"], "falsified", [1440], ["BTC/USD", "ETH/USD"]))
+    [explore] = [f for f in research_focuses(rows, universe=universe, count=2,
+                                             exploration_timeframes=[1440, 30]) if f.get("exploration")]
+    assert (explore["family"], explore["timeframe_minutes"]) == ("breakout", 1440)
+    rows.append(_row("T", ["breakout"], "falsified", [1440], ["BTC/USD", "ETH/USD"]))
+    [explore] = [f for f in research_focuses(rows, universe=universe, count=2,
+                                             exploration_timeframes=[1440, 30]) if f.get("exploration")]
+    assert (explore["family"], explore["timeframe_minutes"]) == ("trend", 30)
+    assert not any(f.get("exploration") for f in research_focuses(rows, universe=universe, count=2))
+
+
+def test_discovery_offers_the_exploration_focus_and_it_changes_the_fingerprint():
+    repo, providers = FakeLabRepository(), Providers([answer(raw_proposal())])
+    discover(repo, providers)
+    prompt = providers.calls[0]["prompt"]
+    focus = prompt.split("[FOKUS]")[1].split("[MOTSTRID]")[0]
+    assert '"exploration":true' in focus
+    assert "utforskningsfokus" in providers.calls[0]["system"]
+    pack = {"universe": {"BTC/USD": ["1h"]}, "previous": [], "_knowledge": [], "evidence": {},
+            "_paper_fingerprint": "f"}
+    from app.services import strategy_lab_discovery as d
+    before = d.evidence_fingerprint(pack)
+    import pytest as _pytest
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(d, "FOCUS_POLICY_VERSION", "other")
+    try:
+        assert d.evidence_fingerprint(pack) != before
+    finally:
+        mp.undo()

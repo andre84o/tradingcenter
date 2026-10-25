@@ -757,6 +757,7 @@ def research_focuses(
     *,
     universe: dict[str, list[int]],
     count: int,
+    exploration_timeframes: list[int] | None = None,
 ) -> list[dict[str, Any]]:
     """The research questions of this run: strategy family x symbol x
     timeframe combinations from the testable universe, scored by how much
@@ -792,7 +793,64 @@ def research_focuses(
                        "evidence_kinds": sorted(support[(family, symbol, tf)])})
         if len(chosen) >= count:
             break
+    exploration = exploration_focus(
+        rows, universe=universe, scores=scores, support=support,
+        timeframes=exploration_timeframes or [], taken={(f["family"], f["symbol"], f["timeframe_minutes"]) for f in chosen},
+    )
+    if exploration is not None:
+        chosen.append({"id": f"F{len(chosen) + 1}", **exploration})
     return chosen
+
+
+def _speaks_against(rows: list[dict[str, Any]], family: str, symbol: str, timeframe: int) -> bool:
+    """An item scoped to exactly this family, symbol and timeframe that
+    failed (a test, a falsified learning, a negative verdict)."""
+    from app.services.knowledge_retrieval import CONTRADICTING_OUTCOMES
+
+    for row in rows:
+        meta = row.get("meta") or {}
+        if meta.get("outcome") not in CONTRADICTING_OUTCOMES or family not in (meta.get("families") or []):
+            continue
+        if timeframe in (meta.get("timeframes") or []) and (not meta.get("symbols") or symbol in meta["symbols"]):
+            return True
+    return False
+
+
+def exploration_focus(
+    rows: list[dict[str, Any]],
+    *,
+    universe: dict[str, list[int]],
+    scores: dict[tuple[str, str, int], float],
+    support: dict[tuple[str, str, int], set[str]],
+    timeframes: list[int],
+    taken: set[tuple[str, str, int]],
+) -> dict[str, Any] | None:
+    """One focus on a rarely tried timeframe (owner request 2026-10-25).
+
+    The knowledge focuses go where most is known, which is where the tested
+    strategies failed, so the AI kept abstaining. This adds one focus on the
+    first of ``timeframes`` (the least-tried PAPER-ready ones, in order) that
+    a family with knowledge can be tested on and that no failed item scoped
+    to that family, symbol and timeframe speaks against. The family is the
+    one with the most knowledge overall; its evidence comes from other
+    timeframes, so the focus is marked ``exploration`` and the prompt asks
+    the thesis to say the support is transferred. None when nothing fits."""
+    family_score: dict[str, float] = {}
+    for (family, _symbol, _tf), score in scores.items():
+        family_score[family] = family_score.get(family, 0) + score
+    families = sorted(family_score, key=lambda f: (-family_score[f], f))
+    for tf in timeframes:
+        for family in families:
+            for symbol in sorted(universe):
+                if tf not in universe[symbol] or (family, symbol, tf) in taken:
+                    continue
+                if _speaks_against(rows, family, symbol, tf):
+                    continue
+                kinds = sorted({k for (f, _s, _t), ks in support.items() if f == family for k in ks})
+                return {"family": family, "symbol": symbol, "timeframe_minutes": tf,
+                        "score": round(family_score[family], 1), "evidence_kinds": kinds,
+                        "exploration": True}
+    return None
 
 
 def contradictions_for(focuses: list[dict[str, Any]], refs: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
@@ -826,6 +884,7 @@ def select_knowledge(
     previous_keys: set[str] | None,
     focus_count: int,
     max_items: int,
+    exploration_timeframes: list[int] | None = None,
 ) -> dict[str, Any]:
     """Mark new items, choose the focuses, rank and cap the items and give
     each kept item its citable reference (R1, S2 ...)."""
@@ -833,7 +892,8 @@ def select_knowledge(
 
     for row in rows:
         row.setdefault("meta", {})["new"] = previous_keys is not None and row["key"] not in previous_keys
-    focuses = research_focuses(rows, universe=universe, count=focus_count)
+    focuses = research_focuses(rows, universe=universe, count=focus_count,
+                               exploration_timeframes=exploration_timeframes)
     ranked = rank_for_research_focus(
         focuses=focuses, items=rows, limit=max_items, per_kind_limit=max(4, max_items // 3),
         min_per_kind=2,
