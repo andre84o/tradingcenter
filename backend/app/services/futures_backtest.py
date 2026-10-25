@@ -111,6 +111,11 @@ class FuturesSignal:
     lock_r: Decimal | None = None
     trail_activation_r: Decimal | None = None
     trail_distance_pct: Decimal | None = None
+    # Two-sided strategies (``FuturesBacktestConfig.both_sides``): the side
+    # this signal belongs to. One-sided runs leave it None.
+    side: PositionSide | None = None
+    # A two-sided strategy's sides keep their own maximum hold.
+    max_hold_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -135,6 +140,12 @@ class FuturesBacktestConfig:
     # "refuse": any missing candle refuses; "carry": replay over gaps
     # (Kraken price history only, see the module docstring).
     history_gaps: str = "refuse"
+    # Owner's decision 2026-10-25 ("alternativ 2"): one strategy with LONG and
+    # SHORT rules. Each signal names its side; a held position is closed by
+    # an open signal of the other side ("opposite_signal") and the new side
+    # opens at the earliest on a later candle, never on the same one (no
+    # implicit reversal). Opens of both sides on one candle cancel out.
+    both_sides: bool = False
 
     @classmethod
     def from_settings(
@@ -195,6 +206,7 @@ class _Position:
     lock_r: Decimal | None = None
     trail_activation_r: Decimal | None = None
     trail_distance: Decimal | None = None
+    max_hold_minutes: int | None = None
     partial_done: bool = False
     trail_active: bool = False
     extreme: Decimal | None = None
@@ -330,6 +342,11 @@ def run_futures_backtest(
 
     side = config.direction
     longs = side is PositionSide.LONG
+    if config.both_sides:
+        for value in signals.values():
+            for item in value if isinstance(value, tuple) else (value,):
+                if item.side not in (PositionSide.LONG, PositionSide.SHORT):
+                    raise FuturesBacktestRefused("signal_side_missing")
     fee_rate = config.fee_bps / BPS
     slip = config.slippage_bps / BPS
     cash = config.initial_capital
@@ -390,7 +407,11 @@ def run_futures_backtest(
         position = None
 
     def open_position(bar: Bar, signal: FuturesSignal) -> None:
-        nonlocal cash, position
+        nonlocal cash, position, side, longs
+        if config.both_sides:
+            # Every closure reads the held position's side from here.
+            side = signal.side
+            longs = side is PositionSide.LONG
         at = bar.open_time + step
         if signal.stop_loss_pct is not None and signal.stop_loss_pct <= ZERO:
             rejections.append({"at": at.isoformat(), "reason": "protective_levels_invalid"})
@@ -459,6 +480,7 @@ def run_futures_backtest(
                 None if signal.trail_distance_pct is None
                 else fill * signal.trail_distance_pct / HUNDRED
             ),
+            max_hold_minutes=signal.max_hold_minutes or config.max_hold_minutes,
         )
 
     def tighten(level: Decimal) -> None:
@@ -537,6 +559,38 @@ def run_futures_backtest(
                 else position.extreme + position.trail_distance
             )
 
+    def exit_signal(bar: Bar, signal: FuturesSignal) -> None:
+        if signal.action == "close":
+            close(bar.open_time + step, bar.close, "signal")
+        elif (
+            not position.partial_done and position.risk_distance
+            and position.partial_fraction is not None
+        ):
+            partial(bar.open_time + step, bar.close, "partial_signal")
+
+    def two_sided(bar: Bar, value: Any) -> None:
+        items = value if isinstance(value, tuple) else (value,)
+        for item in items:
+            if item.action not in {"open", "close", "partial"}:
+                raise FuturesBacktestRefused("signal_action_invalid", item.action)
+        # Exits apply only to the held side's position.
+        for item in items:
+            if item.action != "open" and position is not None and item.side is position.side:
+                exit_signal(bar, item)
+        opens = {item.side: item for item in items if item.action == "open"}
+        at = (bar.open_time + step).isoformat()
+        if len(opens) > 1:
+            rejections.append({"at": at, "reason": "both_sides_signalled"})
+            return
+        if not opens:
+            return
+        [(wanted, item)] = opens.items()
+        if position is None:
+            open_position(bar, item)
+        elif position.side is not wanted:
+            # Close first; the other side opens on a later candle only.
+            close(bar.open_time + step, bar.close, "opposite_signal")
+
     for bar in trades:
         mark = marks[bar.open_time]
         if position is not None:
@@ -585,12 +639,14 @@ def run_futures_backtest(
         signal = signals.get(bar.open_time)
         if (
             position is not None
-            and config.max_hold_minutes is not None
+            and position.max_hold_minutes is not None
             and bar.open_time + step
-            >= position.opened_at + timedelta(minutes=config.max_hold_minutes)
+            >= position.opened_at + timedelta(minutes=position.max_hold_minutes)
         ):
             close(bar.open_time + step, bar.close, "maximum_holding_time_exit")
-        if signal is not None:
+        if signal is not None and config.both_sides:
+            two_sided(bar, signal)
+        elif signal is not None:
             if signal.action == "close" and position is not None:
                 close(bar.open_time + step, bar.close, "signal")
             elif signal.action == "partial" and position is not None:
@@ -625,7 +681,7 @@ def run_futures_backtest(
         "engine_version": ENGINE_VERSION,
         "symbol": spec.internal_symbol,
         "instrument_id": spec.instrument_id,
-        "direction": side.value,
+        "direction": "both" if config.both_sides else side.value,
         "initial_capital": str(config.initial_capital),
         "final_equity": str(cash),
         "return_pct": str((cash - config.initial_capital) / config.initial_capital * HUNDRED),
@@ -693,7 +749,53 @@ def window_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
         "funding_total": result["funding_total"],
         "liquidations": result["liquidations"],
         "exit_reasons": _exit_reasons(result["closed_trades"]),
+        "by_side": _by_side(result["closed_trades"]),
         "partial_exits": sum(len(row.get("partial_exits") or []) for row in result["closed_trades"]),
+    }
+
+
+def _by_side(closed: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Trades, wins and net PnL per position side (a two-sided strategy is
+    judged per side too, so one side cannot hide the other)."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in closed:
+        item = out.setdefault(str(row.get("side")), {"trades": 0, "wins": 0, "net_pnl_usd": ZERO})
+        net = Decimal(row["net_pnl"])
+        item["trades"] += 1
+        item["wins"] += 1 if net > ZERO else 0
+        item["net_pnl_usd"] += net
+    return {key: {**value, "net_pnl_usd": str(value["net_pnl_usd"])}
+            for key, value in sorted(out.items())}
+
+
+SIDE_CHECK_VERSION = "two-sided-side-check-v1"
+
+
+def side_check(windows: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Owner's rule for two-sided strategies (2026-10-25): every side that
+    traded must be net positive over all windows together, so a good side
+    cannot hide a losing one. None when no window carries per-side figures
+    (a one-sided strategy)."""
+    totals: dict[str, dict[str, Any]] = {}
+    seen = False
+    for window in windows:
+        by_side = (window.get("strategy") or {}).get("by_side")
+        if not isinstance(by_side, Mapping):
+            continue
+        seen = True
+        for name, item in by_side.items():
+            total = totals.setdefault(str(name), {"trades": 0, "net_pnl_usd": ZERO})
+            total["trades"] += int(item.get("trades") or 0)
+            total["net_pnl_usd"] += Decimal(str(item.get("net_pnl_usd") or 0))
+    if not seen:
+        return None
+    failing = sorted(name for name, item in totals.items() if item["net_pnl_usd"] < ZERO)
+    return {
+        "version": SIDE_CHECK_VERSION,
+        "passed": not failing,
+        "failing_sides": failing,
+        "sides": {name: {"trades": item["trades"], "net_pnl_usd": str(item["net_pnl_usd"])}
+                  for name, item in sorted(totals.items())},
     }
 
 

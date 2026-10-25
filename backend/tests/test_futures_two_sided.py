@@ -1,0 +1,197 @@
+"""Two-sided strategies: LONG and SHORT rules in one strategy.
+
+docs/multi-venue-inventory.md, "Strategier med LONG och SHORT (alternativ 2)".
+Owner's decision 2026-10-25: a held position is closed by the other side's
+open signal and the new side opens on a later candle only (never an
+implicit reversal); both sides opening on one candle cancel out; each side
+must be net positive on its own.
+"""
+import asyncio
+from copy import deepcopy
+from decimal import Decimal
+
+import pytest
+
+from app.services.futures_backtest import (
+    FuturesBacktestRefused,
+    FuturesSignal,
+    side_check,
+    window_metrics,
+)
+from app.services.futures_research_validation import (
+    FuturesValidationRefused,
+    futures_strategy_plan,
+    kraken_proxy_contract,
+    load_kraken_proxy_history,
+    validate_futures_candidate,
+)
+from app.services.research_validation_batches import combined_gate
+from tests import test_futures_research_validation as p8c2
+from tests.test_futures_backtest import HOUR, LONG, SHORT, T0, bars, config, run
+from tests.test_futures_short_research_hub import KRAKEN, KrakenCandles
+
+D = Decimal
+
+
+def both(**values):
+    return config(LONG, both_sides=True, **values)
+
+
+def opened(side, **values):
+    return FuturesSignal("open", stop_loss_pct=D("10"), side=side, **values)
+
+
+def test_the_other_side_closes_first_and_opens_only_on_a_later_candle():
+    trade = bars(["50000", "50500", "50000", "49500", "49000"])
+    result = run(cfg=both(), trade=trade, signals={
+        T0: opened(LONG),
+        T0 + HOUR: opened(SHORT),      # closes the LONG, opens nothing
+        T0 + 2 * HOUR: opened(SHORT),  # still valid: opens the SHORT
+        T0 + 3 * HOUR: FuturesSignal("close", side=SHORT),
+    })
+    first, second = result["closed_trades"]
+    assert (first["side"], first["exit_reason"]) == ("LONG", "opposite_signal")
+    assert first["closed_at"] == (T0 + 2 * HOUR).isoformat()
+    assert second["side"] == "SHORT" and second["opened_at"] == (T0 + 3 * HOUR).isoformat()
+    assert second["exit_reason"] == "signal" and result["direction"] == "both"
+    rows = window_metrics(result)["by_side"]
+    assert rows["LONG"]["trades"] == 1 and rows["SHORT"]["trades"] == 1
+
+
+def test_an_exit_only_closes_its_own_side_and_both_opens_cancel():
+    trade = bars(["50000", "50500", "51000", "51000"])
+    result = run(cfg=both(), trade=trade, signals={
+        T0: (opened(LONG), opened(SHORT)),           # both sides: nothing
+        T0 + HOUR: opened(LONG),
+        T0 + 2 * HOUR: FuturesSignal("close", side=SHORT),  # not the held side
+    })
+    assert result["rejections"][0]["reason"] == "both_sides_signalled"
+    [row] = result["closed_trades"]
+    assert row["side"] == "LONG" and row["exit_reason"] == "end_of_data"
+
+
+def test_each_side_keeps_its_own_maximum_hold_and_signals_need_a_side():
+    trade = bars(["50000", "50100", "50200", "50300", "50400"])
+    result = run(cfg=both(), trade=trade, signals={T0: opened(LONG, max_hold_minutes=60)})
+    assert result["closed_trades"][0]["exit_reason"] == "maximum_holding_time_exit"
+    with pytest.raises(FuturesBacktestRefused) as refused:
+        run(cfg=both(), trade=trade, signals={T0: FuturesSignal("open", stop_loss_pct=D("10"))})
+    assert refused.value.reason_code == "signal_side_missing"
+
+
+def test_one_sided_runs_ignore_the_new_fields():
+    plain = run(cfg=config(SHORT), signals={T0: FuturesSignal("open", stop_loss_pct=D("10")),
+                                             T0 + 2 * HOUR: FuturesSignal("close")})
+    assert plain["direction"] == "SHORT" and len(plain["closed_trades"]) == 1
+
+
+# The genome and its plan ---------------------------------------------------------
+
+def two_sided(long=None, short=None):
+    return {
+        "id": "00000000-0000-0000-0000-00000000b0b0", "lineage": "two-sided-test",
+        "strategy_type": "research_rule_spec_v1",
+        "genome": {
+            "strategy_type": "research_rule_spec_v1",
+            "rule_spec": {"version": "research_rule_spec_v1", "direction": "both",
+                          "entry_rules": [], "exit_rules": [], "required_features": []},
+            "two_sided": {"version": "two-sided-v1",
+                          "long": long or p8c2.candidate("long")["genome"],
+                          "short": short or p8c2.candidate("short")["genome"]},
+        },
+    }
+
+
+def test_plan_takes_each_side_from_its_own_genome():
+    plan = futures_strategy_plan(two_sided())
+    assert plan["two_sided"] is True and plan["side"] is None
+    assert set(plan["sides"]) == {LONG, SHORT}
+    assert plan["sides"][SHORT]["side"] is SHORT
+
+
+@pytest.mark.parametrize("change, detail", [
+    (lambda c: c["genome"]["two_sided"].update(version="x"), "version"),
+    (lambda c: c["genome"]["two_sided"].pop("short"), "SHORT missing"),
+    (lambda c: c["genome"]["two_sided"]["short"]["rule_spec"].update(direction="long"),
+     "SHORT direction"),
+])
+def test_an_inconsistent_two_sided_genome_is_refused(change, detail):
+    candidate = deepcopy(two_sided())
+    change(candidate)
+    with pytest.raises(FuturesValidationRefused) as refused:
+        futures_strategy_plan(candidate)
+    assert (refused.value.reason_code, refused.value.detail) == ("two_sided_invalid", detail)
+    unspecified = deepcopy(two_sided())
+    unspecified["genome"].pop("two_sided")
+    with pytest.raises(FuturesValidationRefused) as refused:
+        futures_strategy_plan(unspecified)
+    assert refused.value.reason_code == "direction_not_explicit"
+
+
+def test_sides_must_decide_on_the_same_candles():
+    short = deepcopy(p8c2.candidate("short")["genome"])
+    for rule in short["rule_spec"]["entry_rules"] + short["rule_spec"]["exit_rules"]:
+        rule["timeframe_minutes"] = 60
+    short["research_entry_risk"] = {**short["research_entry_risk"], "atr_timeframe_minutes": 60}
+    with pytest.raises(FuturesValidationRefused) as refused:
+        futures_strategy_plan(two_sided(short=short))
+    assert refused.value.detail == "timeframe mismatch"
+
+
+def test_two_sided_validation_on_kraken_prices_reports_each_side():
+    cfg = p8c2.settings()
+    candidate = two_sided()
+    plan = futures_strategy_plan(candidate)
+    spec, tiers = kraken_proxy_contract(KRAKEN)
+
+    async def go():
+        history = await load_kraken_proxy_history(
+            repository=KrakenCandles(), exchange="kraken", symbol=KRAKEN, plan=plan,
+            start=p8c2.START, end=p8c2.END, min_candles=cfg.quant_min_candles)
+        return await validate_futures_candidate(
+            candidate=candidate, settings=cfg, symbol=KRAKEN, spec=spec, tiers=tiers,
+            history=history, plan=plan, start=p8c2.START, end=p8c2.END,
+            initial_capital=D("100"))
+
+    result = asyncio.run(go())
+    assert result["direction"] == "both"
+    assert set(result["signals"]["by_side"]) == {"LONG", "SHORT"}
+    assert result["side_check"]["version"] == "two-sided-side-check-v1"
+    for window in result["walk_forward"]["windows"]:
+        assert "by_side" in window["strategy"]
+
+
+# The per-side rule ----------------------------------------------------------------
+
+def window(net_long, net_short):
+    return {"strategy": {"by_side": {"LONG": {"trades": 2, "net_pnl_usd": net_long},
+                                     "SHORT": {"trades": 2, "net_pnl_usd": net_short}}}}
+
+
+def test_side_check_fails_when_one_side_loses_overall():
+    assert side_check([{"strategy": {}}]) is None  # one-sided
+    ok = side_check([window("3", "-1"), window("1", "2")])
+    assert ok["passed"] is True and ok["sides"]["SHORT"]["net_pnl_usd"] == "1"
+    bad = side_check([window("5", "-1"), window("5", "-1")])
+    assert bad["passed"] is False and bad["failing_sides"] == ["SHORT"]
+
+
+def test_the_batch_gate_refuses_a_losing_side(monkeypatch):
+    import app.services.research_validation as validation
+
+    rows = [{
+        **window("5", "-1"),
+        "window": {"index": i, "test_start": f"2024-0{i}-01", "test_end": f"2024-0{i}-15"},
+        "benchmarks": {"buy_and_hold": {"return_pct": "0"}, "sma_trend": {"return_pct": "0"}},
+        "regime": {"trend_regime": "range", "realized_bar_volatility_pct": "1"},
+    } for i in range(1, 5)]
+    for row in rows:
+        row["strategy"].update(return_pct="2", trade_count=4, wins=3, losses=1,
+                               max_drawdown_pct="1")
+    monkeypatch.setattr(validation, "challenger_eligibility",
+                        lambda **_: {"eligible": True, "reason": None, "checks": {}})
+    entries = [{"status": "completed", "block": 1, "symbols": ["BTC/USD"],
+                "result": {"windows": {"BTC/USD": rows}}}]
+    gate = combined_gate(entries, settings=p8c2.settings())
+    assert gate["eligible"] is False and gate["reason"] == "side_net_negative"
+    assert "side_net_positive" in gate["failed_checks"]

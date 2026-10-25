@@ -65,6 +65,7 @@ from app.services.futures_backtest import (
     FuturesSignal,
     bars_from_rows,
     run_futures_backtest,
+    side_check,
     window_metrics,
 )
 from app.services.market_data.okx_futures import FuturesInstrumentSpec, PositionTier
@@ -285,6 +286,47 @@ def futures_risk_for_genome(genome: Mapping[str, Any]) -> dict[str, Any] | None:
     return result
 
 
+TWO_SIDED_VERSION = "two-sided-v1"
+
+
+def _two_sided_plan(candidate: Mapping[str, Any], genome: Mapping[str, Any]) -> dict[str, Any]:
+    """Owner's decision 2026-10-25 ("alternativ 2"): one strategy with a full
+    LONG genome and a full SHORT genome under ``two_sided``; each side keeps
+    its own rules, stop, exits and maximum hold. Both sides must decide on
+    the same base candles."""
+    spec = genome.get("two_sided")
+    if not isinstance(spec, dict) or spec.get("version") != TWO_SIDED_VERSION:
+        raise FuturesValidationRefused("two_sided_invalid", "version")
+    sides: dict[PositionSide, dict[str, Any]] = {}
+    for side in (PositionSide.LONG, PositionSide.SHORT):
+        sub = spec.get(side.value.lower())
+        if not isinstance(sub, dict):
+            raise FuturesValidationRefused("two_sided_invalid", f"{side.value} missing")
+        plan = futures_strategy_plan({"id": candidate.get("id"),
+                                      "strategy_type": "research_rule_spec_v1", "genome": sub})
+        if plan["side"] is not side:
+            raise FuturesValidationRefused("two_sided_invalid", f"{side.value} direction")
+        sides[side] = plan
+    long, short = sides[PositionSide.LONG], sides[PositionSide.SHORT]
+    if (long["base_interval"], long["evaluation_interval"]) != (
+        short["base_interval"], short["evaluation_interval"]
+    ):
+        raise FuturesValidationRefused("two_sided_invalid", "timeframe mismatch")
+    return {
+        "genome": genome,
+        "side": None,
+        "two_sided": True,
+        "sides": sides,
+        "entry_risk_plan": None,
+        "futures_risk": None,
+        "max_hold_minutes": None,
+        "timeframes": sorted(set(long["timeframes"]) | set(short["timeframes"])),
+        "base_interval": long["base_interval"],
+        "evaluation_interval": long["evaluation_interval"],
+        "history_candles": max(long["history_candles"], short["history_candles"]),
+    }
+
+
 def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
     """What a futures validation of this candidate runs, or a refusal."""
     genome = candidate.get("genome") or {}
@@ -293,6 +335,8 @@ def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
     ):
         raise FuturesValidationRefused("strategy_type_not_supported")
     direction = str(genome["rule_spec"].get("direction") or "").strip().lower()
+    if direction == "both" and "two_sided" in genome:
+        return _two_sided_plan(candidate, genome)
     if direction not in {"long", "short"}:
         # Owner's decision: SHORT only when the strategy says so.
         raise FuturesValidationRefused("direction_not_explicit", direction or "missing")
@@ -363,6 +407,9 @@ def futures_signals(
     min_candles: int,
 ) -> tuple[dict[datetime, FuturesSignal], dict[str, int]]:
     """Open/close signals keyed by the base candle they are decided on."""
+    if plan.get("two_sided"):
+        return _two_sided_signals(plan=plan, candle_sets=candle_sets, symbol=symbol,
+                                  start=start, end=end, min_candles=min_candles)
     prepared = prepare_multitimeframe_backtest(
         candle_sets=candle_sets,
         symbol=symbol,
@@ -429,6 +476,27 @@ def futures_signals(
     return signals, counts
 
 
+def _two_sided_signals(**kwargs: Any) -> tuple[dict[datetime, Any], dict[str, Any]]:
+    """Each side's signals from its own genome, tagged with the side and its
+    maximum hold; a candle with signals of both sides carries a tuple (the
+    engine closes before it opens, never both on one candle)."""
+    plan = kwargs.pop("plan")
+    merged: dict[datetime, list[FuturesSignal]] = {}
+    counts: dict[str, Any] = {"entries": 0, "exits": 0, "entry_risk_rejections": 0,
+                              "by_side": {}}
+    for side, sub in plan["sides"].items():
+        signals, side_counts = futures_signals(plan=sub, **kwargs)
+        counts["by_side"][side.value] = side_counts
+        for key in ("entries", "exits", "entry_risk_rejections"):
+            counts[key] += side_counts[key]
+        for at, signal in signals.items():
+            merged.setdefault(at, []).append(
+                replace(signal, side=side, max_hold_minutes=sub["max_hold_minutes"])
+            )
+    return {at: items[0] if len(items) == 1 else tuple(items)
+            for at, items in merged.items()}, counts
+
+
 def _base_snapshot(snapshots: Mapping[Any, Any], interval: int) -> Mapping[str, Any]:
     return snapshots.get(interval) or snapshots.get(str(interval)) or {}
 
@@ -488,18 +556,26 @@ def _futures_risk_signal(
 
 
 def benchmark_signals(
-    bars: Sequence[Bar], *, side: PositionSide, start: datetime, lookback: int
+    bars: Sequence[Bar], *, side: PositionSide | None, start: datetime, lookback: int
 ) -> dict[str, dict[datetime, FuturesSignal]]:
     """Hold from the first test candle, and the SMA trend on the same side
-    (prior closes only)."""
+    (prior closes only). A two-sided strategy (``side`` None) is compared
+    with buy-and-hold and the two-sided SMA trend (LONG above, SHORT below)."""
     test = [bar for bar in bars if bar.open_time >= start]
-    hold = {test[0].open_time: FuturesSignal("open")} if test else {}
+    two_sided = side is None
+    hold_side = PositionSide.LONG if two_sided else None
+    hold = {test[0].open_time: FuturesSignal("open", side=hold_side)} if test else {}
     trend: dict[datetime, FuturesSignal] = {}
     closes = [bar.close for bar in bars]
     for index, bar in enumerate(bars):
         if bar.open_time < start or index < lookback:
             continue
         sma = sum(closes[index - lookback:index], ZERO) / Decimal(lookback)
+        if two_sided:
+            if bar.close != sma:
+                trend[bar.open_time] = FuturesSignal(
+                    "open", side=PositionSide.LONG if bar.close > sma else PositionSide.SHORT)
+            continue
         wanted = bar.close > sma if side is PositionSide.LONG else bar.close < sma
         trend[bar.open_time] = FuturesSignal("open" if wanted else "close")
     return {"buy_and_hold": hold, "sma_trend": trend}
@@ -530,7 +606,7 @@ def futures_checkpoint_fingerprint(
     candidate: Mapping[str, Any],
     settings: Any,
     symbol: str,
-    side: PositionSide,
+    side: PositionSide | None,
     leverage: Decimal,
     start: datetime,
     end: datetime,
@@ -543,7 +619,7 @@ def futures_checkpoint_fingerprint(
     ).hexdigest()[:16]
     version = (
         f"{FUTURES_VALIDATION_VERSION}|{ENGINE_VERSION}|{symbol}|"
-        f"{side.value}|lev={leverage}|cap={initial_capital}|{start.isoformat()}|"
+        f"{'both' if side is None else side.value}|lev={leverage}|cap={initial_capital}|{start.isoformat()}|"
         f"{end.isoformat()}|terms={terms}"
     )
     return validation_checkpoint_fingerprint(
@@ -699,9 +775,12 @@ async def validate_futures_candidate(
     step = timedelta(minutes=base)
     proxy = bool(history.get("kraken_proxy"))
     market = KRAKEN_PROXY_MARKET if proxy else MARKET
+    two_sided = bool(plan.get("two_sided"))
+    direction = "both" if two_sided else side.value
     config = FuturesBacktestConfig.from_settings(
         settings,
-        direction=side,
+        # A two-sided run takes each position's side from its signal.
+        direction=PositionSide.LONG if two_sided else side,
         initial_capital=initial_capital,
         interval_minutes=base,
         funding_interval_minutes=history["funding_interval_minutes"],
@@ -710,6 +789,8 @@ async def validate_futures_candidate(
         funding_model=history.get("funding_model", FUNDING_PUBLISHED),
         history_gaps="carry" if proxy else "refuse",
     )
+    if two_sided:
+        config = replace(config, both_sides=True)
     benchmark_config = replace(config, require_stop_loss=False, max_hold_minutes=None)
     contract = contract_snapshot(spec, tiers)
     candidate_id = UUID(str(candidate["id"]))
@@ -772,7 +853,7 @@ async def validate_futures_candidate(
         result = {
             "window": window.as_dict(),
             "market": market,
-            "direction": side.value,
+            "direction": direction,
             "strategy": window_metrics(strategy),
             "benchmarks": {
                 "buy_and_hold": window_metrics(hold),
@@ -800,7 +881,7 @@ async def validate_futures_candidate(
         "candidate_id": str(candidate_id),
         "market": market,
         "symbol": symbol,
-        "direction": side.value,
+        "direction": direction,
         "leverage": str(leverage),
         # Window capital per test window; contracts are whole lots, so too
         # little capital shows as size_below_minimum rejections.
@@ -823,6 +904,8 @@ async def validate_futures_candidate(
         "challenger_eligibility": challenger_eligibility(
             per_symbol={symbol: {"walk_forward": summary}}, settings=settings,
         ),
+        # Two-sided strategies: each side must be net positive on its own.
+        "side_check": side_check(results) if two_sided else None,
         # P8a: a futures version never becomes Champion automatically.
         "promotion": "futures_champion_requires_owner_decision",
         "checkpoint_fingerprint": fingerprint,
