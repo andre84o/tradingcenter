@@ -646,7 +646,7 @@ def test_full_validation_is_offered_when_btc_and_eth_passed(trend_v3) -> None:
     assert one["full_validation_refusals"] == ["eth_usd_insufficient_trades"]
     queued = promotion(both, [{"id": "fv", "kind": "candidate_validation",
                                "candidate_id": str(CANDIDATE_ID), "status": "running"}])
-    assert queued["full_validation_entry"] == {"id": "fv", "status": "running"}
+    assert queued["full_validation_entry"] == {"id": "fv", "status": "running", "run_now_requested_at": None}
     assert queued["full_validation_offered"] is False
 
 

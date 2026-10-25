@@ -56,7 +56,8 @@ import {
   type LabRun,
   type LabStrategy,
 } from "./strategy-lab-model";
-import { TEST_FINISHED_EVENT, openInResearchHub } from "./research-hub-model";
+import { TEST_FINISHED_EVENT, jobRunNow, openInResearchHub, runNowPath } from "./research-hub-model";
+import { RunNowControl } from "./research-hub-run-now";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
 import { DeleteControl } from "./delete-control";
@@ -1309,6 +1310,10 @@ function ChallengerPath({
   const [message, setMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<ChallengerPreview | null>(null);
   const [motivation, setMotivation] = useState("");
+  // "Kör nu" for the queued full validation, right here: its Research Hub
+  // card is an older-style card far down the list, hard to find on a phone.
+  const [runNowSent, setRunNowSent] = useState<string | null>(null);
+  const [runNowSending, setRunNowSending] = useState(false);
   if (step === "none" || s.candidate_id === null) return null;
   const id = s.candidate_id;
 
@@ -1338,6 +1343,41 @@ function ChallengerPath({
           })}
         </p>
       )}
+      {step === "queued" && s.promotion?.full_validation_entry && (() => {
+        const entry = s.promotion.full_validation_entry;
+        const view = jobRunNow(
+          {
+            id: entry.id,
+            status: entry.status,
+            can_run_now: entry.status === "pending",
+            run_now_requested_at: entry.run_now_requested_at ?? null,
+            current_step: null,
+          },
+          new Set(runNowSent ? [runNowSent] : []),
+        );
+        return (
+          <div className="-mx-3 mt-2 -mb-3">
+            <RunNowControl
+              view={view}
+              sending={runNowSending}
+              disabled={busy}
+              onRunNow={async () => {
+                setRunNowSending(true);
+                setMessage(null);
+                try {
+                  await labPost(`${apiUrl}${runNowPath(entry.id)}`, await getToken());
+                  setRunNowSent(entry.id);
+                  onChanged();
+                } catch (err) {
+                  setMessage(fill(cp.error, { error: err instanceof Error ? err.message : String(err) }));
+                } finally {
+                  setRunNowSending(false);
+                }
+              }}
+            />
+          </div>
+        );
+      })()}
       {step === "offered" && (
         <button
           type="button"

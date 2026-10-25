@@ -546,3 +546,15 @@ test("failedChain: an older card whose latest step was rejected or failed", () =
   assert.equal(failedChain(chain("rejected", true)), false);
   assert.equal(archiveChainPath("trend-following-btc-usd-s0"), "/v1/research/queue/trend-following-btc-usd-s0/archive");
 });
+
+
+test("variantSymbol: 'Testa på <symbol>' posts only the symbol to the batch", async () => {
+  const { variantSymbolPath, variantSymbolRequest } = await import("./research-hub-model.ts");
+  assert.equal(
+    variantSymbolPath("multi-factor-trend-a-4h-trail-btc-usd-g1-2"),
+    "/v1/research/queue/batches/multi-factor-trend-a-4h-trail-btc-usd-g1-2/test-on-symbol",
+  );
+  const init = variantSymbolRequest("ETH/USD", "tok");
+  assert.equal(init.method, "POST");
+  assert.deepEqual(JSON.parse(String(init.body)), { symbol: "ETH/USD" });
+});

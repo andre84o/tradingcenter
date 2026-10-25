@@ -123,6 +123,13 @@ class ResearchQueueAddRequest(BaseModel):
     symbol: str | None = Field(default=None, min_length=3, max_length=20)
 
 
+class ResearchQueueVariantSymbolRequest(BaseModel):
+    """Research Hub "Testa på <symbol>": queue an approved variant's batch
+    on another standard symbol (``add_variant_symbol_test``)."""
+
+    symbol: str = Field(min_length=3, max_length=20)
+
+
 class ResearchHubCardRequest(BaseModel):
     """Research Hub: add one existing research experiment as a card."""
 

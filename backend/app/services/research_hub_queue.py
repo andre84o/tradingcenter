@@ -881,6 +881,138 @@ def queue_approved_rerun(
     return queue.update(mutate)
 
 
+# An approved variant (generation 1+) on the other standard symbols
+# (operator decision 2026-10-25): the same frozen version, so the same
+# derived candidate (its id comes from the base candidate and the overrides,
+# never the symbol), can then pass on BTC/USD and ETH/USD and reach "Kör full
+# validering". It runs on the development blocks only (generation 1+ never
+# touches the holdout) as a child of that symbol's original (generation 0)
+# test, with the source batch's generation so both symbols' batches are the
+# candidate's newest generation together.
+VARIANT_SYMBOL_ADDED_BY = "research-hub-variant-symbol"
+
+
+# Refusal codes of "Testa på <symbol>" (the Research Hub translates them).
+VARIANT_SYMBOL_REFUSALS = {
+    "not_a_variant": "only an approved variant (generation 1+) can be tested on another symbol",
+    "archived": "the variant's batch is archived",
+    "not_a_standard_symbol": "{symbol} is not a standard test symbol of this strategy",
+    "same_symbol": "the variant already runs on {symbol}",
+    "already_tested": "this version is already tested on {symbol}",
+    "original_not_tested": "test the original strategy on {symbol} first (Starta test)",
+    "busy": "another test of the strategy on {symbol} is still waiting or running",
+}
+
+
+def variant_symbol_refusal(
+    payload: dict[str, Any],
+    source: dict[str, Any],
+    symbol: str,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """(refusal code, parent block entry): why ``source``'s version cannot
+    be queued on ``symbol`` (None when it can; ``VARIANT_SYMBOL_REFUSALS``),
+    and the original test on ``symbol`` it would be queued under."""
+    from app.services.research_validation_batches import ACTIVE
+
+    overrides = dict(source.get("parameter_overrides") or {})
+    if not is_batch_entry(source) or int(source.get("generation") or 0) < 1 or not overrides:
+        return "not_a_variant", None
+    batch = [e for e in payload.get("entries") or [] if e.get("batch_id") == source.get("batch_id")]
+    if any(e.get("archived_at") for e in batch):
+        return "archived", None
+    profile = get_profile(source["profile"], batch_profile(source))
+    if symbol not in standard_test_symbols(profile):
+        return "not_a_standard_symbol", None
+    if [symbol] == list(source.get("symbols") or []):
+        return "same_symbol", None
+    same_profile = [
+        e for e in payload.get("entries") or []
+        if is_batch_entry(e) and e.get("profile") == source.get("profile")
+        and e.get("symbols") == [symbol]
+    ]
+    if any(
+        (e.get("parameter_overrides") or {}) == overrides and e.get("status") in _ACTIVE_STATUSES
+        for e in same_profile
+    ):
+        return "already_tested", None
+    originals = [
+        e for e in same_profile
+        if int(e.get("generation") or 0) == 0 and not e.get("parameter_overrides")
+        and e.get("status") in _ACTIVE_STATUSES and not e.get("archived_at")
+    ]
+    if not originals:
+        return "original_not_tested", None
+    parent = originals[-1]
+    active = {
+        e.get("batch_id") for e in payload.get("entries") or []
+        if is_batch_entry(e) and e.get("lineage_root") == parent.get("lineage_root")
+        and e.get("status") in ACTIVE
+    }
+    if len(active) >= MAX_ACTIVE_BATCHES_PER_LINEAGE:
+        return "busy", None
+    return None, parent
+
+
+def variant_symbols(payload: dict[str, Any], source: dict[str, Any]) -> list[dict[str, Any]]:
+    """For the Research Hub: each other standard symbol of an approved
+    variant's profile, and its refusal code (None = it can be queued)."""
+    if not is_batch_entry(source) or int(source.get("generation") or 0) < 1:
+        return []
+    try:
+        profile = get_profile(source["profile"], batch_profile(source))
+    except ResearchProfileError:
+        return []
+    out = []
+    for symbol in standard_test_symbols(profile):
+        if [symbol] == list(source.get("symbols") or []):
+            continue
+        code, _ = variant_symbol_refusal(payload, source, symbol)
+        out.append({"symbol": symbol, "refusal": code})
+    return out
+
+
+def add_variant_symbol_test(queue: Queue, *, batch_id: str, symbol: str) -> dict[str, Any]:
+    """Queue an approved variant's batch on another standard symbol (the
+    robot runs it). Refusals are conflicts; nothing runs here."""
+
+    def mutate(payload: dict[str, Any]) -> dict[str, Any]:
+        blocks = [
+            e for e in payload.get("entries") or []
+            if is_batch_entry(e) and e.get("batch_id") == batch_id
+        ]
+        if not blocks:
+            raise HubQueueConflict(f"batch {batch_id} is not in the queue")
+        source = sorted(blocks, key=lambda e: int(e.get("block") or 0))[0]
+        code, parent = variant_symbol_refusal(payload, source, symbol)
+        if code is not None or parent is None:
+            raise HubQueueConflict(
+                VARIANT_SYMBOL_REFUSALS.get(code or "", "cannot queue this variant").format(symbol=symbol)
+            )
+        entries = validation_batch_entries(
+            source["profile"],
+            symbol=symbol,
+            existing_ids={e["id"] for e in payload["entries"]},
+            generation=int(source.get("generation") or 0),
+            parameter_overrides=dict(source.get("parameter_overrides") or {}),
+            parent_batch=parent,
+            lab_profiles=batch_profile(source),
+        )
+        added = now_iso()
+        for entry in entries:
+            entry["added_at"] = added
+            entry["added_by"] = VARIANT_SYMBOL_ADDED_BY
+            # Provenance: which tested variant (and its approved proposal)
+            # this batch repeats on another symbol. Not ``proposal_id``,
+            # which marks the batch an approval itself queued.
+            entry["variant_of_batch_id"] = source["batch_id"]
+            if source.get("proposal_id"):
+                entry["variant_of_proposal_id"] = str(source["proposal_id"])
+        payload["entries"].extend(entries)
+        return {**entries[0], "batch_entry_ids": [e["id"] for e in entries]}
+
+    return queue.update(mutate)
+
+
 def _batch_proposal(row: dict[str, Any], *, can_queue: str | None) -> dict[str, Any]:
     def text(value: Any) -> str | None:
         return None if value is None else format(Decimal(str(value)).normalize(), "f")
@@ -958,6 +1090,9 @@ def queue_batches(
         out.append({
             **summary,
             "parent_comparison": comparison,
+            # An approved variant's other standard symbols ("Testa på …").
+            "variant_symbols": variant_symbols(payload, entries[0]),
+            "variant_of_batch_id": entries[0].get("variant_of_batch_id"),
             "lineage": {
                 "root": root,
                 "generations": generation_history(all_summaries, root),
@@ -980,6 +1115,7 @@ __all__ = [
     "ResearchProfileError",
     "add_next_step",
     "add_profile_test",
+    "add_variant_symbol_test",
     "append_generation",
     "batch_of",
     "check_generation_possible",
@@ -992,6 +1128,8 @@ __all__ = [
     "queue_approved_rerun",
     "queue_jobs",
     "remove_job",
+    "variant_symbol_refusal",
+    "variant_symbols",
     "request_run_now",
     "reset_job",
 ]

@@ -51,6 +51,7 @@ from app.domain.research import (
     ResearchExplainRequest,
     ResearchHubCardRequest,
     ResearchQueueAddRequest,
+    ResearchQueueVariantSymbolRequest,
     ChallengerPromotionRequest,
     StrategyLabRejectRequest,
     ResearchExperimentStatus,
@@ -115,6 +116,7 @@ from app.services.research_hub_queue import (
     add_next_step,
     add_profile_test,
     add_profile_tests,
+    add_variant_symbol_test,
     batch_of,
     check_rerun_possible,
     delete_test as delete_hub_test_entry,
@@ -3464,6 +3466,33 @@ async def research_queue_add(request: ResearchQueueAddRequest):
         "missing_symbols": result["missing_symbols"],
         "queued_by": "next research orchestrator run (nightly)",
     }
+
+
+@protected_api.post("/research/queue/batches/{batch_id}/test-on-symbol")
+async def research_queue_variant_symbol(
+    batch_id: str,
+    request: ResearchQueueVariantSymbolRequest,
+    user=Depends(require_authenticated_user),
+):
+    """Research Hub "Testa på <symbol>": queue an approved variant
+    (generation 1+) on another standard symbol, as a child of that symbol's
+    original test, on the development blocks only, so the same derived
+    candidate can pass on BTC/USD and ETH/USD. Only queue entries are
+    written; the Test-Robot runs them. 409 with the reason when it is not
+    possible (not a variant, already tested there, the original not tested
+    there yet, or another test of it waits or runs)."""
+    settings = get_settings()
+    try:
+        entry = add_variant_symbol_test(
+            _research_queue(settings), batch_id=batch_id, symbol=request.symbol
+        )
+    except HubQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ResearchProfileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (QueueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Research queue unavailable") from exc
+    return {"entry": entry, "queued_by": "next research orchestrator run (nightly)"}
 
 
 @protected_api.post("/research/queue/lineages/{lineage_root}/archive")

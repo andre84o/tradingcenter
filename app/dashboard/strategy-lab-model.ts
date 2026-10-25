@@ -290,7 +290,7 @@ export function hubLink(s: Pick<LabStrategy, "research_hub">): HubLink {
 export type LabPromotion = {
   full_validation_offered: boolean;
   full_validation_refusals: string[];
-  full_validation_entry: { id: string; status: string } | null;
+  full_validation_entry: { id: string; status: string; run_now_requested_at?: string | null } | null;
 };
 
 export type ChallengerPreview = {
