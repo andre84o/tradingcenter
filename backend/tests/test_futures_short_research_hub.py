@@ -236,3 +236,14 @@ def test_unknown_spec_is_refused():
     with pytest.raises(runner.FuturesShortStrategyMissing):
         runner.load_candidates("v9-4h")
     assert runner.build_candidates("breakout-trend-candidates-v2") == []
+
+
+def test_hub_cards_carry_the_direction():
+    from app.services.research_test_profiles import validation_batch_entries
+    from app.services.research_validation_batches import batch_summary
+
+    short = validation_batch_entries("futures-short-bearish-trend-4h", symbol="BTC/USD",
+                                     existing_ids=set())
+    long = validation_batch_entries("mean-reversion", symbol="BTC/USD", existing_ids=set())
+    assert batch_summary(short)["direction"] == "short"
+    assert batch_summary(long)["direction"] == "long"

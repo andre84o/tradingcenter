@@ -690,6 +690,9 @@ export type HubBatch = {
   parent_batch_id: string | null;
   profile: string;
   profile_label?: string | null;
+  /** "short": the owner's SHORT strategies on Kraken prices with OKX futures
+   *  costs (funding not modelled); absent on older APIs (= long). */
+  direction?: "long" | "short" | string;
   strategy_full_name?: string | null;
   /** The candidate's status (strategy_candidates.status): validated,
    *  challenger, … ; absent on older APIs. */
@@ -897,4 +900,9 @@ export const unarchiveChainPath = (entryId: string) => `/v1/research/queue/${enc
 /** An older card (a chain of step jobs) whose latest step was rejected or failed. */
 export function failedChain(chain: { latest: Pick<HubJob, "archived" | "status"> }): boolean {
   return !chain.latest.archived && (chain.latest.status === "rejected" || chain.latest.status === "failed");
+}
+
+/** A SHORT simulation card (Kraken prices, OKX futures costs). */
+export function isShortBatch(batch: Pick<HubBatch, "direction">): boolean {
+  return batch.direction === "short";
 }

@@ -1035,7 +1035,7 @@ Official fee source: OKX Europe, “Important Notice — Upcoming Spot Fee Adjus
 | Setting | Code default (`backend/app/config.py`) | Production | Used for |
 | --- | --- | --- | --- |
 | `PAPER_FEE_BPS` | 40 | Whatever `/etc/tradingcenter/.env` sets; **10** (inventory #90, 2026-10-24 23:24Z; also 10 in the 2026-10-22 inventory) | Kraken Spot PAPER fills, and Kraken Spot research backtests through `app/services/backtest_fees.py` unless `RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES` |
-| `RESEARCH_BACKTEST_FEE_MARKET` | `kraken:SPOT` | not set yet (owner's decision 2026-10-25: `okx:FUTURES`) | Fee of research on Kraken history: `kraken:SPOT` = `PAPER_FEE_BPS`, `okx:FUTURES` = `PAPER_FUTURES_TAKER_FEE_RATE` (refuses while unset), LONG and SHORT; part of the checkpoint identity |
+| `RESEARCH_BACKTEST_FEE_MARKET` | `kraken:SPOT` | `okx:FUTURES` since 2026-10-25 15:44:48Z (owner's decision; research, research-runner, research-review and API restarted and verified at 5 bps) | Fee of research on Kraken history: `kraken:SPOT` = `PAPER_FEE_BPS`, `okx:FUTURES` = `PAPER_FUTURES_TAKER_FEE_RATE` (refuses while unset), LONG and SHORT; part of the checkpoint identity |
 | `PAPER_SLIPPAGE_BPS` | 5 | 5 (inventories 2026-10-22 and #90, 2026-10-24) | PAPER fill slippage |
 | `OKX_SHADOW_MAKER_FEE_BPS` / `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` | 10 / 20 / 5 | not separately recorded | Frozen shadow profile `okx-eea-spot-regular-2026-09-25-v1` (`OKX_SHADOW_PROFILE_VERSION`); observation evidence only |
 | `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (P8b) | unset | unset (inventory #90) | OKX SPOT research backtests; unset means an OKX SPOT backtest is refused |

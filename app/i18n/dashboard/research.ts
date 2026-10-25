@@ -349,6 +349,9 @@ export const research = {
       holdoutSkipped:
         "Holdout körs inte: samma strategikedja har redan tittat på holdout-perioden en gång.",
       holdoutRuns: "Holdout-exponering i linjen: {n} körning(ar)",
+      shortBadge: "SHORT",
+      shortNote:
+        "SHORT-simulering på Kraken-priser med OKX:s futures-kostnader. Funding är inte modellerad, och Krakens luckor spelas över utan att något fylls i. Jämförelserna är på samma sida: sell-and-hold i stället för buy-and-hold, och SMA-trend nedåt. Resultatet är aldrig OKX-bevis; en strategi som klarar kraven bekräftas på OKX-data med funding innan något går vidare.",
       variants: "{n} testade varianter på samma block (för kontroll av selection bias)",
       parentTitle: "Jämfört med föräldern (generation {n})",
       comparison: {
@@ -596,6 +599,9 @@ export const research = {
       holdoutSkipped:
         "The holdout does not run: the same strategy chain already looked at the holdout period once.",
       holdoutRuns: "Holdout exposure in this lineage: {n} run(s)",
+      shortBadge: "SHORT",
+      shortNote:
+        "SHORT simulation on Kraken prices with OKX futures costs. Funding is not modelled, and Kraken's gaps are replayed over without filling anything. The benchmarks are on the same side: sell-and-hold instead of buy-and-hold, and the SMA trend downwards. The result is never OKX evidence; a strategy that passes is confirmed on OKX data with funding before anything goes further.",
       variants: "{n} variants tested on the same blocks (for a selection-bias check)",
       parentTitle: "Compared with the parent (generation {n})",
       comparison: {

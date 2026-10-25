@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  isShortBatch,
   HUB_PROFILES_PATH,
   HUB_QUEUE_PATH,
   STRATEGY_LAB_BUILT_EVENT,
@@ -589,4 +590,10 @@ test("validated strategies: no full-validation button, their cards in their own 
   assert.deepEqual(visibleCards(cards, "active").map((c) => c.root), ["plain"]);
   assert.deepEqual(visibleCards(cards, "validated").map((c) => c.root), ["variant", "valid"]);
   assert.deepEqual(visibleCards(cards, "archived").map((c) => c.root), ["old"]);
+});
+
+test("a SHORT card is marked only when the API says so (older APIs are long)", () => {
+  assert.equal(isShortBatch({ direction: "short" }), true);
+  assert.equal(isShortBatch({ direction: "long" }), false);
+  assert.equal(isShortBatch({}), false);
 });
