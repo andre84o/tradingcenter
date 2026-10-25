@@ -19,8 +19,8 @@ in `docs/multi-venue-inventory.md`):
   activation event `ACTIVATED` 2026-10-22, 2 genome versions;
   `validation_runs`: one `failed` (the single validation of G1 failed and was
   not re-run). G0 stays active; no generation has been activated since.
-- the colony, learning and research-runner workers run release `4ed60348`
-  (since 2026-10-25, P10; before that `c5e6802f`).
+- the colony, learning and research-runner workers run release `f75a2cc7`
+  (since 2026-10-25 ~13:04Z; before that `4ed60348` and `c5e6802f`).
 
 Historical: production record 2026-10-22 (release `dd6b6f1`):
 

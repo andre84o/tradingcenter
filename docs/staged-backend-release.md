@@ -8,16 +8,16 @@ with its own `.venv`. Nothing runs from `/opt/tradingcenter/app` any more;
 that checkout stays on `main` with a clean tree and is the staging source
 and the place `git pull` lands, not the running code. The futures worker's
 unit (P10) gets its first release pin from
-`deploy/setup-futures-paper-worker.sh`; it was installed and pinned to
-`4ed60348` on 2026-10-25 but is not enabled or started
+`deploy/setup-futures-paper-worker.sh`; it was installed on 2026-10-25,
+is pinned to `f75a2cc7` and is not enabled or started
 (`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
-Current state (2026-10-25): all active workers, the worker watchdog and the
-Test-Robot units (research-orchestrator, research-orchestrator-now,
-strategy-lab-discovery) run `4ed60348` (P10); the futures worker's unit is
-pinned to it but not started. The API runs `5a8598bc` (stored futures
-validations, Deploy VPS `deploy-api` run #96, 12:48Z); the workers stay on
-`4ed60348` on purpose because no worker code changed.
+Current state (2026-10-25, PR #469): the API (Deploy VPS `deploy-api`
+run #97), all active workers, the Test-Robot units (research-orchestrator,
+research-orchestrator-now, strategy-lab-discovery), the knowledge
+maintenance services and the futures worker's unit (pinned, not started)
+run `f75a2cc7`; the worker watchdog runs `4ed60348` until the owner moves
+it.
 Earlier that day the workers and watchdog ran `c5e6802f`, the Test-Robot
 `445395f7` and the API `d4113848`. Each release was staged under `/opt/tradingcenter/releases`
 and locked (root-owned, not writable by `andre`, with the operator's

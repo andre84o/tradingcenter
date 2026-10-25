@@ -307,20 +307,20 @@ Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
 
 ### Aktuellt läge (verifierat 2026-10-25, rapporterat av VPS-sessionen och bekräftat med `inventory` run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`))
 
-- Sedan 2026-10-25 ca 11:13–11:22Z (P10, rapporterat av VPS-sessionen, inte
-  inventeringsbekräftat än) kör API:t (`deploy-api` körning #93, rollback
-  `d4113848`), alla aktiva workers (colony, intelligence, learning,
+- Sedan 2026-10-25 ca 13:01–13:13Z (PR #469, rapporterat av VPS-sessionen,
+  inte inventeringsbekräftat än) kör API:t (`deploy-api` körning #97,
+  rollback `5a8598bc`), alla aktiva workers (colony, intelligence, learning,
   market-data, market-intel, okx-venue-observer, paper-shadow, quant,
   realtime-execution, research, research-review, research-runner),
-  worker-watchdogen och Test-Robot-enheterna `4ed60348` med fästa drop-ins.
-- Futures-workerns enhet är installerad och fäst på `4ed60348` men inte
+  Test-Robot-enheterna och knowledge-daily/-weekly `f75a2cc7` med fästa
+  drop-ins; worker-watchdogen kör `4ed60348` tills ägaren flyttar den.
+- Futures-workerns enhet är installerad och fäst på `f75a2cc7` men inte
   aktiverad eller startad.
 - Vid inventory #90 körde workers och watchdog `c5e6802f`, API:t och
   Test-Robot `445395f7` med `api-verified` = `445395f7`.
-- `tradingcenter-knowledge-daily` och `-weekly` är inte fästa vid en release
-  (kör från app-checkouten) och daily föll 2026-10-25; rättning och
-  `deploy/setup-knowledge-maintenance.sh` finns i repot, öppet tills
-  driftsatt (`docs/multi-venue-inventory.md`, avvikelse 4).
+- `tradingcenter-knowledge-daily` och `-weekly` är sedan 2026-10-25 fästa
+  på `f75a2cc7`; daily-felet samma natt är rättat och en manuell körning
+  gick igenom (`docs/multi-venue-inventory.md`, avvikelse 4).
 - Flaggor enligt inventeringen: `OKX_VENUE_OBSERVER_ENABLED=true`
   (BTC-USDT, ETH-USDT), `PAPER_FEE_BPS=10`, `PAPER_SLIPPAGE_BPS=5`,
   `PAPER_VENUE_SHADOW_ENABLED=true`, `LIVE_TRADING_ENABLED=false`.
@@ -1162,9 +1162,9 @@ Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
 | Område | Aktuellt läge | Källa |
 | --- | --- | --- |
 | Migrationer | 106–113 körda (113 2026-10-25 12:47Z via `migrate`, ledgern 35 rader; inte inventeringsbekräftad än); vid inventory #90 ledgern 34 rader, alla `applied`, checksumma = filen, senaste 112 (108–112 körda 2026-10-24, i UTC 14:17:10Z–20:51:10Z, alla med `--apply-explicit … --acknowledge-legacy-ledger`); 69 historiska manifestfiler oregistrerade (avsiktligt) | Inventory #90 |
-| Releaser | API på `5a8598bc` sedan 2026-10-25 12:48Z (`deploy-api`, rollback `4ed60348`); workers, watchdog och Test-Robot på `4ed60348` sedan ca 11:13–11:22Z (P10; vid inventory #90 workers och watchdog `c5e6802f`, API och Test-Robot `445395f7`); knowledge-daily/-weekly ofästa (känd avvikelse, öppen) | VPS-sessionen (`WORKER_RELEASE_VERIFIED`, `API_RELEASE_VERIFIED`), inventory #90 |
+| Releaser | API, alla workers, Test-Robot och knowledge-daily/-weekly på `f75a2cc7` sedan 2026-10-25 ca 13:01–13:13Z (PR #469); worker-watchdog på `4ed60348` tills ägaren flyttar den; futures-workerns enhet fäst på `f75a2cc7`, inte startad (vid inventory #90 workers och watchdog `c5e6802f`, API och Test-Robot `445395f7`) | VPS-sessionen (`WORKER_RELEASE_VERIFIED`, `API_RELEASE_VERIFIED`), inventory #90 |
 | `api-verified` | Vid inventory #90 `445395f7`, `api_verified_matches_running=yes`, rollback `c73a93a3`; avvikelsen från 2026-10-22 är bekräftat löst. Senare `deploy-api`-körningar satte pekaren till `abcd9806`, `d4113848` och `4ed60348` (inte inventeringsbekräftat än) | Inventory #90, `API_RELEASE_VERIFIED` |
-| Futures-worker | Enheten installerad och fäst på `4ed60348` 2026-10-25 (`disabled`, `inactive`); inte startad, `PAPER_FUTURES_WORKER_ENABLED` osatt | VPS-sessionen, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
+| Futures-worker | Enheten installerad 2026-10-25, fäst på `f75a2cc7` (`disabled`, `inactive`); inte startad, `PAPER_FUTURES_WORKER_ENABLED` osatt | VPS-sessionen, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
 | Futures-flaggor och behörigheter | `PAPER_FUTURES_EXECUTION_ENABLED` och `OKX_FUTURES_*` osatta; avgifterna satta (maker 0.0002, taker 0.0005); 0 behörighetsrader | Inventory #90 |
 | OKX-historik | Importerad 2026-10-25 efter ägarens godkännande (BTC och ETH X-Perps; inga luckor) | VPS-rapport, `docs/multi-venue-inventory.md` |
 | Futures-validering (P8c2) | Körd manuellt två gånger 2026-10-25 på `37cb374d`; grinden inte godkänd | VPS-rapport |

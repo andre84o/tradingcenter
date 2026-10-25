@@ -72,9 +72,9 @@ inte är märkta Z.
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
 | P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`; #453 kortare testfönster; #454 fönsterrader v2, `e7333766`)**; manuellt skript, ingen driftsatt tjänst | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn. Körd manuellt två gånger 2026-10-25 (v1 från `0ca951df`, v2 från `e7333766`, båda låsta men inte aktiverade) på `37cb374d`; grinden inte godkänd, se "Futures-validering (P8c2)" |
-| API | **Aktuellt: `5a8598bc`** (PR #468, futures-valideringsresultat), bytt 2026-10-25 12:48:15Z via Deploy VPS `deploy-api` (körning #96), rollback `4ed60348`; releasen låst med `tc-release-lock` efteråt; `/health` 200, 0 Traceback/`ValueError`. Workers står avsiktligt kvar på `4ed60348` (ingen worker-kod ändrad). Föregående: `4ed60348` (PR #466, P10, 11:13:13Z, körning #93),  `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
-| Workers och watchdog | **Aktuellt: alla tolv aktiva workers och `worker-watchdog` på `4ed60348`** (P10; workers från 2026-10-25 ca 11:14Z, colony 11:16:12Z direkt efter en cykel, watchdog 11:22:23Z), workers via `worker_release_switch.py` (`WORKER_RELEASE_VERIFIED … from=c5e6802f…`, alla `plan` READY, `NRestarts=0`), watchdog för hand (2b, backup `.bak-c5e6802f…`); releasen låst. Föregående: `c5e6802f` (2026-10-24 23:43) | Rapporterat av VPS-sessionen: cwd = drop-in, inga Traceback/`ValueError`, colony-cykeln ren (`agents=3`), research/research-runner bytta utan aktiva leases, watchdog `Result=success`. Inte bekräftat med `inventory` efter bytet; före bytet **VERIFIED** (inventory #90) på `c5e6802f`. knowledge-daily/-weekly är ofästa (avvikelse 4, öppen). |
-| Futures-workern (`tradingcenter-futures-paper`) | **Installerad 2026-10-25, inte aktiverad, inte startad**: `setup-futures-paper-worker.sh 4ed60348…` (från den låsta releasen) gav `FUTURES_WORKER_INSTALLED … (not enabled, not started)`; `LoadState=loaded`, `UnitFileState=disabled`, `ActiveState=inactive`, drop-in fäst på `4ed60348`. Root-kopian `/usr/local/sbin/tradingcenter-worker-switch` ominstallerad (identisk med `deploy/worker_release_switch.py`); dess `plan` för enheten är BLOCKED ("no running MainPID"), väntat för en enhet som inte körs | Rapporterat av VPS-sessionen; flaggorna `PAPER_FUTURES_WORKER_ENABLED` och `PAPER_FUTURES_EXECUTION_ENABLED` osatta |
+| API | **Aktuellt: `f75a2cc7`** (PR #469, bläddrad knowledge-skanning), bytt 2026-10-25 13:01:15Z via Deploy VPS `deploy-api` (körning #97), rollback `5a8598bc`; releasen låst; `/health` 200, 0 Traceback/`ValueError`. Föregående: `5a8598bc` (PR #468, 12:48:15Z, körning #96), Föregående: `4ed60348` (PR #466, P10, 11:13:13Z, körning #93),  `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
+| Workers och watchdog | **Aktuellt: alla tolv aktiva workers på `f75a2cc7`** (2026-10-25 ca 13:04Z, colony och realtime-execution direkt efter en cykel, research/research-runner utan aktiva leases; `WORKER_RELEASE_VERIFIED … from=4ed60348…`, alla `plan` READY, `NRestarts=0`); **`worker-watchdog` kvar på `4ed60348`** tills ägaren flyttar den (2b). Tidigare samma dag: alla på `4ed60348` (P10, ca 11:14–11:22Z) | | Rapporterat av VPS-sessionen: cwd = drop-in, inga Traceback/`ValueError`, colony-cykeln ren. Inte bekräftat med `inventory` efter bytet. knowledge-daily/-weekly fästa på `f75a2cc7` sedan 2026-10-25 (avvikelse 4 löst). |
+| Futures-workern (`tradingcenter-futures-paper`) | **Installerad 2026-10-25, inte aktiverad, inte startad**: `setup-futures-paper-worker.sh 4ed60348…` (från den låsta releasen) gav `FUTURES_WORKER_INSTALLED … (not enabled, not started)`; `LoadState=loaded`, `UnitFileState=disabled`, `ActiveState=inactive`, drop-in fäst på `4ed60348`, sedan ca 13:05Z på `f75a2cc7` (samma skript; fortfarande `disabled`/`inactive`). Root-kopian `/usr/local/sbin/tradingcenter-worker-switch` ominstallerad (identisk med `deploy/worker_release_switch.py`); dess `plan` för enheten är BLOCKED ("no running MainPID"), väntat för en enhet som inte körs | Rapporterat av VPS-sessionen; flaggorna `PAPER_FUTURES_WORKER_ENABLED` och `PAPER_FUTURES_EXECUTION_ENABLED` osatta |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `4ed60348`** (2026-10-25, när alla tre var inaktiva; `setup-research-orchestrator.sh` exit 0, path och timers aktiva). Föregående: `445395f7` (00:12:51) | Rapporterat av VPS-sessionen |
 | Migrationer 079–105 | **VERIFIED** (inventory 2026-10-22) | Ledgern då: 29 rader, alla `applied`, checksumma = filen på `main`, inga olösta rader |
 | Migration 106 och 107 | **VERIFIED** applicerade (inventory 2026-10-22) | Ledger `applied` 2026-10-22 12:33Z resp. 13:52Z, och schemabevis (`agent_cycles.intelligence_run_id` nullable; `paper_positions.market_type` + `agent_trading_permissions` finns) |
@@ -107,8 +107,9 @@ och `3ef6cc71` (P4), `88f6577f`, `dd2880e3` och `fdb8f7b5` (P5), `1af94e3e` och
 `0163ccca` (P6), 21:49 `a7810056` (P7), 22:52 `a97b58cb` (P8a); därefter
 `445395f7` (om API:t gick via `c5e6802f` är inte angivet); 2026-10-25 01:46 UTC
 `abcd9806` (Deploy VPS `deploy-api`); 10:13 UTC `d4113848` (PR #462,
-Deploy VPS `deploy-api` körning #92); 11:13:13Z `4ed60348` (aktuell, PR #466,
-P10, körning #93).
+Deploy VPS `deploy-api` körning #92); 11:13:13Z `4ed60348` (PR #466,
+P10, körning #93); 12:48:15Z `5a8598bc` (PR #468, körning #96); 13:01:15Z
+`f75a2cc7` (aktuell, PR #469, körning #97).
 
 **Historik, worker-releaser** (äldst först; via `worker_release_switch.py`,
 Test-Robot-enheterna via setup-skriptet, watchdog (root) för hand vid de
@@ -122,7 +123,10 @@ watchdog kvar på `fb9dd5d8`), 20:35 `0163ccca` (P6; watchdog 20:41), `1af94e3e`
 Test-Robot kvar på `a7810056` under en Kör nu-körning), 23:43 `c5e6802f`
 (P8b + P8c1, workers och watchdog); 2026-10-25 00:12:51 Test-Robot på
 `445395f7`; ca 11:14–11:22Z `4ed60348` (P10: alla tolv workers, Test-Robot,
-watchdog; futures-workerns enhet installerad men inte startad). Vid bytena P3–P8a rapporterades för alla 13 aktiva enheter cwd =
+watchdog; futures-workerns enhet installerad men inte startad); ca
+13:04–13:13Z `f75a2cc7` (PR #469: alla tolv workers, Test-Robot,
+futures-workerns enhet och för första gången knowledge-daily/-weekly via
+`setup-knowledge-maintenance.sh`; watchdog kvar på `4ed60348`). Vid bytena P3–P8a rapporterades för alla 13 aktiva enheter cwd =
 drop-in, `NRestarts=0` och inga Traceback/`ValueError`/`CandidateValidationFrozen`.
 Releaserna `a154e01d`, `03a503d8`, `c76a2325`, `7def6fcd`, `b1bca989`,
 `2f581d58`, `4e43993b`, `615290a6`, `1ef528d4`, `3af4c1a2`, `852e0945`,
@@ -291,9 +295,11 @@ Status 2026-10-25 står efter varje punkt (bekräftad med inventory #90, 2026-10
    inventory #94 (2026-10-25 11:40Z). Daily-körningen 2026-10-25 02:30 CEST
    föll (`failed`): kandidatskanningen i relationssökningen kapades vid 500
    träffar när banken växte (`docs/research-knowledge-strategy-evolution-plan.md`,
-   "Kandidatskanningen"). Rättningen (bläddrad skanning) och
-   `deploy/setup-knowledge-maintenance.sh <sha>`, som fäster båda tjänsterna
-   vid en release, finns i repot; öppet tills de är driftsatta.
+   "Kandidatskanningen"). **Löst 2026-10-25:** rättningen (PR #469) är
+   driftsatt och båda tjänsterna är fästa på `f75a2cc7` med
+   `deploy/setup-knowledge-maintenance.sh`; en manuell daglig körning
+   13:08:51–13:13:14Z gick igenom (`Result=success`, 686 poster, 1 628
+   relationer varav 207 nya, 1 359 triggers varav 358 nya, inga fel).
 5. **Växlingsfrågan**: OKX EEA har ingen USDC-USD-marknad, så alternativ B
    (OKX:s egen USDC/USD) är inte möjligt direkt (bekräftat igen av inventory
    #90; Kraken USDCUSD 0,9998/0,9999 klarar spärrarna). Se avsnitt 4; ägarens
@@ -1454,7 +1460,7 @@ releasen (Test-Robot-enheterna ibland senare, när de var inaktiva; colony och
 realtime-execution direkt efter en cykel, rapporterat för P7 och P8a);
 watchdog flyttades för hand vid de tidigare bytena och till `c5e6802f` med
 `worker_release_switch.py`. Aktuella releaser:
-API på `5a8598bc`; workers, watchdog och Test-Robot på `4ed60348` (avsnitt 1).
+API, workers, Test-Robot och knowledge-tjänsterna på `f75a2cc7`, watchdog på `4ed60348` (avsnitt 1).
 
 ## 9. Acceptanskriterier
 
@@ -1526,9 +1532,9 @@ Aktuellt (2026-10-25):
   **öppet**.
 - ~~Ny `inventory`-körning efter P3 för att bekräfta releaser, ledger och
   flaggor.~~ Gjord: run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`).
-- knowledge-daily/-weekly kör ofästa från app-checkouten och daily föll
-  2026-10-25 (avvikelse 4): rättning och fästskript i repot; **öppet** tills
-  driftsatt.
+- ~~knowledge-daily/-weekly kör ofästa och daily föll 2026-10-25
+  (avvikelse 4)~~ löst 2026-10-25: fästa på `f75a2cc7`, daglig körning grön.
+- worker-watchdog till `f75a2cc7` (ägaren, 2b): **öppet**.
 - ~~P8c2 (PR #451): driftsättning och en första körning (efter import).~~
   Mergad (med #453 och #454) och körd manuellt två gånger 2026-10-25 från
   låsta releaser; grinden inte godkänd för `37cb374d`. Den förblir ett
