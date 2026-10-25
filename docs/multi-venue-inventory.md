@@ -1282,6 +1282,42 @@ affärer, medel −3,48 %, profit factor 0,33, grinden inte godkänd, `source =
 json_import`. v1-filen (`37cb374d-btc-long-20261025.json`, med null-profit
 factor-felet) lästes avsiktligt inte in.
 
+### SHORT-kandidater ur parkerade idéer (B1)
+
+Status: IMPLEMENTED i repot; ingen migration. Delsteg B1 i arbetet
+"Futures-resultat och SHORT-strategier" (ägarens beslut 2026-10-25).
+
+- **Utgångsläge (VPS, read-only 2026-10-25):** 132 kandidater är parkerade
+  för `short_side_execution` (102 `short`, 12 `both`, 18 utan riktning).
+  Bara 9 har både entry- och exit-regler, ingen har stop-loss
+  (`research_entry_risk`), och nästan alla saknar features.
+- **`backend/app/services/futures_short_derivation.py`:** en parkerad idé
+  kan härledas när den är explicit `direction = short` (aldrig `both`,
+  ospecificerad eller en speglad LONG), har entry- och exit-regler, inga
+  saknade features (`required_features` tom), ingen exit-policy som
+  futures-motorn inte kan köra och ingen stop-loss redan. Härledningen
+  lägger bara till `research_entry_risk` = `atr-entry-risk-v1` (ATR-multipel
+  0,5–6, standard 2; take-profit 0,5–10 R, standard 2, eller ingen;
+  ATR-tidsram standard strategins minsta) och kopierar reglerna, sidan och
+  allt annat i genomet oförändrat. `futures_strategy_plan` måste acceptera
+  resultatet, annars lagras inget. Varje vägran har en orsakskod.
+- **`backend/scripts/derive_futures_short_candidates.py`:** listar utan
+  argument alla parkerade idéer med orsak (read-only); `--candidate-id` /
+  `--all-eligible` visar härledningarna; `--apply --operator-approved`
+  lagrar dem med `create_manual_research_candidate` som frysta
+  `manual`-utkast utan research-källa (idempotent per design-fingeravtryck,
+  härkomst i `evidence.provenance.futures_short_derivation`). Ingen
+  research-worker validerar ett `manual`-utkast av sig själv; en
+  futures-validering är ägarens beslut per körning
+  (`validate_futures_candidate.py`). Den parkerade idén ändras aldrig.
+- Inget rör PAPER, Risk Guard, behörigheter eller LIVE; en härledd
+  kandidat kan aldrig bli Champion (P8a).
+
+Tester: `backend/tests/test_futures_short_derivation.py` (behörighet och
+orsakskoder, gränser, oförändrade regler, deterministiskt id, en härledd
+kandidat genom futures-valideringen som SHORT, skriptets list-, torr- och
+lagringsläge, PostgreSQL: listning och idempotent `manual`-utkast).
+
 ### Futures-workerns tjänst (P10)
 
 Status: IMPLEMENTED, mergad (PR #466, `4ed60348`) och driftsatt 2026-10-25 (alla tjänster på `4ed60348`); enheten **installerad, inte aktiverad och inte startad**.

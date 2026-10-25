@@ -88,6 +88,32 @@ class PostgresStrategyCandidateRepository:
                 f"Strategy candidate lookup failed: {exc}"
             ) from exc
 
+    async def list_parked_short_side_candidates(
+        self, *, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Candidates parked for short-side execution (migration 099),
+        newest first; read-only (B1 derivation)."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                          from public.strategy_candidates
+                         where status = 'needs_feature'
+                           and validation_summary #>> '{feature_gap,feature}'
+                               = 'short_side_execution'
+                         order by created_at desc, id desc
+                         limit %s
+                        """,
+                        (limit,),
+                    )
+                    return [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise StrategyCandidateRepositoryError(
+                f"Parked short-side candidate lookup failed: {exc}"
+            ) from exc
+
     async def create_manual_research_candidate(
         self,
         *,
