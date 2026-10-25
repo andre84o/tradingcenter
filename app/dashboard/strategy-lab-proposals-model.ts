@@ -123,7 +123,31 @@ export type LabTestResult = {
   max_drawdown_pct?: string | null;
   evidence_level?: string | null;
   rejection_reason?: string | null;
+  /** Per symbol, each walk-forward window as the challenger gate read it
+   *  (a Research Validation v2 block; absent on older tests). */
+  windows?: Record<string, LabWindowRow[]>;
 };
+
+export type LabWindowRow = {
+  window?: { index?: number | null } | null;
+  strategy?: { return_pct?: number | string | null } | null;
+};
+
+/**
+ * The equity curve of one test, as the Strategy Lab library draws a run:
+ * 100 compounded by each walk-forward window's return in window order.
+ * null when the test stored no windows (older tests).
+ */
+export function testCurve(test: Pick<LabTest, "result" | "symbols">): number[] | null {
+  const windows = test.result?.windows;
+  if (!windows) return null;
+  const rows = test.symbols.flatMap((symbol) => windows[symbol] ?? []);
+  if (rows.length === 0) return null;
+  const sorted = [...rows].sort((a, b) => (a.window?.index ?? 0) - (b.window?.index ?? 0));
+  const points = [100];
+  for (const row of sorted) points.push(points[points.length - 1] * (1 + (toNumber(row.strategy?.return_pct) ?? 0) / 100));
+  return points;
+}
 
 /** Research Learning of one finished test (backend strategy_lab_learning):
  *  the verdict against the proposal's falsification criterion. */
@@ -458,6 +482,39 @@ const IN_PROGRESS: ProposalStatus[] = [
   "awaiting_code_approval",
   "code_work_approved",
 ];
+
+/**
+ * The compact card header, as in the Strategy Lab library: per symbol and
+ * timeframe the newest finished test (its Research Learning verdict, else
+ * its evidence status), and the figures of the newest finished test. Tests
+ * come in queue order, so "newest" is the last finished one.
+ */
+export function proposalHeadline(tests: readonly LabTest[]): {
+  outcomes: { key: string; symbol: string; timeframe: number; verdict: LearningVerdict | null; evidence: string | null }[];
+  latest: ReturnType<typeof testFigures> | null;
+  /** The newest finished test's equity curve (testCurve), or null. */
+  curve: number[] | null;
+} {
+  const finished = tests.filter((test) => testFigures(test).finished);
+  const byKey = new Map<string, LabTest>();
+  for (const test of finished) byKey.set(`${test.symbols.join(",")}|${test.timeframe}`, test);
+  const outcomes = [...byKey.entries()].map(([key, test]) => ({
+    key,
+    symbol: test.symbols.join(", "),
+    timeframe: test.timeframe,
+    verdict: test.learning?.verdict ?? null,
+    evidence: test.evidence_status?.status ?? null,
+  }));
+  const last = finished[finished.length - 1];
+  return { outcomes, latest: last ? testFigures(last) : null, curve: last ? testCurve(last) : null };
+}
+
+/** A proposal card opens by itself while it waits for the operator. */
+export function proposalNeedsDecision(
+  p: Pick<LabProposal, "can_approve" | "can_approve_code_work" | "can_retry_build">,
+): boolean {
+  return p.can_approve || p.can_approve_code_work || p.can_retry_build;
+}
 
 /** Which workflow section a proposal belongs to. A built strategy moves to
  *  "results" once one of its Research Hub tests has finished. */

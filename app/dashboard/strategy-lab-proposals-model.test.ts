@@ -21,6 +21,9 @@ import {
   newProposalCount,
   newlyReadyIds,
   paperMissingText,
+  proposalHeadline,
+  proposalNeedsDecision,
+  testCurve,
   riskFacts,
   ruleText,
   sectionOf,
@@ -267,4 +270,53 @@ test("paperMissingText names what PAPER lacks, timeframes included, and keeps un
     ["flytt till breakeven", "tidsramen 5m", "unresolved required features"],
   );
   assert.deepEqual(paperMissingText([], words), []);
+});
+
+test("proposalHeadline: newest finished test per symbol and timeframe, and the newest figures", () => {
+  const test = (job: string, symbol: string, timeframe: number, status: string, ret: number | null, verdict?: string) =>
+    ({
+      job_id: job, profile: "p", timeframe, symbols: [symbol], step: 0, test_period: null, status,
+      result: ret === null ? null : { trade_count: 12, return_pct: ret, max_drawdown_pct: 3 },
+      comparable: true, tested_on_same_data: null,
+      learning: verdict ? { verdict } : null,
+    }) as unknown as LabTest;
+  const tests = [
+    test("a", "BTC/USD", 240, "completed", -2, "falsified"),
+    test("b", "BTC/USD", 240, "completed", 1.5, "promising"),
+    test("c", "ETH/USD", 240, "rejected", -4),
+    test("d", "ETH/USD", 60, "pending", null),
+  ];
+  const h = proposalHeadline(tests);
+  assert.deepEqual(
+    h.outcomes.map((o) => [o.symbol, o.timeframe, o.verdict]),
+    [["BTC/USD", 240, "promising"], ["ETH/USD", 240, null]],
+  );
+  assert.equal(h.latest?.returnPct, -4);
+  assert.deepEqual(proposalHeadline([test("d", "ETH/USD", 60, "pending", null)]), { outcomes: [], latest: null, curve: null });
+});
+
+test("proposalNeedsDecision opens a card only while it waits for the operator", () => {
+  const p = { can_approve: false, can_approve_code_work: false, can_retry_build: false };
+  assert.equal(proposalNeedsDecision(p), false);
+  assert.equal(proposalNeedsDecision({ ...p, can_approve: true }), true);
+  assert.equal(proposalNeedsDecision({ ...p, can_retry_build: true }), true);
+});
+
+test("testCurve compounds the windows in window order from 100, null without windows", () => {
+  const base = { symbols: ["BTC/USD"] };
+  const curve = testCurve({
+    ...base,
+    result: {
+      windows: {
+        "BTC/USD": [
+          { window: { index: 1 }, strategy: { return_pct: "-50" } },
+          { window: { index: 0 }, strategy: { return_pct: 10 } },
+        ],
+        "ETH/USD": [{ window: { index: 0 }, strategy: { return_pct: 99 } }],
+      },
+    },
+  });
+  assert.deepEqual(curve?.map((v) => Math.round(v * 1e6) / 1e6), [100, 110, 55]);
+  assert.equal(testCurve({ ...base, result: { trade_count: 3 } }), null);
+  assert.equal(testCurve({ ...base, result: null }), null);
 });

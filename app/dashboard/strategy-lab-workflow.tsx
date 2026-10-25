@@ -22,7 +22,7 @@ import { deleteRequest, proposalDeletePath } from "./delete-model";
 import { useT } from "@/app/i18n/useT";
 import { fill, labelFor, useDateLocale } from "@/app/i18n/labels";
 import { SAGE, pct, usd } from "./sage-ui";
-import { Chip, CollapsibleHeader, Label, Status, Tile, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
+import { Chip, CollapsibleHeader, Expandable, Label, Sparkline, Status, Tile, apiGet, useLoad, type ChipTone } from "./sage-live-tiles";
 import { usePersistentOpen } from "./use-persistent-open";
 import { hubHash, jobState, jobTone, notifyStrategyLabBuilt, openInResearchHub } from "./research-hub-model";
 import { StrategyComparison } from "./strategy-comparison";
@@ -52,6 +52,8 @@ import {
   newProposalCount,
   newlyReadyIds,
   paperMissingText,
+  proposalHeadline,
+  proposalNeedsDecision,
   riskFacts,
   ruleText,
   statusTone,
@@ -392,365 +394,419 @@ function ProposalCard({
   const risk = riskFacts(p.spec?.risk);
   const tone = statusTone(p.status) as ChipTone;
   const tests = p.tests?.tests ?? [];
+  const headline = proposalHeadline(tests);
+  const latest = headline.latest;
+  const tfLabelOf = (minutes: number) => p.timeframe_labels[p.timeframes.indexOf(minutes)] ?? `${minutes}m`;
+  const meta = [
+    p.symbols.join(", "),
+    p.timeframe_labels.join(", "),
+    (p.tempos ?? []).map((tempo) => w.tempo[tempo]).join(", ") || null,
+    p.approval_mode === "autopilot" ? w.research.autopilotBadge : null,
+    p.created_at ? date(p.created_at) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <div className="rounded-xl border p-3" style={{ borderColor: SAGE.BORDER, background: SAGE.SURFACE }}>
+    <>
       {dialog}
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="break-words text-sm font-semibold text-slate-800">{p.name}</p>
-          <p className="text-xs text-slate-500">
-            {p.symbols.join(", ")} · {p.timeframe_labels.join(", ")}
-          </p>
-          {p.paper_readiness && !p.paper_readiness.paper_ready && p.paper_readiness.missing.length > 0 && (
-            <p className="mt-0.5 text-xs" style={{ color: SAGE.AMBER }}>
-              {fill(w.paper.needsLine, { v: paperMissingText(p.paper_readiness.missing, w.paper.element).join(", ") })}
-            </p>
-          )}
-        </div>
-        <span className="flex flex-wrap items-center gap-1.5">
-          {p.approval_mode === "autopilot" && <Chip tone="accent">{w.research.autopilotBadge}</Chip>}
-          {(p.tempos ?? []).map((tempo) => (
-            <Chip key={tempo}>{w.tempo[tempo]}</Chip>
-          ))}
-          {p.paper_readiness && (
-            <span title={p.paper_readiness.paper_ready ? w.paper.readyTip : undefined}>
-              <Chip tone={p.paper_readiness.paper_ready ? "pos" : "warn"}>
-                {p.paper_readiness.paper_ready ? w.paper.ready : w.paper.needs}
-              </Chip>
-            </span>
-          )}
-          {p.status !== "ready_for_test" && <Chip tone="warn">{w.hypothesis}</Chip>}
-          <Chip tone={tone}>{w.status[p.status]}</Chip>
-          <DeleteControl
-            deletion={p.deletion}
-            what={t.common.delete.what.proposal}
-            onDelete={async () => {
-              await deleteRequest(
-                `${apiUrl}${proposalDeletePath(p.id)}`,
-                await requireAccessToken(supabase),
-                t.common.delete,
-              );
-              onChanged();
-            }}
-          />
-        </span>
-      </div>
-
-      <div className="mt-2 flex flex-wrap gap-1">
-        {p.indicators.map((name) => (
-          <Chip key={name}>{name}</Chip>
-        ))}
-      </div>
-
-      <p className="mt-2 text-sm leading-relaxed text-slate-700">{p.summary}</p>
-      {p.thesis ? (
-        <>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            <span className="font-medium">{w.research.problem}: </span>
-            {p.thesis.market_problem}
-          </p>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            <span className="font-medium">{w.research.hypothesis}: </span>
-            {p.thesis.edge_hypothesis}
-          </p>
-        </>
-      ) : (
-        <p className="mt-1 text-xs leading-relaxed text-slate-600">
-          <span className="font-medium">{w.fields.why}: </span>
-          {p.why}
-        </p>
-      )}
-      {(p.market_conditions.risky ?? []).length > 0 && (
-        <p className="mt-1 text-xs text-slate-600">
-          <span className="font-medium">{w.fields.risky}: </span>
-          {(p.market_conditions.risky ?? []).join(" · ")}
-        </p>
-      )}
-      {p.contradicting_evidence.length > 0 && (
-        <p className="mt-1 text-xs text-slate-600">
-          <span className="font-medium">{w.fields.contradicting}: </span>
-          {p.contradicting_evidence.map((e) => e.note || e.ref).join(" · ")}
-        </p>
-      )}
-      {p.revisit?.what_changed && (
-        <p className="mt-1 text-xs text-slate-600">{fill(w.fields.revisit, { what: p.revisit.what_changed })}</p>
-      )}
-      {p.status === "duplicate" && <p className="mt-1 text-xs text-slate-500">{w.closed.duplicateOf}</p>}
-      {p.decision_reason && <p className="mt-1 text-xs text-slate-500">{fill(w.closed.reason, { reason: p.decision_reason })}</p>}
-
-      <InProgress p={p} copied={copied} onCopy={copyPrompt} />
-
-      {p.status === "ready_for_test" && p.build && (
-        <div className="mt-2 space-y-1.5">
-          {p.build.candidates.map((b) => (
-            <div key={b.profile_key} className="rounded-lg p-2 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
-              <p className="font-medium text-slate-700">
-                {b.strategy_full_name ? `${b.strategy_full_name} · ` : ""}
-                {b.timeframe} · {fill(w.ready.version, { v: p.build!.version })}
-                {b.strategy_number ? <span className="ml-1 text-slate-400">#{b.strategy_number}</span> : null}
-              </p>
-              <p className="text-slate-500">{fill(w.ready.testable, { symbols: b.testable_symbols.join(", ") || "—" })}</p>
-              {b.missing_data.length > 0 && (
-                <p className="text-slate-500">{fill(w.ready.noData, { rows: b.missing_data.join(", ") })}</p>
-              )}
-              {b.missing_data
-                .filter((row) => b.missing_data_reasons?.[row])
-                .map((row) => (
-                  <p key={row} className="text-slate-500">
-                    {fill(w.ready.noDataReason, { row, reason: b.missing_data_reasons![row]! })}
-                  </p>
-                ))}
-              {b.timeframe_minutes === 1 && <p className="text-slate-500">{w.ready.oneMinute}</p>}
-              {b.testable_symbols.length > 0 &&
-                startableSymbols(tests, b.profile_key, b.testable_symbols).length === 0 && (
-                  <p className="text-slate-500">
-                    {fill(w.ready.alreadyTested, {
-                      symbols: b.testable_symbols.join(", "),
-                      status: b.testable_symbols
-                        .map((symbol) => step0Blocker(tests, b.profile_key, symbol)?.status)
-                        .filter(Boolean)
-                        // The Research Hub shows a rejected test as failed ("Misslyckad").
-                        .map((status) => labelFor(t.researchHub.status, status === "rejected" ? "failed" : (status as string)))
-                        .join(", "),
-                    })}
-                  </p>
-                )}
-              {/* With the autopilot on, a thesis-bearing strategy is queued in
-                  the Research Hub by itself: no button, a note instead. The
-                  button stays where nothing would queue it. */}
-              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && autopilot && p.thesis && (
-                <p className="text-slate-500">{w.research.autoNote}</p>
-              )}
-              {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && !(autopilot && p.thesis) && (
-                <a
-                  href={hubHash({ profile: b.profile_key })}
-                  onClick={(event) => {
-                    // Re-fires when the same link is already in the address bar.
-                    event.preventDefault();
-                    // Make sure the Research Hub has the newest strategy list
-                    // before it preselects this one.
-                    notifyStrategyLabBuilt();
-                    openInResearchHub({ profile: b.profile_key });
-                  }}
-                  className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
-                  style={{ background: SAGE.ACCENT }}
-                >
-                  {w.ready.runTest}
-                </a>
-              )}
-            </div>
-          ))}
-          {tests.length === 0 && (
-            <p className="text-xs text-slate-400">{autopilot && p.thesis ? w.research.autoNote : w.ready.note}</p>
-          )}
-        </div>
-      )}
-
-      {tests.length > 0 && (
-        <div className="mt-2 space-y-1">
-          <p className="text-xs text-slate-500">
-            {fill(w.results.summary, { finished: p.tests!.finished, positive: p.tests!.positive })}
-          </p>
-          {tests.map((test) => {
-            const f = testFigures(test);
-            const many = multipleTestingWarning(test);
-            const tfLabel = p.timeframe_labels[p.timeframes.indexOf(test.timeframe)] ?? `${test.timeframe}m`;
-            return (
-              <div key={test.job_id} className="rounded-lg p-2 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
-                <p className="flex flex-wrap items-center gap-1.5 text-slate-700">
-                  <span className="font-medium">
-                    {test.symbols.join(", ")} · {tfLabel}
-                    {test.step !== null ? ` · ${fill(w.results.step, { n: test.step })}` : ""}
+      <Expandable
+        card
+        surface={SAGE.SURFACE_ALT}
+        defaultOpen={proposalNeedsDecision(p)}
+        accent={latest?.returnPct == null || latest.trades === 0 ? SAGE.BORDER : latest.returnPct >= 0 ? SAGE.POS : SAGE.NEG}
+        title={
+          // The same three-row header as a Strategy Lab library card: name and
+          // status, one truncated meta line, then the test outcomes and the
+          // newest finished test's figures. Everything else opens on click.
+          <span className="flex w-full min-w-0 flex-col gap-1.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span className="flex min-w-[12rem] flex-1 items-center gap-2">
+                {/* The newest finished test's walk-forward curve, flat until one has windows. */}
+                <Sparkline points={headline.curve ?? [100, 100]} up={(latest?.returnPct ?? 0) >= 0} />
+                <span className="min-w-0 break-words text-sm font-semibold text-slate-800">{p.name}</span>
+              </span>
+              <span className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+                {p.paper_readiness && (
+                  <span title={p.paper_readiness.paper_ready ? w.paper.readyTip : undefined}>
+                    <Chip tone={p.paper_readiness.paper_ready ? "pos" : "warn"}>
+                      {p.paper_readiness.paper_ready ? w.paper.ready : w.paper.needs}
+                    </Chip>
                   </span>
-                  {test.evidence_status ? (
-                    <Chip tone={evidenceTone(test.evidence_status.status) as ChipTone}>
-                      {w.results.evidence[test.evidence_status.status] ?? test.evidence_status.status}
-                    </Chip>
-                  ) : (
-                    test.holdout && <Chip tone="warn">{w.results.holdout}</Chip>
-                  )}
-                  <Chip tone={jobTone(jobState(test)) as ChipTone}>{t.researchHub.status[jobState(test)]}</Chip>
-                  {test.learning && (
-                    <Chip tone={learningTone(test.learning.verdict) as ChipTone}>
-                      {w.research.learning[test.learning.verdict] ?? test.learning.verdict}
-                    </Chip>
-                  )}
-                  {test.test_period && (
-                    <span className="text-slate-400">
-                      {test.test_period.start} – {test.test_period.end}
-                    </span>
-                  )}
+                )}
+                {p.status !== "ready_for_test" && <Chip tone="warn">{w.hypothesis}</Chip>}
+                <Chip tone={tone}>{w.status[p.status]}</Chip>
+                {/* Inside the Expandable's clickable header: a span trigger, clicks stopped. */}
+                <DeleteControl
+                  nested
+                  deletion={p.deletion}
+                  what={t.common.delete.what.proposal}
+                  onDelete={async () => {
+                    await deleteRequest(
+                      `${apiUrl}${proposalDeletePath(p.id)}`,
+                      await requireAccessToken(supabase),
+                      t.common.delete,
+                    );
+                    onChanged();
+                  }}
+                />
+              </span>
+            </span>
+            <span className="block truncate text-xs text-slate-500" title={meta}>
+              {meta}
+            </span>
+            {headline.outcomes.length > 0 && (
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                <span>{fill(w.results.summary, { finished: p.tests!.finished, positive: p.tests!.positive })}</span>
+                {headline.outcomes.map((o) => (
+                  <Chip
+                    key={o.key}
+                    tone={(o.verdict ? learningTone(o.verdict) : evidenceTone(o.evidence)) as ChipTone}
+                  >
+                    {`${o.symbol} ${tfLabelOf(o.timeframe)}: ${
+                      o.verdict
+                        ? (w.research.learning[o.verdict] ?? o.verdict)
+                        : o.evidence
+                          ? (w.results.evidence[o.evidence as keyof typeof w.results.evidence] ?? o.evidence)
+                          : "—"
+                    }`}
+                  </Chip>
+                ))}
+              </span>
+            )}
+            {latest && (
+              <span className="block text-xs tabular-nums text-slate-600">
+                {latest.trades !== null ? fill(w.results.trades, { n: latest.trades }) : "—"}
+                {latest.returnPct !== null && (
+                  <span style={{ color: latest.returnPct >= 0 ? SAGE.POS : SAGE.NEG }}> · {pct(latest.returnPct, 2)}</span>
+                )}
+                {latest.maxDrawdownPct !== null && <span> · DD {latest.maxDrawdownPct.toFixed(2)}%</span>}
+              </span>
+            )}
+          </span>
+        }
+      >
+        {p.paper_readiness && !p.paper_readiness.paper_ready && p.paper_readiness.missing.length > 0 && (
+          <p className="text-xs" style={{ color: SAGE.AMBER }}>
+            {fill(w.paper.needsLine, { v: paperMissingText(p.paper_readiness.missing, w.paper.element).join(", ") })}
+          </p>
+        )}
+
+        <div className="mt-2 flex flex-wrap gap-1">
+          {p.indicators.map((name) => (
+            <Chip key={name}>{name}</Chip>
+          ))}
+        </div>
+
+        <p className="mt-2 text-sm leading-relaxed text-slate-700">{p.summary}</p>
+        {p.thesis ? (
+          <>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              <span className="font-medium">{w.research.problem}: </span>
+              {p.thesis.market_problem}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              <span className="font-medium">{w.research.hypothesis}: </span>
+              {p.thesis.edge_hypothesis}
+            </p>
+          </>
+        ) : (
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            <span className="font-medium">{w.fields.why}: </span>
+            {p.why}
+          </p>
+        )}
+        {(p.market_conditions.risky ?? []).length > 0 && (
+          <p className="mt-1 text-xs text-slate-600">
+            <span className="font-medium">{w.fields.risky}: </span>
+            {(p.market_conditions.risky ?? []).join(" · ")}
+          </p>
+        )}
+        {p.contradicting_evidence.length > 0 && (
+          <p className="mt-1 text-xs text-slate-600">
+            <span className="font-medium">{w.fields.contradicting}: </span>
+            {p.contradicting_evidence.map((e) => e.note || e.ref).join(" · ")}
+          </p>
+        )}
+        {p.revisit?.what_changed && (
+          <p className="mt-1 text-xs text-slate-600">{fill(w.fields.revisit, { what: p.revisit.what_changed })}</p>
+        )}
+        {p.status === "duplicate" && <p className="mt-1 text-xs text-slate-500">{w.closed.duplicateOf}</p>}
+        {p.decision_reason && <p className="mt-1 text-xs text-slate-500">{fill(w.closed.reason, { reason: p.decision_reason })}</p>}
+
+        <InProgress p={p} copied={copied} onCopy={copyPrompt} />
+
+        {p.status === "ready_for_test" && p.build && (
+          <div className="mt-2 space-y-1.5">
+            {p.build.candidates.map((b) => (
+              <div key={b.profile_key} className="rounded-lg p-2 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
+                <p className="font-medium text-slate-700">
+                  {b.strategy_full_name ? `${b.strategy_full_name} · ` : ""}
+                  {b.timeframe} · {fill(w.ready.version, { v: p.build!.version })}
+                  {b.strategy_number ? <span className="ml-1 text-slate-400">#{b.strategy_number}</span> : null}
                 </p>
-                {f.finished && (
-                  <p className="mt-0.5 tabular-nums text-slate-600">
-                    {f.trades !== null ? fill(w.results.trades, { n: f.trades }) : "—"}
-                    {f.netPnlUsd !== null && (
-                      <span style={{ color: f.netPnlUsd >= 0 ? SAGE.POS : SAGE.NEG }}> · {usd(f.netPnlUsd, 2)}</span>
-                    )}
-                    {f.returnPct !== null && (
-                      <span style={{ color: f.returnPct >= 0 ? SAGE.POS : SAGE.NEG }}> · {pct(f.returnPct, 2)}</span>
-                    )}
-                    {f.maxDrawdownPct !== null && <span> · DD {f.maxDrawdownPct.toFixed(2)}%</span>}
-                    {f.evidenceLevel && <span> · {f.evidenceLevel}</span>}
-                  </p>
+                <p className="text-slate-500">{fill(w.ready.testable, { symbols: b.testable_symbols.join(", ") || "—" })}</p>
+                {b.missing_data.length > 0 && (
+                  <p className="text-slate-500">{fill(w.ready.noData, { rows: b.missing_data.join(", ") })}</p>
                 )}
-                {f.rejectionReason && <p className="text-slate-500">{f.rejectionReason}</p>}
-                {many && (
-                  <p style={{ color: SAGE.AMBER }}>{fill(w.results.many, { n: test.tested_on_same_data ?? 0 })}</p>
-                )}
-                {f.finished && !test.comparable && <p className="text-slate-400">{w.results.notComparable}</p>}
-                {test.evidence_status && test.evidence_status.status.startsWith("HOLDOUT") &&
-                  test.evidence_status.reasons.map((r) => (
-                    <p key={r} className="text-slate-500">
-                      {(w.results.evidenceReason as Record<string, string>)[r] ?? r}
+                {b.missing_data
+                  .filter((row) => b.missing_data_reasons?.[row])
+                  .map((row) => (
+                    <p key={row} className="text-slate-500">
+                      {fill(w.ready.noDataReason, { row, reason: b.missing_data_reasons![row]! })}
                     </p>
                   ))}
-                {f.finished && <StrategyComparison block={test.comparison} />}
-                {test.can_run_next_step && <p className="text-slate-500">{w.results.nextStep}</p>}
-                <a href={hubHash({ job: test.job_id })} className="mt-0.5 inline-block font-medium" style={{ color: SAGE.ACCENT }}>
-                  {w.results.open}
-                </a>
+                {b.timeframe_minutes === 1 && <p className="text-slate-500">{w.ready.oneMinute}</p>}
+                {b.testable_symbols.length > 0 &&
+                  startableSymbols(tests, b.profile_key, b.testable_symbols).length === 0 && (
+                    <p className="text-slate-500">
+                      {fill(w.ready.alreadyTested, {
+                        symbols: b.testable_symbols.join(", "),
+                        status: b.testable_symbols
+                          .map((symbol) => step0Blocker(tests, b.profile_key, symbol)?.status)
+                          .filter(Boolean)
+                          // The Research Hub shows a rejected test as failed ("Misslyckad").
+                          .map((status) => labelFor(t.researchHub.status, status === "rejected" ? "failed" : (status as string)))
+                          .join(", "),
+                      })}
+                    </p>
+                  )}
+                {/* With the autopilot on, a thesis-bearing strategy is queued in
+                    the Research Hub by itself: no button, a note instead. The
+                    button stays where nothing would queue it. */}
+                {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && autopilot && p.thesis && (
+                  <p className="text-slate-500">{w.research.autoNote}</p>
+                )}
+                {startableSymbols(tests, b.profile_key, b.testable_symbols).length > 0 && !(autopilot && p.thesis) && (
+                  <a
+                    href={hubHash({ profile: b.profile_key })}
+                    onClick={(event) => {
+                      // Re-fires when the same link is already in the address bar.
+                      event.preventDefault();
+                      // Make sure the Research Hub has the newest strategy list
+                      // before it preselects this one.
+                      notifyStrategyLabBuilt();
+                      openInResearchHub({ profile: b.profile_key });
+                    }}
+                    className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                    style={{ background: SAGE.ACCENT }}
+                  >
+                    {w.ready.runTest}
+                  </a>
+                )}
               </div>
-            );
-          })}
-        </div>
-      )}
+            ))}
+            {tests.length === 0 && (
+              <p className="text-xs text-slate-400">{autopilot && p.thesis ? w.research.autoNote : w.ready.note}</p>
+            )}
+          </div>
+        )}
 
-      <LabValidationAnalyses p={p} />
+        {tests.length > 0 && (
+          <div className="mt-2 space-y-1">
+            <p className="text-xs text-slate-500">
+              {fill(w.results.summary, { finished: p.tests!.finished, positive: p.tests!.positive })}
+            </p>
+            {tests.map((test) => {
+              const f = testFigures(test);
+              const many = multipleTestingWarning(test);
+              const tfLabel = p.timeframe_labels[p.timeframes.indexOf(test.timeframe)] ?? `${test.timeframe}m`;
+              return (
+                <div key={test.job_id} className="rounded-lg p-2 text-xs" style={{ background: SAGE.SURFACE_ALT }}>
+                  <p className="flex flex-wrap items-center gap-1.5 text-slate-700">
+                    <span className="font-medium">
+                      {test.symbols.join(", ")} · {tfLabel}
+                      {test.step !== null ? ` · ${fill(w.results.step, { n: test.step })}` : ""}
+                    </span>
+                    {test.evidence_status ? (
+                      <Chip tone={evidenceTone(test.evidence_status.status) as ChipTone}>
+                        {w.results.evidence[test.evidence_status.status] ?? test.evidence_status.status}
+                      </Chip>
+                    ) : (
+                      test.holdout && <Chip tone="warn">{w.results.holdout}</Chip>
+                    )}
+                    <Chip tone={jobTone(jobState(test)) as ChipTone}>{t.researchHub.status[jobState(test)]}</Chip>
+                    {test.learning && (
+                      <Chip tone={learningTone(test.learning.verdict) as ChipTone}>
+                        {w.research.learning[test.learning.verdict] ?? test.learning.verdict}
+                      </Chip>
+                    )}
+                    {test.test_period && (
+                      <span className="text-slate-400">
+                        {test.test_period.start} – {test.test_period.end}
+                      </span>
+                    )}
+                  </p>
+                  {f.finished && (
+                    <p className="mt-0.5 tabular-nums text-slate-600">
+                      {f.trades !== null ? fill(w.results.trades, { n: f.trades }) : "—"}
+                      {f.netPnlUsd !== null && (
+                        <span style={{ color: f.netPnlUsd >= 0 ? SAGE.POS : SAGE.NEG }}> · {usd(f.netPnlUsd, 2)}</span>
+                      )}
+                      {f.returnPct !== null && (
+                        <span style={{ color: f.returnPct >= 0 ? SAGE.POS : SAGE.NEG }}> · {pct(f.returnPct, 2)}</span>
+                      )}
+                      {f.maxDrawdownPct !== null && <span> · DD {f.maxDrawdownPct.toFixed(2)}%</span>}
+                      {f.evidenceLevel && <span> · {f.evidenceLevel}</span>}
+                    </p>
+                  )}
+                  {f.rejectionReason && <p className="text-slate-500">{f.rejectionReason}</p>}
+                  {many && (
+                    <p style={{ color: SAGE.AMBER }}>{fill(w.results.many, { n: test.tested_on_same_data ?? 0 })}</p>
+                  )}
+                  {f.finished && !test.comparable && <p className="text-slate-400">{w.results.notComparable}</p>}
+                  {test.evidence_status && test.evidence_status.status.startsWith("HOLDOUT") &&
+                    test.evidence_status.reasons.map((r) => (
+                      <p key={r} className="text-slate-500">
+                        {(w.results.evidenceReason as Record<string, string>)[r] ?? r}
+                      </p>
+                    ))}
+                  {f.finished && <StrategyComparison block={test.comparison} />}
+                  {test.can_run_next_step && <p className="text-slate-500">{w.results.nextStep}</p>}
+                  <a href={hubHash({ job: test.job_id })} className="mt-0.5 inline-block font-medium" style={{ color: SAGE.ACCENT }}>
+                    {w.results.open}
+                  </a>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        className="mt-2 text-xs font-medium"
-        style={{ color: SAGE.ACCENT }}
-        aria-expanded={open}
-      >
-        {open ? (p.thesis ? w.research.hide : w.actions.hide) : p.thesis ? w.research.details : w.actions.details}
-      </button>
-      {open && (
-        <div className="mt-2 space-y-2 text-xs text-slate-600">
-          {p.thesis && <ResearchBasis p={p} />}
-          {p.spec && (
-            <>
-              <div>
-                <Label>{w.fields.entry}</Label>
-                <ul className="mt-0.5 list-disc pl-4">
-                  {p.spec.entry_rules.map((r, i) => (
-                    <li key={i}>{ruleText(r, words)}</li>
-                  ))}
-                </ul>
-              </div>
-              {p.spec.exit_rules.length > 0 && (
+        <LabValidationAnalyses p={p} />
+
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className="mt-2 text-xs font-medium"
+          style={{ color: SAGE.ACCENT }}
+          aria-expanded={open}
+        >
+          {open ? (p.thesis ? w.research.hide : w.actions.hide) : p.thesis ? w.research.details : w.actions.details}
+        </button>
+        {open && (
+          <div className="mt-2 space-y-2 text-xs text-slate-600">
+            {p.thesis && <ResearchBasis p={p} />}
+            {p.spec && (
+              <>
                 <div>
-                  <Label>{w.fields.exit}</Label>
+                  <Label>{w.fields.entry}</Label>
                   <ul className="mt-0.5 list-disc pl-4">
-                    {p.spec.exit_rules.map((r, i) => (
+                    {p.spec.entry_rules.map((r, i) => (
                       <li key={i}>{ruleText(r, words)}</li>
                     ))}
                   </ul>
                 </div>
-              )}
-            </>
-          )}
-          {risk.length > 0 && (
-            <div>
-              <Label>{w.fields.risk}</Label>
-              <p className="mt-0.5">
-                {risk.map((f) => `${w.risk[f.key as keyof typeof w.risk]}: ${f.value}`).join(" · ")}
+                {p.spec.exit_rules.length > 0 && (
+                  <div>
+                    <Label>{w.fields.exit}</Label>
+                    <ul className="mt-0.5 list-disc pl-4">
+                      {p.spec.exit_rules.map((r, i) => (
+                        <li key={i}>{ruleText(r, words)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+            {risk.length > 0 && (
+              <div>
+                <Label>{w.fields.risk}</Label>
+                <p className="mt-0.5">
+                  {risk.map((f) => `${w.risk[f.key as keyof typeof w.risk]}: ${f.value}`).join(" · ")}
+                </p>
+                {p.risk_management && <p className="mt-0.5">{p.risk_management}</p>}
+              </div>
+            )}
+            {(p.market_conditions.intended ?? []).length > 0 && (
+              <p>
+                <span className="font-medium">{w.fields.intended}: </span>
+                {(p.market_conditions.intended ?? []).join(" · ")}
               </p>
-              {p.risk_management && <p className="mt-0.5">{p.risk_management}</p>}
-            </div>
-          )}
-          {(p.market_conditions.intended ?? []).length > 0 && (
-            <p>
-              <span className="font-medium">{w.fields.intended}: </span>
-              {(p.market_conditions.intended ?? []).join(" · ")}
+            )}
+            {p.supporting_evidence.length > 0 && (
+              <div>
+                <Label>{w.fields.evidence}</Label>
+                <ul className="mt-0.5 list-disc pl-4">
+                  {p.supporting_evidence.map((e) => (
+                    <li key={e.ref}>
+                      <span className="font-medium">{String(e.item?.strategy ?? e.item?.subject ?? e.item?.symbol ?? e.ref)}</span>
+                      {e.note ? `: ${e.note}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {p.similar_to.length > 0 && (
+              <p>
+                <span className="font-medium">{w.fields.similar}: </span>
+                {p.similar_to.map((s) => `${s.name ?? s.id} (${Math.round(s.similarity * 100)} %)`).join(" · ")}
+              </p>
+            )}
+            <p className="text-slate-400">
+              {fill(w.fields.model, { model: p.model ?? "—", when: date(p.created_at) })}
+              {p.complexity ? ` · ${fill(w.fields.complexity, { c: p.complexity })}` : ""}
+              {p.decided_by_email ? ` · ${fill(w.fields.decided, { who: p.decided_by_email, when: date(p.decided_at) })}` : ""}
             </p>
-          )}
-          {p.supporting_evidence.length > 0 && (
-            <div>
-              <Label>{w.fields.evidence}</Label>
-              <ul className="mt-0.5 list-disc pl-4">
-                {p.supporting_evidence.map((e) => (
-                  <li key={e.ref}>
-                    <span className="font-medium">{String(e.item?.strategy ?? e.item?.subject ?? e.item?.symbol ?? e.ref)}</span>
-                    {e.note ? `: ${e.note}` : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {p.similar_to.length > 0 && (
-            <p>
-              <span className="font-medium">{w.fields.similar}: </span>
-              {p.similar_to.map((s) => `${s.name ?? s.id} (${Math.round(s.similarity * 100)} %)`).join(" · ")}
-            </p>
-          )}
-          <p className="text-slate-400">
-            {fill(w.fields.model, { model: p.model ?? "—", when: date(p.created_at) })}
-            {p.complexity ? ` · ${fill(w.fields.complexity, { c: p.complexity })}` : ""}
-            {p.decided_by_email ? ` · ${fill(w.fields.decided, { who: p.decided_by_email, when: date(p.decided_at) })}` : ""}
-          </p>
-        </div>
-      )}
+          </div>
+        )}
 
-      {(p.can_approve || p.can_reject || p.can_retry_build || p.can_approve_code_work) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {p.can_approve && (
-            <button
-              type="button"
-              data-testid="strategy-lab-approve"
-              disabled={busy !== null}
-              onClick={() => void act("approve")}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-              style={{ background: SAGE.ACCENT }}
-            >
-              {busy === "approve" ? w.actions.approving : w.actions.approve}
-            </button>
-          )}
-          {p.can_approve_code_work && (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void act("approve-code-work")}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-              style={{ background: SAGE.ACCENT }}
-            >
-              {w.actions.approveCode}
-            </button>
-          )}
-          {p.can_retry_build && (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void act("retry-build")}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
-              style={{ background: SAGE.ACCENT }}
-            >
-              {busy === "retry-build" ? w.actions.approving : w.actions.retry}
-            </button>
-          )}
-          {p.can_reject && (
-            <button
-              type="button"
-              data-testid="strategy-lab-reject"
-              disabled={busy !== null}
-              onClick={() => void act("reject")}
-              className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
-              style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
-            >
-              {w.actions.reject}
-            </button>
-          )}
-        </div>
-      )}
-      {error && (
-        <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
-          {fill(w.actions.error, { error })}
-        </p>
-      )}
-    </div>
+        {(p.can_approve || p.can_reject || p.can_retry_build || p.can_approve_code_work) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {p.can_approve && (
+              <button
+                type="button"
+                data-testid="strategy-lab-approve"
+                disabled={busy !== null}
+                onClick={() => void act("approve")}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {busy === "approve" ? w.actions.approving : w.actions.approve}
+              </button>
+            )}
+            {p.can_approve_code_work && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act("approve-code-work")}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {w.actions.approveCode}
+              </button>
+            )}
+            {p.can_retry_build && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act("retry-build")}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                style={{ background: SAGE.ACCENT }}
+              >
+                {busy === "retry-build" ? w.actions.approving : w.actions.retry}
+              </button>
+            )}
+            {p.can_reject && (
+              <button
+                type="button"
+                data-testid="strategy-lab-reject"
+                disabled={busy !== null}
+                onClick={() => void act("reject")}
+                className="rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                style={{ borderColor: SAGE.NEG, color: SAGE.NEG, background: SAGE.SURFACE }}
+              >
+                {w.actions.reject}
+              </button>
+            )}
+          </div>
+        )}
+        {error && (
+          <p className="mt-2 text-xs" style={{ color: SAGE.NEG }}>
+            {fill(w.actions.error, { error })}
+          </p>
+        )}
+      </Expandable>
+    </>
   );
 }
 

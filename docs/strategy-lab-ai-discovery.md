@@ -477,14 +477,27 @@ mapping in `strategy-lab-proposals-model.ts`, texts in
 - When a proposal becomes `ready_for_test` between two loads of the proposals (a manual "Godkänn & Bygg" reloads at once; an autopilot build is seen by the 60-second poll), Strategy Lab fires the window event `strategy-lab:built` (`notifyStrategyLabBuilt` in `research-hub-model.ts`); the Research Hub then re-reads `GET /v1/research/profiles`, so the new strategy is in its dropdown without a page reload. "Kör test" fires the same event before it opens the Research Hub, and the Hub reports a linked strategy as missing only against a strategy list fetched after the link. The Research Hub header then shows "{n} nya att testa" until a test of the new strategy has started (`docs/architecture.md`, "Research Hub (dashboard)").
 - Since 2026-10-24 the AI research has its own tile, **AI-strategiforskning** (`StrategyResearchTile`, nav id `sg-ai-research`, collapsible, below Strategy Lab and the Research Hub): the filter tabs (`StrategyLabWorkflowTabs`) at the top, a chosen step's proposals right under them, and with **Alla** every proposal in the workflow body (`StrategyLabWorkflow`). Both share one state through `StrategyLabWorkflowProvider`. The Strategy Lab tile holds only the strategy library (**Testade strategier** and **Idéer från forskning**), so it is no longer scrolled past the proposals. A built strategy shows "Kör test i Research Hub" only where nothing would queue it: with the autopilot on, a thesis-bearing strategy is queued by the Test-Robot by itself, so it shows "Testerna köas automatiskt …" instead of the button (2026-10-24).
 
-Each card shows:
+Since 2026-10-25 a proposal card is built like a Strategy Lab library card
+(`Expandable`, owner request): a compact three-row header (the newest
+finished test's walk-forward curve as a sparkline, `testCurve` over the
+`result.windows` a Research Validation v2 block stores, flat for an older
+test without windows; the name with
+"PAPER-klar"/"Behöver i PAPER", the hypothesis badge, the status and the
+delete control; one truncated line with cryptocurrencies, timeframes, tempo,
+"Autonom forskning" and the date; per symbol and timeframe the newest
+finished test's Research Learning verdict or evidence status, and the
+newest finished test's trades, return and drawdown, `proposalHeadline`),
+a left edge coloured by that return, and everything below on click. A card
+opens by itself while it waits for the operator (approve, code work or a
+build retry, `proposalNeedsDecision`).
 
-- name, cryptocurrencies, timeframes, indicators, and an "Autonom forskning" chip when the autopilot approved it;
-- the tempo ("Snabb", "Medel", "Långsam") and "PAPER-klar" or "Behöver i PAPER", with a line naming what PAPER lacks ("PAPER kan inte köra den än: flytt till breakeven, tidsramen 5m …"), from `paper_readiness` (`paperMissingText`);
+Opened, each card shows:
+
+- indicators;
+- the line naming what PAPER lacks ("PAPER kan inte köra den än: flytt till breakeven, tidsramen 5m …"), from `paper_readiness` (`paperMissingText`);
 - a plain explanation, the market problem and the hypothesis (for proposals with a thesis; older ones show why it is proposed), risks and contradicting evidence;
 - per test the Research Learning verdict ("Lovande – testas vidare", "Motbevisad av testet", "För lite underlag");
 - under "Visa forskningsunderlag": the evidence basis and causality, the research sources with section, quote, evidence type and verification label, the earlier tests and Research Learning results used, the evidence against, what is missing, why these rules, when not to use it, what counts as promising, what each test taught (problems, regimes, overfitting) and, collapsed, the technical references (ids and provenance);
-- the status and the hypothesis badge;
 - rules, risk, evidence and similar strategies on demand;
 - only the buttons the backend allows.
 
