@@ -48,7 +48,7 @@ in this README is a historical checkpoint.
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
   Migrations 079–105 were verified applied by the 2026-10-22 inventory.
 - **Releases:** all active workers and the worker watchdog run `c5e6802f`;
-  the API runs `abcd9806` (2026-10-25) and the Test-Robot units `445395f7`. Every release is staged and
+  the API runs `d4113848` (2026-10-25) and the Test-Robot units `445395f7`. Every release is staged and
   locked before activation (`docs/staged-backend-release.md`); the API is
   switched with `deploy/api_release_switch.py`, workers with
   `deploy/worker_release_switch.py` (in production since `a154e01d`,

@@ -26,7 +26,7 @@ time, CEST = UTC+2, e.g. 110 at 19:21). The ledger has 34 rows, all
 is no migration 113.
 
 Deployment: the workers and the watchdog run `c5e6802f`; the API runs
-`abcd9806` (2026-10-25) and the Test-Robot units `445395f7`. All contain the phase C code: its
+`d4113848` (2026-10-25) and the Test-Robot units `445395f7`. All contain the phase C code: its
 SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
 cash) are in production, the futures engine has no caller and no futures
 rows exist. The futures worker (`python -m app.workers.futures_paper`) has

@@ -10,7 +10,7 @@ and the place `git pull` lands, not the running code. The futures worker
 has no systemd unit yet (planned, P10).
 
 Current state (2026-10-25): all active workers and the worker watchdog run
-`c5e6802f`; the API runs `abcd9806` (Deploy VPS `deploy-api`, 01:46 UTC) and
+`c5e6802f`; the API runs `d4113848` (Deploy VPS `deploy-api`, 10:13 UTC) and
 the Test-Robot units (research-orchestrator, research-orchestrator-now,
 strategy-lab-discovery) run `445395f7`. Each release was staged under `/opt/tradingcenter/releases`
 and locked (root-owned, not writable by `andre`, with the operator's

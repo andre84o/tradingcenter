@@ -5,9 +5,10 @@ This document describes the API release manager,
 were first verified against the VPS API release `7518f22` before integration
 (historical). Since then it has been the production path for every API
 cutover, directly or through the Deploy VPS `deploy-api` mode; on 2026-10-25
-01:46 UTC the API moved from `445395f7` to `abcd9806` (PR #459) through
-Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED abcd9806…`, `DEPLOY_API_OK`,
-rollback `445395f7`; `activate` also pins `api-verified`). Do not run an apply action against
+01:46 UTC the API moved from `445395f7` to `abcd9806` (PR #459) and at
+10:13 UTC from `abcd9806` to `d4113848` (PR #462, run #92), both through
+Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED d4113848…`, `DEPLOY_API_OK`,
+rollback `abcd9806`; `activate` also pins `api-verified`). Do not run an apply action against
 production without separately reviewing and explicitly approving the target
 release.
 
