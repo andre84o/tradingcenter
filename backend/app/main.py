@@ -205,6 +205,7 @@ from app.services.auth import (
 )
 from app.services.backtest import run_multitimeframe_backtest
 from app.services.backtest_repository import BacktestRepositoryError
+from app.services.backtest_fees import BacktestFeeUnavailable, backtest_fee_bps
 from app.services.challenger_repository import (
     ChallengerRepositoryError,
     PostgresChallengerRepository,
@@ -4839,6 +4840,10 @@ async def backtest_run(payload: BacktestRequest):
 
     if symbol not in settings.market_data_symbol_list:
         raise HTTPException(status_code=400, detail="Unsupported symbol")
+    try:
+        fee_bps = backtest_fee_bps(settings)
+    except BacktestFeeUnavailable as exc:
+        raise HTTPException(status_code=409, detail=exc.reason_code) from exc
 
     agent_id = payload.agent_id
     lineage = payload.lineage
@@ -5000,7 +5005,9 @@ async def backtest_run(payload: BacktestRequest):
             symbol=symbol,
             base_interval_minutes=payload.interval_minutes,
             initial_capital_usd=payload.initial_capital_usd,
-            fee_bps=settings.paper_fee_bps,
+            # Research fee (OKX futures taker on Kraken history), the same
+            # owner as candidate validation: app.services.backtest_fees.
+            fee_bps=fee_bps,
             slippage_bps=settings.paper_slippage_bps,
             assumed_ai_cost_per_15m_usd=(
                 payload.assumed_ai_cost_per_15m_usd

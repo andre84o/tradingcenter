@@ -5161,16 +5161,18 @@ Child genomes inherit the parent strategy with bounded deterministic mutation.
 
 ### PAPER-kostnadsantagande (avgift och slippage)
 
-`PAPER_FEE_BPS` och `PAPER_SLIPPAGE_BPS` gäller per sida och är **en enda
-inställning för både PAPER och forskning**. De läses av kolonin, realtids-
-exekveringen och skyddsorder, API:t, Learning/Advisor, Research candidate
-validation och walk-forward-protokollen. Risk Guards storleksberäkning tar
-också med avgiften (`risk.py`). Någon separat forskningsavgift finns inte för
-Kraken: sedan P8b läser research avgiften genom
-`app/services/backtest_fees.py`, som för Kraken SPOT returnerar
-`PAPER_FEE_BPS` oförändrat och för OKX kräver ett verifierat värde
-(`RESEARCH_OKX_SPOT_TAKER_FEE_RATE`, `PAPER_FUTURES_TAKER_FEE_RATE`) eller
-vägrar (`docs/multi-venue-inventory.md`, "Avgifter per börs i backtest
+`PAPER_FEE_BPS` och `PAPER_SLIPPAGE_BPS` gäller per sida. Avgiften läses av
+kolonin, realtidsexekveringen och skyddsorder, Learning/Advisor och
+PAPER-diagnostiken; slippage gäller också forskningen. Risk Guards
+storleksberäkning tar också med avgiften (`risk.py`). Research candidate
+validation, walk-forward-protokollen, checkpoint-fingeravtrycket,
+`POST /v1/backtest/run` och Test-Robotens kostnadsuppgift läser avgiften
+genom `app/services/backtest_fees.py`. För Kraken SPOT-historik returnerar den
+`PAPER_FEE_BPS`, eller med `RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES` (ägarens
+beslut 2026-10-25, nedan) OKX FUTURES taker-avgiften
+`PAPER_FUTURES_TAKER_FEE_RATE` och vägrar utan den; för OKX-historik kräver
+den ett verifierat värde (`RESEARCH_OKX_SPOT_TAKER_FEE_RATE`,
+`PAPER_FUTURES_TAKER_FEE_RATE`) eller vägrar (`docs/multi-venue-inventory.md`, "Avgifter per börs i backtest
 (P8b)"). Aktuellt (2026-10-25, inventory #90): `PAPER_FUTURES_MAKER_FEE_RATE=0.0002`
 och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` är satta (verifierade från
 OKX-kontot, ägarens godkännande); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` är
@@ -5222,6 +5224,27 @@ profilen och startades om; värdena verifierades i processen
 (`/proc/<pid>/environ`) på release `adf716d`, där `learning` körde. Tidigare shadow-mätningar behåller den gamla
 profilversionen och blandas inte med nya. PAPER-handeln, forskningen och
 checkpoint-identiteten påverkas inte, eftersom `PAPER_FEE_BPS` är oförändrat.
+
+**Ägarens beslut 2026-10-25, forskningens avgift:** research, Research Hub
+och Strategy Lab ska räkna med OKX FUTURES taker-avgiften
+`PAPER_FUTURES_TAKER_FEE_RATE` = 0,0005 (5 bps per sida) på Kraken-historik,
+för LONG och SHORT, i stället för `PAPER_FEE_BPS` (10 bps), eftersom PAPER och
+LIVE ska handla på OKX. Det styrs av `RESEARCH_BACKTEST_FEE_MARKET`
+(`kraken:SPOT` som standard, `okx:FUTURES` enligt beslutet) i `.env`.
+Status: i koden; inte satt på VPS:en än. Slippage är oförändrad 5 bps.
+Följder när den är satt:
+
+- Avgiften ingår i checkpoint-identiteten och i walk-forward-protokollet:
+  valideringar efter ändringen återanvänder inga checkpoints från före den,
+  och resultat före och efter (10 resp. 5 bps) jämförs inte med varandra.
+  Champion, Challengers och tidigare godkända strategier behöver valideras
+  om innan de jämförs med nya resultat.
+- PAPER på Kraken räknar fortfarande med `PAPER_FEE_BPS` (10 bps) tills
+  OKX PAPER finns; research och PAPER har alltså olika avgifter under tiden.
+- Funding finns inte i Kraken-historiken; den bekräftas med en
+  OKX-validering (P8c2) innan något går vidare mot PAPER.
+- Utan satt `PAPER_FUTURES_TAKER_FEE_RATE` vägrar research
+  (`backtest_fee_unverified`); ingen reserv till `PAPER_FEE_BPS`.
 
 Med `stop_loss_pct` 1,8 % och `take_profit_rr` 2,0 krävs ungefär 50 %
 vinnande trades för att gå jämnt ut vid 40 + 5 bps, och ungefär 39 % vid
