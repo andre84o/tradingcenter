@@ -2539,6 +2539,17 @@ trades on live prices. `backend/app/services/operator_strategy.py`,
   applies. An operator agent goes through the normal lifecycle and may
   reproduce like a Champion: its children keep the `evolution` role
   (`reproduction_events.parent_execution_role` accepts `operator`).
+- **Closing positions first** (`backend/scripts/close_agent_positions.py`,
+  owner decision 2026-10-25): an agent that should switch but holds a
+  position may be closed by the operator instead of waiting for its own
+  exits. A dry run lists the open positions; `--operator-approved` closes
+  them through the colony's own lifecycle path
+  (`_close_all_positions_for_lifecycle`): a CLOSE decision, Risk Guard's
+  forced-exit approval with reason `operator_close:<operator>:<reason>` and
+  the normal PAPER fill at the latest price with fees and slippage. A
+  position the colony closed in the meantime is refused `no_open_position`,
+  so nothing closes twice; run it right after a colony cycle. SPOT only,
+  one agent, never LIVE.
 - **Migration 114** (`114_operator_strategy_assignments.sql`, additive):
   the table and the widened `agents.execution_role` and
   `reproduction_events.parent_execution_role` checks. Apply it before moving
