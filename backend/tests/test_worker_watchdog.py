@@ -68,6 +68,20 @@ def test_configured_worker_units_follow_runtime_flags() -> None:
     )
 
 
+def test_futures_worker_is_watched_only_while_its_flag_is_set() -> None:
+    # P10: the unit is installed but not enabled; the watchdog restarts any
+    # unit it watches, so it must not watch this one unless the operator
+    # turned the worker on.
+    unit = "tradingcenter-futures-paper.service"
+    assert unit not in configured_worker_units(_settings())
+    assert unit not in configured_worker_units(
+        _settings(paper_futures_worker_enabled=False)
+    )
+    assert configured_worker_units(
+        _settings(paper_futures_worker_enabled=True)
+    )[-1] == unit
+
+
 def test_freshness_record_classifies_fresh_stale_and_missing() -> None:
     now = datetime(2026, 10, 7, 20, 0, tzinfo=timezone.utc)
 
@@ -274,3 +288,81 @@ async def _exercise_postgres_runtime_freshness() -> None:
         row["status"]
         for row in stale
     } == {"stale"}
+
+
+@pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="TEST_DATABASE_URL is not configured",
+)
+def test_postgres_futures_snapshot_freshness_only_with_the_worker_flag() -> None:
+    asyncio.run(_exercise_futures_snapshot_freshness())
+
+
+async def _exercise_futures_snapshot_freshness() -> None:
+    assert DATABASE_URL is not None
+    tag = uuid4().hex[:8].upper()
+    present = f"WDG{tag}/USD:XPERP"
+    absent = f"WDN{tag}/USD:XPERP"
+    observed_at = datetime.now(timezone.utc)
+    conn = await AsyncConnection.connect(DATABASE_URL)
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                insert into public.futures_market_snapshots (
+                  venue, internal_symbol, instrument_id, price_currency,
+                  mark_price, mark_observed_at, funding_status, source,
+                  observed_at
+                )
+                values (
+                  'okx', %s, %s, 'USD', 100, %s, 'no_rate_published',
+                  'ci-watchdog', %s
+                )
+                """,
+                (present, f"WDG{tag}-USD_UM_XPERP", observed_at, observed_at),
+            )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    settings = _settings(
+        database_url=DATABASE_URL,
+        market_data_provider=f"watchdog-{tag.lower()}",
+        realtime_execution_enabled=False,
+        paper_futures_worker_enabled=True,
+        okx_futures_symbol_list=[present, absent],
+    )
+    fresh = {
+        row["symbol"]: row
+        for row in await watchdog._runtime_freshness(
+            settings, now=observed_at + timedelta(seconds=5)
+        )
+        if row["kind"] == "futures_market_snapshot"
+    }
+    assert fresh[present]["status"] == "healthy"
+    assert fresh[present]["source"] == "okx"
+    assert fresh[absent]["status"] == "missing"
+
+    stale = {
+        row["symbol"]: row
+        for row in await watchdog._runtime_freshness(
+            settings,
+            now=observed_at
+            + timedelta(seconds=watchdog.FUTURES_SNAPSHOT_MAX_AGE_SECONDS + 1),
+        )
+        if row["kind"] == "futures_market_snapshot"
+    }
+    assert stale[present]["status"] == "stale"
+
+    off = await watchdog._runtime_freshness(
+        _settings(
+            database_url=DATABASE_URL,
+            market_data_provider=f"watchdog-{tag.lower()}",
+            realtime_execution_enabled=False,
+            okx_futures_symbol_list=[present],
+        ),
+        now=observed_at,
+    )
+    assert not [
+        row for row in off if row["kind"] == "futures_market_snapshot"
+    ]

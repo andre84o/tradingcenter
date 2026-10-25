@@ -92,8 +92,13 @@ restart an allow-listed worker on a staged release, nothing more. Until the
 operator has installed this copy, run the tool with `sudo python3
 deploy/worker_release_switch.py …` from the checkout as shown above.
 
-The allow-list has no futures worker: it has no systemd unit yet (planned,
-P10).
+`tradingcenter-futures-paper` (P10) is on the allow-list, but the switch
+needs a running unit pinned to a release, so its first pin comes from
+`sudo bash deploy/setup-futures-paper-worker.sh <sha>`, which installs the
+unit and drop-in without enabling or starting it
+(`docs/okx-futures-long-short.md`, "Worker service (P10)"). After this
+change the root-owned copy in `/usr/local/sbin` must be reinstalled with the
+command above before it knows the new unit.
 
 ## 2b. Switch one worker (manual fallback)
 

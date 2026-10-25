@@ -1,0 +1,18 @@
+[Unit]
+Description=TradingCenter Futures PAPER Maintenance (funding, stop-loss/take-profit, liquidation)
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python -m app.workers.futures_paper
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

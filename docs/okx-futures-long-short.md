@@ -11,8 +11,10 @@ strategy venue identity and the futures-Champion guard (PR #448, migration
 `24c9a47c`; follow-ups #453 shorter test windows and #454 window rows v2,
 `e7333766`) is merged and has been run manually twice on 2026-10-25 from
 locked releases (see "Current (2026-10-25)" below); it is a manual script,
-not a deployed service. Phase E (UI, P9; futures worker systemd unit, P10) is
-not done.
+not a deployed service. Phase E: P10 (the futures worker's systemd unit,
+setup script, worker flag and watchdog; see "Worker service (P10)") is in the
+repository, not installed on the VPS and not started; the UI (P9) is not
+done.
 
 Migrations on the VPS, all with `--apply-explicit …
 --acknowledge-legacy-ledger` and the owner's approval: 107 (2026-10-22,
@@ -29,8 +31,9 @@ Deployment: the workers and the watchdog run `c5e6802f`; the API runs
 `d4113848` (2026-10-25) and the Test-Robot units `445395f7`. All contain the phase C code: its
 SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
 cash) are in production, the futures engine has no caller and no futures
-rows exist. The futures worker (`python -m app.workers.futures_paper`) has
-no systemd unit and is not started. Every futures execution flag is off
+rows exist. The futures worker (`python -m app.workers.futures_paper`) has a
+unit in the repository since P10 (`tradingcenter-futures-paper.service`), but
+it is not installed on the VPS and not started. Every futures execution flag is off
 (`PAPER_FUTURES_EXECUTION_ENABLED` and all `OKX_FUTURES_*` unset), no agent
 has a futures or SHORT permission (`agent_trading_permissions` 0 rows,
 reserved margin 0, 0 open positions; inventory #90) and LIVE is off.
@@ -62,8 +65,9 @@ Verified VPS state and history of earlier deploys (`a154e01d`,
 `0163ccca`, `a7810056`, `a97b58cb`): `docs/multi-venue-inventory.md`.**
 Nothing in this document enables futures trading: every futures flag is off
 by default, no agent has a futures permission, agent decisions cannot
-produce a futures order, no systemd unit runs the futures worker, and LIVE
-stays locked.
+produce a futures order, the futures worker is not started (its P10 unit is
+never enabled or started by a deploy step, and the worker refuses to run
+without `PAPER_FUTURES_WORKER_ENABLED`), and LIVE stays locked.
 
 This document is the contract for extending TradingCenter from long-only spot
 to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps. It is an
@@ -76,9 +80,9 @@ not a separate trading system.
 | --- | --- | --- |
 | A | Architecture review and plan | Done (approved 2026-10-22) |
 | B | Domain model, migration 107, agent trading permissions, OKX futures read-only adapter, VPS verification script | Done: merged (PR #421) and deployed; migration 107 applied (verified by inventory run 39838169618, 2026-10-22); contract terms verified from the VPS 2026-10-22 |
-| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `c5e6802f`/`445395f7`); the worker has no systemd unit and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
+| C | Futures PAPER execution engine: margin/PnL, fees, slippage, funding, liquidation, futures Risk Guard, combined SPOT + FUTURES capital base, SPOT isolation, migration 108, maintenance worker, reconciliation script | Done: merged (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 applied 2026-10-24; deployed (first on `a154e01d`, 2026-10-24; now in `c5e6802f`/`445395f7`/`d4113848`); the worker is not installed or started (its unit came with P10) and the order entry has no caller. Follow-ups merged and deployed: P3 shared capital (PR #442), P4 futures market risk (PR #444), P5 stop-loss/take-profit (PR #445, migration 110), P6 market-type reader filter (PR #446) |
 | D | Research/backtest/walk-forward and learning for LONG/SHORT | Partly done: P7 OKX history tables and import (PR #447, migration 111 applied; history imported 2026-10-25, owner-approved), P8a strategy venue identity and futures-Champion guard (PR #448, migration 112 applied), P8b backtest fee per venue (PR #449), P8c1 futures backtest engine (PR #450) merged and deployed. P8c2 futures validation script (walk-forward, checkpoints, gate; PR #451, `24c9a47c`, with #453 and #454) merged; a manual script (not a deployed service), run manually twice 2026-10-25 on candidate `37cb374d` (gate not passed). Open: futures learning |
-| E | UI, regression tests, deployment plan | Not done: UI (P9) and the futures worker systemd unit with watchdog (P10) |
+| E | UI, regression tests, deployment plan | P10 (worker unit, setup script, worker flag, watchdog; "Worker service (P10)") in the repository, not installed or started on the VPS; UI (P9) not done |
 
 The P-numbers are the integration steps of `docs/multi-venue-inventory.md`
 (P1 `ExecutionContext`, PR #429; P2 venue identity, PR #438, migration 109;
@@ -448,8 +452,9 @@ unchanged and have no futures path.
   never opens or increases one.
 - No agent gets a futures permission; no automatic activation of anything.
 - No LIVE venue, no OKX order endpoint, no private write call.
-- No systemd unit for the worker (installing one is phase E, P10; still not
-  done on 2026-10-25).
+- No systemd unit for the worker in phase C. P10 (phase E) adds one that
+  is installed but never enabled or started by a deploy step (see "Worker
+  service (P10)"); not installed on the VPS as of 2026-10-25.
 - No UI (phase E, P9, not done). No research, backtest, walk-forward or
   learning for LONG/SHORT in phase C itself; phase D has since added the OKX
   history import (P7), strategy venue identity (P8a), backtest fees per venue
@@ -866,10 +871,34 @@ look-back, so it runs even when nothing is open) and, when futures positions
 are open, the stop-loss/take-profit monitor (P5) and then the liquidation
 monitor, whatever `PAPER_FUTURES_EXECUTION_ENABLED`
 says, so an open position is never left unmonitored. The two steps are
-isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. **No systemd unit
-is installed** (phase E, P10; none exists and the worker is not started as of
-2026-10-25); an open position is monitored only while someone runs this
-worker.
+isolated: a failing funding run never skips the liquidation check. It opens and increases nothing. It also
+refuses to start without `PAPER_FUTURES_WORKER_ENABLED=true`. As of
+2026-10-25 it is not installed or started on the VPS; an open position is
+monitored only while this worker runs.
+
+### Worker service (P10)
+
+P10 makes the worker a pinned, watched service without starting it.
+
+| Part | What it does |
+| --- | --- |
+| `PAPER_FUTURES_WORKER_ENABLED` (default `false`) | The worker refuses to start without it, before it builds a client, engine or repository. It requires `OKX_FUTURES_MARKET_DATA_ENABLED=true` (which itself requires simulated PAPER and LIVE off). `PAPER_FUTURES_EXECUTION_ENABLED` now requires it: no futures add without the worker that settles funding and runs the stop-loss/take-profit and liquidation monitors. It gates no reduce, close, funding or liquidation. |
+| `deploy/systemd/tradingcenter-futures-paper.service` | `python -m app.workers.futures_paper` as `andre`, `Restart=always`, `RestartSec=5`; like every worker the base unit points at the app checkout and the release drop-in wins. |
+| `sudo bash deploy/setup-futures-paper-worker.sh <40-hex-sha>` | Root. Refuses an unstaged release and a running unit (that moves with `worker_release_switch.py`). Installs the unit, writes `tradingcenter-futures-paper.service.d/90-tradingcenter-release.conf` pinning the release (`WorkingDirectory`, `PYTHONPATH`, `ExecStart`), runs `daemon-reload` and prints `FUTURES_WORKER_INSTALLED <sha> (not enabled, not started)`. It never enables or starts the unit and changes no migration, `.env`, flag or permission (`backend/tests/test_futures_paper_activation_guards.py`). |
+| Worker watchdog (`app.workers.watchdog`) | Watches and restarts `tradingcenter-futures-paper.service` only while `PAPER_FUTURES_WORKER_ENABLED` is set (`configured_worker_units`), so it never starts the installed unit on its own. With the flag it also reports each `OKX_FUTURES_SYMBOLS` symbol's latest `futures_market_snapshots` row as `futures_market_snapshot` freshness (stale after 180 s, i.e. twelve missed 15 s cycles); a stale snapshot fails the watchdog run without a restart, like the SPOT freshness checks. |
+| `deploy/bootstrap-vps.sh` | The unit is in the versioned manifest: a fresh bootstrap installs it and `--verify-only` checks an installed copy for drift, but it is never in the `enable --now` list. |
+| `deploy/worker_release_switch.py` | `tradingcenter-futures-paper` is on the allow-list; it switches the unit once it runs (the switch requires a running, pinned unit). The root-owned copy `/usr/local/sbin/tradingcenter-worker-switch` must be reinstalled after this change (`docs/worker-release-operations.md`). |
+
+Starting the worker is not part of P10 and needs the owner's decision: set
+`OKX_FUTURES_MARKET_DATA_ENABLED=true` and `PAPER_FUTURES_WORKER_ENABLED=true`
+in `/etc/tradingcenter/.env` (optionally `OKX_FUTURES_ACCOUNT_READ_ENABLED`
+with the read-only credentials), restart the services that read the changed
+`.env` values, then `sudo systemctl enable --now
+tradingcenter-futures-paper.service` and check the journal for `started
+… live_authority=false`. With no futures position it only records OKX
+snapshots and finds no funding to settle. Stopping it: `sudo systemctl
+disable --now tradingcenter-futures-paper.service`, then remove the flag so
+the watchdog stops restarting it.
 
 ### Reconciliation
 

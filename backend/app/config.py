@@ -421,6 +421,12 @@ class Settings(BaseSettings):
     # position is never trapped. Requires simulated PAPER, the paper
     # exchange provider, LIVE off and OKX futures market data on.
     paper_futures_execution_enabled: bool = False
+    # The futures maintenance worker (funding, stop-loss/take-profit,
+    # liquidation; tradingcenter-futures-paper.service, P10). It refuses to
+    # start without this flag, and the worker watchdog restarts it only
+    # while it is set. Futures adds require it: no position may open
+    # without the worker that monitors it.
+    paper_futures_worker_enabled: bool = False
     # Operator-verified OKX fee rates (fractions of notional). None means
     # unverified and blocks futures adds (fee_schedule_unverified). A
     # negative maker rate is a rebate.
@@ -1785,6 +1791,20 @@ class Settings(BaseSettings):
                     "PAPER_FUTURES_EXECUTION_ENABLED requires "
                     "OKX_FUTURES_ACCOUNT_READ_ENABLED=true"
                 )
+            if not self.paper_futures_worker_enabled:
+                raise ValueError(
+                    "PAPER_FUTURES_EXECUTION_ENABLED requires "
+                    "PAPER_FUTURES_WORKER_ENABLED=true"
+                )
+        if (
+            self.paper_futures_worker_enabled
+            and not self.okx_futures_market_data_enabled
+        ):
+            # Market data itself requires simulated PAPER and LIVE off.
+            raise ValueError(
+                "PAPER_FUTURES_WORKER_ENABLED requires "
+                "OKX_FUTURES_MARKET_DATA_ENABLED=true"
+            )
 
 
 @lru_cache

@@ -14,6 +14,10 @@ from app.services.worker_health import (
     read_systemd_worker,
 )
 
+# The futures worker records one OKX market snapshot per symbol every 15 s
+# cycle (app.workers.futures_paper); twelve missed cycles is stale.
+FUTURES_SNAPSHOT_MAX_AGE_SECONDS = 180
+
 
 def _as_utc(value: Any) -> datetime | None:
     if value is None:
@@ -97,6 +101,12 @@ async def _runtime_freshness(
         ]
 
     check_now = now or datetime.now(timezone.utc)
+    futures_worker = bool(
+        getattr(settings, "paper_futures_worker_enabled", False)
+    )
+    futures_symbols = (
+        list(settings.okx_futures_symbol_list) if futures_worker else []
+    )
     exchange = str(settings.market_data_provider).lower()
     symbols = list(settings.market_data_symbol_list)
     intervals = list(settings.analysis_timeframe_list)
@@ -201,6 +211,25 @@ async def _runtime_freshness(
                     market_intel_row = (
                         dict(row) if row is not None else None
                     )
+
+                futures_rows: dict[str, dict[str, Any]] = {}
+                if futures_worker:
+                    await cur.execute(
+                        """
+                        select distinct on (internal_symbol)
+                          internal_symbol,
+                          observed_at
+                        from public.futures_market_snapshots
+                        where venue = 'okx'
+                          and internal_symbol = any(%s)
+                        order by internal_symbol, observed_at desc
+                        """,
+                        (futures_symbols,),
+                    )
+                    futures_rows = {
+                        str(row["internal_symbol"]): dict(row)
+                        for row in await cur.fetchall()
+                    }
         finally:
             await conn.close()
     except Exception as exc:
@@ -281,6 +310,23 @@ async def _runtime_freshness(
                 max_age_seconds=int(
                     settings.market_intel_snapshot_max_age_seconds
                 ),
+                now=check_now,
+            )
+        )
+
+    for symbol in futures_symbols:
+        futures = futures_rows.get(symbol)
+        records.append(
+            _freshness_record(
+                kind="futures_market_snapshot",
+                symbol=symbol,
+                observed_at=(
+                    futures.get("observed_at")
+                    if futures
+                    else None
+                ),
+                source="okx",
+                max_age_seconds=FUTURES_SNAPSHOT_MAX_AGE_SECONDS,
                 now=check_now,
             )
         )

@@ -183,7 +183,7 @@ state.api_rollback_sha=<sha>
 == SECTION units
 UNIT tradingcenter-api.service load=loaded active=active sub=running unit_file=enabled main_pid=1234 release=<sha> pinned_dropin=yes release_dir=present working_directory=/opt/tradingcenter/releases/<sha>/backend main_pid_cwd=/opt/tradingcenter/releases/<sha>/backend cwd_match=yes nrestarts=0 dropins=/etc/systemd/system/tradingcenter-api.service.d/90-tradingcenter-release.conf
 UNIT tradingcenter-research-orchestrator.timer load=loaded active=active sub=waiting unit_file=enabled triggers=tradingcenter-research-orchestrator.service dropins=none release=n/a(trigger-unit)
-units.manifest_count=25
+units.manifest_count=26
 units.installed_not_in_checkout=none
 state.api_running_release=<sha>
 state.api_verified_matches_running=NO
@@ -193,7 +193,8 @@ releases.count=4
 == SECTION flags
 flag.DATABASE_BACKEND=postgres
 flag.PAPER_FUTURES_EXECUTION_ENABLED=UNSET
-flag_count_allow_listed=33
+flag.PAPER_FUTURES_WORKER_ENABLED=UNSET
+flag_count_allow_listed=34
 == SECTION database
 db.connected=yes db.transaction_read_only=on db.server_version_num=160015
 == SECTION schema_facts

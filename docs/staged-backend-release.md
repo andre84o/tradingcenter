@@ -6,8 +6,10 @@ and the root worker watchdog) runs from an immutable per-commit release
 directory under `/opt/tradingcenter/releases/<40-hex-sha>/backend`, each
 with its own `.venv`. Nothing runs from `/opt/tradingcenter/app` any more;
 that checkout stays on `main` with a clean tree and is the staging source
-and the place `git pull` lands, not the running code. The futures worker
-has no systemd unit yet (planned, P10).
+and the place `git pull` lands, not the running code. The futures worker's
+unit (P10) gets its first release pin from
+`deploy/setup-futures-paper-worker.sh`; it is not installed on the VPS and
+not started (`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
 Current state (2026-10-25): all active workers and the worker watchdog run
 `c5e6802f`; the API runs `d4113848` (Deploy VPS `deploy-api`, 10:13 UTC) and

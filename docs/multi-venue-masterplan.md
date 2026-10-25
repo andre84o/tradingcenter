@@ -356,9 +356,9 @@ Då var migration 106 och 107 installerade och migration 108 inte installerad.
 | --- | --- |
 | A | Klar |
 | B | Mergad och driftsatt |
-| C | Mergad (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 körd 2026-10-24 efter ägarens godkännande. Kompletterad av P3 (gemensamt kapital), P4 (marknadsrisk på ökningar) och P5 (stop-loss/take-profit, migration 110). Driftsatt **utan anropare**: inga futures-order skapas, futures-workern har ingen systemd-enhet och futures-exekveringsflaggorna är av (`PAPER_FUTURES_EXECUTION_ENABLED`, `OKX_FUTURES_*` osatta; bekräftat med inventory #90). Futures-avgifterna är satta (maker 0.0002, taker 0.0005, ägarens godkännande). |
+| C | Mergad (PR #424, `0f0ec8b7`, 2026-10-22); migration 108 körd 2026-10-24 efter ägarens godkännande. Kompletterad av P3 (gemensamt kapital), P4 (marknadsrisk på ökningar) och P5 (stop-loss/take-profit, migration 110). Driftsatt **utan anropare**: inga futures-order skapas, futures-workern är inte installerad eller startad (enheten kom med P10) och futures-exekveringsflaggorna är av (`PAPER_FUTURES_EXECUTION_ENABLED`, `OKX_FUTURES_*` osatta; bekräftat med inventory #90). Futures-avgifterna är satta (maker 0.0002, taker 0.0005, ägarens godkännande). |
 | D | Pågår: P6 (marknadstypsfilter), P7 (OKX-historik, migration 111), P8a (börs och marknadstyp på strategier, migration 112), P8b (avgift per börs) och P8c1 (futures-backtestmotor) är mergade och driftsatta. P8c2 (futures-validering, PR #451, `24c9a47c`, med #453 och #454) är mergad; ett manuellt skript, ingen driftsatt tjänst, kört manuellt två gånger 2026-10-25 på en LONG-kandidat (grinden inte godkänd). OKX-historiken (BTC och ETH X-Perps) importerades 2026-10-25 efter ägarens godkännande. Historiskt (2026-10-24): ingen historik importerad, P8c2 inte körd. |
-| E | Inte påbörjad (P9 UI-fält, P10 systemd-enhet och watchdog för futures-workern). |
+| E | P10 (systemd-enhet, setup-skript, egen flagga `PAPER_FUTURES_WORKER_ENABLED` och watchdog för futures-workern) i repot, inte installerad eller startad på VPS:en; P9 (UI-fält) inte påbörjad. |
 
 Branchen `claude/brave-ritchie-gheoyr` behöver inte längre granskas: Fas C
 kom in i `main` med PR #424.
@@ -1096,10 +1096,10 @@ i `docs/multi-venue-inventory.md` är dess konkreta PR-ordning.
 | 0. Inventering | Kartlägg kod, tjänster, migrationer och risker | Ingen produktionsimplementation | Klar (P0, PR #427; inventory-körningar 2026-10-22 och #90 2026-10-24 23:24Z) |
 | 1. Venue-integritet | Rätt börs och marknadspris genom hela orderkedjan | Måste verifieras innan OKX-exekvering | P1 och P2 driftsatta för SPOT; OKX-exekvering finns inte |
 | 2. Kapital och FX | Gemensam kapitalmodell och korrekt valutavärdering | Godkänt datakontrakt | Kapital: P3 driftsatt. FX: `fx_observations` finns (P2); valet av källa för aggregeringen väntar på ägarens beslut (avsnitt 17) |
-| 3. Futures PAPER, Fas C | Färdigställ befintlig LONG/SHORT-motor | Granskad Fas C och migrationsplan | Fas C, P3, P4 och P5 mergade och driftsatta utan anropare; futures-workern saknar systemd-enhet (P10) |
+| 3. Futures PAPER, Fas C | Färdigställ befintlig LONG/SHORT-motor | Granskad Fas C och migrationsplan | Fas C, P3, P4 och P5 mergade och driftsatta utan anropare; futures-workern inte installerad eller startad (enheten kom med P10) |
 | 4. OKX Spot PAPER | Komplett OKX Spot-orderkedja | Venue-, kapital- och riskkontroller verifierade | Inte påbörjad som egen kedja (avsnitt 18) |
 | 5. Futures Research, Fas D | Replay, walk-forward och LONG/SHORT-learning | Validerad historik och testmodell | P6–P8c1 driftsatta; P8c2 mergad och körd manuellt två gånger 2026-10-25 (grinden inte godkänd); OKX-historik importerad 2026-10-25; learning från futures inte påbörjad |
-| 6. UI och drift, Fas E | UI, status, health checks och driftsättning | Godkända API-kontrakt | Release-verktyg för API och workers finns; P9 och P10 inte påbörjade |
+| 6. UI och drift, Fas E | UI, status, health checks och driftsättning | Godkända API-kontrakt | Release-verktyg för API och workers finns; P10 i repot (inte installerad); P9 inte påbörjad |
 | 7. PAPER Shadow | Isolerad jämförelse av nya OKX-strategier | Godkänd forskning och riskmodell | Inte påbörjad för OKX/futures |
 | 8. Behörighetsbeslut | Eventuell futures-/SHORT-behörighet för enskilda agenter | Nytt uttryckligt ägarbeslut | Inget beslut; inga behörigheter |
 
@@ -1161,7 +1161,7 @@ Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
 | Migrationer | 106–112 körda; ledgern 34 rader, alla `applied`, checksumma = filen, senaste 112 (108–112 körda 2026-10-24, i UTC 14:17:10Z–20:51:10Z, alla med `--apply-explicit … --acknowledge-legacy-ledger`); 69 historiska manifestfiler oregistrerade (avsiktligt) | Inventory #90 |
 | Releaser | Workers och watchdog på `c5e6802f`, Test-Robot på `445395f7` (inventory #90); API på `d4113848` sedan 2026-10-25 10:13 UTC (`deploy-api`, efter inventory #90); knowledge-daily/-weekly ofästa (känd avvikelse, öppen) | Inventory #90, `API_RELEASE_VERIFIED` |
 | `api-verified` | Vid inventory #90 `445395f7`, `api_verified_matches_running=yes`, rollback `c73a93a3`; avvikelsen från 2026-10-22 är bekräftat löst. Deploy-api 01:46 UTC satte pekaren till `abcd9806` (inte inventeringsbekräftat än) | Inventory #90, `API_RELEASE_VERIFIED` |
-| Futures-worker | Ingen systemd-enhet, inte startad (P10) | Inventory #90 |
+| Futures-worker | Inte installerad, inte startad; enhet, setup-skript, flagga och watchdog i repot sedan P10 | Inventory #90, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
 | Futures-flaggor och behörigheter | `PAPER_FUTURES_EXECUTION_ENABLED` och `OKX_FUTURES_*` osatta; avgifterna satta (maker 0.0002, taker 0.0005); 0 behörighetsrader | Inventory #90 |
 | OKX-historik | Importerad 2026-10-25 efter ägarens godkännande (BTC och ETH X-Perps; inga luckor) | VPS-rapport, `docs/multi-venue-inventory.md` |
 | Futures-validering (P8c2) | Körd manuellt två gånger 2026-10-25 på `37cb374d`; grinden inte godkänd | VPS-rapport |
@@ -1706,7 +1706,7 @@ testresultat i CI bevisar beteendet i kod, inte i drift.
 | Läsare | SPOT-läsare ser aldrig FUTURES-rader | Godkänt i CI | `test_market_type_readers.py` (P6) |
 | Idempotens | Retry utan dubletter | Godkänt i CI för futures-motorn | Fas C-testerna |
 | Kraken Spot | Ingen regression | Godkänt i CI vid varje P-steg; driftsatt utan rapporterade fel | VPS-rapporter per release |
-| Drift | Futures-flödet end-to-end i PAPER | Ej verifierad: futures-workern saknar systemd-enhet | — |
+| Drift | Futures-flödet end-to-end i PAPER | Ej verifierad: futures-workern är inte installerad eller startad (enheten finns sedan P10) | — |
 
 ---
 
@@ -2054,7 +2054,7 @@ Fas C mergades före P-ordningen (PR #424). Migration 108 kördes 2026-10-24.
 | Steg | Innehåll | Beror på | Motsvarar i kompletteringen |
 | --- | --- | --- | --- |
 | P9 | API- och gränssnittsfält: börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder (sv/en) | P2, P5 | "UI och observability" |
-| P10 | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; apt-fixen i `capability-repair-agent.yml`. Verktyget för worker-releaser finns redan (`worker_release_switch.py`). | P5 | "Deploymentautomation och rollback" (delvis) |
+| P10 | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; apt-fixen i `capability-repair-agent.yml`. Verktyget för worker-releaser finns redan (`worker_release_switch.py`). IMPLEMENTED i repot (flaggan `PAPER_FUTURES_WORKER_ENABLED`, som `PAPER_FUTURES_EXECUTION_ENABLED` kräver); installation och start på VPS:en är ägarens separata beslut. | P5 | "Deploymentautomation och rollback" (delvis) |
 | P11 | Börs per agent via utökning av `agent_trading_permissions`, per-agent-börs i colony, kassa per valuta (FX-alternativ A). Aktiveras inte förrän verifierad. | P1–P3, ägarbeslut | Del av "Kapital- och valutavärderingskontrakt" och förutsättning för "Eventuellt agentbehörighetsbeslut" |
 
 ### Arbeten från kompletteringen som ännu inte är numrerade

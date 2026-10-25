@@ -44,6 +44,9 @@ WORKERS = (
     "tradingcenter-research",
     "tradingcenter-research-runner",
     "tradingcenter-okx-venue-observer",
+    # P10: switchable once started; its first pin comes from
+    # deploy/setup-futures-paper-worker.sh (installed, not started).
+    "tradingcenter-futures-paper",
 )
 # The new process must keep one MainPID, active and on the new release, for
 # this many consecutive one-second samples.

@@ -63,14 +63,79 @@ WORKER_REFERENCE = re.compile(
 )
 
 
-def test_no_systemd_unit_or_deploy_step_starts_the_worker():
-    # The worker module or a futures unit must not appear in deploy/. Reading
-    # the futures_paper_* tables (the read-only inventory mode) is allowed.
-    for path in (REPO / "deploy").rglob("*"):
-        if path.is_file():
-            text = path.read_text(errors="ignore")
-            assert not WORKER_REFERENCE.search(text), path
-    assert not list((REPO / "deploy").rglob("*futures*"))
+# P10 installs the worker's unit but never enables or starts it. Only these
+# deploy files may name it; reading the futures_paper_* tables (the
+# read-only inventory mode) is allowed anywhere.
+WORKER_DEPLOY_FILES = {
+    "deploy/systemd/tradingcenter-futures-paper.service",
+    "deploy/setup-futures-paper-worker.sh",
+    "deploy/worker_release_switch.py",
+    "deploy/backend_release_plan.py",
+    "deploy/bootstrap-vps.sh",
+}
+START = re.compile(
+    r"systemctl\s+(?:--\S+\s+)*(?:enable|start|restart|reenable|reload-or-restart)\b"
+    r"|--now\b"
+)
+
+
+def _deploy_files():
+    for path in sorted((REPO / "deploy").rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            yield path, path.relative_to(REPO).as_posix()
+
+
+def test_only_the_p10_files_name_the_futures_worker_in_deploy():
+    naming = {
+        name
+        for path, name in _deploy_files()
+        if WORKER_REFERENCE.search(path.read_text(errors="ignore"))
+    }
+    assert naming == WORKER_DEPLOY_FILES
+    assert {
+        name for _, name in _deploy_files() if "futures" in name
+    } == {
+        "deploy/systemd/tradingcenter-futures-paper.service",
+        "deploy/setup-futures-paper-worker.sh",
+    }
+
+
+def test_futures_worker_setup_installs_without_enabling_or_starting():
+    setup = (REPO / "deploy/setup-futures-paper-worker.sh").read_text()
+    code = "\n".join(
+        line for line in setup.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert not START.search(code)
+    assert "systemctl daemon-reload" in code
+    # No migration, .env edit, permission or flag from the setup step.
+    for forbidden in ("psql", "migrations", ".env", "agent_trading_permissions",
+                      "PAPER_FUTURES_EXECUTION_ENABLED", "sed -i"):
+        assert forbidden not in code, forbidden
+    assert "-m app.workers.futures_paper" in code
+    assert START.search("sudo systemctl enable --now x.service")
+    assert START.search("systemctl start x")
+
+
+def test_bootstrap_installs_but_never_enables_the_futures_worker():
+    bootstrap = (REPO / "deploy/bootstrap-vps.sh").read_text()
+    # In the manifest (installed, drift-checked) ...
+    assert "\n  tradingcenter-futures-paper.service\n" in bootstrap
+    # ... but neither a core service nor appended to the enable --now list.
+    core = bootstrap.split("core_services=(", 1)[1].split(")", 1)[0]
+    assert "futures" not in core
+    assert "enabled_services+=(tradingcenter-futures" not in bootstrap
+    assert 'systemctl enable --now "$unit"' in bootstrap
+
+
+def test_no_other_deploy_step_starts_the_futures_worker():
+    for path, name in _deploy_files():
+        if name == "deploy/worker_release_switch.py":
+            # Restarts only a unit that is already running on its pinned
+            # release (healthy() before any change).
+            continue
+        for line in path.read_text(errors="ignore").splitlines():
+            if WORKER_REFERENCE.search(line):
+                assert not START.search(line), (name, line)
 
 
 def test_worker_reference_pattern_catches_a_start():
@@ -206,3 +271,35 @@ def test_reconcile_script_is_read_only():
     source = Path("scripts/futures_paper_reconcile.py").read_text().lower()
     for verb in ("insert ", "update ", "delete ", ".apply(", "lock_agent"):
         assert verb not in source
+
+
+@pytest.mark.parametrize(
+    ("values", "match"),
+    [
+        ({"database_backend": "supabase"}, "requires PostgreSQL"),
+        (
+            {"okx_futures_market_data_enabled": False},
+            "OKX_FUTURES_MARKET_DATA_ENABLED",
+        ),
+        (
+            {"paper_futures_worker_enabled": False},
+            "PAPER_FUTURES_WORKER_ENABLED",
+        ),
+    ],
+)
+def test_worker_refuses_to_start_without_its_flags(monkeypatch, values, match):
+    # The installed unit (P10) does nothing until the operator sets the
+    # worker flag; it builds no client, engine or repository before that.
+    base = {
+        "database_backend": "postgres",
+        "okx_futures_market_data_enabled": True,
+        "paper_futures_worker_enabled": True,
+    }
+    base.update(values)
+    monkeypatch.setattr(worker, "get_settings", lambda: SimpleNamespace(**base))
+    monkeypatch.setattr(
+        worker, "OKXFuturesPublicClient",
+        lambda **_: (_ for _ in ()).throw(AssertionError("built a client")),
+    )
+    with pytest.raises(RuntimeError, match=match):
+        asyncio.run(worker.run_forever())
