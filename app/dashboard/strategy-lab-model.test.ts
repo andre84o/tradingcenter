@@ -240,3 +240,14 @@ test("strategiesPath: the passed view asks the API for it", () => {
   assert.ok(strategiesPath(0, false, 20, false, false, true).includes("passed=true"));
   assert.ok(!strategiesPath(0, false, 20).includes("passed"));
 });
+
+
+test("qualifyingSymbolsText: the preview's {symbol: sharpe} object, not .join on it", async () => {
+  const { qualifyingSymbolsText } = await import("./strategy-lab-model.ts");
+  // What GET …/challenger-preview sends (operator_manual_challenger.qualifying_symbols).
+  assert.equal(qualifyingSymbolsText({ "BTC/USD": "0.663", "ETH/USD": "0.586" }), "BTC/USD (0.66), ETH/USD (0.59)");
+  assert.equal(qualifyingSymbolsText(["BTC/USD"]), "BTC/USD");
+  assert.equal(qualifyingSymbolsText({}), "");
+  assert.equal(qualifyingSymbolsText(null), "");
+  assert.equal(qualifyingSymbolsText({ "ETH/USD": "n/a" }), "ETH/USD");
+});
