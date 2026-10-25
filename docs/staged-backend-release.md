@@ -8,13 +8,16 @@ with its own `.venv`. Nothing runs from `/opt/tradingcenter/app` any more;
 that checkout stays on `main` with a clean tree and is the staging source
 and the place `git pull` lands, not the running code. The futures worker's
 unit (P10) gets its first release pin from
-`deploy/setup-futures-paper-worker.sh`; it is not installed on the VPS and
-not started (`docs/okx-futures-long-short.md`, "Worker service (P10)").
+`deploy/setup-futures-paper-worker.sh`; it was installed and pinned to
+`4ed60348` on 2026-10-25 but is not enabled or started
+(`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
-Current state (2026-10-25): all active workers and the worker watchdog run
-`c5e6802f`; the API runs `d4113848` (Deploy VPS `deploy-api`, 10:13 UTC) and
-the Test-Robot units (research-orchestrator, research-orchestrator-now,
-strategy-lab-discovery) run `445395f7`. Each release was staged under `/opt/tradingcenter/releases`
+Current state (2026-10-25, P10): the API (Deploy VPS `deploy-api`, run
+#93), all active workers, the worker watchdog and the Test-Robot units
+(research-orchestrator, research-orchestrator-now, strategy-lab-discovery)
+run `4ed60348`; the futures worker's unit is pinned to it but not started.
+Earlier that day the workers and watchdog ran `c5e6802f`, the Test-Robot
+`445395f7` and the API `d4113848`. Each release was staged under `/opt/tradingcenter/releases`
 and locked (root-owned, not writable by `andre`, with the operator's
 `tc-release-lock` helper, see `docs/worker-release-operations.md` section 1)
 before activation; workers were switched with `worker_release_switch.py`
@@ -94,8 +97,8 @@ Consequences:
 - A release must be staged (worktree + venv + compileall) before any drop-in
   may point at it. See `docs/worker-release-operations.md`.
 - Services may legitimately sit on different SHAs for a while (on
-  2026-10-20 Intelligence was one commit ahead; on 2026-10-25 the workers
-  ran `c5e6802f` and the API and Test-Robot `445395f7`), but a full rollout
+  2026-10-20 Intelligence was one commit ahead; until P10 on 2026-10-25 the
+  workers ran `c5e6802f` and the API and Test-Robot `445395f7`), but a full rollout
   should move every service that the change affects.
 
 ## Tooling

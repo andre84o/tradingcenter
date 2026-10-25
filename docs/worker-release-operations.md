@@ -133,7 +133,8 @@ with the new SHA moves both. Switch them while no run is active
 (`systemctl is-active tradingcenter-research-orchestrator.service
 tradingcenter-research-orchestrator-now.service`). History: both were
 first pinned to `1f6eb8f` with the setup script on 2026-10-21 (path unit
-`active`); on 2026-10-25 all three Test-Robot units ran `445395f7`.
+`active`); on 2026-10-25 all three Test-Robot units moved from `445395f7`
+to `4ed60348` (P10).
 The Strategy Lab discovery timer (`tradingcenter-strategy-lab-discovery`,
 00/06/12/18; the test timer runs at 03/09/15/21) is installed and pinned by
 the same setup script, so rerunning it with the new SHA moves all three
@@ -161,8 +162,9 @@ staging.
 
 Repeat step 2 for each unit. Keep every service on the same SHA unless a
 difference is deliberate and noted (as Intelligence was on 2026-10-20 for the
-Macro model switch; on 2026-10-25 the workers and the watchdog ran
-`c5e6802f` while the API and the Test-Robot units ran `445395f7`). Check the
+Macro model switch; on 2026-10-25, until P10, the workers and the watchdog
+ran `c5e6802f` while the API and the Test-Robot units ran `445395f7`; since
+P10 the whole fleet runs `4ed60348`). Check the
 whole fleet (the 13 active services, the Test-Robot units and the watchdog)
 with:
 
