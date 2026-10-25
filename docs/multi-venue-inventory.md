@@ -63,7 +63,7 @@ Aktuellt per 2026-10-25. Driftraderna är rapporterade av VPS-sessionen
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
 | P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`, 2026-10-25), inte driftsatt** | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn; ingen körning gjord, ingen historik importerad |
-| API | **Aktuellt: `445395f7`** (= `c5e6802f` + Strategy Lab BTC+ETH-committen), via `api_release_switch.py` (`API_RELEASE_VERIFIED`); tidpunkt för bytet inte angiven (UNKNOWN). Releasen stagad och låst. | Varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, så `api-verified` motsvarar den körande releasen; inte bekräftat med `inventory` efter P3. Historik nedan. |
+| API | **Aktuellt: `abcd9806`** (PR #459), bytt 2026-10-25 01:46 UTC via Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED abcd9806…`, `DEPLOY_API_OK`, rollback `445395f7`). Föregående: `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). Releasen stagad av deploy-flödet. | Varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, så `api-verified` motsvarar den körande releasen; inte bekräftat med `inventory` efter P3. Historik nedan. |
 | Workers och watchdog | **Aktuellt: alla aktiva workers och `worker-watchdog` på `c5e6802f`** (workers sedan 2026-10-24 23:43), via `worker_release_switch.py` (`WORKER_RELEASE_VERIFIED`); releasen stagad och låst | Rapporterat av VPS-sessionen. Futures-workern har ingen enhet och är inte startad (P10). |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `445395f7`**, bytta 2026-10-25 00:12:51 | Rapporterat av VPS-sessionen |
 | Migrationer 079–105 | **VERIFIED** (inventory 2026-10-22) | Ledgern då: 29 rader, alla `applied`, checksumma = filen på `main`, inga olösta rader |
@@ -93,7 +93,8 @@ VPS-sessionen; hur bytena 2026-10-22 gjordes, se avvikelse 1): 2026-10-22 `b1bca
 `a154e01d`, `03a503d8`, `3af4c1a2`, `104a5454` och `852e0945` (P3), `fb9dd5d8`
 och `3ef6cc71` (P4), `88f6577f`, `dd2880e3` och `fdb8f7b5` (P5), `1af94e3e` och
 `0163ccca` (P6), 21:49 `a7810056` (P7), 22:52 `a97b58cb` (P8a); därefter
-`445395f7` (aktuell; om API:t gick via `c5e6802f` är inte angivet).
+`445395f7` (om API:t gick via `c5e6802f` är inte angivet); 2026-10-25 01:46 UTC
+`abcd9806` (aktuell, Deploy VPS `deploy-api`).
 
 **Historik, worker-releaser** (äldst först; via `worker_release_switch.py`,
 Test-Robot-enheterna via setup-skriptet, watchdog (root) för hand vid de
@@ -1192,7 +1193,7 @@ releasen (Test-Robot-enheterna ibland senare, när de var inaktiva; colony och
 realtime-execution direkt efter en cykel, rapporterat för P7 och P8a);
 watchdog flyttades för hand vid de tidigare bytena och till `c5e6802f` med
 `worker_release_switch.py`. Aktuella releaser:
-workers och watchdog `c5e6802f`, API och Test-Robot `445395f7` (avsnitt 1).
+workers och watchdog `c5e6802f`, API `abcd9806`, Test-Robot `445395f7` (avsnitt 1).
 
 ## 9. Acceptanskriterier
 

@@ -308,7 +308,7 @@ Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
 ### Aktuellt läge (verifierat 2026-10-25, rapporterat av VPS-sessionen)
 
 - Alla aktiva workers och worker-watchdogen kör `c5e6802f`.
-- API:t och Test-Robot-enheterna kör `445395f7`.
+- API:t kör `abcd9806` (sedan 2026-10-25 01:46 UTC, `deploy-api`); Test-Robot-enheterna kör `445395f7`.
 - Varje release är förberedd och låst före aktivering
   (`docs/staged-backend-release.md`).
 
@@ -1126,7 +1126,7 @@ Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
 | Område | Aktuellt läge | Källa |
 | --- | --- | --- |
 | Migrationer | 106–112 körda; senaste ledgerrad 112 (108–112 körda 2026-10-24, alla med `--apply-explicit … --acknowledge-legacy-ledger`) | Ledgerkontroller rapporterade av VPS-sessionen |
-| Releaser | Workers och watchdog på `c5e6802f`, API och Test-Robot på `445395f7` | `WORKER_RELEASE_VERIFIED` / `API_RELEASE_VERIFIED` |
+| Releaser | Workers och watchdog på `c5e6802f`, API på `abcd9806`, Test-Robot på `445395f7` | `WORKER_RELEASE_VERIFIED` / `API_RELEASE_VERIFIED` |
 | `api-verified` | Avvikelsen är historisk: PR #428 lade till adopt-steget, och varje `API_RELEASE_VERIFIED` sätter pekaren till den nya releasen | `docs/api-release-operations.md` |
 | Futures-worker | Ingen systemd-enhet, inte startad (P10) | Inventeringen |
 | Futures-flaggor och behörigheter | Av; inga futures- eller SHORT-behörigheter | Inventeringen |
