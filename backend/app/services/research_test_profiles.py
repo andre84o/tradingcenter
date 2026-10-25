@@ -356,6 +356,16 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
+    "futures-short-bearish-trend-4h-v3": {
+        "label": "SHORT · Bearish Trend Short v3, stopptak 2,3 ATR (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T17:00:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v3-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
     "futures-short-overbought-fade-1h": {
         "label": "SHORT · Overbought Fade Short (1h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-25T16:00:00+00:00",

@@ -70,6 +70,8 @@ VALIDATION_VERSION = "futures-short-kraken-proxy-v1"
 # Hub family. Bearish Trend runs without the optional 1d regime filter.
 STRATEGIES: dict[str, Any] = {
     "v2-4h": lambda: bearish_trend_short(variant="full", regime_1d=False),
+    # Owner's choice 2026-10-25: a swing stop beyond 2.3 ATR is capped there.
+    "v3-4h": lambda: bearish_trend_short(variant="full", regime_1d=False, stop_cap=True),
     "v2-1h": lambda: overbought_fade_short(variant="full", timeframe=60),
     "v2-15m": lambda: overbought_fade_short(variant="full", timeframe=15),
 }
