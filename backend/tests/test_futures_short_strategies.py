@@ -1,0 +1,173 @@
+"""B2: the owner's hand-written SHORT futures strategies (v1-approx).
+
+docs/multi-venue-inventory.md, "Handskrivna SHORT-strategier (B2)".
+"""
+import asyncio
+import os
+import sys
+from argparse import Namespace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from app.domain.trading import PositionSide
+from app.services.futures_research_validation import (
+    futures_strategy_plan,
+    load_futures_history,
+    validate_futures_candidate,
+)
+from app.services.futures_short_strategies import (
+    STRATEGIES,
+    bearish_trend_short,
+    candidate_fields,
+    overbought_fade_short,
+)
+from app.services.research_feature_builder import evaluate_feature_expression
+from tests import test_futures_research_validation as p8c2
+from tests.test_futures_backtest import SPEC, TIERS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import create_futures_short_strategies as script  # noqa: E402
+
+DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+
+
+def _adapters(strategy):
+    return strategy["genome"]["rule_spec"]["feature_adapters"]
+
+
+def _eval(adapter, **snapshot):
+    return evaluate_feature_expression(adapter["expression"], snapshot=snapshot)
+
+
+@pytest.mark.parametrize("build", [bearish_trend_short, overbought_fade_short])
+def test_genomes_are_explicit_short_with_a_stop_and_accepted_by_the_futures_plan(build):
+    strategy = build()
+    fields = candidate_fields(strategy)
+    assert fields["plan_side"] == PositionSide.SHORT.value
+    genome = fields["genome"]
+    assert genome["rule_spec"]["direction"] == "short"
+    assert genome["research_entry_risk"]["policy_version"] == "atr-entry-risk-v1"
+    assert "research_exit_policy" not in genome  # the futures engine has none yet
+    assert genome["rule_spec"]["required_features"] == []
+    # Every rule on an adapter key has its adapter.
+    keys = {r["feature"] for r in genome["rule_spec"]["entry_rules"]
+            + genome["rule_spec"]["exit_rules"] if r["feature"].startswith("short_")}
+    assert keys <= set(_adapters(strategy))
+    assert fields["hypothesis"]["approximations"]
+    assert fields["evidence"]["manual_design_fingerprint"] == fields["design_fingerprint"]
+    assert candidate_fields(build())["candidate_id"] == fields["candidate_id"]
+
+
+def test_bearish_trend_rules_follow_the_owners_numbers():
+    strategy = bearish_trend_short()
+    genome = strategy["genome"]
+    rules = {(r["timeframe_minutes"], r["feature"]): r for r in genome["rule_spec"]["entry_rules"]}
+    assert rules[(240, "adx_14")]["value"] == 18
+    assert rules[(240, "rsi_14")]["value"] == [30, 60]
+    assert (1440, "short_regime_1d_close_below_ema200") in rules
+    assert genome["research_entry_risk"]["take_profit_rr"] == "1.4"
+    assert genome["research_max_hold_minutes"] == 30 * 240
+    without = bearish_trend_short(regime_1d=False)
+    assert not any(r["timeframe_minutes"] == 1440
+                   for r in without["genome"]["rule_spec"]["entry_rules"])
+    assert any("regime" in a for a in without["approximations"])
+
+
+def test_overbought_fade_rules_follow_the_owners_numbers():
+    genome = overbought_fade_short()["genome"]
+    rules = {(r["timeframe_minutes"], r["feature"]): r for r in genome["rule_spec"]["entry_rules"]}
+    assert rules[(60, "rsi_14")]["value"] == 68
+    assert rules[(60, "adx_14")]["value"] == 25 and rules[(60, "adx_14")]["operator"] == "lt"
+    assert rules[(60, "volume_ratio_20")]["value"] == 1.2
+    assert (240, "short_regime_4h_close_below_ema50") in rules
+    assert genome["research_max_hold_minutes"] == 12 * 60
+    assert genome["research_entry_risk"]["atr_multiple"] == "1.5"
+
+
+def test_comparison_adapters_evaluate_and_fail_closed_on_missing_inputs():
+    adapters = _adapters(bearish_trend_short())
+    assert _eval(adapters["short_ema20_below_ema50"], ema_20=99, ema_50=100) is True
+    assert _eval(adapters["short_minus_di_above_plus_di"], minus_di_14=30, plus_di_14=20) is True
+    support = adapters["short_support_1_5_atr_below"]
+    assert _eval(support, close_price=100, nearest_support=97, atr_14=2) is True   # 1.5 ATR
+    assert _eval(support, close_price=100, nearest_support=98, atr_14=2) is False  # 1.0 ATR
+    assert not _eval(support, close_price=100, nearest_support=None, atr_14=2)     # no level
+    assert not _eval(support, close_price=100, nearest_support=97, atr_14=0)       # no ATR
+
+
+def test_bearish_trend_runs_through_the_futures_validation_as_short():
+    fields = candidate_fields(bearish_trend_short(regime_1d=False))
+    candidate = {"id": str(fields["candidate_id"]), "lineage": fields["lineage"],
+                 "strategy_type": "research_rule_spec_v1", "genome": fields["genome"]}
+    plan = futures_strategy_plan(candidate)
+    cfg = p8c2.settings()
+
+    async def go():
+        history = await load_futures_history(
+            repository=p8c2.History(), symbol=p8c2.SYMBOL, plan=plan,
+            start=p8c2.START, end=p8c2.END, min_candles=cfg.quant_min_candles,
+        )
+        return await validate_futures_candidate(
+            candidate=candidate, settings=cfg, symbol=p8c2.SYMBOL, spec=SPEC,
+            tiers=TIERS, history=history, plan=plan, start=p8c2.START, end=p8c2.END,
+            initial_capital=Decimal("10000"),
+        )
+
+    result = asyncio.run(go())
+    assert result["direction"] == PositionSide.SHORT.value
+    assert result["walk_forward"]["window_count"] >= 2
+
+
+# Script ----------------------------------------------------------------------------
+
+class Repo:
+    def __init__(self):
+        self.created = []
+
+    async def create_manual_research_candidate(self, **fields):
+        self.created.append(fields)
+        return {"id": fields["candidate_id"], "full_name": "Test Namn"}, True
+
+
+def args(**values):
+    base = dict(strategy=None, no_regime=False, apply=False, operator_approved=False)
+    base.update(values)
+    return Namespace(**base)
+
+
+def test_script_shows_both_and_stores_only_with_the_owners_approval():
+    repo = Repo()
+    report = asyncio.run(script.run(args(), repository=repo))
+    assert [s["side"] for s in report["strategies"]] == ["SHORT", "SHORT"]
+    assert repo.created == []
+    with pytest.raises(SystemExit):
+        asyncio.run(script.run(args(apply=True), repository=repo))
+    stored = asyncio.run(script.run(
+        args(apply=True, operator_approved=True, strategy=["overbought-fade-short"]),
+        repository=repo))
+    assert stored["strategies"][0]["created"] is True
+    [fields] = repo.created
+    assert not any(k.startswith("plan_") for k in fields)
+    assert set(STRATEGIES) == {"bearish-trend-short", "overbought-fade-short"}
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not configured")
+def test_postgres_stores_a_frozen_manual_draft_once():
+    from app.services.strategy_candidate_repository import (
+        PostgresStrategyCandidateRepository,
+    )
+
+    repo = PostgresStrategyCandidateRepository(database_url=DATABASE_URL)
+    fields = {k: v for k, v in candidate_fields(overbought_fade_short()).items()
+              if not k.startswith("plan_")}
+
+    async def go():
+        return (await repo.create_manual_research_candidate(**fields),
+                await repo.create_manual_research_candidate(**fields))
+
+    (row, created), (again, created_again) = asyncio.run(go())
+    assert created_again is False and again["id"] == row["id"]
+    assert row["origin_type"] == "manual" and row["status"] == "draft"
+    assert row["genome"]["rule_spec"]["direction"] == "short"

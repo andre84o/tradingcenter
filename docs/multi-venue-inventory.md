@@ -1325,6 +1325,39 @@ orsakskoder, gränser, oförändrade regler, deterministiskt id, en härledd
 kandidat genom futures-valideringen som SHORT, skriptets list-, torr- och
 lagringsläge, PostgreSQL: listning och idempotent `manual`-utkast).
 
+### Handskrivna SHORT-strategier (B2)
+
+Status: IMPLEMENTED i repot; ingen migration. Delsteg B2, ägarens två
+strategier 2026-10-25 ("Bearish Trend Short v1" 4h och "Overbought Fade
+Short" 1h).
+
+- **`backend/app/services/futures_short_strategies.py`** fryser den del av
+  ägarens text som futures-researchvägen kan köra i dag som
+  `research_rule_spec_v1`-genom med `direction = short` och ATR-stop,
+  märkta `v1-approx`. Jämförelser av två värden (EMA20 < EMA50, close <
+  EMA20, −DI > +DI, close över/under Bollinger, stödavstånd i ATR =
+  (close − `nearest_support`)/`atr_14`) är booleska
+  `derived_expression`-adaptrar, samma mekanism som Strategy Lab kompilerar
+  `compare_to` till; ett saknat värde gör adaptern okänd och entry
+  misslyckas (fail closed).
+- **Förenklingar (lagras i `hypothesis.approximations` och
+  härkomsten):** ATR-stop (2,0× resp. 1,5×) i stället för stopp ovanför
+  swing-high; hela positionen vid 1,4R resp. 1,0R (eller close under
+  BB-mitten) i stället för delutgång, breakeven och trailing; "close över
+  EMA20" en bar i stället för två i rad; motorns fasta kassaandel i stället
+  för risk-%; Fade på 1h (15m-historik saknas). 1d-regimen (close < 1d
+  EMA200) kräver 1d OKX-historik och 200 dagsljus; `--no-regime` lämnar
+  den ute. Motortilläggen för det som saknas är egna PR:er.
+- **`backend/scripts/create_futures_short_strategies.py`** visar genomen och
+  förenklingarna (torrkörning); `--apply --operator-approved` lagrar dem som
+  frysta `manual`-utkast (idempotent per design-fingeravtryck). Inget
+  validerar dem automatiskt; en futures-validering är ägarens beslut per
+  körning.
+
+Tester: `backend/tests/test_futures_short_strategies.py` (SHORT med stop och
+accepterad av futures-planen, ägarens siffror, adaptrar inkl. fail closed,
+körning genom futures-valideringen som SHORT, skriptets lägen, PostgreSQL).
+
 ### Futures-workerns tjänst (P10)
 
 Status: IMPLEMENTED, mergad (PR #466, `4ed60348`) och driftsatt 2026-10-25 (alla tjänster på `4ed60348`); enheten **installerad, inte aktiverad och inte startad**.
