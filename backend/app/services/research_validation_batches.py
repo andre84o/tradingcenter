@@ -45,7 +45,7 @@ from app.services.research_test_profiles import (
     development_blocks,
     entry_timeframe,
     is_batch_entry,
-    is_short_profile,
+    profile_direction,
 )
 
 BATCH_VERSION = "research-validation-batch-v1"
@@ -567,7 +567,7 @@ def batch_summary(entries: list[dict[str, Any]], *, settings: Any = None) -> dic
         "profile_label": first.get("profile_label"),
         # "short": the owner's SHORT strategies on Kraken prices with OKX
         # futures costs (funding not modelled; benchmarks on the same side).
-        "direction": "short" if is_short_profile(first.get("profile")) else "long",
+        "direction": profile_direction(first.get("profile")),
         "strategy_family": first.get("strategy_family"),
         "spec_version": first.get("spec_version"),
         "strategy_lab_proposal_id": first.get("strategy_lab_proposal_id"),

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import {
   isShortBatch,
+  isTwoSidedBatch,
   HUB_PROFILES_PATH,
   HUB_QUEUE_PATH,
   STRATEGY_LAB_BUILT_EVENT,
@@ -596,4 +597,10 @@ test("a SHORT card is marked only when the API says so (older APIs are long)", (
   assert.equal(isShortBatch({ direction: "short" }), true);
   assert.equal(isShortBatch({ direction: "long" }), false);
   assert.equal(isShortBatch({}), false);
+});
+
+test("a two-sided card is marked LONG + SHORT, not SHORT", () => {
+  assert.equal(isTwoSidedBatch({ direction: "both" }), true);
+  assert.equal(isShortBatch({ direction: "both" }), false);
+  assert.equal(isTwoSidedBatch({ direction: "short" }), false);
 });

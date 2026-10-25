@@ -198,7 +198,11 @@ def resolve_runner(
         from app.services.research_parameter_overrides import derive_candidate
 
         candidate = derive_candidate(candidate, overrides)
-    rules = candidate["genome"].get("rule_spec", {}).get("entry_rules") or []
+    genome = candidate["genome"]
+    if isinstance(genome.get("two_sided"), dict):
+        # A two-sided strategy decides on its sides' (shared) signal timeframe.
+        genome = genome["two_sided"].get("long") or {}
+    rules = genome.get("rule_spec", {}).get("entry_rules") or []
     return {
         "script": script,
         "spec_version": full,

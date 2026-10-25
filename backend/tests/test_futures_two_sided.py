@@ -195,3 +195,29 @@ def test_the_batch_gate_refuses_a_losing_side(monkeypatch):
     gate = combined_gate(entries, settings=p8c2.settings())
     assert gate["eligible"] is False and gate["reason"] == "side_net_negative"
     assert "side_net_positive" in gate["failed_checks"]
+
+
+# The owner's two-sided trend strategy (choice A, 2026-10-25) ---------------------
+
+def test_bullish_trend_long_mirrors_bearish_trend_short_v3():
+    from app.services.futures_short_strategies import bearish_trend_short, bullish_trend_long
+
+    long = bullish_trend_long()["genome"]
+    short = bearish_trend_short(variant="full", regime_1d=False, stop_cap=True)["genome"]
+    assert long["rule_spec"]["direction"] == "long"
+    assert long["futures_risk"] == short["futures_risk"]  # same stop, exits, risk
+    rules = {r["feature"]: r for r in long["rule_spec"]["entry_rules"]}
+    assert rules["rsi_14"]["value"] == [40, 70] and rules["adx_14"]["value"] == 18
+    assert rules["long_resistance_distance_atr"]["value"] == 1.5
+    assert long["research_max_hold_minutes"] == short["research_max_hold_minutes"]
+
+
+def test_the_trend_long_short_strategy_plans_both_sides_on_4h():
+    from app.services.futures_short_strategies import candidate_fields, trend_long_short
+
+    fields = candidate_fields(trend_long_short())
+    assert fields["plan_side"] == "both"
+    plan = futures_strategy_plan({"id": str(fields["candidate_id"]),
+                                  "strategy_type": "research_rule_spec_v1",
+                                  "genome": fields["genome"]})
+    assert plan["two_sided"] and plan["base_interval"] == 240

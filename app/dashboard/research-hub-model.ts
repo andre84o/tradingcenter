@@ -906,3 +906,8 @@ export function failedChain(chain: { latest: Pick<HubJob, "archived" | "status">
 export function isShortBatch(batch: Pick<HubBatch, "direction">): boolean {
   return batch.direction === "short";
 }
+
+/** A two-sided (LONG + SHORT) card: same simulation, both sides. */
+export function isTwoSidedBatch(batch: Pick<HubBatch, "direction">): boolean {
+  return batch.direction === "both";
+}
