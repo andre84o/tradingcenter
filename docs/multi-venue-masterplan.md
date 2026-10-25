@@ -2069,7 +2069,8 @@ efter sina beroenden:
 | OKX Spot PAPER | Egen OKX Spot-orderkedja per agent (avsnitt 18); ersätter den globala omställningens normalisering | P1, P2, P3, P11, FX-källa |
 | End-to-end-verifiering | Futures och OKX Spot från beslut till fill i PAPER, under watchdog, med ren avstämning | P10, OKX Spot PAPER |
 | Futures-learning och PAPER Shadow | LONG/SHORT-learning och Shadow-jämförelse för futures-strategier; promotion-verifiering | P8c2, P10 |
-| Strategy Lab för OKX/SHORT | Förslag och specar med börs, marknadstyp och sida (avsnitt 22.1) | P8c2, ägarbeslut |
+| Futures-resultat och SHORT-strategier (ägarens beslut 2026-10-25) | A: futures-resultat i egen tabell (migration 113, i repot); sedan knowledge-rättningen; B1: härledda kandidater med stop-loss ur parkerade SHORT-idéer med regler; B2: handskrivna SHORT-strategier; B3: Strategy Lab-förslag med SHORT för en futures-profil. Godkänt som arbete, utan P-nummer | P8c2 |
+| Strategy Lab för OKX/SHORT | Förslag och specar med börs, marknadstyp och sida (avsnitt 22.1); delvis B3 ovan | P8c2, ägarbeslut |
 | Behörighetsbeslut | Eventuell futures- eller SHORT-behörighet för en enskild agent | Allt ovan, nytt ägarbeslut |
 
 ### Arbetsprinciper

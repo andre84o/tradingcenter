@@ -545,3 +545,76 @@ async def validate_futures_candidate(
         "windows_reused": reused,
         "windows_saved": saved,
     }
+
+
+RECORD_SOURCES = ("validation_run", "json_import")
+
+
+def _decimal_or_none(value: Any) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value))
+    except ArithmeticError:
+        return None
+    return number if number.is_finite() else None
+
+
+def futures_validation_record(
+    result: Mapping[str, Any], *, source: str, source_file: str | None = None
+) -> dict[str, Any]:
+    """The ``futures_research_validations`` row (migration 113) for one
+    ``validate_futures_candidate`` result. Fails closed: a result without its
+    identity, period, version, fingerprint or gate verdict is refused rather
+    than stored half-known. The full result is stored unchanged."""
+    if source not in RECORD_SOURCES:
+        raise FuturesValidationRefused("record_source_invalid", source)
+    if (source == "json_import") != bool(source_file):
+        raise FuturesValidationRefused("record_source_file_invalid", str(source_file))
+    if result.get("market") != MARKET:
+        raise FuturesValidationRefused("record_market_invalid", str(result.get("market")))
+    required = (
+        "candidate_id", "symbol", "direction", "leverage", "initial_capital",
+        "accounting_currency", "period", "validation_version", "engine_version",
+        "checkpoint_fingerprint", "walk_forward", "challenger_eligibility",
+    )
+    missing = [key for key in required if result.get(key) in (None, "", {})]
+    if missing:
+        raise FuturesValidationRefused("record_incomplete", ",".join(missing))
+    # The result carries the PositionSide value (LONG/SHORT); the row the
+    # spec's own lowercase direction.
+    direction = str(result["direction"]).strip().lower()
+    if direction not in ("long", "short"):
+        raise FuturesValidationRefused("record_direction_invalid", direction)
+    eligibility = result["challenger_eligibility"]
+    if not isinstance(eligibility.get("eligible"), bool):
+        raise FuturesValidationRefused("record_gate_missing")
+    period = result["period"]
+    summary = result["walk_forward"]
+    strategy = summary.get("strategy") or {}
+    settings = result.get("walk_forward_settings") or {}
+    return {
+        "candidate_id": str(UUID(str(result["candidate_id"]))),
+        "venue": "okx",
+        "market_type": "FUTURES",
+        "symbol": str(result["symbol"]),
+        "direction": direction,
+        "leverage": Decimal(str(result["leverage"])),
+        "initial_capital": Decimal(str(result["initial_capital"])),
+        "accounting_currency": str(result["accounting_currency"]),
+        "period_start": datetime.fromisoformat(str(period["start"])),
+        "period_end": datetime.fromisoformat(str(period["end"])),
+        "test_days": settings.get("test_days"),
+        "walk_forward_anchor": settings.get("anchor"),
+        "window_count": int(summary.get("window_count") or 0),
+        "trade_count": int(strategy.get("trade_count") or 0),
+        "mean_return_pct": _decimal_or_none(strategy.get("mean_return_pct")),
+        "profit_factor": _decimal_or_none(strategy.get("profit_factor")),
+        "gate_eligible": eligibility["eligible"],
+        "validation_version": str(result["validation_version"]),
+        "engine_version": str(result["engine_version"]),
+        "checkpoint_fingerprint": str(result["checkpoint_fingerprint"]),
+        "result": dict(result),
+        "source": source,
+        "source_file": source_file,
+    }

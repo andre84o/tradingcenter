@@ -2698,6 +2698,17 @@ at most 100) and sorted and paged in the API; without a readable queue it
 answers 503 instead of an empty list. It is a ranking only: no PAPER,
 promotion or Challenger decision is derived from it.
 
+**Futures validations (migration 113).** Each library entry carries
+`futures_validations`: the candidate's newest stored OKX FUTURES research
+validations from `futures_research_validations` (written only by
+`backend/scripts/validate_futures_candidate.py`), labelled `market =
+okx:FUTURES` and `research_only = true`, `null` when the table cannot be
+read. They are kept out of `research_experiments` on purpose, so no Kraken
+SPOT reader (Challenger gate, calibration, learning, Knowledge Bank,
+discovery) sees them, and they never change the entry's status, origin,
+reusability or Challenger path (`docs/multi-venue-inventory.md`,
+"Futures-valideringsresultat"). The dashboard shows them with P9.
+
 **Research Hub to Challenger (2026-10-24).** Operator decisions of
 2026-10-24 (`app/services/full_candidate_validation.py`, Strategy Lab
 "Vägen till Challenger"):

@@ -82,6 +82,7 @@ inte är märkta Z.
 | Migration 109 | **Körd 2026-10-24 16:18:11 CEST = 14:18:11Z** (samma sätt, direkt efter 108) | `fx_observations`, börskolumnerna på `agent_decisions` och `risk_evaluations`, `execution_orders.risk_evaluation_id`, `market_snapshots.source/received_at`, `realtime_market_observations.received_at` finns. Beslut sedan 16:24 har `venue=kraken`, `market_type=SPOT` |
 | Migration 110 | **Körd 2026-10-24 19:21:10 CEST = 17:21:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `paper_positions.stop_loss_price_native`/`take_profit_price_native`, `execution_fills.futures_market_snapshot_id` med FK, origin `protective_exit` i CHECK:arna på order och fills. Före körningen bröt 0 befintliga order/fills de nya CHECK:arna |
 | Migration 111 | **Körd 2026-10-24 21:48:10 CEST = 19:48:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `venue_historical_candles` och `venue_funding_history` med index finns. Historiskt (2026-10-24): 0 rader. Aktuellt (2026-10-25): importerad efter ägarens godkännande (BTC och ETH X-Perps trade 60m/240m och mark 60m från 2026-04-01, funding från 2026-07-20 08:00Z, 290 poster vardera; inga luckor) |
+| Migration 113 | **Inte körd** (i repot, "Futures-valideringsresultat") | Ny tabell `futures_research_validations`; körs med `--apply-explicit … --acknowledge-legacy-ledger` efter ägarens godkännande |
 | Migration 112 | **Körd 2026-10-24 22:51:10 CEST = 20:51:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `strategy_versions.venue` / `market_type` finns, båda befintliga rader NULL (ingen backfill), standard `kraken` / `SPOT`, CHECK, `strategy_version_market`, `enforce_champion_market_identity` och triggern `champion_history_market_identity` finns. Före: `champion_history` 1 rad (`seeded`) |
 | Ledgerns senaste rad | **112** (**VERIFIED**, inventory #90) | 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; ingen migration 113 finns |
 | Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** 2026-10-24 23:24Z (inventory #90); tidigare 2026-10-22 | LIVE av; `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` osatta (Kraken, ingen OKX-omställning); alla `OKX_FUTURES_*` osatta och `PAPER_FUTURES_EXECUTION_ENABLED` inte satt; `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (ägarens godkännande; historiskt osatta 2026-10-22); `PAPER_FUTURES_SLIPPAGE_BPS` osatt (standard 5); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` osatt. Fullständig lista i "Verifierad driftbild 2026-10-24 23:24Z" |
@@ -1104,7 +1105,9 @@ motorn bara importerar ren kontraktsmatematik).
 
 `backend/app/services/futures_research_validation.py` kopplar P8c1-motorn
 till de befintliga research-delarna; `backend/scripts/validate_futures_candidate.py`
-kör den. Ägarens beslut 2026-10-24:
+kör den. Sedan migration 113 lagras resultatet av `--apply` i
+`futures_research_validations` (se "Futures-valideringsresultat"). Ägarens
+beslut 2026-10-24:
 
 - **Exits:** exit-regler (ANY), stop-loss och take-profit från genomets
   `research_entry_risk` och maximal hålltid (`research_max_hold_minutes`,
@@ -1226,6 +1229,51 @@ genomer, sidan från specen, LONG och SHORT genom den oförändrade grinden,
 checkpoint och återanvändning, fingeravtryck, saknad mark-candle, ojämn
 funding, för lite kapital, overifierad avgift, skriptets torrkörning och
 gränser, PostgreSQL-läsarna).
+
+### Futures-valideringsresultat (ägarens beslut 2026-10-25, delsteg A)
+
+Status: IMPLEMENTED i repot (migration 113, inte körd på VPS:en); en del av
+arbetet "Futures-resultat och SHORT-strategier" som ägaren godkände
+2026-10-25 (delsteg A; sedan knowledge-rättningen, B1, B2 och B3). Inget
+P-nummer.
+
+- **Varför en egen tabell.** `research_experiments` saknar börs och
+  marknadstyp, och ett tjugotal läsare (Challenger-grinden, kalibrering,
+  lärande, Knowledge Bank, Strategy Lab discovery) läser den som Kraken
+  SPOT-bevis. Ett futures-resultat där skulle bli spot-bevis.
+- **`futures_research_validations`** (migration
+  `113_futures_research_validations.sql`, bara tillägg): en rad per lagrat
+  resultat med kandidat, `okx`/`FUTURES`, symbol, sida (`long`/`short`),
+  hävstång, kapital per fönster, period, testdagar och ankare, antal fönster
+  och affärer, medelavkastning, profit factor, grindens utfall, versioner,
+  checkpoint-fingeravtryck och hela resultatet (`result`, fönster,
+  jämförelseindex, kostnader, kontraktsvillkor) oförändrat. Samma
+  kandidat, fingeravtryck och version är en rad (en omkörning skriver
+  inget nytt). Raden följer kandidaten vid en operatörsradering (`on delete
+  cascade`, som checkpoints).
+- **Skrivare:** bara `backend/scripts/validate_futures_candidate.py`.
+  `--apply` lagrar resultatet efter körningen; `--import-json FILE` lagrar
+  resultatet ur en tidigare utskriven rapport (torrkörning utan `--apply`,
+  kandidaten måste finnas). Ett ofullständigt resultat (saknad identitet,
+  period, version, fingeravtryck eller grindutfall, fel marknad) vägras i
+  stället för att lagras halvt.
+- **Läsare:** bara Strategy Lab. `GET /v1/research/strategies` ger varje
+  strategi `futures_validations` (de tio senaste, utan hela resultatet,
+  märkta `market = okx:FUTURES`, `research_only = true`); `null` när
+  tabellen inte kan läsas, aldrig en tom lista. Fältet ändrar aldrig status,
+  ursprung, återanvändbarhet eller vägen till Challenger (P8a spärrar
+  futures-Champion). Gränssnittet kommer med P9.
+- **Skydd:** `backend/tests/test_futures_research_records.py` håller listan
+  över filer som nämner tabellen och repositoryt explicit och kontrollerar
+  att futures-koden aldrig skriver `research_experiments`.
+
+Driftsättning: migration 113 med `--apply-explicit
+113_futures_research_validations.sql --acknowledge-legacy-ledger` (ägarens
+godkännande) före koden; API:t (fältet) och skriptet följer releasen.
+Barbro Lundgrens v2-resultat
+(`/var/lib/tradingcenter/research-futures/37cb374d-btc-long-20261025-v2.json`)
+kan sedan läsas in med `--import-json … --apply` (en databasskrivning,
+ägarens beslut).
 
 ### Futures-workerns tjänst (P10)
 
