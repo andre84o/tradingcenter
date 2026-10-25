@@ -9,6 +9,9 @@ stored history and prints the plan; nothing runs and nothing is written.
 ``--apply`` runs the walk-forward, checkpoints completed windows, stores the
 result in ``futures_research_validations`` (migration 113; never in
 ``research_experiments``, which Kraken SPOT readers use) and prints it.
+``--strategy KEY`` tests one of the owner's hand-written SHORT strategies
+(``futures_short_strategies``) straight from the code, before it is stored:
+nothing is checkpointed or recorded, only printed.
 ``--import-json FILE`` stores an earlier printed report's result instead
 (dry-run without ``--apply``); it needs no candidate, symbol or period. A
 period longer than 90 days needs ``--long-range-approved``, the owner's
@@ -91,14 +94,22 @@ async def run(
 ) -> dict[str, Any]:
     start, end, leverage = check_request(args)
     symbol = args.symbol.strip().upper()
-    candidate = await research_repository.get_strategy_candidate(
-        candidate_id=UUID(args.candidate_id)
-    )
-    if candidate is None:
-        raise SystemExit("candidate not found")
+    unsaved = getattr(args, "strategy", None)
+    if unsaved:
+        # A strategy straight from futures_short_strategies, never stored:
+        # no checkpoint and no stored result (both need a candidate row).
+        candidate = unsaved_strategy_candidate(args)
+        checkpoint_repository = record_repository = None
+    else:
+        candidate = await research_repository.get_strategy_candidate(
+            candidate_id=UUID(args.candidate_id)
+        )
+        if candidate is None:
+            raise SystemExit("candidate not found")
     report: dict[str, Any] = {
         "candidate_id": str(candidate["id"]), "market": MARKET, "symbol": symbol,
         "apply": bool(args.apply), "start": start.isoformat(), "end": end.isoformat(),
+        **({"unsaved_strategy": candidate["title"], "stored": False} if unsaved else {}),
         "leverage": str(leverage), "capital": args.capital,
     }
     try:
@@ -189,12 +200,46 @@ async def import_json(
     return report
 
 
+def unsaved_strategy_candidate(args: argparse.Namespace) -> dict[str, Any]:
+    """The owner's hand-written strategy as an in-memory candidate, to test
+    it before anything is stored (``--strategy``)."""
+    from app.services.futures_short_strategies import STRATEGIES, candidate_fields
+
+    key = args.strategy
+    if key not in STRATEGIES:
+        raise SystemExit(f"unknown strategy: {key}")
+    variant = getattr(args, "variant", None) or "full"
+    options: dict[str, Any] = {"variant": variant}
+    if key == "bearish-trend-short":
+        options["regime_1d"] = not getattr(args, "no_regime", False)
+    else:
+        options["regime_4h"] = not getattr(args, "no_regime", False)
+        options["timeframe"] = getattr(args, "fade_timeframe", None) or 60
+    fields = candidate_fields(STRATEGIES[key](**options))
+    return {
+        "id": str(fields["candidate_id"]), "title": fields["title"],
+        "lineage": fields["lineage"], "strategy_type": fields["strategy_type"],
+        "genome": fields["genome"],
+    }
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     result.add_argument("--candidate-id")
     result.add_argument("--symbol")
     result.add_argument("--start", help="UTC date or datetime")
     result.add_argument("--end", help="UTC date or datetime (exclusive)")
+    result.add_argument(
+        "--strategy", default=None,
+        choices=("bearish-trend-short", "overbought-fade-short"),
+        help="test the owner's hand-written strategy without storing it (no checkpoint, no record)",
+    )
+    result.add_argument("--variant", choices=("full", "approx"), default="full",
+                        help="with --strategy: v2-full (default) or v1-approx")
+    result.add_argument("--fade-timeframe", type=int, choices=(15, 60), default=60,
+                        help="with --strategy overbought-fade-short")
+    result.add_argument("--no-regime", action="store_true",
+                        help="with --strategy: leave out the higher-timeframe regime filter")
     result.add_argument(
         "--import-json", default=None,
         help="store the result of an earlier printed report (dry-run without --apply)",
@@ -225,10 +270,14 @@ def parser() -> argparse.ArgumentParser:
 
 async def main() -> None:
     args = parser().parse_args()
+    if args.strategy and args.candidate_id:
+        raise SystemExit("--strategy and --candidate-id exclude each other")
     if not args.import_json and not all(
-        (args.candidate_id, args.symbol, args.start, args.end)
+        (args.candidate_id or args.strategy, args.symbol, args.start, args.end)
     ):
-        raise SystemExit("--candidate-id, --symbol, --start and --end are required")
+        raise SystemExit(
+            "--candidate-id (or --strategy), --symbol, --start and --end are required"
+        )
     settings = get_settings()
     if settings.database_backend != "postgres":
         raise SystemExit("futures validation requires DATABASE_BACKEND=postgres")
