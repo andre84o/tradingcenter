@@ -32,9 +32,9 @@ migrerades eller skrevs); avsnittet "Historiskt: verifierad driftbild
 rapporterade av VPS-sessionen (brave-phoenix) efter varje byte, med lokala
 VPS-tider (CEST), och **bekräftade** av det skrivskyddade `inventory`-läget,
 run 40142603807 (#90), 2026-10-24 23:24Z, på `main` `e7333766`
-(`INVENTORY_OK`); se "Verifierad driftbild 2026-10-24 23:24Z". Importen och
-valideringarna 2026-10-25 kom efter den körningen och är rapporterade av
-VPS-sessionen.
+(`INVENTORY_OK`); se "Verifierad driftbild 2026-10-24 23:24Z". Senaste
+bekräftelse: run 40215130154 (#109), 2026-10-25 17:10Z, på `main` `c9ebc10c`
+(`INVENTORY_OK`); se "Verifierad driftbild 2026-10-25 17:10Z".
 
 ## Ägarens beslut 2026-10-22
 
@@ -72,7 +72,7 @@ inte är märkta Z.
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
 | P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`; #453 kortare testfönster; #454 fönsterrader v2, `e7333766`)**; manuellt skript, ingen driftsatt tjänst | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn. Körd manuellt två gånger 2026-10-25 (v1 från `0ca951df`, v2 från `e7333766`, båda låsta men inte aktiverade) på `37cb374d`; grinden inte godkänd, se "Futures-validering (P8c2)" |
-| API | **Aktuellt: `6546012a`** (PR #483, Overbought Fade v3 och tvåsidiga Trend LONG + SHORT), bytt 2026-10-25 16:59:07Z via Deploy VPS `deploy-api` (körning #108), releasen låst; `/health` 200, 0 fel (rapporterat av VPS-sessionen). Före det samma dag: `1b9ffbfa` (PR #482, 16:42:21Z, #107), `2fcea6d4` (PR #481, 16:33:25Z, #106), `44f8ae16` (PR #480, 16:10:10Z, #105), `019f618c` (PR #479, 15:46:30Z, #104), `a2d38d9e` (PR #478, research-avgift, 15:22:17Z, körning #103), `f5c35156` (PR #476, 14:55:04Z, körning #101), `3178cedf` (körning #100). Tidigare: `7b9b9924` (PR #471, Research Hub-vyn för validerade strategier), bytt 2026-10-25 13:13:41Z via Deploy VPS `deploy-api` (körning #98, `API_RELEASE_VERIFIED`, `DEPLOY_API_OK`), rollback `f75a2cc7` (PR #469, bläddrad knowledge-skanning, API:t på den 13:01:15Z via `deploy-api` körning #97). Före det: `5a8598bc` (PR #468, futures-valideringsresultat), bytt 2026-10-25 12:48:15Z via Deploy VPS `deploy-api` (körning #96), rollback `4ed60348`; releasen låst med `tc-release-lock` efteråt; `/health` 200, 0 Traceback/`ValueError`. Workers står avsiktligt kvar på `4ed60348` (ingen worker-kod ändrad). Föregående: `4ed60348` (PR #466, P10, 11:13:13Z, körning #93),  `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
+| API | **Aktuellt: `6546012a`** (PR #483, Overbought Fade v3 och tvåsidiga Trend LONG + SHORT), bytt 2026-10-25 16:59:07Z via Deploy VPS `deploy-api` (körning #108), releasen låst; `/health` 200, 0 fel (rapporterat av VPS-sessionen; **VERIFIED** av inventory #109: `api_verified = 6546012a` = körande, rollback `1b9ffbfa`). Före det samma dag: `1b9ffbfa` (PR #482, 16:42:21Z, #107), `2fcea6d4` (PR #481, 16:33:25Z, #106), `44f8ae16` (PR #480, 16:10:10Z, #105), `019f618c` (PR #479, 15:46:30Z, #104), `a2d38d9e` (PR #478, research-avgift, 15:22:17Z, körning #103), `f5c35156` (PR #476, 14:55:04Z, körning #101), `3178cedf` (körning #100). Tidigare: `7b9b9924` (PR #471, Research Hub-vyn för validerade strategier), bytt 2026-10-25 13:13:41Z via Deploy VPS `deploy-api` (körning #98, `API_RELEASE_VERIFIED`, `DEPLOY_API_OK`), rollback `f75a2cc7` (PR #469, bläddrad knowledge-skanning, API:t på den 13:01:15Z via `deploy-api` körning #97). Före det: `5a8598bc` (PR #468, futures-valideringsresultat), bytt 2026-10-25 12:48:15Z via Deploy VPS `deploy-api` (körning #96), rollback `4ed60348`; releasen låst med `tc-release-lock` efteråt; `/health` 200, 0 Traceback/`ValueError`. Workers står avsiktligt kvar på `4ed60348` (ingen worker-kod ändrad). Föregående: `4ed60348` (PR #466, P10, 11:13:13Z, körning #93),  `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
 | Workers och watchdog | **Aktuellt: alla tolv aktiva workers, Test-Robot, knowledge-daily/-weekly och futures-enhetens drop-in på `6546012a`** (2026-10-25 ca 17:02Z, `WORKER_RELEASE_VERIFIED` från `1b9ffbfa`, colony och realtime-execution direkt efter en cykel; alla 13 aktiva enheter cwd = `6546012a`, `NRestarts=0`, `RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES` i miljön); `worker-watchdog` på `019f618c` (ägaren; byte till `6546012a` kräver ägarens sudo: **öppet**). Mellansteg samma dag: `f5c35156` (ca 14:57Z), `a2d38d9e` (ca 15:27Z), `019f618c` (ca 15:48Z), `44f8ae16` (ca 16:13Z), `2fcea6d4` (ca 16:37Z), `1b9ffbfa` (ca 16:45Z). Tidigare: alla tolv aktiva workers på `f75a2cc7` (2026-10-25 ca 13:04Z, colony och realtime-execution direkt efter en cykel, research/research-runner utan aktiva leases; `WORKER_RELEASE_VERIFIED … from=4ed60348…`, alla `plan` READY, `NRestarts=0`); `worker-watchdog` på `f75a2cc7` sedan 13:20:20Z (ägaren, 2b; `Result=success`, timer aktiv). Tidigare samma dag: alla på `4ed60348` (P10, ca 11:14–11:22Z) | | Rapporterat av VPS-sessionen: cwd = drop-in, inga Traceback/`ValueError`, colony-cykeln ren. Inte bekräftat med `inventory` efter bytet. knowledge-daily/-weekly fästa på `f75a2cc7` sedan 2026-10-25 (avvikelse 4 löst). |
 | Futures-workern (`tradingcenter-futures-paper`) | **Installerad 2026-10-25, inte aktiverad, inte startad**: `setup-futures-paper-worker.sh 4ed60348…` (från den låsta releasen) gav `FUTURES_WORKER_INSTALLED … (not enabled, not started)`; `LoadState=loaded`, `UnitFileState=disabled`, `ActiveState=inactive`, drop-in fäst på `4ed60348`, sedan ca 13:05Z på `f75a2cc7` (samma skript; fortfarande `disabled`/`inactive`). Root-kopian `/usr/local/sbin/tradingcenter-worker-switch` ominstallerad (identisk med `deploy/worker_release_switch.py`); dess `plan` för enheten är BLOCKED ("no running MainPID"), väntat för en enhet som inte körs | Rapporterat av VPS-sessionen; flaggorna `PAPER_FUTURES_WORKER_ENABLED` och `PAPER_FUTURES_EXECUTION_ENABLED` osatta |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `4ed60348`** (2026-10-25, när alla tre var inaktiva; `setup-research-orchestrator.sh` exit 0, path och timers aktiva). Föregående: `445395f7` (00:12:51) | Rapporterat av VPS-sessionen |
@@ -84,10 +84,10 @@ inte är märkta Z.
 | Migration 111 | **Körd 2026-10-24 21:48:10 CEST = 19:48:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `venue_historical_candles` och `venue_funding_history` med index finns. Historiskt (2026-10-24): 0 rader. Aktuellt (2026-10-25): importerad efter ägarens godkännande (BTC och ETH X-Perps trade 60m/240m och mark 60m från 2026-04-01, funding från 2026-07-20 08:00Z, 290 poster vardera; inga luckor) |
 | Migration 113 | **Körd 2026-10-25 12:47:18Z** (ägarens godkännande) via Deploy VPS `migrate` (körning #95, `MIGRATE_OK 5a8598bc… 113_futures_research_validations.sql`; `--apply-explicit … --acknowledge-legacy-ledger`) | Tabellen `futures_research_validations` med index finns; ledgern 35 rader. Rapporterat av deploy-körningen och VPS-sessionen, inte bekräftat med `inventory` än |
 | Migration 112 | **Körd 2026-10-24 22:51:10 CEST = 20:51:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `strategy_versions.venue` / `market_type` finns, båda befintliga rader NULL (ingen backfill), standard `kraken` / `SPOT`, CHECK, `strategy_version_market`, `enforce_champion_market_identity` och triggern `champion_history_market_identity` finns. Före: `champion_history` 1 rad (`seeded`) |
-| Ledgerns senaste rad | **113** sedan 2026-10-25 12:47Z (35 rader; rapporterat av `migrate`-körningen #95). Vid inventory #90: **112** (**VERIFIED**) | Vid inventory #90: 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; 113 är körd (se raden ovan), inte bekräftad med `inventory` än |
-| Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** 2026-10-24 23:24Z (inventory #90); tidigare 2026-10-22 | LIVE av; `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` osatta (Kraken, ingen OKX-omställning); alla `OKX_FUTURES_*` osatta och `PAPER_FUTURES_EXECUTION_ENABLED` inte satt; `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (ägarens godkännande; historiskt osatta 2026-10-22); `PAPER_FUTURES_SLIPPAGE_BPS` osatt (standard 5); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` osatt. Fullständig lista i "Verifierad driftbild 2026-10-24 23:24Z" |
-| Futures/SHORT-behörigheter | Inga (**VERIFIED**, inventory #90) | 0 rader i `agent_trading_permissions`; summa `reserved_margin_usd` 0 |
-| Öppna positioner och ofärdiga ordrar | **VERIFIED** 0 / 0 (inventory #90, 2026-10-24 23:24Z) | `open_positions.total=0`, `unsettled_orders.total=0` |
+| Ledgerns senaste rad | **113** sedan 2026-10-25 12:47Z (35 rader; **VERIFIED**, inventory #109, 2026-10-25 17:10Z). Vid inventory #90: **112** | Vid inventory #90: 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; inventory #109: 35 rader, alla `applied`, checksumma = filen, inga olösta |
+| Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** 2026-10-25 17:10Z (inventory #109; oförändrade mot #90 för de 34 listade); `RESEARCH_BACKTEST_FEE_MARKET=okx:FUTURES` sedan 15:44:48Z (VPS-sessionen; inte på den installerade inventory-listan) | LIVE av; `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` osatta (Kraken, ingen OKX-omställning); alla `OKX_FUTURES_*` osatta och `PAPER_FUTURES_EXECUTION_ENABLED` inte satt; `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (ägarens godkännande; historiskt osatta 2026-10-22); `PAPER_FUTURES_SLIPPAGE_BPS` osatt (standard 5); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` osatt. Fullständig lista i "Verifierad driftbild 2026-10-24 23:24Z" |
+| Futures/SHORT-behörigheter | Inga (**VERIFIED**, inventory #109) | 0 rader i `agent_trading_permissions`; summa `reserved_margin_usd` 0 |
+| Öppna positioner och ofärdiga ordrar | **VERIFIED** 2 / 0 (inventory #109, 2026-10-25 17:10Z; vid #90: 0 / 0) | `open_positions.SPOT=2`, `unsettled_orders.total=0`; inga futures-positioner |
 | Kraken Spot PAPER: REST/WebSocket → beslut → Risk Guard → fill | IMPLEMENTED; **den aktiva börsen** | `workers/colony.py:1384`, `postgres_repositories.py:2684` (prisuppslag), `services/execution.py:110`; sedan P1 med `ExecutionContext`-spärren, sedan P2 med börskolumner på beslut och riskbedömningar |
 | OKX Spot via global omställning (bara BTC/USDC, ETH/USDC; USDC→USD via Kraken) | IMPLEMENTED; **inte aktiv** (flaggorna osatta) | `config.py:904-946`, `market_data/paper_usdc_fx.py` |
 | OKX venue observer (BTC-USDT/ETH-USDT, bara beskrivande) | **VERIFIED RUNNING** 2026-10-22 på `7def6fcd`; aktiv på `c5e6802f` vid inventory #90 (**VERIFIED**, 2026-10-24 23:24Z), sedan 2026-10-25 på `4ed60348`; ingen körtidskod läser tabellen | `venue_market_observations` (067), läses bara av rapportskript |
@@ -152,9 +152,49 @@ under kontrollen); efter P6 hade ingen aktiv agent eller strategiversion
 efter P8a var colony-cykeln ren (`agents=3`) och paper-shadow
 `champion_ready=1`.
 
+## Verifierad driftbild 2026-10-25 17:10Z (inventory run 40215130154, #109)
+
+Aktuellt. Skrivskyddat läge `inventory` i "Deploy VPS", run 40215130154
+(#109, startad av ägaren), 2026-10-25 17:10:05Z, på `main` `c9ebc10c`
+(`INVENTORY_OK`; inget hämtades, stagades, byttes, startades om, migrerades
+eller skrevs). Den bekräftar:
+
+- **Checkout:** `app.head = 6546012a`, `main`, ren; `origin/main = c9ebc10c`
+  (PR "Strategy Lab: AI research proposal cards …", bara dashboard, inte
+  driftsatt). `api_verified = 6546012a` = körande, rollback `1b9ffbfa`.
+- **Enheter (26 i manifestet, inga installerade utanför):** API och alla
+  aktiva workers (colony, realtime-execution, market-data, quant,
+  intelligence, market-intel, learning, research, research-runner,
+  research-review, paper-shadow, okx-venue-observer) på `6546012a`, cwd =
+  drop-in, `NRestarts=0`. Test-Robot (orchestrator, -now, discovery) och
+  knowledge-daily/-weekly fästa på `6546012a`;
+  `tradingcenter-research-orchestrator-now` var igång (ägarens test).
+  `tradingcenter-futures-paper` på `6546012a`, `disabled`/`inactive`.
+  `tradingcenter-worker-watchdog` på `019f618c` (timer aktiv; byte kräver
+  ägarens sudo). 121 releasekataloger på disk.
+- **Flaggor (34 på listan):** LIVE av, `EXECUTION_MODE=paper`,
+  `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` osatta,
+  `PAPER_FEE_BPS=10`, `PAPER_SLIPPAGE_BPS=5`, `PAPER_FUTURES_MAKER/TAKER_FEE_RATE
+  = 0.0002/0.0005`, `PAPER_FUTURES_EXECUTION_ENABLED` och
+  `PAPER_FUTURES_WORKER_ENABLED` osatta, alla `OKX_FUTURES_*` osatta,
+  `AGENT1_AUTONOMOUS_*=true`, `RESEARCH_ISOLATED_RUNNER_ENABLED=true`,
+  `PAPER_CHAMPION_EXECUTION_ENABLED=false`. `RESEARCH_BACKTEST_FEE_MARKET`
+  syns inte: den installerade `/usr/local/sbin/tradingcenter-deploy` är den
+  gamla (34 flaggor); värdet `okx:FUTURES` är bekräftat av VPS-sessionen i
+  alla 13 processer.
+- **Migrationer:** ledgern 35 rader, alla `applied`, checksumma = filen,
+  inga olösta, senaste **113** (2026-10-25 12:47:18Z, nu **VERIFIED**); 69
+  historiska manifestfiler oregistrerade (avsiktligt).
+- **PAPER:** 2 öppna SPOT-positioner, 0 ofärdiga ordrar, 0 rader i
+  `agent_trading_permissions`, `reserved_margin_usd` 0.
+- **Agent #1:** `active`, generation 0, 2 genomversioner, valideringar
+  `failed:1` (oförändrat).
+- **FX:** Kraken USDC/USD noterad och klarar vakterna (bid 0,9997, ask
+  0,9998, spread 1 bps); OKX har ingen USDC-USD (`NOT_LISTED`).
+
 ## Verifierad driftbild 2026-10-24 23:24Z (inventory run 40142603807, #90)
 
-Aktuellt (2026-10-25). Skrivskyddat läge `inventory` i GitHub-arbetsflödet
+Historiskt (ersatt av #109 ovan). Skrivskyddat läge `inventory` i GitHub-arbetsflödet
 "Deploy VPS", run 40142603807 (#90), 2026-10-24 23:24Z, på `main`
 `e733376604c3b45e1c4e4ab9725e2b5574d8419d` (`INVENTORY_OK`; inget hämtades,
 stagades, byttes, startades om, migrerades eller skrevs). Den bekräftar
@@ -1646,7 +1686,7 @@ tester; inget mergas utan ägarens godkännande.
 | Steg | PR | Ägare | Innehåll | Beror på |
 | --- | --- | --- | --- | --- |
 | 0 | **P0** | A + F | Den här rapporten; rättade statusrader; skrivskyddat `inventory`-läge i "Deploy VPS". **Mergad (PR #427, `92cc75a9`).** | — |
-| 0b | (ägaren) | — | **Klart 2026-10-22**: `inventory` installerat och kört (run 39838169618); resultatet finns i "Historiskt: verifierad driftbild 2026-10-22". PR #428 (`c0b19204`) lade till `api_release_switch.py adopt` och fler inventory-kontroller. Senaste `inventory`: run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`), se "Verifierad driftbild 2026-10-24 23:24Z". | P0 |
+| 0b | (ägaren) | — | **Klart 2026-10-22**: `inventory` installerat och kört (run 39838169618); resultatet finns i "Historiskt: verifierad driftbild 2026-10-22". PR #428 (`c0b19204`) lade till `api_release_switch.py adopt` och fler inventory-kontroller. Senaste `inventory`: run 40215130154 (#109, 2026-10-25 17:10Z, `INVENTORY_OK`), se "Verifierad driftbild 2026-10-25 17:10Z". | P0 |
 | 1 | **P1** | B | `ExecutionContext` och spärren mellan beslut och exekvering för SPOT (ingen beteendeändring för Kraken utom avslag vid inkonsekvens); spärr vid byte av börs åt båda hållen; cutover-spärren filtrerar bort futures. **IMPLEMENTED, mergad (PR #429, `2f581d58`), driftsatt (2026-10-22 22:06Z)**, se "ExecutionContext (P1)". | 0b |
 | 2 | **P2** | B | Migration 109 (additiv): börs/marknadstyp/instrument/protokollversion på beslut, `risk_evaluation_id` på order, SPOT-CHECK:arna tillåter `venue`, mottagningstid och `source` på spot-observationer, växlingsobservationer (alternativ A/B). Åldersspärr i prisuppslag och SPOT-exponering. **IMPLEMENTED, mergad (PR #438, `5996a6f1`), migration 109 körd och driftsatt på `a154e01d` (2026-10-24)**, se "Börsidentitet och proveniens (P2)". | P1 |
 | 3 | **P3** | D | En funktion för fritt kapital; SPOT-köp ser orealiserad futures-förlust och det gemensamma taket; exponering per underliggande tillgång; **alla befintliga skydd på futures-ökningar** (daglig förlust, drawdown, cooldown, PROBATION, gemensam exponering, Agent #1-policyn för henne). Inga höjda gränser. **IMPLEMENTED, mergad (PR #442, `982d847c`), driftsatt på `852e0945` (2026-10-24)**, se "Gemensamt kapital och skydd (P3)". | P1 |
@@ -1805,7 +1845,8 @@ Aktuellt (2026-10-25):
   bör visa 34 flaggor. Listan har sedan 2026-10-25 även
   `RESEARCH_BACKTEST_FEE_MARKET` (35); den installerade kopian visar den
   först när ägaren installerat om skriptet: **öppet**.
-- Ny skrivskyddad `inventory` efter bytet till `f75a2cc7`: **öppet**.
+- ~~Ny skrivskyddad `inventory` efter bytet till `f75a2cc7`~~ gjort: #109
+  (2026-10-25 17:10Z) bekräftar flottan på `6546012a`.
 - ~~P8c2 (PR #451): driftsättning och en första körning (efter import).~~
   Mergad (med #453 och #454) och körd manuellt två gånger 2026-10-25 från
   låsta releaser; grinden inte godkänd för `37cb374d`. Den förblir ett
