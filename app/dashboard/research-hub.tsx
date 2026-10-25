@@ -86,6 +86,10 @@ import {
   type HubChain,
   type HubJob,
   type HubProfile,
+  type PickerDirection,
+  type PickerStatus,
+  filterPickerOptions,
+  pickerChoices,
   type JobTone,
 } from "./research-hub-model";
 
@@ -113,7 +117,55 @@ type StrategyOption = {
   names?: string[];
   /** The original BTC/USD and ETH/USD tests (profileTests), shown as chips. */
   tests?: SymbolTest[];
+  /** "long" (default), "short" or "both", for the direction filter. */
+  direction?: string;
+  timeframeMinutes?: number;
+  /** The timeframe's label, e.g. "4h", for the timeframe filter. */
+  timeframe?: string;
 };
+
+function FilterChips<V extends string | number>({
+  label,
+  allLabel,
+  value,
+  choices,
+  onChange,
+}: {
+  label: string;
+  allLabel: string;
+  value: V | null;
+  choices: { value: V; label: string }[];
+  onChange: (v: V | null) => void;
+}) {
+  const chip = (active: boolean) =>
+    `rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+      active ? "text-white" : "bg-white text-slate-700 hover:bg-[#f2f7f3]"
+    }`;
+  const style = (active: boolean) => ({
+    borderColor: active ? SAGE.ACCENT : SAGE.BORDER,
+    background: active ? SAGE.ACCENT : undefined,
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={label}>
+      <span className="w-16 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      <button type="button" aria-pressed={value === null} onClick={() => onChange(null)} className={chip(value === null)} style={style(value === null)}>
+        {allLabel}
+      </button>
+      {choices.map((c) => (
+        <button
+          key={String(c.value)}
+          type="button"
+          aria-pressed={value === c.value}
+          onClick={() => onChange(value === c.value ? null : c.value)}
+          className={chip(value === c.value)}
+          style={style(value === c.value)}
+        >
+          {c.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function StrategyPicker({
   label,
@@ -144,15 +196,22 @@ function StrategyPicker({
   };
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // The filters stay while the page is open; finished strategies (tested on
+  // both symbols, not passed on both) are hidden until asked for.
+  const [direction, setDirection] = useState<PickerDirection | null>(null);
+  const [timeframe, setTimeframe] = useState<number | null>(null);
+  const [status, setStatus] = useState<PickerStatus | null>(null);
+  const [showFinished, setShowFinished] = useState(false);
   const current = options.find((o) => o.value === value);
-  const q = query.trim().toLowerCase();
   // The key, the label and the human names all identify a strategy somewhere
   // in the UI, so the search matches each of them.
-  const shown = q
-    ? options.filter((o) =>
-        [o.value, o.label, o.meta, ...(o.names ?? [])].some((text) => text.toLowerCase().includes(q)),
-      )
-    : options;
+  const { shown, hiddenFinished } = filterPickerOptions(
+    options,
+    { query, direction, timeframeMinutes: timeframe, status, showFinished },
+    value,
+  );
+  const choices = pickerChoices(options);
+  const filtered = query.trim() !== "" || direction !== null || timeframe !== null || status !== null;
   const groups = (
     [
       { key: "profile", title: tr.groupProfiles },
@@ -248,6 +307,43 @@ function StrategyPicker({
                     style={{ borderColor: SAGE.BORDER }}
                   />
                 </div>
+                <div className="mt-3 flex flex-col gap-1.5">
+                  {choices.directions.length > 1 && (
+                    <FilterChips
+                      label={tr.filterDirection}
+                      allLabel={tr.filterAll}
+                      value={direction}
+                      onChange={setDirection}
+                      choices={choices.directions.map((d) => ({
+                        value: d,
+                        label: d === "both" ? tr.directionBoth : d.toUpperCase(),
+                      }))}
+                    />
+                  )}
+                  {choices.timeframes.length > 1 && (
+                    <FilterChips
+                      label={tr.filterTimeframe}
+                      allLabel={tr.filterAll}
+                      value={timeframe}
+                      onChange={setTimeframe}
+                      choices={choices.timeframes.map((m) => ({
+                        value: m,
+                        label: options.find((o) => o.timeframeMinutes === m)?.timeframe || `${m}m`,
+                      }))}
+                    />
+                  )}
+                  <FilterChips
+                    label={tr.filterStatus}
+                    allLabel={tr.filterAll}
+                    value={status}
+                    onChange={setStatus}
+                    choices={[
+                      { value: "todo" as const, label: tr.statusTodo },
+                      { value: "running" as const, label: tr.statusRunning },
+                      { value: "done" as const, label: tr.statusDone },
+                    ]}
+                  />
+                </div>
               </div>
               <div className="sage-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3">
                 {groups.map((g) => (
@@ -320,7 +416,19 @@ function StrategyPicker({
                   </section>
                 ))}
                 {groups.length === 0 && (
-                  <p className="px-2 py-6 text-center text-sm text-slate-500">{tr.noStrategyMatch}</p>
+                  <p className="px-2 py-6 text-center text-sm text-slate-500">
+                    {filtered ? tr.noFilterMatch : tr.noStrategyMatch}
+                  </p>
+                )}
+                {(hiddenFinished > 0 || showFinished) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFinished((v) => !v)}
+                    className="mt-2 w-full rounded-xl border border-dashed px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-[#f2f7f3]"
+                    style={{ borderColor: SAGE.BORDER }}
+                  >
+                    {showFinished ? tr.hideFinished : fill(tr.showFinished, { n: hiddenFinished })}
+                  </button>
                 )}
               </div>
             </div>
@@ -670,6 +778,9 @@ export function ResearchHub({
             // A lab label already ends with its strategy name.
             names: (strategyNames.get(p.key) ?? []).filter((n) => !p.label.includes(n)),
             tests: profileTests(queue.data?.batches ?? [], p.key),
+            direction: p.direction ?? "long",
+            timeframeMinutes: p.timeframe_minutes,
+            timeframe: p.timeframe,
           }))}
         />
         {/* No symbol choice: BTC/USD and ETH/USD are tested together. */}

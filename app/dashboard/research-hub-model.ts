@@ -33,6 +33,8 @@ export type HubProfile = {
   blocks?: { block: number; kind: BlockKind; start: string; end: string }[];
   /** When a Strategy Lab strategy was built, or a fixed profile added to the code (its first commit). */
   built_at?: string | null;
+  /** "short" / "both": futures-engine profiles; absent or "long" otherwise. */
+  direction?: string;
 };
 
 export type StepKind = "in_sample" | "out_of_sample" | "out_of_sample_2";
@@ -389,6 +391,82 @@ export function testTone(test: SymbolTest): "pos" | "neg" | "warn" | "neutral" {
   if (test.classification === "failed" || test.classification === "blocked") return "neg";
   if (test.classification === "incomplete" || !test.classification) return "neutral";
   return "warn";
+}
+
+/** The Strategi picker's filters (2026-10-26): direction, timeframe and test status. */
+export type PickerDirection = "long" | "short" | "both";
+export type PickerStatus = "todo" | "running" | "done";
+export type PickerFilter = {
+  query: string;
+  direction: PickerDirection | null;
+  timeframeMinutes: number | null;
+  status: PickerStatus | null;
+  showFinished: boolean;
+};
+export type PickerItem = {
+  value: string;
+  label: string;
+  meta?: string;
+  names?: string[];
+  direction?: string;
+  timeframeMinutes?: number;
+  tests?: readonly SymbolTest[];
+};
+
+/** "running": an original test waits or runs; "done": both symbols finished; else "todo". */
+export function pickerStatus(tests: readonly SymbolTest[] = []): PickerStatus {
+  if (tests.some(testActive)) return "running";
+  return bothTested(tests) ? "done" : "todo";
+}
+
+/**
+ * Finished and not passed on both symbols: nothing left to start, so the
+ * picker hides it unless asked. A strategy that passed on both stays (its
+ * next step is full validation).
+ */
+export function finishedOption(tests: readonly SymbolTest[] = []): boolean {
+  return bothTested(tests) && !tests.every((t) => t.classification === "passed");
+}
+
+/**
+ * The picker rows for a filter and the number of finished rows it hid. A
+ * search, the "done" status and the selected strategy show finished rows
+ * too: a search must find everything.
+ */
+export function filterPickerOptions<T extends PickerItem>(
+  options: readonly T[],
+  filter: PickerFilter,
+  selected = "",
+): { shown: T[]; hiddenFinished: number } {
+  const q = filter.query.trim().toLowerCase();
+  const revealFinished = filter.showFinished || q !== "" || filter.status === "done";
+  let hiddenFinished = 0;
+  const shown = options.filter((o) => {
+    if (q && ![o.value, o.label, o.meta ?? "", ...(o.names ?? [])].some((text) => text.toLowerCase().includes(q)))
+      return false;
+    if (filter.direction && (o.direction ?? "long") !== filter.direction) return false;
+    if (filter.timeframeMinutes !== null && o.timeframeMinutes !== filter.timeframeMinutes) return false;
+    if (filter.status && pickerStatus(o.tests) !== filter.status) return false;
+    if (!revealFinished && o.value !== selected && finishedOption(o.tests)) {
+      hiddenFinished += 1;
+      return false;
+    }
+    return true;
+  });
+  return { shown, hiddenFinished };
+}
+
+/** The timeframes and directions present among the options, for the filter chips. */
+export function pickerChoices(options: readonly PickerItem[]): {
+  timeframes: number[];
+  directions: PickerDirection[];
+} {
+  const timeframes = [...new Set(options.flatMap((o) => (o.timeframeMinutes ? [o.timeframeMinutes] : [])))].sort(
+    (a, b) => a - b,
+  );
+  const present = new Set(options.map((o) => o.direction ?? "long"));
+  const directions = (["long", "short", "both"] as const).filter((d) => present.has(d));
+  return { timeframes, directions };
 }
 
 export function testSymbols(profile: Pick<HubProfile, "symbols"> | null): string[] {

@@ -1888,7 +1888,15 @@ the semi-automatic test loop:
   and those names. Each row also shows the original (generation-0) BTC/USD
   and ETH/USD test of that profile as chips with their outcome, and "✓ BTC
   och ETH testade" once both finished (`profileTests`, `bothTested`, from the
-  batches the hub already loads; 2026-10-24). A waiting test shows "i kön", a
+  batches the hub already loads; 2026-10-24). Under the search field
+  (2026-10-26) filter chips narrow the list by direction (LONG, SHORT,
+  LONG + SHORT, from the profile's `direction`), timeframe and status ("Att
+  testa", "Pågår", "Klar"; `pickerStatus`); only the directions and
+  timeframes present are offered. A finished strategy (both symbols'
+  original tests completed and not passed on both, `finishedOption`) is
+  hidden until "Visa färdigtestade (n)"; a search, the "Klar" status and the
+  selected strategy show it anyway, and one that passed on both stays
+  (`filterPickerOptions`, `research-hub-model.ts`). A waiting test shows "i kön", a
   running one "pågår" (yellow), a failed one "misslyckades" (red). Once every
   standard symbol of the chosen strategy has an original test that is not
   failed, "Starta test" is disabled as "Redan startad" with a hint; when only

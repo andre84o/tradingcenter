@@ -604,3 +604,56 @@ test("a two-sided card is marked LONG + SHORT, not SHORT", () => {
   assert.equal(isShortBatch({ direction: "both" }), false);
   assert.equal(isTwoSidedBatch({ direction: "short" }), false);
 });
+
+import {
+  filterPickerOptions,
+  finishedOption,
+  pickerChoices,
+  pickerStatus,
+  type PickerFilter,
+  type SymbolTest,
+} from "./research-hub-model.ts";
+
+const done = (cls: string): SymbolTest[] => [
+  { symbol: "BTC/USD", state: "completed", classification: cls },
+  { symbol: "ETH/USD", state: "completed", classification: cls },
+];
+const pickerOptions = [
+  { value: "a", label: "Trend 4h", meta: "4h", direction: "long", timeframeMinutes: 240, tests: [] },
+  { value: "b", label: "Fade SHORT", meta: "1h", direction: "short", timeframeMinutes: 60, tests: done("failed") },
+  { value: "c", label: "Trend L+S", meta: "4h", direction: "both", timeframeMinutes: 240,
+    tests: [{ symbol: "BTC/USD", state: "running", classification: null }] },
+  { value: "d", label: "Winner", meta: "4h", direction: "long", timeframeMinutes: 240, tests: done("passed") },
+];
+const noFilter: PickerFilter = { query: "", direction: null, timeframeMinutes: null, status: null, showFinished: false };
+const values = (f: Partial<PickerFilter>, selected = "") =>
+  filterPickerOptions(pickerOptions, { ...noFilter, ...f }, selected).shown.map((o) => o.value);
+
+test("picker status: to test, running, done; finished = done and not passed on both", () => {
+  assert.equal(pickerStatus([]), "todo");
+  assert.equal(pickerStatus(pickerOptions[2].tests), "running");
+  assert.equal(pickerStatus(done("failed")), "done");
+  assert.equal(finishedOption(done("failed")), true);
+  assert.equal(finishedOption(done("passed")), false);
+  assert.equal(finishedOption([]), false);
+});
+
+test("the picker hides finished strategies until asked, a search or the selection shows them", () => {
+  const plain = filterPickerOptions(pickerOptions, noFilter);
+  assert.deepEqual(plain.shown.map((o) => o.value), ["a", "c", "d"]);
+  assert.equal(plain.hiddenFinished, 1);
+  assert.deepEqual(values({ showFinished: true }), ["a", "b", "c", "d"]);
+  assert.deepEqual(values({ query: "fade" }), ["b"]);
+  assert.deepEqual(values({ status: "done" }), ["b", "d"]);
+  assert.deepEqual(values({}, "b"), ["a", "b", "c", "d"]);
+});
+
+test("the picker filters on direction, timeframe and status, and lists only present choices", () => {
+  assert.deepEqual(values({ direction: "long" }), ["a", "d"]);
+  assert.deepEqual(values({ direction: "both" }), ["c"]);
+  assert.deepEqual(values({ timeframeMinutes: 60, showFinished: true }), ["b"]);
+  assert.deepEqual(values({ status: "running" }), ["c"]);
+  assert.deepEqual(values({ status: "todo", direction: "long" }), ["a"]);
+  assert.deepEqual(pickerChoices(pickerOptions), { timeframes: [60, 240], directions: ["long", "short", "both"] });
+  assert.deepEqual(pickerChoices([{ value: "x", label: "x" }]), { timeframes: [], directions: ["long"] });
+});
