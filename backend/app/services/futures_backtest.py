@@ -18,6 +18,10 @@ Owner's decisions 2026-10-24:
   decided on mark candles; a liquidation loses the position's isolated
   margin. A missing mark candle or a missing published funding rate refuses
   the backtest; no rate is never read as zero funding.
+* The one exception is explicit: ``funding_model = "not_modelled"`` (the
+  owner's decision 2026-10-25 for SHORT research on Kraken price history,
+  which has no funding) charges no funding, refuses any funding rate passed
+  in, and labels every result so it is never read as a funded futures run.
 
 Amounts are in the contract's price currency (``BTC-USD`` -> USD). No
 settlement FX (USDC/USD) is applied, so the result is research evidence on
@@ -56,6 +60,9 @@ BPS = Decimal("10000")
 # v2: optional exit management and risk sizing per signal (owner's SHORT
 # strategies, 2026-10-25); a signal without them behaves exactly as in v1.
 ENGINE_VERSION = "futures-backtest-v2"
+FUNDING_PUBLISHED = "published"
+FUNDING_NOT_MODELLED = "not_modelled"
+FUNDING_MODELS = (FUNDING_PUBLISHED, FUNDING_NOT_MODELLED)
 
 
 class FuturesBacktestRefused(ValueError):
@@ -118,6 +125,9 @@ class FuturesBacktestConfig:
     # Benchmarks (buy-and-hold, SMA trend) hold without a stop; a strategy
     # never does (P5).
     require_stop_loss: bool = True
+    # "published": every settlement must be published (refuses otherwise);
+    # "not_modelled": no funding at all, labelled (Kraken price history).
+    funding_model: str = "published"
 
     @classmethod
     def from_settings(
@@ -131,6 +141,7 @@ class FuturesBacktestConfig:
         leverage: Decimal = ONE,
         margin_fraction: Decimal = ONE,
         max_hold_minutes: int | None = None,
+        funding_model: str = FUNDING_PUBLISHED,
     ) -> "FuturesBacktestConfig":
         # The P8b fee owner refuses when PAPER_FUTURES_TAKER_FEE_RATE is unset.
         fee = backtest_fee(settings, venue="okx", market_type="FUTURES")
@@ -147,6 +158,7 @@ class FuturesBacktestConfig:
             leverage=Decimal(leverage),
             margin_fraction=Decimal(margin_fraction),
             max_hold_minutes=max_hold_minutes,
+            funding_model=funding_model,
         )
 
 
@@ -243,6 +255,8 @@ def _validate(config: FuturesBacktestConfig, spec: FuturesInstrumentSpec) -> Non
         raise FuturesBacktestRefused("cost_invalid")
     if spec.contract_type != "linear":
         raise FuturesBacktestRefused("contract_type_not_supported")
+    if config.funding_model not in FUNDING_MODELS:
+        raise FuturesBacktestRefused("funding_model_invalid", str(config.funding_model))
     if config.max_hold_minutes is not None and config.max_hold_minutes <= 0:
         raise FuturesBacktestRefused("max_hold_invalid")
 
@@ -274,12 +288,16 @@ def run_futures_backtest(
     if outside:
         raise FuturesBacktestRefused("signal_outside_history", min(outside).isoformat())
     funding_step = timedelta(minutes=config.funding_interval_minutes)
-    _check_funding(
-        funding_rates,
-        start=trades[0].open_time,
-        end=trades[-1].open_time + step,
-        interval=funding_step,
-    )
+    if config.funding_model == FUNDING_NOT_MODELLED:
+        if funding_rates:
+            raise FuturesBacktestRefused("funding_model_conflict", "rates passed")
+    else:
+        _check_funding(
+            funding_rates,
+            start=trades[0].open_time,
+            end=trades[-1].open_time + step,
+            interval=funding_step,
+        )
     off_grid = [
         key for key in funding_rates
         if trades[0].open_time <= key <= trades[-1].open_time and key not in times
@@ -604,6 +622,7 @@ def run_futures_backtest(
             "accounting_currency": spec.price_currency,
             "settlement_currency": spec.settle_currency,
             "settlement_fx": "not_applied",
+            "funding_model": config.funding_model,
             "fill": "signal_candle_close_adverse_slippage_taker",
             "protective_and_liquidation_price": "mark_candles",
             "liquidation_loss": "isolated_margin",
