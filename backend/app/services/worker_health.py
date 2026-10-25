@@ -4,6 +4,10 @@ import asyncio
 from typing import Any
 
 
+# P10: installed but not enabled; watched only while the operator has set
+# PAPER_FUTURES_WORKER_ENABLED, so the watchdog never starts it on its own.
+FUTURES_PAPER_WORKER_UNIT = "tradingcenter-futures-paper.service"
+
 CORE_WORKER_UNITS = (
     "tradingcenter-market-data.service",
     "tradingcenter-quant.service",
@@ -24,6 +28,8 @@ def configured_worker_units(settings: Any) -> tuple[str, ...]:
         units.append("tradingcenter-realtime-execution.service")
     if bool(getattr(settings, "market_intel_snapshot_enabled", False)):
         units.append("tradingcenter-market-intel.service")
+    if bool(getattr(settings, "paper_futures_worker_enabled", False)):
+        units.append(FUTURES_PAPER_WORKER_UNIT)
     return tuple(units)
 
 

@@ -10,11 +10,13 @@ once per announced funding time and liquidates positions under maintenance
 margin. It places no order of its own except a liquidation of an existing
 PAPER position, and it never opens or increases a position.
 
-It refuses to start without PAPER mode, PostgreSQL and
-``OKX_FUTURES_MARKET_DATA_ENABLED``. It runs the funding and liquidation
-steps whenever futures positions are open, even with
-``PAPER_FUTURES_EXECUTION_ENABLED=false``, so a position is never left
-unmonitored. No systemd unit is installed in phase C.
+It refuses to start without PAPER mode, PostgreSQL,
+``OKX_FUTURES_MARKET_DATA_ENABLED`` and ``PAPER_FUTURES_WORKER_ENABLED``. It
+runs the funding and liquidation steps whenever futures positions are open,
+even with ``PAPER_FUTURES_EXECUTION_ENABLED=false``, so a position is never
+left unmonitored. Its unit, ``tradingcenter-futures-paper.service`` (P10), is
+installed by ``deploy/setup-futures-paper-worker.sh`` without being enabled or
+started; the worker watchdog restarts it only while the worker flag is set.
 """
 from __future__ import annotations
 
@@ -102,6 +104,10 @@ async def run_forever() -> None:
     if not settings.okx_futures_market_data_enabled:
         raise RuntimeError(
             "Futures PAPER worker requires OKX_FUTURES_MARKET_DATA_ENABLED=true"
+        )
+    if not settings.paper_futures_worker_enabled:
+        raise RuntimeError(
+            "Futures PAPER worker requires PAPER_FUTURES_WORKER_ENABLED=true"
         )
     client = OKXFuturesPublicClient(
         base_url=settings.okx_api_url,

@@ -88,6 +88,10 @@ expected_units=(
   tradingcenter-realtime-execution.service
   tradingcenter-market-intel.service
   tradingcenter-okx-venue-observer.service
+  # Installed and drift-checked, never enabled here (P10): its release pin
+  # comes from deploy/setup-futures-paper-worker.sh, starting it is the
+  # owner's decision.
+  tradingcenter-futures-paper.service
   tradingcenter-knowledge-daily.service
   tradingcenter-knowledge-daily.timer
   tradingcenter-knowledge-weekly.service

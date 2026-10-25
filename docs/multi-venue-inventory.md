@@ -73,7 +73,7 @@ inte är märkta Z.
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
 | P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`; #453 kortare testfönster; #454 fönsterrader v2, `e7333766`)**; manuellt skript, ingen driftsatt tjänst | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn. Körd manuellt två gånger 2026-10-25 (v1 från `0ca951df`, v2 från `e7333766`, båda låsta men inte aktiverade) på `37cb374d`; grinden inte godkänd, se "Futures-validering (P8c2)" |
 | API | **Aktuellt: `abcd9806`** (PR #459), bytt 2026-10-25 01:46 UTC via Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED abcd9806…`, `DEPLOY_API_OK`, rollback `445395f7`). Föregående: `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). Releasen stagad av deploy-flödet. | `abcd9806`: rapporterat av deploy-körningen; varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
-| Workers och watchdog | **Aktuellt: alla aktiva workers och `worker-watchdog` på `c5e6802f`** (workers sedan 2026-10-24 23:43), via `worker_release_switch.py` (`WORKER_RELEASE_VERIFIED`); releasen stagad och låst | **VERIFIED** (inventory #90): alla tolv workers och watchdog-tjänst/timer på `c5e6802f`, fästa drop-ins. knowledge-daily/-weekly är ofästa (avvikelse 4, öppen). Futures-workern har ingen enhet och är inte startad (P10). |
+| Workers och watchdog | **Aktuellt: alla aktiva workers och `worker-watchdog` på `c5e6802f`** (workers sedan 2026-10-24 23:43), via `worker_release_switch.py` (`WORKER_RELEASE_VERIFIED`); releasen stagad och låst | **VERIFIED** (inventory #90): alla tolv workers och watchdog-tjänst/timer på `c5e6802f`, fästa drop-ins. knowledge-daily/-weekly är ofästa (avvikelse 4, öppen). Futures-workern är inte installerad eller startad (enheten kom med P10). |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `445395f7`**, bytta 2026-10-25 00:12:51 | Rapporterat av VPS-sessionen; **VERIFIED** (inventory #90) |
 | Migrationer 079–105 | **VERIFIED** (inventory 2026-10-22) | Ledgern då: 29 rader, alla `applied`, checksumma = filen på `main`, inga olösta rader |
 | Migration 106 och 107 | **VERIFIED** applicerade (inventory 2026-10-22) | Ledger `applied` 2026-10-22 12:33Z resp. 13:52Z, och schemabevis (`agent_cycles.intelligence_run_id` nullable; `paper_positions.market_type` + `agent_trading_permissions` finns) |
@@ -91,7 +91,7 @@ inte är märkta Z.
 | OKX venue observer (BTC-USDT/ETH-USDT, bara beskrivande) | **VERIFIED RUNNING** 2026-10-22 på `7def6fcd`; aktuellt aktiv på `c5e6802f` (**VERIFIED**, inventory #90, 2026-10-24 23:24Z); ingen körtidskod läser tabellen | `venue_market_observations` (067), läses bara av rapportskript |
 | Futures domänmodell, behörigheter, read-only adapter (Fas B) | IMPLEMENTED | `domain/trading.py`, `services/trading_permissions.py`, `market_data/okx_futures.py` |
 | Futures PAPER-motor: margin, PnL, funding, likvidation, futures Risk Guard, idempotens, avstämning (Fas C), gemensamma skydd (P3), marknadsrisk (P4), stop-loss/take-profit (P5) | IMPLEMENTED; order-ingången IMPLEMENTED-NOT-WIRED (ingen anropare, colonyn skapar inga futures-order) | `futures_paper_engine.py`; skyddas av `tests/test_futures_paper_activation_guards.py` |
-| Futures-worker (snapshots, funding, likvidation, SL/TP-monitorn) | IMPLEMENTED-NOT-WIRED; **ingen systemd-enhet, inte startad** (P10 planerad) | `workers/futures_paper.py` |
+| Futures-worker (snapshots, funding, likvidation, SL/TP-monitorn) | IMPLEMENTED-NOT-WIRED; enhet, setup-skript, egen flagga och watchdog i repot sedan P10; **inte installerad på VPS:en, inte startad** | `workers/futures_paper.py`, "Futures-workerns tjänst (P10)" |
 | Forskning, backtest, walk-forward, promotion | IMPLEMENTED; candidate validation och walk-forward läser fortfarande bara Kraken Spot (`historical_candles`) | P8a: börs/marknadstyp på `strategy_versions` och grinden; P8b: avgift per börs; P8c1: futures/SHORT-backtestmotor, som bara P8c2:s manuella skript använder (PR #451). OKX-historiktabellerna (P7) är fyllda sedan importen 2026-10-25 |
 | SHORT-kandidater | Parkerade; körtiden svarar HOLD | migration 099; `strategy_registry.py:1410-1440`; P8c1 kan backtesta en uttrycklig `direction = short` men är inte kopplad till validation |
 | Agent #1: G0 aktiv, G1 ovaliderad, ingen automatisk aktivering | IMPLEMENTED; **VERIFIED** (inventory #90): `active`, aktiv generation 0, senaste `ACTIVATED` 2026-10-22, 2 genomversioner, valideringskörningar `failed:1`; `AGENT1_AUTONOMOUS_TRADER/LEARNING/VALIDATION_ENABLED=true` | `autonomous_trader_repository.py:553-645` (aktivering bara via `scripts/autonomous_trader_generation.py`) |
@@ -390,14 +390,14 @@ Aktuellt 2026-10-25. Överstruket är åtgärdat och mergat; kvarvarande punkter
 marknadstyp, LONG/SHORT, margin eller prisernas ålder; "Kraken" är hårdkodat i
 texter (öppet, P9).
 
-**Drift**: futures-workern saknar systemd-enhet och watchdog (P10, inte
-startad); ~~inget verktyg byter eller rullar tillbaka worker-releaser~~
+**Drift**: futures-workern har sedan P10 enhet, setup-skript, egen flagga
+och watchdog i repot, men är inte installerad på VPS:en och inte startad; ~~inget verktyg byter eller rullar tillbaka worker-releaser~~
 `deploy/worker_release_switch.py` finns sedan `a154e01d` och används för
 varje worker-byte; ~~`okx-vps-readonly-inventory` kan inte läsa git eller
 `.env`~~ ersatt av `inventory`-läget (P0), senast kört 2026-10-24 23:24Z
-(run 40142603807, #90); knowledge-daily/-weekly är fortfarande ofästa (öppet); `capability-repair-agent.yml` har på `main` `445395f7` kvar samma
-`sudo apt-get update`-steg (rad 269–270) som fallerade i CI 2026-10-22
-(förtroendegräns, kräver granskning, P10).
+(run 40142603807, #90); knowledge-daily/-weekly är fortfarande ofästa (öppet); ~~`capability-repair-agent.yml` har kvar samma `sudo apt-get update`-steg
+som fallerade i CI 2026-10-22~~ åtgärdat i P10 (samma fix som
+`backend-tests.yml`).
 
 ## 3. Kritiska risker: kan ett Kraken-pris påverka en OKX-order?
 
@@ -1220,6 +1220,55 @@ checkpoint och återanvändning, fingeravtryck, saknad mark-candle, ojämn
 funding, för lite kapital, overifierad avgift, skriptets torrkörning och
 gränser, PostgreSQL-läsarna).
 
+### Futures-workerns tjänst (P10)
+
+Status: IMPLEMENTED i repot; **inte installerad på VPS:en och inte startad**.
+Ingen migration. Kontraktet: `docs/okx-futures-long-short.md`, "Worker
+service (P10)".
+
+- **Flagga** `PAPER_FUTURES_WORKER_ENABLED` (av som standard). Workern vägrar
+  starta utan den, innan den bygger klient, motor eller repository. Den
+  kräver `OKX_FUTURES_MARKET_DATA_ENABLED=true` (som i sin tur kräver
+  simulerad PAPER och LIVE av). `PAPER_FUTURES_EXECUTION_ENABLED` kräver nu
+  flaggan: ingen futures-ökning utan workern som sköter funding,
+  stop-loss/take-profit och likvidation. Den spärrar ingen minskning,
+  stängning, funding eller likvidation.
+- **Enhet** `deploy/systemd/tradingcenter-futures-paper.service`
+  (`python -m app.workers.futures_paper`, `User=andre`, `Restart=always`).
+- **Installation** `sudo bash deploy/setup-futures-paper-worker.sh
+  <40-hex-sha>`: vägrar en ostagad release och en körande enhet, installerar
+  enheten och release-drop-in:en, kör `daemon-reload` och skriver
+  `FUTURES_WORKER_INSTALLED <sha> (not enabled, not started)`. Den varken
+  aktiverar (`enable`) eller startar enheten och ändrar ingen migration,
+  `.env`, flagga eller behörighet.
+- **Watchdog**: bevakar och startar om enheten bara när flaggan är satt; då
+  rapporterar den även färskheten för varje `OKX_FUTURES_SYMBOLS`-symbols
+  senaste `futures_market_snapshots`-rad (inaktuell efter 180 s), utan
+  omstart vid inaktuell data.
+- **Release-byte**: `tradingcenter-futures-paper` finns i
+  `worker_release_switch.py`:s tillåtelselista (byter en körande enhet) och i
+  `backend_release_plan.py`. Root-kopian
+  `/usr/local/sbin/tradingcenter-worker-switch` måste installeras om efter
+  ändringen.
+- **CI**: `capability-repair-agent.yml` tar bort runnerns
+  packages.microsoft.com-källa före `apt-get update`, samma fix som
+  `backend-tests.yml` (källan svarade 403 och fällde steget 2026-10-22).
+- Fas C:s skyddstest ("ingen enhet i `deploy/`") är ersatt av snävare skydd:
+  bara de fem P10-filerna (enheten, setup-skriptet, de två release-verktygen
+  och `bootstrap-vps.sh`:s manifest, som installerar och driftkontrollerar
+  enheten men aldrig aktiverar den) får nämna workern i `deploy/`, setup-skriptet får
+  inte innehålla `enable`, `start`, `restart` eller `--now`, och inget annat
+  deploy-steg startar den.
+
+Installation på VPS:en (en release med P10 stagad och låst) och start av
+workern är två separata beslut av ägaren; ingen av dem ingår i P10:s PR.
+
+Tester: `backend/tests/test_futures_paper_activation_guards.py`,
+`backend/tests/test_worker_watchdog.py` (flagga, enhetslista,
+snapshot-färskhet mot PostgreSQL), `backend/tests/test_okx_futures_settings.py`
+och `backend/tests/test_deploy_inventory_mode.py` (flaggan i
+inventeringens tillåtelselista).
+
 ## 6. Integrationsordning
 
 Strikt beroendestyrd; en PR i taget skapas efter ägarens godkännande av
@@ -1239,10 +1288,10 @@ tester; inget mergas utan ägarens godkännande.
 | 7 | **P7** | E | OKX-historikimport till nya tabeller (`historical_candles` primärnyckel orörd); villkorade kontrollpunktsnycklar så att Kraken-kontrollpunkter förblir byte-identiska. Ingen flerårig körning utan beslut. **IMPLEMENTED, mergad (PR #447), migration 111 körd och driftsatt på `a7810056` (2026-10-24); OKX-historik (BTC och ETH X-Perps) importerad 2026-10-25 efter ägarens godkännande**, se "OKX-historik (P7)". | P2, P6 |
 | 8 | **P8** | E | SHORT-/futures-backtest som återanvänder `futures_paper_model`; avgifter per börs; börs/marknadstyp på strategy_versions/challengers/Champion; grinden nekar promotion över börsgränser; ingen automatisk futures-Champion. Delad efter ägarens beslut 2026-10-24. **P8a mergad (PR #448, `a97b58cb`), migration 112 körd, driftsatt på `a97b58cb` (2026-10-24 22:52)**, se "Börs och marknadstyp på strategier (P8a)". **P8b mergad (PR #449, `3b3c80cd`; ingen migration), driftsatt med `c5e6802f`**, se "Avgifter per börs i backtest (P8b)". **P8c1 mergad (PR #450, `c5e6802f`; ingen migration), driftsatt på `c5e6802f` (workers 2026-10-24 23:43)**, se "Futures- och SHORT-backtest (P8c1)". **P8c2** (kopplingen till candidate validation, walk-forward och checkpoints): **mergad (PR #451, `24c9a47c`; #453 och #454, `e7333766`)**, manuellt skript (ingen driftsatt tjänst), körd manuellt två gånger 2026-10-25, grinden inte godkänd; se "Futures-validering (P8c2)". | P7 |
 | 9 | **P9** | F | API- och gränssnittsfält (börs, instrument, LONG/SHORT, margin, likvidation, prisernas ålder; sv/en). | P2, P5 |
-| 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; apt-fixen i `capability-repair-agent.yml` (granskning). PLANNED. ~~Verktyg för att byta och rulla tillbaka worker-releaser~~: klart, `deploy/worker_release_switch.py` (`a154e01d`), används sedan 2026-10-24. | P5 |
+| 10 | **P10** | F | Systemd-enhet för futures-workern (installerad, inte startad) med watchdog; apt-fixen i `capability-repair-agent.yml` (granskning). **IMPLEMENTED i repot, inte installerad eller startad på VPS:en**, se "Futures-workerns tjänst (P10)". ~~Verktyg för att byta och rulla tillbaka worker-releaser~~: klart, `deploy/worker_release_switch.py` (`a154e01d`), används sedan 2026-10-24. | P5 |
 | 11 | **P11** | B (+D) | Börs per agent via utökning av `agent_trading_permissions` (ingen ny tabell), per-agent-börs i colony, kassa per valuta (alternativ A). Möjliggör samtidig Kraken + OKX; aktiveras inte förrän verifierad. | P1–P3, ägarbeslut |
 
-P9–P11 är PLANNED. Den kompletterade masterplanen
+P10 är IMPLEMENTED i repot (inte installerad eller startad på VPS:en); P9 och P11 är PLANNED. Den kompletterade masterplanen
 (`docs/multi-venue-masterplan.md`, avsnitt 23) använder samma numrering
 P1–P11 och listar dessutom nya arbetspunkter som inte har ett nummer här:
 OKX Spot PAPER-exekvering, beslut om växlingskälla (avsnitt 4),
@@ -1265,7 +1314,7 @@ aktivering):
   P3–P5:s PostgreSQL-tester finns; en samlad verifiering inför aktivering är
   inte gjord, öppet);
 - futures-workern körs under watchdog (P10) och avstämningen är ren (öppet:
-  ingen enhet, inte startad);
+  enheten finns i repot sedan P10 men är inte installerad eller startad);
 - migration 108 körs först efter ägarens separata godkännande (gjort
   2026-10-24).
 
@@ -1388,5 +1437,7 @@ Aktuellt (2026-10-25):
   `PAPER_FUTURES_MAKER_FEE_RATE=0.0002`, `PAPER_FUTURES_TAKER_FEE_RATE=0.0005`.
 - Verifierad `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (OKX SPOT-research):
   **öppet**, inte satt.
-- P9–P11 och de ej numrerade punkterna i masterplanens avsnitt 23: PLANNED,
+- P10 i repot; installation på VPS:en och start av futures-workern:
+  **öppet**, ägarens separata beslut.
+- P9, P11 och de ej numrerade punkterna i masterplanens avsnitt 23: PLANNED,
   efter ägarens beslut.

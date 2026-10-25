@@ -82,10 +82,43 @@ def test_paper_futures_execution_requires_the_account_view():
         )
 
 
+def test_paper_futures_execution_requires_the_futures_worker():
+    # No futures add without the worker that runs funding, stop-loss and
+    # liquidation for the position (P10).
+    with pytest.raises(
+        ValidationError, match="requires PAPER_FUTURES_WORKER_ENABLED=true"
+    ):
+        settings(
+            paper_futures_execution_enabled=True,
+            okx_futures_market_data_enabled=True,
+            **ACCOUNT_READ,
+        )
+
+
+def test_paper_futures_worker_is_off_by_default_and_needs_market_data():
+    assert settings().paper_futures_worker_enabled is False
+    with pytest.raises(
+        ValidationError, match="requires OKX_FUTURES_MARKET_DATA_ENABLED=true"
+    ):
+        settings(paper_futures_worker_enabled=True)
+    # Market data in turn refuses LIVE.
+    with pytest.raises(ValidationError):
+        settings(
+            paper_futures_worker_enabled=True,
+            okx_futures_market_data_enabled=True,
+            live_trading_enabled=True,
+        )
+    worker_only = settings(
+        paper_futures_worker_enabled=True, okx_futures_market_data_enabled=True
+    )
+    assert worker_only.paper_futures_execution_enabled is False
+
+
 def test_paper_futures_execution_allowed_only_in_simulated_paper():
     enabled = settings(
         paper_futures_execution_enabled=True,
         okx_futures_market_data_enabled=True,
+        paper_futures_worker_enabled=True,
         **ACCOUNT_READ,
     )
     assert enabled.paper_futures_execution_enabled is True
