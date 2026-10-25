@@ -5,7 +5,7 @@ The VPS PostgreSQL database predates the migration ledger
 applied by hand and by the `deploy/setup-*.sh` helpers, so the ledger was
 empty even though the schema was not. It now holds rows only for the files
 applied explicitly since then (for example 106 and 107 on 2026-10-22, 108
-to 112 on 2026-10-24); the older manifest entries stay unrecorded. The
+to 112 on 2026-10-24, 113 on 2026-10-25); the older manifest entries stay unrecorded. The
 repository rule is unchanged:
 
 - the ledger is never filled by inference, and no historical migration is
@@ -18,10 +18,11 @@ repository rule is unchanged:
   records a ledger row only for the files it actually applied.
 
 Current state (reported 2026-10-25): the latest manifest entry and the
-latest ledger row are both `112_strategy_venue_identity.sql`. Applied on
+latest ledger row are both `113_futures_research_validations.sql`. Applied on
 the VPS, each with `--apply-explicit <file> --acknowledge-legacy-ledger`
 (never `--apply`): 106 and 107 (2026-10-22), 108 (2026-10-24 16:17), 109
-(16:18), 110 (19:21), 111 (21:48) and 112 (22:51). Compare
+(16:18), 110 (19:21), 111 (21:48), 112 (22:51) and 113 (2026-10-25
+12:47:18Z, Deploy VPS `migrate` run #95; ledger 35 rows). Compare
 `tail -1 backend/postgres/migrations/manifest.txt` with the Deploy VPS
 `inventory` ledger section before assuming anything is pending.
 
