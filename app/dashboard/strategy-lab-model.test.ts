@@ -26,6 +26,7 @@ import {
   strategyCopyText,
   paperOnlyBlockers,
   challengerReasonText,
+  missingTests,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -250,4 +251,39 @@ test("qualifyingSymbolsText: the preview's {symbol: sharpe} object, not .join on
   assert.equal(qualifyingSymbolsText({}), "");
   assert.equal(qualifyingSymbolsText(null), "");
   assert.equal(qualifyingSymbolsText({ "ETH/USD": "n/a" }), "ETH/USD");
+});
+
+test("missingTests: one button per missing symbol, BTC/USD or ETH/USD, variant or original", () => {
+  type Offer = { symbol: string; refusal: string | null };
+  const batch = (id: string, symbol: string, variant?: Offer[], original?: Offer[]) => ({
+    batch_id: id, candidate_id: "c", generation: variant ? 1 : 0, symbol,
+    state: "completed", progress: null, development_blocks: [1, 2, 3, 4],
+    classification: "passed", reasons: [], profile: "trail",
+    variant_symbols: variant, original_symbols: original,
+  });
+  const s = strategy();
+  const set = (...batches: ReturnType<typeof batch>[]) => {
+    s.research_hub = { ...s.research_hub, batches };
+  };
+  // A variant tested on BTC/USD: "Testa på ETH/USD", newest generation once.
+  set(batch("btc-g1-2", "BTC/USD", [{ symbol: "ETH/USD", refusal: null }]),
+      batch("btc-g1", "BTC/USD", [{ symbol: "ETH/USD", refusal: null }]));
+  assert.deepEqual(missingTests(s), [{ kind: "variant", batchId: "btc-g1-2", symbol: "ETH/USD" }]);
+  // A variant tested on ETH/USD only: the button is for BTC/USD.
+  set(batch("eth-g1", "ETH/USD", [{ symbol: "BTC/USD", refusal: null }]));
+  assert.deepEqual(missingTests(s), [{ kind: "variant", batchId: "eth-g1", symbol: "BTC/USD" }]);
+  // The original is missing there: test the original first.
+  set(batch("eth-g1", "ETH/USD", [{ symbol: "BTC/USD", refusal: "original_not_tested" }]));
+  assert.deepEqual(missingTests(s), [{ kind: "original", profile: "trail", symbol: "BTC/USD" }]);
+  // An original tested on one symbol only.
+  set(batch("btc-g0", "BTC/USD", undefined, [{ symbol: "ETH/USD", refusal: null }]));
+  assert.deepEqual(missingTests(s), [{ kind: "original", profile: "trail", symbol: "ETH/USD" }]);
+  // Already tested, waiting, or an older API: no button.
+  set(batch("btc-g1", "BTC/USD", [{ symbol: "ETH/USD", refusal: "already_tested" }]),
+      batch("btc-g0", "BTC/USD", undefined, [{ symbol: "ETH/USD", refusal: "already_tested" }]));
+  assert.deepEqual(missingTests(s), []);
+  set(batch("btc-g1", "BTC/USD", [{ symbol: "ETH/USD", refusal: "busy" }]));
+  assert.deepEqual(missingTests(s), []);
+  set(batch("btc-g0", "BTC/USD"));
+  assert.deepEqual(missingTests(s), []);
 });

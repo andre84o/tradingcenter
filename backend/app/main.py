@@ -127,6 +127,8 @@ from app.services.research_hub_queue import (
     remove_job,
     request_run_now,
     reset_job,
+    original_symbols,
+    variant_symbols,
 )
 from app.services.research_validation_batches import (
     batch_analysis_views,
@@ -2602,6 +2604,21 @@ async def research_experiment_robustness(
     }
 
 
+def _lab_symbol_offers(payload: dict, entries: list[dict]) -> dict:
+    """Strategy Lab's offer of a batch's missing symbol tests: the Research
+    Hub's "Testa på <symbol>" for a variant and "Starta test" on a symbol an
+    original lacks. Best-effort: an entry it cannot read offers nothing
+    rather than hiding the strategy's Research Hub outcomes (the POSTs
+    re-check)."""
+    try:
+        return {
+            "variant_symbols": variant_symbols(payload, entries[0]),
+            "original_symbols": original_symbols(payload, entries[0]),
+        }
+    except Exception:
+        return {}
+
+
 @protected_api.get("/research/strategies")
 async def research_strategies(
     include_untested: bool = False,
@@ -2643,7 +2660,10 @@ async def research_strategies(
     if queue_payload is not None:
         try:
             hub_batches = [
-                hub_batch_verdict(batch_summary(entries))
+                hub_batch_verdict(
+                    batch_summary(entries),
+                    **_lab_symbol_offers(queue_payload, entries),
+                )
                 for entries in batch_entries(queue_payload).values()
             ]
         except Exception:

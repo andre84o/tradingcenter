@@ -148,7 +148,49 @@ export type LabHubBatch = {
   development_blocks: number[];
   classification: string | null;
   reasons: string[];
+  /** The batch's profile key (absent on older APIs). */
+  profile?: string | null;
+  /** "Testa på <symbol>": the Research Hub's offer for an approved variant (refusal null = it can be queued; absent on older APIs). */
+  variant_symbols?: SymbolOffer[];
+  /** An original batch's other standard symbols and whether its test there is missing (refusal null; absent on older APIs). */
+  original_symbols?: SymbolOffer[];
 };
+
+type SymbolOffer = { symbol: string; refusal: string | null };
+
+/** A missing Research Hub test Strategy Lab offers as a button. */
+export type MissingTest =
+  | { kind: "variant"; batchId: string; symbol: string }
+  | { kind: "original"; profile: string; symbol: string };
+
+/**
+ * The tests a strategy still lacks on BTC/USD or ETH/USD, one button per
+ * symbol, newest generation first: an approved variant's "Testa på
+ * <symbol>", else the original's test on that symbol ("Starta test" for
+ * one symbol) when the variant needs the original there first, or when the
+ * strategy is the original. The same offers as in the Research Hub; the
+ * API re-checks them.
+ */
+export function missingTests(s: Pick<LabStrategy, "research_hub">): MissingTest[] {
+  const seen = new Set<string>();
+  const out: MissingTest[] = [];
+  const add = (test: MissingTest) => {
+    if (seen.has(test.symbol)) return;
+    seen.add(test.symbol);
+    out.push(test);
+  };
+  for (const batch of s.research_hub.batches ?? []) {
+    for (const offer of batch.variant_symbols ?? []) {
+      if (offer.refusal === null) add({ kind: "variant", batchId: batch.batch_id, symbol: offer.symbol });
+      else if (offer.refusal === "original_not_tested" && batch.profile)
+        add({ kind: "original", profile: batch.profile, symbol: offer.symbol });
+    }
+    for (const offer of batch.original_symbols ?? []) {
+      if (offer.refusal === null && batch.profile) add({ kind: "original", profile: batch.profile, symbol: offer.symbol });
+    }
+  }
+  return out;
+}
 
 /**
  * The Research Hub outcome Strategy Lab labels a strategy with: the newest
