@@ -132,7 +132,8 @@ class Repo:
 
 
 def args(**values):
-    base = dict(strategy=None, no_regime=False, apply=False, operator_approved=False)
+    base = dict(strategy=None, no_regime=False, apply=False, operator_approved=False,
+                variant="approx", fade_timeframe=60)
     base.update(values)
     return Namespace(**base)
 
@@ -171,3 +172,71 @@ def test_postgres_stores_a_frozen_manual_draft_once():
     assert created_again is False and again["id"] == row["id"]
     assert row["origin_type"] == "manual" and row["status"] == "draft"
     assert row["genome"]["rule_spec"]["direction"] == "short"
+
+
+# v2-full on the futures engine v2 -------------------------------------------------
+
+@pytest.mark.parametrize("build", [
+    lambda: bearish_trend_short(variant="full"),
+    lambda: overbought_fade_short(variant="full"),
+    lambda: overbought_fade_short(variant="full", timeframe=15),
+])
+def test_full_variants_carry_the_owners_exit_management(build):
+    strategy = build()
+    fields = candidate_fields(strategy)
+    genome = fields["genome"]
+    assert "research_entry_risk" not in genome
+    plan = futures_strategy_plan({"id": "x", "strategy_type": "research_rule_spec_v1",
+                                  "genome": genome})
+    risk = plan["futures_risk"]
+    assert risk["stop"]["type"] == "swing" and risk["trail"] and risk["partial_exit"]
+    assert "v2-full" in fields["title"]
+    assert any("breakeven" in a for a in fields["hypothesis"]["approximations"])
+
+
+def test_full_variants_follow_the_owners_numbers():
+    trend = futures_strategy_plan({"id": "x", "strategy_type": "research_rule_spec_v1",
+                                   "genome": bearish_trend_short(variant="full")["genome"]})
+    risk = trend["futures_risk"]
+    assert (risk["stop"]["min_atr"], risk["stop"]["max_atr"]) == (Decimal("1.1"), Decimal("2.3"))
+    assert risk["partial_exit"] == {"at_r": Decimal("1.4"), "fraction": Decimal("0.45")}
+    assert risk["exit_confirm_bars"] == 2 and risk["exit_signal_action"] == "close"
+    assert risk["risk_per_trade_pct"] == Decimal("0.9")
+    fade15 = overbought_fade_short(variant="full", timeframe=15)["genome"]
+    assert fade15["research_max_hold_minutes"] == 24 * 15
+    fade = futures_strategy_plan({"id": "x", "strategy_type": "research_rule_spec_v1",
+                                  "genome": fade15})["futures_risk"]
+    assert fade["exit_signal_action"] == "partial"
+    assert fade["partial_exit"] == {"at_r": Decimal("1.0"), "fraction": Decimal("0.6")}
+    with pytest.raises(ValueError):
+        overbought_fade_short(timeframe=15)  # 15m only in the full variant
+
+
+def test_full_bearish_trend_runs_through_the_futures_validation():
+    fields = candidate_fields(bearish_trend_short(regime_1d=False, variant="full"))
+    candidate = {"id": str(fields["candidate_id"]), "lineage": fields["lineage"],
+                 "strategy_type": "research_rule_spec_v1", "genome": fields["genome"]}
+    plan = futures_strategy_plan(candidate)
+    cfg = p8c2.settings()
+
+    async def go():
+        history = await load_futures_history(
+            repository=p8c2.History(), symbol=p8c2.SYMBOL, plan=plan,
+            start=p8c2.START, end=p8c2.END, min_candles=cfg.quant_min_candles,
+        )
+        return await validate_futures_candidate(
+            candidate=candidate, settings=cfg, symbol=p8c2.SYMBOL, spec=SPEC,
+            tiers=TIERS, history=history, plan=plan, start=p8c2.START, end=p8c2.END,
+            initial_capital=Decimal("10000"),
+        )
+
+    result = asyncio.run(go())
+    assert result["direction"] == PositionSide.SHORT.value
+    assert result["engine_version"] == "futures-backtest-v2"
+
+
+def test_script_defaults_to_the_full_variant():
+    repo = Repo()
+    report = asyncio.run(script.run(args(variant="full", fade_timeframe=15), repository=repo))
+    titles = [s["title"] for s in report["strategies"]]
+    assert titles == ["Bearish Trend Short v1 (4h, v2-full)", "Overbought Fade Short (15m, v2-full)"]

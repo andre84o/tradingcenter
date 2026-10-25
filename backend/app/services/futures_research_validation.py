@@ -154,6 +154,116 @@ def futures_windows(settings: Any, *, start: datetime, end: datetime) -> list:
     )
 
 
+FUTURES_RISK_V1 = "futures-risk-v1"
+_FUTURES_RISK_KEYS = {
+    "policy_version", "stop", "take_profit_rr", "partial_exit", "lock_r", "trail",
+    "risk_per_trade_pct", "exit_confirm_bars", "exit_signal_action",
+}
+
+
+def _bounded_decimal(value: Any, name: str, low: Decimal, high: Decimal,
+                     *, low_open: bool = False) -> Decimal:
+    try:
+        number = Decimal(str(value))
+    except (ArithmeticError, ValueError) as exc:
+        raise FuturesValidationRefused("futures_risk_invalid", name) from exc
+    if not number.is_finite() or number > high or number < low or (
+        low_open and number == low
+    ):
+        raise FuturesValidationRefused("futures_risk_invalid", f"{name}={value}")
+    return number
+
+
+def futures_risk_for_genome(genome: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The futures-only risk and exit plan (``futures_risk``, policy
+    ``futures-risk-v1``), validated; None when the genome has none.
+
+    ``stop``: ``{"type": "atr", "atr_multiple"}`` or ``{"type": "swing",
+    "lookback_bars", "buffer_atr", "min_atr", "max_atr"}`` (beyond the
+    highest high for SHORT, the lowest low for LONG, of the last
+    ``lookback_bars`` closed base candles, plus the buffer; a stop outside
+    ``min_atr``..``max_atr`` ATR(14) refuses the entry). Optional:
+    ``take_profit_rr``, ``partial_exit`` {``at_r``, ``fraction``},
+    ``lock_r`` (stop to entry + lock_r R after the partial), ``trail``
+    {``atr_multiple``, ``activation_r``} (from the best mark since entry,
+    distance fixed with the entry's ATR), ``risk_per_trade_pct``,
+    ``exit_confirm_bars`` (the exit rules must hold on that many evaluated
+    candles in a row) and ``exit_signal_action`` (``close`` or ``partial``)."""
+    raw = genome.get("futures_risk")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or raw.get("policy_version") != FUTURES_RISK_V1:
+        raise FuturesValidationRefused("futures_risk_invalid", "policy_version")
+    unknown = set(raw) - _FUTURES_RISK_KEYS
+    if unknown:
+        raise FuturesValidationRefused("futures_risk_invalid", ",".join(sorted(unknown)))
+    stop_raw = raw.get("stop")
+    if not isinstance(stop_raw, Mapping):
+        raise FuturesValidationRefused("futures_risk_invalid", "stop")
+    if stop_raw.get("type") == "atr":
+        stop = {"type": "atr", "atr_multiple": _bounded_decimal(
+            stop_raw.get("atr_multiple"), "stop.atr_multiple", Decimal("0.2"), Decimal("10"))}
+    elif stop_raw.get("type") == "swing":
+        lookback = stop_raw.get("lookback_bars")
+        if isinstance(lookback, bool) or not isinstance(lookback, int) or not 2 <= lookback <= 200:
+            raise FuturesValidationRefused("futures_risk_invalid", "stop.lookback_bars")
+        low = _bounded_decimal(stop_raw.get("min_atr"), "stop.min_atr", ZERO, Decimal("10"),
+                               low_open=True)
+        high = _bounded_decimal(stop_raw.get("max_atr"), "stop.max_atr", ZERO, Decimal("10"),
+                                low_open=True)
+        if low >= high:
+            raise FuturesValidationRefused("futures_risk_invalid", "stop.min_atr >= max_atr")
+        stop = {"type": "swing", "lookback_bars": lookback,
+                "buffer_atr": _bounded_decimal(stop_raw.get("buffer_atr", 0),
+                                               "stop.buffer_atr", ZERO, Decimal("5")),
+                "min_atr": low, "max_atr": high}
+    else:
+        raise FuturesValidationRefused("futures_risk_invalid", "stop.type")
+    result: dict[str, Any] = {"policy_version": FUTURES_RISK_V1, "stop": stop}
+    if raw.get("take_profit_rr") is not None:
+        result["take_profit_rr"] = _bounded_decimal(
+            raw["take_profit_rr"], "take_profit_rr", ZERO, Decimal("20"), low_open=True)
+    partial_raw = raw.get("partial_exit")
+    if partial_raw is not None:
+        if not isinstance(partial_raw, Mapping):
+            raise FuturesValidationRefused("futures_risk_invalid", "partial_exit")
+        fraction = _bounded_decimal(partial_raw.get("fraction"), "partial_exit.fraction",
+                                    ZERO, Decimal("1"), low_open=True)
+        if fraction >= Decimal("1"):
+            raise FuturesValidationRefused("futures_risk_invalid", "partial_exit.fraction")
+        result["partial_exit"] = {
+            "at_r": _bounded_decimal(partial_raw.get("at_r"), "partial_exit.at_r",
+                                     ZERO, Decimal("20"), low_open=True),
+            "fraction": fraction,
+        }
+    if raw.get("lock_r") is not None:
+        if "partial_exit" not in result:
+            raise FuturesValidationRefused("futures_risk_invalid", "lock_r needs partial_exit")
+        result["lock_r"] = _bounded_decimal(raw["lock_r"], "lock_r", Decimal("-1"), Decimal("10"))
+    trail_raw = raw.get("trail")
+    if trail_raw is not None:
+        if not isinstance(trail_raw, Mapping):
+            raise FuturesValidationRefused("futures_risk_invalid", "trail")
+        result["trail"] = {
+            "atr_multiple": _bounded_decimal(trail_raw.get("atr_multiple"), "trail.atr_multiple",
+                                             ZERO, Decimal("10"), low_open=True),
+            "activation_r": _bounded_decimal(trail_raw.get("activation_r", 0),
+                                             "trail.activation_r", ZERO, Decimal("20")),
+        }
+    if raw.get("risk_per_trade_pct") is not None:
+        result["risk_per_trade_pct"] = _bounded_decimal(
+            raw["risk_per_trade_pct"], "risk_per_trade_pct", ZERO, Decimal("5"), low_open=True)
+    confirm = raw.get("exit_confirm_bars", 1)
+    if isinstance(confirm, bool) or not isinstance(confirm, int) or not 1 <= confirm <= 10:
+        raise FuturesValidationRefused("futures_risk_invalid", "exit_confirm_bars")
+    result["exit_confirm_bars"] = confirm
+    action = raw.get("exit_signal_action", "close")
+    if action not in ("close", "partial") or (action == "partial" and "partial_exit" not in result):
+        raise FuturesValidationRefused("futures_risk_invalid", "exit_signal_action")
+    result["exit_signal_action"] = action
+    return result
+
+
 def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
     """What a futures validation of this candidate runs, or a refusal."""
     genome = candidate.get("genome") or {}
@@ -166,19 +276,20 @@ def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
         # Owner's decision: SHORT only when the strategy says so.
         raise FuturesValidationRefused("direction_not_explicit", direction or "missing")
     side = PositionSide.LONG if direction == "long" else PositionSide.SHORT
+    futures_risk = futures_risk_for_genome(genome)
     try:
         exit_policy = research_exit_policy_for_genome(genome)
-        entry_risk = research_entry_risk_for_genome(genome)
+        entry_risk = None if futures_risk else research_entry_risk_for_genome(genome)
         style_hold = 4320 if str(genome.get("trading_style") or "day") == "swing" else 1080
         max_hold = research_max_hold_minutes_for_genome(genome, default=style_hold)
     except ValueError as exc:
         raise FuturesValidationRefused("invalid_genome", str(exc)) from exc
     if exit_policy is not None:
         raise FuturesValidationRefused("futures_exit_policy_not_supported")
-    if entry_risk is None:
+    if entry_risk is None and futures_risk is None:
         # Every futures open needs a stop-loss (P5).
         raise FuturesValidationRefused("entry_risk_required")
-    if side is PositionSide.SHORT and (
+    if entry_risk is not None and side is PositionSide.SHORT and (
         entry_risk.get("policy_version") == RESEARCH_ENTRY_RISK_STRUCTURE_V1
     ):
         # The structure stop is built from prior lows: long-only.
@@ -189,7 +300,10 @@ def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "genome": genome,
         "side": side,
-        "entry_risk_plan": build_research_entry_risk_plan(entry_risk),
+        "entry_risk_plan": (
+            None if entry_risk is None else build_research_entry_risk_plan(entry_risk)
+        ),
+        "futures_risk": futures_risk,
         "max_hold_minutes": max_hold,
         "timeframes": timeframes,
         "base_interval": timeframes[0],
@@ -245,6 +359,13 @@ def futures_signals(
     rules["rule_spec"]["direction"] = "long"
     signals: dict[datetime, FuturesSignal] = {}
     counts = {"entries": 0, "exits": 0, "entry_risk_rejections": 0}
+    futures_risk = plan.get("futures_risk")
+    confirm = (futures_risk or {}).get("exit_confirm_bars", 1)
+    exit_action = (futures_risk or {}).get("exit_signal_action", "close")
+    base_bars = sorted(candle_sets.get(plan["base_interval"]) or [],
+                       key=lambda row: row["open_time"])
+    base_index = {row["open_time"]: index for index, row in enumerate(base_bars)}
+    streak = 0
     for current, _now, snapshots in prepared.evaluation_points:
         price = Decimal(str(current["close"]))
         signal = evaluate_registered_strategy(
@@ -254,11 +375,26 @@ def futures_signals(
             feature_history=_feature_history(prepared, rules, snapshots),
         )
         open_time = current["open_time"]
+        selling = signal is not None and signal.action is TradeAction.SELL
+        streak = streak + 1 if selling else 0
         if signal is None or signal.action is TradeAction.HOLD:
             continue
-        if signal.action is TradeAction.SELL:
-            signals[open_time] = FuturesSignal("close")
-            counts["exits"] += 1
+        if selling:
+            if streak >= confirm:
+                signals[open_time] = FuturesSignal(exit_action)
+                counts["exits"] += 1
+            continue
+        if futures_risk is not None:
+            opened = _futures_risk_signal(
+                futures_risk, side=plan["side"], price=price,
+                snapshot=_base_snapshot(snapshots, plan["base_interval"]),
+                bars=base_bars, index=base_index.get(open_time),
+            )
+            if opened is None:
+                counts["entry_risk_rejections"] += 1
+                continue
+            signals[open_time] = opened
+            counts["entries"] += 1
             continue
         risk = plan["entry_risk_plan"]({"price": price, "snapshots": snapshots}) or {}
         if not risk.get("approved"):
@@ -270,6 +406,62 @@ def futures_signals(
         signals[open_time] = FuturesSignal("open", stop_loss_pct=stop_pct, take_profit_pct=take_pct)
         counts["entries"] += 1
     return signals, counts
+
+
+def _base_snapshot(snapshots: Mapping[Any, Any], interval: int) -> Mapping[str, Any]:
+    return snapshots.get(interval) or snapshots.get(str(interval)) or {}
+
+
+def _futures_risk_signal(
+    risk: Mapping[str, Any],
+    *,
+    side: PositionSide,
+    price: Decimal,
+    snapshot: Mapping[str, Any],
+    bars: Sequence[Mapping[str, Any]],
+    index: int | None,
+) -> FuturesSignal | None:
+    """The open signal of a ``futures_risk`` plan, or None (refused entry:
+    no ATR, too little history, or a swing stop outside its ATR bounds)."""
+    try:
+        atr = Decimal(str(snapshot.get("atr_14")))
+    except (ArithmeticError, ValueError):
+        return None
+    if not atr.is_finite() or atr <= ZERO or price <= ZERO:
+        return None
+    stop = risk["stop"]
+    if stop["type"] == "atr":
+        distance = stop["atr_multiple"] * atr
+    else:
+        lookback = stop["lookback_bars"]
+        if index is None or index + 1 < lookback:
+            return None
+        window = bars[index + 1 - lookback:index + 1]
+        if side is PositionSide.SHORT:
+            level = max(Decimal(str(row["high"])) for row in window) + stop["buffer_atr"] * atr
+            distance = level - price
+        else:
+            level = min(Decimal(str(row["low"])) for row in window) - stop["buffer_atr"] * atr
+            distance = price - level
+        if distance <= ZERO or not stop["min_atr"] <= distance / atr <= stop["max_atr"]:
+            return None
+    stop_pct = distance / price * HUNDRED
+    take = risk.get("take_profit_rr")
+    partial = risk.get("partial_exit") or {}
+    trail = risk.get("trail") or {}
+    return FuturesSignal(
+        "open",
+        stop_loss_pct=stop_pct,
+        take_profit_pct=None if take is None else take * stop_pct,
+        risk_pct=risk.get("risk_per_trade_pct"),
+        partial_at_r=partial.get("at_r"),
+        partial_fraction=partial.get("fraction"),
+        lock_r=risk.get("lock_r"),
+        trail_activation_r=trail.get("activation_r") if trail else None,
+        trail_distance_pct=(
+            trail["atr_multiple"] * atr / price * HUNDRED if trail else None
+        ),
+    )
 
 
 def benchmark_signals(

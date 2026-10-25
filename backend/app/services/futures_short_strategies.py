@@ -17,6 +17,13 @@ test of the full specification:
 * the 1d regime filter needs 1d OKX history (imported separately) and 200
   daily candles for EMA200.
 
+Since the futures engine v2 (``futures_risk``, ``futures-backtest-v2``) the
+``variant="full"`` genomes run the owner's rules as written: the swing stop
+with its ATR band, the partial scale-out, the locked stop, the ATR trail,
+"two bars in a row" and risk-percent sizing; what is left are the choices
+in ``FULL_INTERPRETATIONS`` (a range or an ambiguous sign in the text).
+Fade also runs on 15m in the full variant.
+
 Comparisons of two values (EMA20 < EMA50, -DI > +DI, the support distance
 in ATR) are boolean ``derived_expression`` feature adapters, the same
 mechanism Strategy Lab compiles ``compare_to`` rules into. A missing input
@@ -111,7 +118,23 @@ def _genome(
     }
 
 
-def bearish_trend_short(*, regime_1d: bool = True) -> dict[str, Any]:
+def _full_risk(**values: Any) -> dict[str, Any]:
+    return {"policy_version": "futures-risk-v1", **values}
+
+
+# Choices where the owner's text gives a range or an ambiguous sign; stored
+# with every v2-full candidate.
+FULL_INTERPRETATIONS = [
+    "swing lookback: 20 bars (owner: 12-20 or 10-20)",
+    "breakeven+: the stop moves to entry + 0.2R / 0.1R of profit after the scale-out "
+    "(owner wrote -0.2R and +0.1R, both called breakeven+)",
+    "trail: distance fixed at entry with that bar's ATR(14), from the best mark since entry",
+    "risk per trade: 0.9 % / 0.7 % (owner: 0.8-1.0 % / 0.6-0.8 %), capped by the margin budget",
+    "leverage: chosen per validation run (1-3x), not in the strategy",
+]
+
+
+def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> dict[str, Any]:
     """Bearish Trend Short v1 on 4h (owner's strategy 1)."""
     tf = 240
     adapters = {
@@ -155,21 +178,47 @@ def bearish_trend_short(*, regime_1d: bool = True) -> dict[str, Any]:
     else:
         approximations.append("regime: 1d close < 1d EMA200 left out")
     exits = [_rule(tf, "short_close_above_ema20", "eq", True)]
+    genome = _genome(
+        lineage="futures-short-bearish-trend", timeframe=tf, entry=entry,
+        exits=exits, adapters=adapters, atr_multiple="2.0",
+        take_profit_rr="1.4", max_hold_bars=30,
+    )
+    if variant == "full":
+        genome.pop("research_entry_risk")
+        genome["futures_risk"] = _full_risk(
+            stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
+                  "min_atr": "1.1", "max_atr": "2.3"},
+            partial_exit={"at_r": "1.4", "fraction": "0.45"},
+            lock_r="0.2",
+            trail={"atr_multiple": "2.0", "activation_r": "1.4"},
+            risk_per_trade_pct="0.9",
+            exit_confirm_bars=2,
+            exit_signal_action="close",
+        )
+        return {
+            "key": "bearish-trend-short-v2-full",
+            "title": "Bearish Trend Short v1 (4h, v2-full)",
+            "genome": genome,
+            "approximations": FULL_INTERPRETATIONS + (
+                [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
+            ),
+        }
     return {
         "key": "bearish-trend-short-v1-approx",
         "title": "Bearish Trend Short v1 (4h, v1-approx)",
-        "genome": _genome(
-            lineage="futures-short-bearish-trend", timeframe=tf, entry=entry,
-            exits=exits, adapters=adapters, atr_multiple="2.0",
-            take_profit_rr="1.4", max_hold_bars=30,
-        ),
+        "genome": genome,
         "approximations": approximations,
     }
 
 
-def overbought_fade_short(*, regime_4h: bool = True) -> dict[str, Any]:
-    """Overbought Fade Short on 1h (owner's strategy 2)."""
-    tf = 60
+def overbought_fade_short(
+    *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60
+) -> dict[str, Any]:
+    """Overbought Fade Short on 1h, or 15m in the full variant (owner's
+    strategy 2)."""
+    if timeframe not in (15, 60) or (timeframe == 15 and variant != "full"):
+        raise ValueError("Overbought Fade Short runs on 1h, or 15m in the full variant")
+    tf = timeframe
     adapters = {
         "short_close_above_bb_upper": _compare(
             "short_close_above_bb_upper", "gt", _field("close_price"),
@@ -202,14 +251,39 @@ def overbought_fade_short(*, regime_4h: bool = True) -> dict[str, Any]:
     else:
         approximations.append("regime: 4h close < 4h EMA50 left out")
     exits = [_rule(tf, "short_close_below_bb_middle", "eq", True)]
+    hold_bars = 24 if tf == 15 else 12
+    genome = _genome(
+        lineage="futures-short-overbought-fade", timeframe=tf, entry=entry,
+        exits=exits, adapters=adapters, atr_multiple="1.5",
+        take_profit_rr="1.0", max_hold_bars=hold_bars,
+    )
+    if variant == "full":
+        genome.pop("research_entry_risk")
+        # 60 % at 1.0R or when close falls below the Bollinger middle
+        # (the exit rule takes only that partial), then the trail.
+        genome["futures_risk"] = _full_risk(
+            stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.3",
+                  "min_atr": "0.8", "max_atr": "1.8"},
+            partial_exit={"at_r": "1.0", "fraction": "0.6"},
+            lock_r="0.1",
+            trail={"atr_multiple": "1.5", "activation_r": "1.0"},
+            risk_per_trade_pct="0.7",
+            exit_confirm_bars=1,
+            exit_signal_action="partial",
+        )
+        label = "15m" if tf == 15 else "1h"
+        return {
+            "key": f"overbought-fade-short-{label}-v2-full",
+            "title": f"Overbought Fade Short ({label}, v2-full)",
+            "genome": genome,
+            "approximations": FULL_INTERPRETATIONS + (
+                [] if regime_4h else ["regime: 4h close < 4h EMA50 left out"]
+            ),
+        }
     return {
         "key": "overbought-fade-short-v1-approx",
         "title": "Overbought Fade Short (1h, v1-approx)",
-        "genome": _genome(
-            lineage="futures-short-overbought-fade", timeframe=tf, entry=entry,
-            exits=exits, adapters=adapters, atr_multiple="1.5",
-            take_profit_rr="1.0", max_hold_bars=12,
-        ),
+        "genome": genome,
         "approximations": approximations,
     }
 

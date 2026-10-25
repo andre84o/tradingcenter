@@ -2,7 +2,9 @@
 
 docs/multi-venue-inventory.md, "Handskrivna SHORT-strategier (B2)". Shows the
 frozen ``v1-approx`` genomes of "Bearish Trend Short v1" (4h) and "Overbought
-Fade Short" (1h) with the list of approximations (dry-run by default);
+Fade Short" (1h or 15m) as ``v2-full`` (default; the owner's rules on the
+futures engine v2) or ``v1-approx``, with the choices and approximations
+listed (dry-run by default);
 ``--apply --operator-approved`` stores them as frozen ``manual`` draft
 candidates (idempotent per design fingerprint). Nothing validates them
 automatically: a futures validation is the owner's decision per run
@@ -30,10 +32,11 @@ def build(args: argparse.Namespace) -> list[dict[str, Any]]:
         raise SystemExit(f"unknown strategy: {', '.join(unknown)}")
     built = []
     for key in keys:
-        options = (
+        options: dict[str, Any] = (
             {"regime_1d": not args.no_regime} if key == "bearish-trend-short"
-            else {"regime_4h": not args.no_regime}
+            else {"regime_4h": not args.no_regime, "timeframe": args.fade_timeframe}
         )
+        options["variant"] = args.variant
         built.append(candidate_fields(STRATEGIES[key](**options)))
     return built
 
@@ -65,6 +68,10 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     result.add_argument("--strategy", action="append", choices=sorted(STRATEGIES),
                         help="one strategy (repeatable); default both")
+    result.add_argument("--variant", choices=("full", "approx"), default="full",
+                        help="full: the owner's rules (futures engine v2); approx: v1-approx")
+    result.add_argument("--fade-timeframe", type=int, choices=(15, 60), default=60,
+                        help="Overbought Fade Short timeframe (15 only with --variant full)")
     result.add_argument("--no-regime", action="store_true",
                         help="leave out the higher-timeframe regime filter")
     result.add_argument("--apply", action="store_true", help="store the candidates")
