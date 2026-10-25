@@ -41,7 +41,9 @@ in this README is a historical checkpoint.
 - **Merged:** #424 phase C (`0f0ec8b7`), #427 P0, #428 `api-verified` adopt,
   #429 P1, #438 P2 (migration 109), #442 P3, #444 P4, #445 P5 (migration 110),
   #446 P6, #447 P7 (migration 111), #448 P8a (migration 112), #449 P8b,
-  #450 P8c1, #451 P8c2 (futures validation, `24c9a47c`, merged 2026-10-25, not deployed, never run).
+  #450 P8c1, #451 P8c2 (futures validation, `24c9a47c`), #453 (shorter
+  futures test windows), #454 (P8c2 window rows v2, `e7333766`). P8c2 is a
+  manual script run from a locked release, not a deployed service.
 - **Migrations:** 106–112 applied on the VPS (latest ledger row 112), each
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
   Migrations 079–105 were verified applied by the 2026-10-22 inventory.
@@ -53,11 +55,30 @@ in this README is a historical checkpoint.
   2026-10-24). Services may intentionally run different releases.
 - **Futures:** the phase C engine plus P3–P5 is deployed **without a caller**:
   the futures worker has no systemd unit and is not started (P10), all
-  futures flags are off, no agent has a futures or SHORT permission, and no
-  OKX history has been imported (P7 tables are empty).
-- **Not yet re-verified:** no full read-only `inventory` run since P3; open
-  positions, unfinished orders and Agent #1's generation state are UNKNOWN
-  until checked.
+  futures execution flags are off (`PAPER_FUTURES_EXECUTION_ENABLED` and all
+  `OKX_FUTURES_*` unset), and no agent has a futures or SHORT permission
+  (`agent_trading_permissions` has 0 rows).
+- **OKX history (P7):** imported 2026-10-25 with the owner's approval: BTC and
+  ETH X-Perps trade candles 60m and 240m and mark candles 60m from
+  2026-04-01, funding from 2026-07-20 08:00Z (290 rows each); 0 gaps.
+- **Futures fees:** `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` and
+  `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` set in `.env` (owner-approved,
+  verified from the OKX account, Lv1); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` is
+  still unset.
+- **First futures validation (P8c2, manual, 2026-10-25):** candidate
+  `37cb374d` (LONG BTC/USD:XPERP, 2026-07-21..2026-10-24, 1x) did **not**
+  pass the gate (v2: mean −3.48 % per window, profit factor 0.33, execution
+  cost ≈ the whole net loss; buy-and-hold mean +5.08 %). Nothing was written
+  to candidate, Challenger or Champion; no service was switched.
+- **Inventory (2026-10-24 23:24Z):** read-only GitHub "Deploy VPS"
+  `inventory` run 40142603807 (#90) on `e7333766`, `INVENTORY_OK`: app
+  checkout clean on `main`, API `445395f7` = `api-verified`, ledger 34 rows
+  all applied (latest 112), 0 open positions, 0 unsettled orders, reserved
+  margin 0, `LIVE_TRADING_ENABLED=false`. Agent #1 is active on G0 with
+  `AGENT1_AUTONOMOUS_LEARNING_ENABLED=true` and
+  `AGENT1_AUTONOMOUS_VALIDATION_ENABLED=true` (G1's single validation
+  failed). Open deviation: `tradingcenter-knowledge-daily/-weekly.service`
+  are not pinned to a release (they run from the app checkout).
 
 ### Capability Center: history-spec gaps
 
@@ -968,11 +989,11 @@ Persisted observations retain best bid/ask, spread bps, top-level size, five-lev
 
 TradingCenter is being extended from long-only spot to `SPOT | FUTURES` with `LONG | SHORT` positions on OKX EEA X-Perps, in four reviewed phases. Phase B adds the domain model (`app/domain/trading.py`: market type, position side, order side derived from position effect), migration `107_futures_market_type_and_trading_permissions.sql` (additive: legacy rows stay SPOT/LONG; futures symbols such as `BTC/USD:XPERP` are kept apart from spot symbols; `paper_accounts.reserved_margin_usd`), operator-owned agent trading permissions outside the genome (`agent_trading_permissions`, audited, no row = SPOT/LONG only, leverage ceiling 3), the OKX futures read-only adapter (`app/services/market_data/okx_futures.py`: instrument metadata from OKX, mark/index/funding/order book/position tiers, signed GET-only account reads, configurable `OKX_HTTP_USER_AGENT`), and a standalone read-only VPS verification script for the X-Perps contract terms.
 
-Phase B is merged (PR #421); migration 107 is applied on the VPS (verified by the read-only inventory run 39838169618, 2026-10-22; `docs/multi-venue-inventory.md`). Historical checkpoint (2026-10-24, morning): after migrations 108 and 109 the API and every worker ran `a154e01d`. **Status 2026-10-25:** migrations 106–112 are applied (latest 112); workers and watchdog run `c5e6802f`, the API and Test-Robot units `445395f7`; the futures worker has no systemd unit and is not started; all futures flags are off and no agent has a futures or SHORT permission. Step order and per-step status: masterplan section 23 and `docs/multi-venue-inventory.md`, section 6.
+Phase B is merged (PR #421); migration 107 is applied on the VPS (verified by the read-only inventory run 39838169618, 2026-10-22; `docs/multi-venue-inventory.md`). Historical checkpoint (2026-10-24, morning): after migrations 108 and 109 the API and every worker ran `a154e01d`. **Status 2026-10-25:** migrations 106–112 are applied (latest 112); workers and watchdog run `c5e6802f`, the API and Test-Robot units `445395f7`; the futures worker has no systemd unit and is not started; all futures execution flags are off (`PAPER_FUTURES_EXECUTION_ENABLED`, `OKX_FUTURES_*` unset) and no agent has a futures or SHORT permission; this was confirmed by the read-only inventory run 40142603807 (#90, 2026-10-24 23:24Z). The futures fee rates are set (maker 0.0002, taker 0.0005, owner-approved, present in inventory #90). Step order and per-step status: masterplan section 23 and `docs/multi-venue-inventory.md`, section 6.
 
 Phase C (merged in PR #424, `0f0ec8b7`; deployed 2026-10-24 without a caller) adds the futures PAPER execution engine: a pure model (book-walk fills with slippage and tick rounding against the trader, IOC partial fills, taker fees, average entry, realized/unrealized PnL, isolated margin, maintenance-margin tiers, informational liquidation price), a futures Risk Guard (caps on notional, never margin; leverage `min(3, permission, instrument, tier)`; combined SPOT + FUTURES exposure cap), a transactional PostgreSQL repository with idempotent orders, funding accrual and liquidation, and SPOT isolation (SPOT readers filter `market_type = 'SPOT'`; SPOT entries, protective exits and reproduction use free cash = cash − reserved margin; equity adds futures unrealized PnL at mark and subtracts any insolvency deficit). Since P3 one free-capital function (`app/services/paper_capital.py`) serves SPOT and FUTURES and also subtracts an unrealized futures loss; SPOT entries see futures on the same underlying asset and the agent's combined cap; futures adds pass the SPOT entry protections (daily loss, drawdown, cooldown incl. futures fills, lifecycle/PROBATION, colony exposure) and Agent #1's are refused (`docs/multi-venue-inventory.md`, "Gemensamt kapital och skydd (P3)"). Since P4 a futures add also needs spread <= 10 bps, planned slippage <= 20 bps against the mid, a paying funding rate <= 0.1 % per period and a liquidation price at least 15 % from mark (`PAPER_FUTURES_MAX_SPREAD_BPS`, `PAPER_FUTURES_MAX_SLIPPAGE_BPS`, `PAPER_FUTURES_MAX_PAYING_FUNDING_RATE`, `PAPER_FUTURES_MIN_LIQUIDATION_DISTANCE_PCT`, each only tightenable) and a fresh order book (the top-of-book fallback is for reduces only); the approved Risk Guard decision is stored on the order (`docs/multi-venue-inventory.md`, "Marknadsrisk på futures-ökningar (P4)"). Since P5 (migration `110_futures_protective_exits.sql`, applied 2026-10-24) a futures OPEN must carry a stop-loss between its liquidation price and mark (take-profit optional), the levels are stored on the position, and the worker's stop-loss/take-profit monitor closes on mark before the liquidation check (`origin = 'protective_exit'`, no flag, permission or decision needed); each futures fill records the `futures_market_snapshots.id` it was priced from (`docs/multi-venue-inventory.md`, "Stop-loss och take-profit för futures (P5)"). Since P6 SPOT learning, replay, dashboards and reports read only `market_type = 'SPOT'` rows of `trades`, `position_episodes` and `execution_fills`; a test keeps every new reader explicit (`docs/multi-venue-inventory.md`, "Marknadstypsfilter för läsare (P6)"). Since P7 OKX history (SPOT trade candles; FUTURES trade, mark and index candles; funding) can be imported into the new tables `venue_historical_candles` and `venue_funding_history` (migration 111) with `backend/scripts/import_okx_history.py`, dry-run by default and limited to 31 days without the owner's `--long-range-approved`; Kraken's `historical_candles` and research checkpoints are unchanged (`docs/multi-venue-inventory.md`, "OKX-historik (P7)"). Since P8a (migration 112) strategy versions carry a venue and market type (NULL = an existing Kraken SPOT version), and the Promotion Gate plus a `champion_history` trigger refuse a futures Champion and any Champion change across venues or market types (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)"). Since P8b research backtests take their fee from one owner per venue and market type (`app/services/backtest_fees.py`): Kraken SPOT keeps `PAPER_FEE_BPS` byte-identically, OKX SPOT needs `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` and OKX FUTURES `PAPER_FUTURES_TAKER_FEE_RATE` (both unset by default), and an unset rate refuses the backtest (`docs/multi-venue-inventory.md`, "Avgifter per börs i backtest (P8b)"). Since P8c1 a pure futures LONG/SHORT backtest engine (`app/services/futures_backtest.py`) replays signals on closed OKX FUTURES candles with the futures PAPER contract math: SHORT only for an explicit `direction = short` strategy, leverage 1x by default and at most 3, fills at the signal close with adverse slippage, stop-loss/take-profit/liquidation on mark candles, and a refusal for any missing mark candle or published funding rate; since P8c2 (PR #451, merged 2026-10-25 as `24c9a47c`, not yet deployed) `backend/scripts/validate_futures_candidate.py` (dry-run by default; `--apply` runs and checkpoints; more than 90 days only with `--long-range-approved`; `--test-days`, only shorter, and `--anchor test_start` shorten the walk-forward test windows for one run while purge, embargo and the challenger gate stay unchanged, the owner's decision of 2026-10-25 because OKX publishes funding only ~3 months back) validates a `research_rule_spec_v1` candidate on stored OKX FUTURES history through the existing walk-forward windows, checkpoints and unchanged challenger gate, with contract terms read live from OKX; the result is labelled `okx:FUTURES` and never writes a candidate, Challenger or Champion (`docs/multi-venue-inventory.md`, "Futures- och SHORT-backtest (P8c1)" and "Futures-validering (P8c2)"). Migrations 108 (`108_futures_paper_execution.sql`), 110, 111 and 112 were applied on 2026-10-24 after the owner's approval, each only with `--apply-explicit <file> --acknowledge-legacy-ledger`. The OKX history tables of P7 exist but are empty (no import has been run). The maintenance worker `python -m app.workers.futures_paper` (snapshots, funding, liquidation and stop-loss/take-profit monitor) has no systemd unit and is not started; its unit and watchdog are planned as P10; `scripts/futures_paper_reconcile.py [--agent-id ID]` is a read-only reconciliation that exits 1 on discrepancies.
 
-`PAPER_FUTURES_EXECUTION_ENABLED` (default `false`) is now accepted only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false` and `OKX_FUTURES_MARKET_DATA_ENABLED=true`, and gates OPEN/INCREASE only; reduces, closes, funding and liquidation of existing positions never depend on it. Fee rates (`PAPER_FUTURES_MAKER_FEE_RATE`, `PAPER_FUTURES_TAKER_FEE_RATE`) are unset by default, which blocks every futures fill. Even with the flag on nothing trades futures: agent decisions cannot produce a futures order, no agent has a futures permission, nothing is activated automatically, the SPOT PAPER venue still refuses FUTURES orders, and LIVE stays locked. Contract: `docs/okx-futures-long-short.md`.
+`PAPER_FUTURES_EXECUTION_ENABLED` (default `false`) is now accepted only with `EXECUTION_MODE=paper`, `EXCHANGE_PROVIDER=paper`, `LIVE_TRADING_ENABLED=false` and `OKX_FUTURES_MARKET_DATA_ENABLED=true`, and gates OPEN/INCREASE only; reduces, closes, funding and liquidation of existing positions never depend on it. Fee rates (`PAPER_FUTURES_MAKER_FEE_RATE`, `PAPER_FUTURES_TAKER_FEE_RATE`) are unset by default, which blocks every futures fill; production sets them (inventory #90, 2026-10-24 23:24Z: maker 0.0002, taker 0.0005, verified from the OKX account, owner-approved). Even with the flag on nothing trades futures: agent decisions cannot produce a futures order, no agent has a futures permission, nothing is activated automatically, the SPOT PAPER venue still refuses FUTURES orders, and LIVE stays locked. Contract: `docs/okx-futures-long-short.md`.
 
 ## Alternative venue PAPER shadow
 
@@ -1004,18 +1025,19 @@ Official fee source: OKX Europe, “Important Notice — Upcoming Spot Fee Adjus
 
 | Setting | Code default (`backend/app/config.py`) | Production | Used for |
 | --- | --- | --- | --- |
-| `PAPER_FEE_BPS` | 40 | Whatever `/etc/tradingcenter/.env` sets; the VPS reported **10** on 2026-10-24 (also 10 in the 2026-10-22 inventory) | Kraken Spot PAPER fills, and Kraken Spot research backtests through `app/services/backtest_fees.py` (byte-identical to before P8b) |
-| `PAPER_SLIPPAGE_BPS` | 5 | 5 (inventory 2026-10-22) | PAPER fill slippage |
+| `PAPER_FEE_BPS` | 40 | Whatever `/etc/tradingcenter/.env` sets; **10** (inventory #90, 2026-10-24 23:24Z; also 10 in the 2026-10-22 inventory) | Kraken Spot PAPER fills, and Kraken Spot research backtests through `app/services/backtest_fees.py` (byte-identical to before P8b) |
+| `PAPER_SLIPPAGE_BPS` | 5 | 5 (inventories 2026-10-22 and #90, 2026-10-24) | PAPER fill slippage |
 | `OKX_SHADOW_MAKER_FEE_BPS` / `OKX_SHADOW_TAKER_FEE_BPS` / `OKX_SHADOW_SLIPPAGE_BPS` | 10 / 20 / 5 | not separately recorded | Frozen shadow profile `okx-eea-spot-regular-2026-09-25-v1` (`OKX_SHADOW_PROFILE_VERSION`); observation evidence only |
-| `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (P8b) | unset | unset | OKX SPOT research backtests; unset means an OKX SPOT backtest is refused |
-| `PAPER_FUTURES_TAKER_FEE_RATE` / `PAPER_FUTURES_MAKER_FEE_RATE` | unset | unset | OKX FUTURES PAPER fills and futures backtests; unset blocks every futures fill and refuses a futures backtest |
+| `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (P8b) | unset | unset (inventory #90) | OKX SPOT research backtests; unset means an OKX SPOT backtest is refused |
+| `PAPER_FUTURES_TAKER_FEE_RATE` / `PAPER_FUTURES_MAKER_FEE_RATE` | unset | Current (2026-10-25): **0.0005 / 0.0002** (taker 0.05 %, maker 0.02 %, OKX account Lv1, verified from the account and set with the owner's approval; confirmed by inventory #90). Historical: unset (2026-10-22 inventory and earlier checkpoints) | OKX FUTURES PAPER fills and futures backtests; unset blocks every futures fill and refuses a futures backtest |
 
 The three values are therefore not interchangeable: 10 bps is the current
 production Kraken PAPER fee, 20 bps is the frozen OKX shadow taker fee (and
 what the inactive global cutover would require `PAPER_FEE_BPS` to equal), and
 40 bps is only the code default when `.env` sets nothing. An OKX fee for
 research or futures needs a verified value set by the owner; it is never
-guessed or borrowed from Kraken.
+guessed or borrowed from Kraken (the futures rates above were verified from
+the OKX account; the OKX SPOT research rate is still unset).
 
 ## Safety boundaries
 

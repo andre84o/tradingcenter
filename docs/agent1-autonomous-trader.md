@@ -1,11 +1,27 @@
 # Agent #1 Autonomous Trader v1
 
-Status: **active in production since 2026-10-22 13:10 CEST** with the main
-flag only; learning and validation are still off. Every flag below is
-`false` by default; with the flags off the colony, learning worker, research
-runner, Risk Guard and the Champion flow behave exactly as before.
+Status: **active in production since 2026-10-22 13:10 CEST**. Every flag
+below is `false` by default; with the flags off the colony, learning worker,
+research runner, Risk Guard and the Champion flow behave exactly as before.
 
-Production record 2026-10-22 (release `dd6b6f1`):
+Current (2026-10-25), verified by the read-only GitHub "Deploy VPS"
+`inventory` run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`; details
+in `docs/multi-venue-inventory.md`):
+
+- `AGENT1_AUTONOMOUS_TRADER_ENABLED=true` (agent number 1),
+  `AGENT1_AUTONOMOUS_LEARNING_ENABLED=true` and
+  `AGENT1_AUTONOMOUS_VALIDATION_ENABLED=true`. When learning and validation
+  were switched on is not recorded (UNKNOWN); the 2026-10-22 13:10 CEST
+  record below shows both unset, and the inventory run 39838169618
+  (2026-10-22 19:13Z, `docs/multi-venue-inventory.md`) already listed both
+  as `true`.
+- agent `5ce75ba8-…`, `status = active`, active generation 0 (G0), last
+  activation event `ACTIVATED` 2026-10-22, 2 genome versions;
+  `validation_runs`: one `failed` (the single validation of G1 failed and was
+  not re-run). G0 stays active; no generation has been activated since.
+- the colony, learning and research-runner workers run release `c5e6802f`.
+
+Historical: production record 2026-10-22 (release `dd6b6f1`):
 
 - migration `105_agent1_autonomous_trader.sql` applied through the GitHub
   "Deploy VPS" `migrate` mode (`MIGRATE_OK`); API switched to `dd6b6f1`
@@ -17,7 +33,8 @@ Production record 2026-10-22 (release `dd6b6f1`):
   `AGENT1_AUTONOMOUS_TRADER_AGENT_ID=5ce75ba8-0b9b-48de-9d39-0261f6d24311`,
   `AGENT1_AUTONOMOUS_TRADER_AGENT_NUMBER=1` (backup `.env.bak-agent1`);
   `AGENT1_AUTONOMOUS_LEARNING_ENABLED` and
-  `AGENT1_AUTONOMOUS_VALIDATION_ENABLED` not set (off);
+  `AGENT1_AUTONOMOUS_VALIDATION_ENABLED` not set (off) at that time (both
+  `true` per inventory #90, 2026-10-24, see above);
 - the operator pause of 2026-10-20 (`docs/agent-lifecycle-policy-v1.md`) was
   lifted for this agent only (`status = 'active'`, guarded by id, flat,
   not halted, `lifecycle_state = 'ACTIVE'`); `news-reactive-day` stays paused;
