@@ -62,15 +62,25 @@ def _compare(key: str, op: str, left: Any, right: Any, primitives: list[str]) ->
     }
 
 
-def _support_distance_atr(key: str, minimum: float) -> dict[str, Any]:
-    # (close - nearest support) / ATR(14) >= minimum; no support level, no
-    # ATR or support above close -> unknown or false, never an entry.
-    distance = {"op": "div", "args": [
-        {"op": "sub", "args": [_field("close_price"), _field("nearest_support")]},
-        _field("atr_14"),
-    ]}
-    return _compare(key, "gte", distance, {"const": minimum},
-                    ["close_price", "nearest_support", "atr_14"])
+SUPPORT_DISTANCE_ATR = "short_support_distance_atr"
+
+
+def _support_distance_atr() -> dict[str, Any]:
+    # (close - nearest support) / ATR(14), a number the entry rule compares
+    # with the owner's minimum. The minimum stays in the rule: an adapter
+    # with a numeric constant is not auto-implementable and would make the
+    # rule unknown on every candle (no entry ever; the 2026-10-25 runs).
+    # No support level or no ATR -> unknown, never an entry.
+    return {
+        "feature_key": SUPPORT_DISTANCE_ATR,
+        "mode": "derived_expression",
+        "value_type": "number",
+        "expression": {"op": "div", "args": [
+            {"op": "sub", "args": [_field("close_price"), _field("nearest_support")]},
+            _field("atr_14"),
+        ]},
+        "primitive_features": ["close_price", "nearest_support", "atr_14"],
+    }
 
 
 def _rule(tf: int, feature: str, operator: str, value: Any) -> dict[str, Any]:
@@ -147,8 +157,7 @@ def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> d
         "short_minus_di_above_plus_di": _compare(
             "short_minus_di_above_plus_di", "gt", _field("minus_di_14"),
             _field("plus_di_14"), ["minus_di_14", "plus_di_14"]),
-        "short_support_1_5_atr_below": _support_distance_atr(
-            "short_support_1_5_atr_below", 1.5),
+        SUPPORT_DISTANCE_ATR: _support_distance_atr(),
         "short_close_above_ema20": _compare(
             "short_close_above_ema20", "gt", _field("close_price"), _field("ema_20"),
             ["close_price", "ema_20"]),
@@ -159,7 +168,7 @@ def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> d
         _rule(tf, "adx_14", "gt", 18),
         _rule(tf, "short_minus_di_above_plus_di", "eq", True),
         _rule(tf, "rsi_14", "between", [30, 60]),
-        _rule(tf, "short_support_1_5_atr_below", "eq", True),
+        _rule(tf, SUPPORT_DISTANCE_ATR, "gte", 1.5),
     ]
     approximations = [
         "stop: 2.0x ATR(14) instead of swing-high (12-20 bars) + 0.35x ATR with 1.1-2.3x ATR bounds",
@@ -223,8 +232,7 @@ def overbought_fade_short(
         "short_close_above_bb_upper": _compare(
             "short_close_above_bb_upper", "gt", _field("close_price"),
             _field("bollinger_upper_20"), ["close_price", "bollinger_upper_20"]),
-        "short_support_1_2_atr_below": _support_distance_atr(
-            "short_support_1_2_atr_below", 1.2),
+        SUPPORT_DISTANCE_ATR: _support_distance_atr(),
         "short_close_below_bb_middle": _compare(
             "short_close_below_bb_middle", "lt", _field("close_price"),
             _field("bollinger_middle_20"), ["close_price", "bollinger_middle_20"]),
@@ -234,7 +242,7 @@ def overbought_fade_short(
         _rule(tf, "short_close_above_bb_upper", "eq", True),
         _rule(tf, "adx_14", "lt", 25),
         _rule(tf, "volume_ratio_20", "gte", 1.2),
-        _rule(tf, "short_support_1_2_atr_below", "eq", True),
+        _rule(tf, SUPPORT_DISTANCE_ATR, "gte", 1.2),
     ]
     approximations = [
         "timeframe: 1h (15m needs 15m OKX history)",

@@ -23,7 +23,11 @@ from app.services.futures_short_strategies import (
     candidate_fields,
     overbought_fade_short,
 )
-from app.services.research_feature_builder import evaluate_feature_expression
+from app.services.research_feature_builder import (
+    evaluate_feature_adapter,
+    evaluate_feature_expression,
+    verify_feature_spec,
+)
 from tests import test_futures_research_validation as p8c2
 from tests.test_futures_backtest import SPEC, TIERS
 
@@ -90,11 +94,37 @@ def test_comparison_adapters_evaluate_and_fail_closed_on_missing_inputs():
     adapters = _adapters(bearish_trend_short())
     assert _eval(adapters["short_ema20_below_ema50"], ema_20=99, ema_50=100) is True
     assert _eval(adapters["short_minus_di_above_plus_di"], minus_di_14=30, plus_di_14=20) is True
-    support = adapters["short_support_1_5_atr_below"]
-    assert _eval(support, close_price=100, nearest_support=97, atr_14=2) is True   # 1.5 ATR
-    assert _eval(support, close_price=100, nearest_support=98, atr_14=2) is False  # 1.0 ATR
-    assert not _eval(support, close_price=100, nearest_support=None, atr_14=2)     # no level
-    assert not _eval(support, close_price=100, nearest_support=97, atr_14=0)       # no ATR
+
+
+def _resolve(strategy, feature, **snapshot):
+    # The resolver the rule evaluation uses, including its verification gate.
+    return evaluate_feature_adapter(snapshot=snapshot, feature=feature,
+                                    adapters=_adapters(strategy))
+
+
+@pytest.mark.parametrize("strategy", [
+    bearish_trend_short(), bearish_trend_short(variant="full"),
+    overbought_fade_short(), overbought_fade_short(variant="full"),
+    overbought_fade_short(variant="full", timeframe=15),
+])
+def test_every_adapter_is_auto_implementable(strategy):
+    # A rejected adapter resolves to None on every candle: no entry ever
+    # (all six runs of 2026-10-25 had 0 entries for this reason).
+    for key, adapter in _adapters(strategy).items():
+        assert verify_feature_spec(adapter)["verification"]["auto_implementable"], key
+
+
+def test_support_distance_is_a_number_compared_in_the_rule():
+    for strategy, minimum in ((bearish_trend_short(), 1.5), (overbought_fade_short(), 1.2)):
+        [rule] = [r for r in strategy["genome"]["rule_spec"]["entry_rules"]
+                  if r["feature"] == "short_support_distance_atr"]
+        assert (rule["operator"], rule["value"]) == ("gte", minimum)
+        assert _resolve(strategy, "short_support_distance_atr",
+                        close_price=100, nearest_support=97, atr_14=2) == 1.5
+        assert _resolve(strategy, "short_support_distance_atr",
+                        close_price=100, nearest_support=None, atr_14=2) is None
+        assert _resolve(strategy, "short_support_distance_atr",
+                        close_price=100, nearest_support=97, atr_14=0) is None
 
 
 def test_bearish_trend_runs_through_the_futures_validation_as_short():
