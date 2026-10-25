@@ -170,8 +170,9 @@ Repeat step 2 for each unit. Keep every service on the same SHA unless a
 difference is deliberate and noted (as Intelligence was on 2026-10-20 for the
 Macro model switch; on 2026-10-25, until P10, the workers and the watchdog
 ran `c5e6802f` while the API and the Test-Robot units ran `445395f7`; since
-P10 the whole fleet ran `4ed60348`, and since PR #469 the whole fleet
-runs `f75a2cc7`, the watchdog since 13:20Z). Check the
+P10 the whole fleet ran `4ed60348`; since PR #469 the workers, the
+watchdog (13:20Z) and the Test-Robot units run `f75a2cc7` and, since PR
+#471 at 13:13Z, the API `7b9b9924`). Check the
 whole fleet (the 13 active services, the Test-Robot units and the watchdog)
 with:
 

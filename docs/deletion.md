@@ -284,3 +284,14 @@ hub filters the chains with the same **Visa arkiverade** toggle, counts them
 in **Arkivera alla underkända** when the latest step was rejected or failed
 (`failedChain`), and the step popup has **Arkivera** / **Återställ**. Test:
 `test_an_older_research_hub_card_is_archived_as_a_whole_chain`.
+
+**Validated strategies (2026-10-25)** are not archived but get their own
+view: every job and batch in `GET /v1/research/queue` carries
+`strategy_status` (the candidate's `strategy_candidates.status`, read with
+its name). A card any of whose generations' strategy is `validated`,
+`challenger` or `promoted` (`validatedCard`; an older chain by its latest
+job, `validatedChain`), and that is not archived, leaves the active list and
+shows under **Visa validerade (n)** with a "Validerad" or "Challenger" chip.
+Nothing is changed in the queue or the database; an archived card stays
+under **Visa arkiverade**. Without the database no status is known and
+nothing is moved.

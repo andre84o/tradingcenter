@@ -3430,6 +3430,7 @@ async def research_queue_jobs():
         name = names.get(str(batch.get("candidate_id") or "")) or {}
         batch["strategy_full_name"] = name.get("full_name")
         batch["strategy_number"] = name.get("strategy_number")
+        batch["strategy_status"] = name.get("status")
     return {"jobs": jobs, "batches": batches}
 
 

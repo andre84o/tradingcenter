@@ -47,10 +47,11 @@ in this README is a historical checkpoint.
 - **Migrations:** 106–112 applied on the VPS (latest ledger row 112), each
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
   Migrations 079–105 were verified applied by the 2026-10-22 inventory.
-- **Releases:** since 2026-10-25 ~13:01–13:13Z the API, all active
-  workers, the Test-Robot units and the knowledge maintenance services run
-  `f75a2cc7` (paged knowledge scan); the worker watchdog followed at
-  13:20Z. Every release is staged and
+- **Releases:** since 2026-10-25 ~13:04–13:20Z all active workers, the
+  worker watchdog, the Test-Robot units and the knowledge maintenance
+  services run `f75a2cc7` (PR #469, paged knowledge scan); the API runs
+  `7b9b9924` (PR #471, Research Hub validated view, 13:13Z; before it
+  `f75a2cc7` from 13:01Z). Every release is staged and
   locked before activation (`docs/staged-backend-release.md`); the API is
   switched with `deploy/api_release_switch.py`, workers with
   `deploy/worker_release_switch.py` (in production since `a154e01d`,

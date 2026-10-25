@@ -106,7 +106,9 @@ class PostgresResearchHubRepository:
     async def strategy_names(
         self, *, candidate_ids: list[str]
     ) -> dict[str, dict[str, Any]]:
-        """Candidate id -> human name and number, for the queue job cards."""
+        """Candidate id -> human name, number and status, for the queue job
+        cards (the status lets the Research Hub tell validated strategies
+        and Challengers apart)."""
         ids = [i for i in candidate_ids if i]
         if not ids:
             return {}
@@ -115,7 +117,7 @@ class PostgresResearchHubRepository:
                 async with conn.cursor() as cur:
                     await cur.execute(
                         """
-                        select id::text as id, full_name, strategy_number
+                        select id::text as id, full_name, strategy_number, status
                           from public.strategy_candidates
                          where id::text = any(%s)
                         """,
