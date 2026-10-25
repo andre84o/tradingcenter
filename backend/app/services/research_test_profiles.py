@@ -366,6 +366,29 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
+    # Owner's v1.1 (2026-10-25): v3 with loosened entry filters (ADX > 15,
+    # no -DI > +DI, RSI 25-65, support >= 1.2 ATR); -nostructure is the
+    # next step without the support filter. Stop, exits and risk are v3's.
+    "futures-short-bearish-trend-4h-v1-1": {
+        "label": "SHORT · Bearish Trend Short v1.1, lossade filter (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T19:00:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v4-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
+    "futures-short-bearish-trend-4h-v1-1-nostructure": {
+        "label": "SHORT · Bearish Trend Short v1.1 utan strukturfilter (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-25T19:00:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v5-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+    },
     "futures-short-overbought-fade-1h-v3": {
         "label": "SHORT · Overbought Fade Short v3, stopptak 1,8 ATR (1h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-25T17:00:00+00:00",

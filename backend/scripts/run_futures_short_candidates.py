@@ -52,6 +52,7 @@ from app.services.futures_research_validation import (
 )
 from app.services.futures_short_strategies import (
     bearish_trend_short,
+    bearish_trend_short_loosened,
     candidate_fields,
     overbought_fade_short,
     trend_long_short,
@@ -75,6 +76,10 @@ STRATEGIES: dict[str, Any] = {
     "v2-4h": lambda: bearish_trend_short(variant="full", regime_1d=False),
     # Owner's choice 2026-10-25: a swing stop beyond 2.3 ATR is capped there.
     "v3-4h": lambda: bearish_trend_short(variant="full", regime_1d=False, stop_cap=True),
+    # Owner's v1.1 (2026-10-25): v3 with loosened entry filters; v5 is the
+    # next step without the support-distance filter.
+    "v4-4h": lambda: bearish_trend_short_loosened(structure=True),
+    "v5-4h": lambda: bearish_trend_short_loosened(structure=False),
     # Owner's choice 2026-10-25: Overbought Fade's swing stop capped at 1.8 ATR.
     "v3-1h": lambda: overbought_fade_short(variant="full", timeframe=60, stop_cap=True),
     "v3-15m": lambda: overbought_fade_short(variant="full", timeframe=15, stop_cap=True),

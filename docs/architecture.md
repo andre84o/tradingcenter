@@ -2021,7 +2021,9 @@ both languages). The job, form and approve logic is covered by
 
 The owner's SHORT strategies (2026-10-25) are fixed profiles with
 `direction = "short"` (`futures-short-bearish-trend-4h`, its capped-stop
-version `futures-short-bearish-trend-4h-v3`, `futures-short-overbought-fade-1h`,
+version `futures-short-bearish-trend-4h-v3`, its loosened-entry v1.1
+`futures-short-bearish-trend-4h-v1-1` (and `-v1-1-nostructure`),
+`futures-short-overbought-fade-1h`,
 `futures-short-overbought-fade-15m` and their capped `-v3` versions), and the
 two-sided `futures-trend-long-short-4h` (`direction = "both"`: Bullish Trend
 Long + Bearish Trend Short v3, marked "LONG + SHORT"; contract in the

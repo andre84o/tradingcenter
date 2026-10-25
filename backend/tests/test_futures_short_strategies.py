@@ -20,6 +20,7 @@ from app.services.futures_research_validation import (
 from app.services.futures_short_strategies import (
     STRATEGIES,
     bearish_trend_short,
+    bearish_trend_short_loosened,
     candidate_fields,
     overbought_fade_short,
 )
@@ -294,3 +295,67 @@ def test_an_unsaved_strategy_is_tested_without_any_database_write():
     assert report["unsaved_strategy"] == "Bearish Trend Short v1 (4h, v2-full)"
     assert report["result"]["direction"] == PositionSide.SHORT.value
     assert "record" not in report
+
+
+# v1.1: loosened entry filters (owner 2026-10-25) ----------------------------------
+
+def _entry(strategy):
+    return {r["feature"]: r for r in strategy["genome"]["rule_spec"]["entry_rules"]}
+
+
+@pytest.mark.parametrize("structure", [True, False])
+def test_v1_1_loosens_only_the_entry_and_keeps_v3s_stop_exits_and_risk(structure):
+    v3 = bearish_trend_short(variant="full", regime_1d=False, stop_cap=True)
+    v11 = bearish_trend_short_loosened(structure=structure)
+    rules = _entry(v11)
+    assert (rules["adx_14"]["operator"], rules["adx_14"]["value"]) == ("gt", 15)
+    assert (rules["rsi_14"]["operator"], rules["rsi_14"]["value"]) == ("between", [25, 65])
+    assert "short_minus_di_above_plus_di" not in rules
+    assert "short_minus_di_above_plus_di" not in _adapters(v11)
+    assert {"short_ema20_below_ema50", "short_close_below_ema20"} <= set(rules)
+    assert all(r["timeframe_minutes"] == 240 for r in rules.values())  # no 1d regime
+    if structure:
+        assert (rules["short_support_distance_atr"]["operator"],
+                rules["short_support_distance_atr"]["value"]) == ("gte", 1.2)
+    else:
+        assert "short_support_distance_atr" not in rules
+        assert "short_support_distance_atr" not in _adapters(v11)
+    # Stop, exits, hold and risk are v3's, unchanged.
+    for key in ("futures_risk", "research_max_hold_minutes", "research_history_candles", "cooldown_minutes"):
+        assert v11["genome"][key] == v3["genome"][key], key
+    assert v11["genome"]["rule_spec"]["exit_rules"] == v3["genome"]["rule_spec"]["exit_rules"]
+    assert v11["genome"]["futures_risk"]["stop"]["over_max"] == "cap"
+    # v3 stays frozen and v1.1 is a new candidate.
+    assert _entry(v3)["adx_14"]["value"] == 18 and "short_minus_di_above_plus_di" in _entry(v3)
+    fields = candidate_fields(v11)
+    assert fields["candidate_id"] != candidate_fields(v3)["candidate_id"]
+    assert fields["plan_side"] == PositionSide.SHORT.value
+    assert any("v1.1" in a for a in fields["hypothesis"]["approximations"])
+    for key, adapter in _adapters(v11).items():
+        assert verify_feature_spec(adapter)["verification"]["auto_implementable"], key
+    rule_keys = {r["feature"] for r in v11["genome"]["rule_spec"]["entry_rules"]
+                 + v11["genome"]["rule_spec"]["exit_rules"] if r["feature"].startswith("short_")}
+    assert rule_keys == set(_adapters(v11))
+
+
+def test_v1_1_runs_through_the_futures_validation_as_short():
+    fields = candidate_fields(bearish_trend_short_loosened())
+    candidate = {"id": str(fields["candidate_id"]), "lineage": fields["lineage"],
+                 "strategy_type": "research_rule_spec_v1", "genome": fields["genome"]}
+    plan = futures_strategy_plan(candidate)
+    cfg = p8c2.settings()
+
+    async def go():
+        history = await load_futures_history(
+            repository=p8c2.History(), symbol=p8c2.SYMBOL, plan=plan,
+            start=p8c2.START, end=p8c2.END, min_candles=cfg.quant_min_candles,
+        )
+        return await validate_futures_candidate(
+            candidate=candidate, settings=cfg, symbol=p8c2.SYMBOL, spec=SPEC,
+            tiers=TIERS, history=history, plan=plan, start=p8c2.START, end=p8c2.END,
+            initial_capital=Decimal("10000"),
+        )
+
+    result = asyncio.run(go())
+    assert result["direction"] == PositionSide.SHORT.value
+    assert result["engine_version"] == "futures-backtest-v2"

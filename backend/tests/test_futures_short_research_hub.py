@@ -187,6 +187,8 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
     orchestrator = _module("run_research_orchestrator")
     assert sorted(SHORT_PROFILES) == [
         "futures-short-bearish-trend-4h",
+        "futures-short-bearish-trend-4h-v1-1",
+        "futures-short-bearish-trend-4h-v1-1-nostructure",
         "futures-short-bearish-trend-4h-v3",
         "futures-short-overbought-fade-15m",
         "futures-short-overbought-fade-15m-v3",
@@ -278,3 +280,15 @@ def test_the_two_sided_trend_profile_is_labelled_both():
     entries = validation_batch_entries("futures-trend-long-short-4h", symbol="BTC/USD",
                                        existing_ids=set())
     assert batch_summary(entries)["direction"] == "both"
+
+
+def test_bearish_v1_1_profiles_load_new_frozen_candidates_and_leave_v3():
+    [v3] = runner.load_candidates("v3-4h")
+    [v4] = runner.load_candidates("v4-4h")
+    [v5] = runner.load_candidates("v5-4h")
+    assert len({v3["id"], v4["id"], v5["id"]}) == 3
+    assert v4["lineage"] == v5["lineage"] == v3["lineage"] == "futures-short-bearish-trend"
+    assert v4["genome"]["futures_risk"] == v3["genome"]["futures_risk"]
+    assert v4["evidence"]["design_version"] == "futures-short-candidates-v4-4h"
+    features = {r["feature"] for r in v5["genome"]["rule_spec"]["entry_rules"]}
+    assert "short_support_distance_atr" not in features

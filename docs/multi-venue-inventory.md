@@ -1446,6 +1446,19 @@ och LIVE använder bara OKX-data.
   stopp närmare än 0,8 ATR avvisas, som ny fryst version v3 (specarna
   `v3-1h`/`v3-15m`, profilerna `futures-short-overbought-fade-1h-v3` och
   `-15m-v3`); v2 är oförändrade.
+- **Bearish Trend Short v1.1, lossade filter (ägarens beslut 2026-10-25):**
+  v3 handlade fortfarande nästan inte alls (mål 8–15 affärer på BTC/USD
+  block 1–4), så bara entryfiltren lossas: ADX(14) > 15 (v3: > 18), kravet
+  −DI > +DI tas bort, RSI(14) 25–65 (v3: 30–60) och stödavstånd ≥ 1,2 ATR
+  (v3: ≥ 1,5; saknad nivå ger ingen entry). Stopp (20-staplars swing-high +
+  0,35 ATR, tak 2,3 ATR, under 1,1 ATR avvisas), exit (45 % vid +1,4R, 0,2R
+  låst, 2,0 × entry-ATR trailing från lägsta low efter +1,4R, stängning över
+  EMA20 två staplar i rad, 30 staplar), 0,9 % risk och inget 1d-regimfilter
+  är v3:s. Ny fryst version: spec `v4-4h`, profil
+  `futures-short-bearish-trend-4h-v1-1`
+  (`futures_short_strategies.bearish_trend_short_loosened`). Nästa steg om
+  den fortfarande handlar för lite, utan stödfiltret: spec `v5-4h`, profil
+  `futures-short-bearish-trend-4h-v1-1-nostructure`. v3 är oförändrad.
 - **Runner** `backend/scripts/run_futures_short_candidates.py` (i
   `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
   `create --apply` lagrar strategin som fryst `manual`-utkast första gången den

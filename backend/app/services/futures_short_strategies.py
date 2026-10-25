@@ -239,6 +239,61 @@ def bearish_trend_short(
     }
 
 
+def bearish_trend_short_loosened(*, structure: bool = True) -> dict[str, Any]:
+    """Bearish Trend Short v1.1 (4h): the owner's loosened entry of
+    2026-10-25, after v3 still traded about once on BTC/USD blocks 1-4 (goal:
+    8-15 trades). Only the entry filters change; stop (20-bar swing high +
+    0.35 ATR, capped at 2.3 ATR, refused under 1.1 ATR), exits (45 % at
+    +1.4R, 0.2R locked, 2.0x entry-ATR trail from the lowest low once +1.4R,
+    close above EMA20 two bars in a row, 30 bars), 0.9 % risk and no 1d
+    regime are v3's.
+
+    - ADX(14) > 15 instead of > 18; the -DI > +DI requirement is removed.
+    - RSI(14) 25-65 instead of 30-60.
+    - Support distance >= 1.2 ATR instead of >= 1.5 ATR (no level -> no
+      entry); ``structure=False`` drops it, the owner's next step if v1.1
+      still trades too little.
+
+    A new frozen version each; v3 stays as it was."""
+    base = bearish_trend_short(variant="full", regime_1d=False, stop_cap=True)
+    genome = deepcopy(base["genome"])
+    spec = genome["rule_spec"]
+    spec["feature_adapters"].pop("short_minus_di_above_plus_di")
+    if not structure:
+        spec["feature_adapters"].pop(SUPPORT_DISTANCE_ATR)
+    loosened = {
+        "adx_14": ("gt", 15),
+        "rsi_14": ("between", [25, 65]),
+        SUPPORT_DISTANCE_ATR: ("gte", 1.2),
+    }
+    entry = []
+    for rule in spec["entry_rules"]:
+        feature = rule["feature"]
+        if feature == "short_minus_di_above_plus_di":
+            continue
+        if feature == SUPPORT_DISTANCE_ATR and not structure:
+            continue
+        if feature in loosened:
+            rule = {**rule, "operator": loosened[feature][0], "value": loosened[feature][1]}
+        entry.append(rule)
+    spec["entry_rules"] = entry
+    changes = [
+        "v1.1 entry (owner 2026-10-25): ADX(14) > 15 (v3: > 18), -DI > +DI removed, "
+        "RSI(14) 25-65 (v3: 30-60), "
+        + ("support distance >= 1.2 ATR (v3: >= 1.5)" if structure
+           else "support-distance requirement removed (v3: >= 1.5 ATR)"),
+    ]
+    return {
+        "key": "bearish-trend-short-v1.1" + ("" if structure else "-no-structure"),
+        "title": (
+            "Bearish Trend Short v1.1 (4h, loosened filters)" if structure
+            else "Bearish Trend Short v1.1 (4h, loosened filters, no structure filter)"
+        ),
+        "genome": genome,
+        "approximations": list(base["approximations"]) + changes,
+    }
+
+
 def overbought_fade_short(
     *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60,
     stop_cap: bool = False,
