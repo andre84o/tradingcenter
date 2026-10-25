@@ -1409,6 +1409,59 @@ varje adapter `auto_implementable` och upplöst genom samma resolver som
 regelutvärderingen,
 körning genom futures-valideringen som SHORT, skriptets lägen, PostgreSQL).
 
+### SHORT i Research Hub på Kraken-historik (ägarens beslut 2026-10-25)
+
+Status: IMPLEMENTED i repot; ingen migration. Ägarens beslut: en SHORT-strategi
+testas i Research Hub på Krakens långa SPOT-prishistorik (2020–2026, samma
+block och holdout som andra profiler), med OKX:s futures-kostnader, och PAPER
+och LIVE använder bara OKX-data.
+
+- **Profiler** (`research_test_profiles.PROFILES`, `direction = "short"`,
+  `is_short_profile`): `futures-short-bearish-trend-4h` (Bearish Trend Short v1,
+  4h, utan det valfria 1d-regimfiltret), `futures-short-overbought-fade-1h` och
+  `futures-short-overbought-fade-15m`, alla `v2-full`, BTC/USD och ETH/USD.
+  `GET /v1/research/profiles` visar dem med `direction`.
+- **Runner** `backend/scripts/run_futures_short_candidates.py` (i
+  `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
+  `create --apply` lagrar strategin som fryst `manual`-utkast första gången den
+  testas (idempotent; vägrar `RESEARCH_PARAMETER_OVERRIDES`); `validate` kör
+  `validate_futures_candidate` på Kraken-proxyhistorik med checkpoints och
+  skriver run summary och fönsterrader för batchgrinden; `report` räknar
+  symbolmått ur futures-fönstren (PnL, kostnader, exit-orsaker); `diagnose` ger
+  en tom, märkt diagnos; `persist` skriver ingenting, aldrig
+  `research_experiments` (som SPOT-läsare använder).
+- **Kraken-proxy** (`futures_research_validation.load_kraken_proxy_history`,
+  `kraken_proxy_contract`): Kraken-ljus genom forskningens laddare (samma
+  syntesregler), mark = trade, ett fast linjärt proxykontrakt (0,00001 bas per
+  kontrakt så att fönsterkapitalet 100 USD kan storleksättas, taket 3x, en
+  underhållsnivå 0,5 %), avgift och glidning som OKX futures
+  (`PAPER_FUTURES_TAKER_FEE_RATE`, `PAPER_FUTURES_SLIPPAGE_BPS`). Resultatet är
+  märkt `kraken-price:okx-futures-costs`, `price_source` Kraken SPOT och
+  `funding_model = not_modelled`; checkpoint-identiteten har egen `price_kind`
+  och version och möter aldrig en OKX-checkpoint, och
+  `futures_validation_record` vägrar det (`record_market_invalid`), så det
+  hamnar aldrig i `futures_research_validations`.
+- **Motorn** (`futures_backtest.py`): `funding_model = "not_modelled"` (ingen
+  funding, vägrar om räntor skickas in) och, bara med det,
+  `history_gaps = "carry"`: Krakens luckor (driftstopp 2021-07-22, 2024-01-20,
+  2024-04-14, 2025-11-01; 2–3 saknade 4h-staplar, 11 1h- och 68–77
+  15m-luckor 2020–2026) spelas över som i SPOT-replayen, utan att något fylls,
+  och räknas i `history_gap_count`. OKX-historik vägrar fortfarande varje lucka
+  och saknad funding.
+- **Ingen AI-analys** av SHORT-batcher än (`batch_analysis_for` hoppar över
+  dem): prompten läser LONG-benchmarks och ett förslag kan inte köras om.
+- **Inte OKX-bevis:** en strategi som klarar grinden här valideras på
+  OKX-historik (`validate_futures_candidate.py`, med funding) innan något går
+  vidare; ingen PAPER, Risk Guard, behörighet, Champion eller LIVE.
+
+Tester: `backend/tests/test_futures_short_research_hub.py`.
+
+Nästa steg enligt ägaren (2026-10-25): dashboardens märkning av SHORT-kort
+(sell-and-hold som jämförelse, "funding ej modellerad") och därefter
+"alternativ 2": en strategi med regler för både LONG och SHORT, där positionen
+uttryckligen stängs innan den öppnas åt andra hållet (aldrig en implicit
+vändning), med krav per sida. Inte påbörjat.
+
 ### Futures-motorn v2: stopp, delutgång, trailing och risk-% (ägarens beslut 2026-10-25)
 
 Status: IMPLEMENTED i repot; ingen migration. Steg 3 i ägarens beslut

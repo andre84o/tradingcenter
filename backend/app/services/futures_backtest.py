@@ -22,6 +22,10 @@ Owner's decisions 2026-10-24:
   owner's decision 2026-10-25 for SHORT research on Kraken price history,
   which has no funding) charges no funding, refuses any funding rate passed
   in, and labels every result so it is never read as a funded futures run.
+  With it, ``history_gaps = "carry"`` lets the replay continue over a
+  missing exchange candle (nothing is filled or invented; a stop hit inside
+  the gap fires on the next candle, as the SPOT research replay does) and
+  counts the gaps in the result. OKX history keeps refusing any gap.
 
 Amounts are in the contract's price currency (``BTC-USD`` -> USD). No
 settlement FX (USDC/USD) is applied, so the result is research evidence on
@@ -128,6 +132,9 @@ class FuturesBacktestConfig:
     # "published": every settlement must be published (refuses otherwise);
     # "not_modelled": no funding at all, labelled (Kraken price history).
     funding_model: str = "published"
+    # "refuse": any missing candle refuses; "carry": replay over gaps
+    # (Kraken price history only, see the module docstring).
+    history_gaps: str = "refuse"
 
     @classmethod
     def from_settings(
@@ -142,6 +149,7 @@ class FuturesBacktestConfig:
         margin_fraction: Decimal = ONE,
         max_hold_minutes: int | None = None,
         funding_model: str = FUNDING_PUBLISHED,
+        history_gaps: str = "refuse",
     ) -> "FuturesBacktestConfig":
         # The P8b fee owner refuses when PAPER_FUTURES_TAKER_FEE_RATE is unset.
         fee = backtest_fee(settings, venue="okx", market_type="FUTURES")
@@ -159,6 +167,7 @@ class FuturesBacktestConfig:
             margin_fraction=Decimal(margin_fraction),
             max_hold_minutes=max_hold_minutes,
             funding_model=funding_model,
+            history_gaps=history_gaps,
         )
 
 
@@ -257,6 +266,11 @@ def _validate(config: FuturesBacktestConfig, spec: FuturesInstrumentSpec) -> Non
         raise FuturesBacktestRefused("contract_type_not_supported")
     if config.funding_model not in FUNDING_MODELS:
         raise FuturesBacktestRefused("funding_model_invalid", str(config.funding_model))
+    if config.history_gaps not in ("refuse", "carry"):
+        raise FuturesBacktestRefused("history_gaps_invalid", str(config.history_gaps))
+    if config.history_gaps == "carry" and config.funding_model != FUNDING_NOT_MODELLED:
+        # A funded run must see every settlement candle.
+        raise FuturesBacktestRefused("history_gaps_need_unfunded_run")
     if config.max_hold_minutes is not None and config.max_hold_minutes <= 0:
         raise FuturesBacktestRefused("max_hold_invalid")
 
@@ -278,7 +292,14 @@ def run_futures_backtest(
         raise FuturesBacktestRefused("tiers_missing")
     step = timedelta(minutes=config.interval_minutes)
     trades = sorted(trade_bars, key=lambda bar: bar.open_time)
-    _check_series(trades, step, "trade")
+    gaps = sum(
+        1 for earlier, later in zip(trades, trades[1:])
+        if later.open_time - earlier.open_time != step
+    )
+    if config.history_gaps == "refuse":
+        _check_series(trades, step, "trade")
+    elif any(later.open_time <= earlier.open_time for earlier, later in zip(trades, trades[1:])):
+        raise FuturesBacktestRefused("trade_history_unordered")
     marks = {bar.open_time: bar for bar in mark_bars}
     missing = [bar.open_time for bar in trades if bar.open_time not in marks]
     if missing:
@@ -623,6 +644,8 @@ def run_futures_backtest(
             "settlement_currency": spec.settle_currency,
             "settlement_fx": "not_applied",
             "funding_model": config.funding_model,
+            "history_gaps": config.history_gaps,
+            "history_gap_count": gaps,
             "fill": "signal_candle_close_adverse_slippage_taker",
             "protective_and_liquidation_price": "mark_candles",
             "liquidation_loss": "isolated_margin",
@@ -669,4 +692,14 @@ def window_metrics(result: Mapping[str, Any]) -> dict[str, Any]:
         "slippage_cost_usd": result["slippage_total"],
         "funding_total": result["funding_total"],
         "liquidations": result["liquidations"],
+        "exit_reasons": _exit_reasons(result["closed_trades"]),
+        "partial_exits": sum(len(row.get("partial_exits") or []) for row in result["closed_trades"]),
     }
+
+
+def _exit_reasons(closed: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in closed:
+        reason = str(row.get("exit_reason") or "unknown")
+        counts[reason] = counts.get(reason, 0) + 1
+    return counts

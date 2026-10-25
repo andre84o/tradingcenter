@@ -700,6 +700,7 @@ async def validate_futures_candidate(
         leverage=leverage,
         max_hold_minutes=plan["max_hold_minutes"],
         funding_model=history.get("funding_model", FUNDING_PUBLISHED),
+        history_gaps="carry" if proxy else "refuse",
     )
     benchmark_config = replace(config, require_stop_loss=False, max_hold_minutes=None)
     contract = contract_snapshot(spec, tiers)

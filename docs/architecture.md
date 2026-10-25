@@ -2018,6 +2018,17 @@ both languages). The job, form and approve logic is covered by
 `node` is installed, so CI exercises it. `tsconfig.json` sets
 `allowImportingTsExtensions` for that test's `.ts` import.
 
+
+The owner's SHORT strategies (2026-10-25) are fixed profiles with
+`direction = "short"` (`futures-short-bearish-trend-4h`,
+`futures-short-overbought-fade-1h`, `futures-short-overbought-fade-15m`). The
+Test-Robot runs them with `backend/scripts/run_futures_short_candidates.py`:
+Kraken price history through the futures engine with OKX futures costs,
+funding not modelled, Kraken gaps carried over; labelled
+`kraken-price:okx-futures-costs`, never written to `research_experiments` or
+`futures_research_validations`, no AI batch analysis. Contract:
+`docs/multi-venue-inventory.md`, "SHORT i Research Hub på Kraken-historik".
+
 ### Challenger eligibility
 
 `challenger-eligibility-v1` (unchanged): at least four walk-forward windows,

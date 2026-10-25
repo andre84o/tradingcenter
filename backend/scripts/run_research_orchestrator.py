@@ -124,6 +124,7 @@ from app.services.research_test_profiles import (  # noqa: E402,F401
     RESEARCH_WINDOW_CAPITAL_USD,
     RUNNER_SCRIPTS,
     is_batch_entry,
+    is_short_profile,
 )
 
 STEPS = ("create", "validate", "report", "diagnose", "persist")
@@ -827,6 +828,11 @@ def batch_analysis_for(queue: Queue, batch_id: str, *, settings=None) -> dict[st
     groups = batch_entries(payload)
     entries = groups.get(batch_id) or []
     if not analysis_ready(entries):
+        return None
+    if is_short_profile((entries[0] or {}).get("profile")):
+        # The owner's SHORT strategies on Kraken prices: no AI analysis yet
+        # (the prompt reads LONG benchmarks, and a proposal could not be
+        # rerun; run_futures_short_candidates.py refuses overrides).
         return None
     stored = analysis_of(entries) or {}
     if (
