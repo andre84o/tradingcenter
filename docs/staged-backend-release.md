@@ -9,10 +9,10 @@ that checkout stays on `main` with a clean tree and is the staging source
 and the place `git pull` lands, not the running code. The futures worker
 has no systemd unit yet (planned, P10).
 
-Current state (reported 2026-10-25): all active workers and the worker
-watchdog run `c5e6802f`; the API and the Test-Robot units
-(research-orchestrator, research-orchestrator-now, strategy-lab-discovery)
-run `445395f7`. Each release was staged under `/opt/tradingcenter/releases`
+Current state (2026-10-25): all active workers and the worker watchdog run
+`c5e6802f`; the API runs `abcd9806` (Deploy VPS `deploy-api`, 01:46 UTC) and
+the Test-Robot units (research-orchestrator, research-orchestrator-now,
+strategy-lab-discovery) run `445395f7`. Each release was staged under `/opt/tradingcenter/releases`
 and locked (root-owned, not writable by `andre`, with the operator's
 `tc-release-lock` helper, see `docs/worker-release-operations.md` section 1)
 before activation; workers were switched with `worker_release_switch.py`
