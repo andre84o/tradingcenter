@@ -307,20 +307,20 @@ Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
 
 ### Aktuellt läge (verifierat 2026-10-25, rapporterat av VPS-sessionen och bekräftat med `inventory` run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`))
 
-- Sedan 2026-10-25 ca 11:13–11:22Z (P10, rapporterat av VPS-sessionen, inte
-  inventeringsbekräftat än) kör API:t (`deploy-api` körning #93, rollback
-  `d4113848`), alla aktiva workers (colony, intelligence, learning,
+- Sedan 2026-10-25 ca 13:01–13:13Z (PR #469, rapporterat av VPS-sessionen,
+  inte inventeringsbekräftat än) kör API:t (`deploy-api` körning #97,
+  rollback `5a8598bc`), alla aktiva workers (colony, intelligence, learning,
   market-data, market-intel, okx-venue-observer, paper-shadow, quant,
   realtime-execution, research, research-review, research-runner),
-  worker-watchdogen och Test-Robot-enheterna `4ed60348` med fästa drop-ins.
-- Futures-workerns enhet är installerad och fäst på `4ed60348` men inte
+  Test-Robot-enheterna och knowledge-daily/-weekly `f75a2cc7` med fästa
+  drop-ins; worker-watchdogen följde 13:20Z.
+- Futures-workerns enhet är installerad och fäst på `f75a2cc7` men inte
   aktiverad eller startad.
 - Vid inventory #90 körde workers och watchdog `c5e6802f`, API:t och
   Test-Robot `445395f7` med `api-verified` = `445395f7`.
-- `tradingcenter-knowledge-daily` och `-weekly` är inte fästa vid en release
-  (kör från app-checkouten) och daily föll 2026-10-25; rättning och
-  `deploy/setup-knowledge-maintenance.sh` finns i repot, öppet tills
-  driftsatt (`docs/multi-venue-inventory.md`, avvikelse 4).
+- `tradingcenter-knowledge-daily` och `-weekly` är sedan 2026-10-25 fästa
+  på `f75a2cc7`; daily-felet samma natt är rättat och en manuell körning
+  gick igenom (`docs/multi-venue-inventory.md`, avvikelse 4).
 - Flaggor enligt inventeringen: `OKX_VENUE_OBSERVER_ENABLED=true`
   (BTC-USDT, ETH-USDT), `PAPER_FEE_BPS=10`, `PAPER_SLIPPAGE_BPS=5`,
   `PAPER_VENUE_SHADOW_ENABLED=true`, `LIVE_TRADING_ENABLED=false`.
@@ -1162,9 +1162,9 @@ Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
 | Område | Aktuellt läge | Källa |
 | --- | --- | --- |
 | Migrationer | 106–113 körda (113 2026-10-25 12:47Z via `migrate`, ledgern 35 rader; inte inventeringsbekräftad än); vid inventory #90 ledgern 34 rader, alla `applied`, checksumma = filen, senaste 112 (108–112 körda 2026-10-24, i UTC 14:17:10Z–20:51:10Z, alla med `--apply-explicit … --acknowledge-legacy-ledger`); 69 historiska manifestfiler oregistrerade (avsiktligt) | Inventory #90 |
-| Releaser | API på `7b9b9924` sedan 2026-10-25 13:13Z (`deploy-api` #98, rollback `f75a2cc7`; före det `5a8598bc` från 12:48Z); workers, watchdog och Test-Robot på `4ed60348` sedan ca 11:13–11:22Z (P10; vid inventory #90 workers och watchdog `c5e6802f`, API och Test-Robot `445395f7`); knowledge-daily/-weekly ofästa (känd avvikelse, öppen) | VPS-sessionen (`WORKER_RELEASE_VERIFIED`, `API_RELEASE_VERIFIED`), inventory #90 |
+| Releaser | API på `7b9b9924` sedan 2026-10-25 13:13Z (`deploy-api` #98, rollback `f75a2cc7`, som API:t körde från 13:01Z); alla workers, Test-Robot och knowledge-daily/-weekly på `f75a2cc7` sedan ca 13:04–13:13Z (PR #469), worker-watchdog sedan 13:20Z; futures-workerns enhet fäst på `f75a2cc7`, inte startad (vid inventory #90 workers och watchdog `c5e6802f`, API och Test-Robot `445395f7`) | VPS-sessionerna (`WORKER_RELEASE_VERIFIED`, `API_RELEASE_VERIFIED`), inventory #90 |
 | `api-verified` | Vid inventory #90 `445395f7`, `api_verified_matches_running=yes`, rollback `c73a93a3`; avvikelsen från 2026-10-22 är bekräftat löst. Senare `deploy-api`-körningar satte pekaren till `abcd9806`, `d4113848` och `4ed60348` (inte inventeringsbekräftat än) | Inventory #90, `API_RELEASE_VERIFIED` |
-| Futures-worker | Enheten installerad och fäst på `4ed60348` 2026-10-25 (`disabled`, `inactive`); inte startad, `PAPER_FUTURES_WORKER_ENABLED` osatt | VPS-sessionen, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
+| Futures-worker | Enheten installerad 2026-10-25, fäst på `f75a2cc7` (`disabled`, `inactive`); inte startad, `PAPER_FUTURES_WORKER_ENABLED` osatt | VPS-sessionen, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
 | Futures-flaggor och behörigheter | `PAPER_FUTURES_EXECUTION_ENABLED` och `OKX_FUTURES_*` osatta; avgifterna satta (maker 0.0002, taker 0.0005); 0 behörighetsrader | Inventory #90 |
 | OKX-historik | Importerad 2026-10-25 efter ägarens godkännande (BTC och ETH X-Perps; inga luckor) | VPS-rapport, `docs/multi-venue-inventory.md` |
 | Futures-validering (P8c2) | Körd manuellt två gånger 2026-10-25 på `37cb374d`; grinden inte godkänd | VPS-rapport |
@@ -2071,7 +2071,7 @@ efter sina beroenden:
 | OKX Spot PAPER | Egen OKX Spot-orderkedja per agent (avsnitt 18); ersätter den globala omställningens normalisering | P1, P2, P3, P11, FX-källa |
 | End-to-end-verifiering | Futures och OKX Spot från beslut till fill i PAPER, under watchdog, med ren avstämning | P10, OKX Spot PAPER |
 | Futures-learning och PAPER Shadow | LONG/SHORT-learning och Shadow-jämförelse för futures-strategier; promotion-verifiering | P8c2, P10 |
-| Futures-resultat och SHORT-strategier (ägarens beslut 2026-10-25) | A: futures-resultat i egen tabell (PR #468, migration 113 körd och API driftsatt 2026-10-25, Barbros v2-resultat inläst); sedan knowledge-rättningen; B1: härledda kandidater med stop-loss ur parkerade SHORT-idéer med regler; B2: handskrivna SHORT-strategier; B3: Strategy Lab-förslag med SHORT för en futures-profil. Godkänt som arbete, utan P-nummer | P8c2 |
+| Futures-resultat och SHORT-strategier (ägarens beslut 2026-10-25) | A: futures-resultat i egen tabell (PR #468, migration 113 körd och API driftsatt 2026-10-25, Barbros v2-resultat inläst); sedan knowledge-rättningen; B1: härledda kandidater med stop-loss ur parkerade SHORT-idéer med regler (i repot, `derive_futures_short_candidates.py`); B2: handskrivna SHORT-strategier; B3: Strategy Lab-förslag med SHORT för en futures-profil. Godkänt som arbete, utan P-nummer | P8c2 |
 | Strategy Lab för OKX/SHORT | Förslag och specar med börs, marknadstyp och sida (avsnitt 22.1); delvis B3 ovan | P8c2, ägarbeslut |
 | Behörighetsbeslut | Eventuell futures- eller SHORT-behörighet för en enskild agent | Allt ovan, nytt ägarbeslut |
 

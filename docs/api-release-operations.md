@@ -9,12 +9,13 @@ cutover, directly or through the Deploy VPS `deploy-api` mode; on 2026-10-25
 10:13 UTC from `abcd9806` to `d4113848` (PR #462, run #92), and at
 11:13:13Z from `d4113848` to `4ed60348` (PR #466, P10, run #93), and at
 12:48:15Z from `4ed60348` to `5a8598bc` (PR #468, run #96), and at
-13:13:41Z from `f75a2cc7` (PR #469, deployed between 12:48Z and 13:13Z)
-to `7b9b9924` (PR #471, run #98), all through
+13:01:15Z from `5a8598bc` to `f75a2cc7` (PR #469, run #97), and at
+13:13:41Z from `f75a2cc7` to `7b9b9924` (PR #471, run #98), all through
 Deploy VPS `deploy-api` (`API_RELEASE_VERIFIED`, `DEPLOY_API_OK`, rollback the
 previous release; `activate` also pins `api-verified`). `deploy-api` stages
 the release but does not lock it; lock it afterwards with `tc-release-lock`
-(done for `4ed60348` and `5a8598bc`). Do not run an apply action against
+(done for `4ed60348`, `5a8598bc` and `f75a2cc7`; `7b9b9924`: see
+`docs/multi-venue-inventory.md`). Do not run an apply action against
 production without separately reviewing and explicitly approving the target
 release.
 
