@@ -288,8 +288,12 @@ Status 2026-10-25 står efter varje punkt (bekräftad med inventory #90, 2026-10
    (2026-10-24 23:24Z) visade åter 0 öppna positioner och 0 ofärdiga ordrar.
 4. **knowledge-daily/weekly kör ofäst** från `/opt/tradingcenter/app`, alltså
    koden på senaste `main` vid varje körning. Aktuellt: fortfarande så enligt
-   inventory #90 (2026-10-24 23:24Z; kör från `/opt/tradingcenter/app/backend`,
-   timers aktiva). Känd avvikelse, öppen.
+   inventory #94 (2026-10-25 11:40Z). Daily-körningen 2026-10-25 02:30 CEST
+   föll (`failed`): kandidatskanningen i relationssökningen kapades vid 500
+   träffar när banken växte (`docs/research-knowledge-strategy-evolution-plan.md`,
+   "Kandidatskanningen"). Rättningen (bläddrad skanning) och
+   `deploy/setup-knowledge-maintenance.sh <sha>`, som fäster båda tjänsterna
+   vid en release, finns i repot; öppet tills de är driftsatta.
 5. **Växlingsfrågan**: OKX EEA har ingen USDC-USD-marknad, så alternativ B
    (OKX:s egen USDC/USD) är inte möjligt direkt (bekräftat igen av inventory
    #90; Kraken USDCUSD 0,9998/0,9999 klarar spärrarna). Se avsnitt 4; ägarens
@@ -1486,8 +1490,9 @@ Aktuellt (2026-10-25):
   **öppet**.
 - ~~Ny `inventory`-körning efter P3 för att bekräfta releaser, ledger och
   flaggor.~~ Gjord: run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`).
-- knowledge-daily/-weekly kör ofästa från app-checkouten (avvikelse 4):
-  **öppet**.
+- knowledge-daily/-weekly kör ofästa från app-checkouten och daily föll
+  2026-10-25 (avvikelse 4): rättning och fästskript i repot; **öppet** tills
+  driftsatt.
 - ~~P8c2 (PR #451): driftsättning och en första körning (efter import).~~
   Mergad (med #453 och #454) och körd manuellt två gånger 2026-10-25 från
   låsta releaser; grinden inte godkänd för `37cb374d`. Den förblir ett

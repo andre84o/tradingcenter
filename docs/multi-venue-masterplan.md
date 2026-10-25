@@ -318,7 +318,9 @@ Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
 - Vid inventory #90 körde workers och watchdog `c5e6802f`, API:t och
   Test-Robot `445395f7` med `api-verified` = `445395f7`.
 - `tradingcenter-knowledge-daily` och `-weekly` är inte fästa vid en release
-  (kör från app-checkouten); känd avvikelse, öppen.
+  (kör från app-checkouten) och daily föll 2026-10-25; rättning och
+  `deploy/setup-knowledge-maintenance.sh` finns i repot, öppet tills
+  driftsatt (`docs/multi-venue-inventory.md`, avvikelse 4).
 - Flaggor enligt inventeringen: `OKX_VENUE_OBSERVER_ENABLED=true`
   (BTC-USDT, ETH-USDT), `PAPER_FEE_BPS=10`, `PAPER_SLIPPAGE_BPS=5`,
   `PAPER_VENUE_SHADOW_ENABLED=true`, `LIVE_TRADING_ENABLED=false`.

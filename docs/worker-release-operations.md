@@ -135,6 +135,11 @@ tradingcenter-research-orchestrator-now.service`). History: both were
 first pinned to `1f6eb8f` with the setup script on 2026-10-21 (path unit
 `active`); on 2026-10-25 all three Test-Robot units moved from `445395f7`
 to `4ed60348` (P10).
+The Knowledge Bank maintenance services (`tradingcenter-knowledge-daily`
+and `-weekly`, oneshot, started by their timers) get their release drop-in
+from `sudo bash deploy/setup-knowledge-maintenance.sh <sha>` (refuses an
+unstaged release or a run in progress; timers unchanged). Before that
+script they ran unpinned from the app checkout.
 The Strategy Lab discovery timer (`tradingcenter-strategy-lab-discovery`,
 00/06/12/18; the test timer runs at 03/09/15/21) is installed and pinned by
 the same setup script, so rerunning it with the new SHA moves all three

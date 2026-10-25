@@ -80,7 +80,11 @@ in this README is a historical checkpoint.
   `AGENT1_AUTONOMOUS_LEARNING_ENABLED=true` and
   `AGENT1_AUTONOMOUS_VALIDATION_ENABLED=true` (G1's single validation
   failed). Open deviation: `tradingcenter-knowledge-daily/-weekly.service`
-  are not pinned to a release (they run from the app checkout).
+  are not pinned to a release (they run from the app checkout), and the
+  daily run failed on 2026-10-25 because its candidate scan stopped at 500;
+  the paged scan and `deploy/setup-knowledge-maintenance.sh <sha>` (pins
+  both) are in the repository (`docs/research-knowledge-strategy-evolution-plan.md`,
+  "Kandidatskanningen").
 
 ### Capability Center: history-spec gaps
 

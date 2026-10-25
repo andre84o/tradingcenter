@@ -17,8 +17,12 @@ KNOWLEDGE_MAINTENANCE_VERSION = "knowledge-maintenance-v1"
 DAILY_RUN_KIND = "daily_consolidation"
 WEEKLY_RUN_KIND = "weekly_reevaluation"
 MAX_MAINTENANCE_ITEMS = 5000
-DAILY_CANDIDATE_LIMIT = 500
-WEEKLY_CANDIDATE_LIMIT = 2000
+# Upper bounds of one item's candidate scan (read in pages of
+# knowledge_retrieval.RETRIEVAL_PAGE_SIZE). A scan that reaches its bound is
+# incomplete and the run fails closed. 500 broke on 2026-10-25: one day of
+# Research Hub results made ~1000 items match on BTC/USD alone.
+DAILY_CANDIDATE_LIMIT = 10000
+WEEKLY_CANDIDATE_LIMIT = 20000
 
 
 class KnowledgeMaintenanceError(RuntimeError):

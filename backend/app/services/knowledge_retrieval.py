@@ -470,6 +470,56 @@ def rank_for_research_focus(
     }
 
 
+# Candidates are read in keyset pages of this size up to ``candidate_limit``,
+# so a scan is complete whenever every matching item fits under the limit
+# instead of failing at one page.
+RETRIEVAL_PAGE_SIZE = 500
+
+
+async def _scan_retrieval_candidates(
+    *,
+    repository: Any,
+    query: dict[str, Any],
+    candidate_limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Every matching candidate up to ``candidate_limit``, newest first, and
+    whether the scan was truncated. Fails closed: a page that repeats an
+    already seen item or a row without its paging key counts as truncated,
+    never as complete."""
+    wanted = candidate_limit + 1  # one more proves whether more exist
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    cursor: dict[str, Any] = {}
+    while len(rows) < wanted:
+        page_limit = min(RETRIEVAL_PAGE_SIZE, wanted - len(rows))
+        page = await repository.find_retrieval_candidates(
+            subject_key=query["subject_key"],
+            symbols=query["symbols"],
+            timeframes=query["timeframes"],
+            regimes=query["regimes"],
+            lineage=query["lineage"],
+            limit=page_limit,
+            include_superseded=False,
+            exclude_item_id=query["anchor_knowledge_item_id"],
+            **cursor,
+        )
+        ids = [str(row.get("id")) for row in page]
+        if seen.intersection(ids):
+            return rows[:candidate_limit], True
+        rows.extend(page)
+        seen.update(ids)
+        if len(page) < page_limit:
+            return rows, False
+        last = page[-1]
+        if last.get("created_at") is None or last.get("id") is None:
+            return rows[:candidate_limit], True
+        cursor = {
+            "before_created_at": last["created_at"],
+            "before_id": str(last["id"]),
+        }
+    return rows[:candidate_limit], True
+
+
 async def retrieve_relevant_knowledge(
     *,
     repository: Any,
@@ -484,24 +534,16 @@ async def retrieve_relevant_knowledge(
 
     query = build_retrieval_query(anchor_item)
 
-    candidates = await repository.find_retrieval_candidates(
-        subject_key=query["subject_key"],
-        symbols=query["symbols"],
-        timeframes=query["timeframes"],
-        regimes=query["regimes"],
-        lineage=query["lineage"],
-        limit=candidate_limit,
-        include_superseded=False,
-        exclude_item_id=query["anchor_knowledge_item_id"],
+    candidates, candidate_scan_truncated = await _scan_retrieval_candidates(
+        repository=repository,
+        query=query,
+        candidate_limit=candidate_limit,
     )
 
     ranked = rank_relevant_knowledge(
         query=query,
         candidates=candidates,
         limit=limit,
-    )
-    candidate_scan_truncated = (
-        len(candidates) >= candidate_limit
     )
     retrieval_complete = (
         not candidate_scan_truncated

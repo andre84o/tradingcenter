@@ -565,9 +565,15 @@ class PostgresKnowledgeRepository:
         limit: int = 500,
         include_superseded: bool = False,
         exclude_item_id: str | None = None,
+        before_created_at: Any | None = None,
+        before_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Newest first. ``before_created_at``/``before_id`` continue after
+        the last row of the previous page (keyset paging)."""
         if limit < 1:
             raise ValueError("limit must be at least 1")
+        if (before_created_at is None) != (before_id is None):
+            raise ValueError("before_created_at and before_id go together")
 
         relevance_clauses: list[str] = []
         relevance_params: list[Any] = []
@@ -616,6 +622,9 @@ class PostgresKnowledgeRepository:
         if exclude_item_id:
             clauses.append("ki.id <> %s")
             params.append(exclude_item_id)
+        if before_created_at is not None:
+            clauses.append("(ki.created_at, ki.id) < (%s, %s)")
+            params.extend([before_created_at, before_id])
 
         params.append(limit)
 
