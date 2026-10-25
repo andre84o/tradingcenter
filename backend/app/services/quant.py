@@ -133,13 +133,28 @@ def _dmi_14_series(
     low: pd.Series,
     close: pd.Series,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
-    """Wilder ADX(14): 14 smoothed TR/DM periods, then 14 DX values."""
+    """Wilder ADX(14): 14 smoothed TR/DM periods, then 14 DX values.
+
+    The values are written into float64 arrays and wrapped as Series once:
+    a per-element ``Series.iloc[i] = ...`` went through pandas' indexing
+    machinery on every step and was about half of a quant snapshot's cost
+    (the futures research signal pass computes one per evaluation point).
+    Same arithmetic in the same order, so the result is bit-identical."""
     period = 14
-    result = pd.Series(np.nan, index=close.index, dtype=float)
-    plus_di = pd.Series(np.nan, index=close.index, dtype=float)
-    minus_di = pd.Series(np.nan, index=close.index, dtype=float)
-    if len(close) < period + 1:
-        return result, plus_di, minus_di
+    size = len(close)
+    result_values = np.full(size, np.nan, dtype=float)
+    plus_values = np.full(size, np.nan, dtype=float)
+    minus_values = np.full(size, np.nan, dtype=float)
+
+    def wrap() -> tuple[pd.Series, pd.Series, pd.Series]:
+        return (
+            pd.Series(result_values, index=close.index, dtype=float),
+            pd.Series(plus_values, index=close.index, dtype=float),
+            pd.Series(minus_values, index=close.index, dtype=float),
+        )
+
+    if size < period + 1:
+        return wrap()
 
     highs = high.to_numpy(dtype=float)
     lows = low.to_numpy(dtype=float)
@@ -158,17 +173,17 @@ def _dmi_14_series(
     smoothed_plus = float(plus_dm[:period].sum())
     smoothed_minus = float(minus_dm[:period].sum())
     dx: list[float] = []
-    for i in range(period, len(close)):
+    for i in range(period, size):
         if i > period:
             smoothed_tr += float(tr[i - 1]) - smoothed_tr / period
             smoothed_plus += float(plus_dm[i - 1]) - smoothed_plus / period
             smoothed_minus += float(minus_dm[i - 1]) - smoothed_minus / period
         if smoothed_tr > 0:
-            plus_di.iloc[i] = 100.0 * smoothed_plus / smoothed_tr
-            minus_di.iloc[i] = 100.0 * smoothed_minus / smoothed_tr
+            plus_values[i] = 100.0 * smoothed_plus / smoothed_tr
+            minus_values[i] = 100.0 * smoothed_minus / smoothed_tr
         else:
-            plus_di.iloc[i] = 0.0
-            minus_di.iloc[i] = 0.0
+            plus_values[i] = 0.0
+            minus_values[i] = 0.0
         # Both DI values share the same TR denominator; it cancels in DX.
         di_sum = smoothed_plus + smoothed_minus
         dx.append(
@@ -177,13 +192,13 @@ def _dmi_14_series(
             else 0.0
         )
         if len(dx) == period:
-            result.iloc[i] = sum(dx) / period
+            result_values[i] = sum(dx) / period
         elif len(dx) > period:
-            result.iloc[i] = (
-                (float(result.iloc[i - 1]) * (period - 1) + dx[-1])
+            result_values[i] = (
+                (float(result_values[i - 1]) * (period - 1) + dx[-1])
                 / period
             )
-    return result, plus_di, minus_di
+    return wrap()
 
 
 def _adx_14_series(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
