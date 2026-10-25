@@ -4884,7 +4884,8 @@ class PostgresDashboardRepository(_PostgresBase):
                 """
                 select id, agent_id, opened_at, closed_at,
                        lifecycle_r, lifecycle_evidence_reliable,
-                       lifecycle_evidence_block_reason
+                       lifecycle_evidence_block_reason,
+                       net_trade_pnl_usd
                   from public.trade_learning_outcomes
                  order by agent_id asc, closed_at desc, id desc
                 """
@@ -4959,6 +4960,25 @@ class PostgresDashboardRepository(_PostgresBase):
                     (
                         total / Decimal(len(selected))
                     ).quantize(Decimal("0.0001"))
+                )
+
+            def expectancy_usd(
+                rows: list[dict[str, Any]],
+                window: int | None = None,
+            ) -> str | None:
+                # The same episodes as expectancy_r (None whenever it is
+                # None), averaged in USD: net trade PnL per closed episode.
+                if expectancy_r(rows, window) is None:
+                    return None
+                selected = rows if window is None else rows[:window]
+                if any(row.get("net_trade_pnl_usd") is None for row in selected):
+                    return None
+                total = sum(
+                    (Decimal(str(row["net_trade_pnl_usd"])) for row in selected),
+                    Decimal("0"),
+                )
+                return str(
+                    (total / Decimal(len(selected))).quantize(Decimal("0.0001"))
                 )
 
             enriched_agents = []
@@ -5141,6 +5161,10 @@ class PostgresDashboardRepository(_PostgresBase):
                     "expectancy_r_40": expectancy_r(
                         outcomes, 40
                     ),
+                    "expectancy_usd": expectancy_usd(outcomes),
+                    "expectancy_usd_10": expectancy_usd(outcomes, 10),
+                    "expectancy_usd_20": expectancy_usd(outcomes, 20),
+                    "expectancy_usd_40": expectancy_usd(outcomes, 40),
                     "reactivation_completed_episodes": (
                         reactivation_completed_episodes
                     ),

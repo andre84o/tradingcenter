@@ -480,6 +480,12 @@ async def _exercise_repositories() -> None:
     assert "expectancy_r_10" in dashboard_agent
     assert "expectancy_r_20" in dashboard_agent
     assert "expectancy_r_40" in dashboard_agent
+    # USD per trade on the same episodes; None exactly when R is None.
+    for window in ("", "_10", "_20", "_40"):
+        assert f"expectancy_usd{window}" in dashboard_agent
+        assert (dashboard_agent[f"expectancy_usd{window}"] is None) == (
+            dashboard_agent[f"expectancy_r{window}"] is None
+        )
     assert "stalled" in dashboard_agent
     assert "last_trade_at" in dashboard_agent
     assert "last_trade_side" in dashboard_agent

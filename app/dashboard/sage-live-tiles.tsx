@@ -3728,6 +3728,10 @@ export type ColonyAgent = {
   expectancy_r_10?: string | null;
   expectancy_r_20?: string | null;
   expectancy_r_40?: string | null;
+  /** Mean net trade PnL (USD) of the same episodes as the R figures. */
+  expectancy_usd_10?: string | null;
+  expectancy_usd_20?: string | null;
+  expectancy_usd_40?: string | null;
   probation_started_at?: string | null;
   retired_at?: string | null;
   death_reason?: string | null;
@@ -4133,6 +4137,20 @@ function ColonyAgentDetail({
     ? { color: CAP_STYLE[capability.status]?.color ?? "#94a3b8", label: labelFor(te.capability, capability.status) }
     : null;
   const fmtR = (v: number | null) => (v !== null ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}R` : "—");
+  // R with its USD equivalent beneath (the same episodes, mean net PnL).
+  const fmtRUsd = (r: number | null, usdValue: string | null | undefined) => {
+    const u = num(usdValue ?? null);
+    return (
+      <>
+        {fmtR(r)}
+        {u !== null && (
+          <span className="block text-[11px] font-normal text-slate-500">
+            {fill(ta.perTradeUsd, { usd: signUsd(u, 2) })}
+          </span>
+        )}
+      </>
+    );
+  };
   const modelLabel = [a.provider, a.model].filter(Boolean).join("/");
 
   return (
@@ -4253,9 +4271,9 @@ function ColonyAgentDetail({
           )}
           <p className="mt-3 text-[10px] font-medium uppercase tracking-wider text-slate-400">{tt.expectancy}</p>
           <div className="mt-0.5 grid grid-cols-3 gap-2">
-            <DetailFigure label={fill(ta.lastN, { n: 10 })} value={fmtR(e10)} color={e10 !== null ? toneColor(e10) : undefined} />
-            <DetailFigure label={fill(ta.lastN, { n: 20 })} value={fmtR(e20)} color={e20 !== null ? toneColor(e20) : undefined} />
-            <DetailFigure label={fill(ta.lastN, { n: 40 })} value={fmtR(e40)} color={e40 !== null ? toneColor(e40) : undefined} />
+            <DetailFigure label={fill(ta.lastN, { n: 10 })} value={fmtRUsd(e10, a.expectancy_usd_10)} color={e10 !== null ? toneColor(e10) : undefined} />
+            <DetailFigure label={fill(ta.lastN, { n: 20 })} value={fmtRUsd(e20, a.expectancy_usd_20)} color={e20 !== null ? toneColor(e20) : undefined} />
+            <DetailFigure label={fill(ta.lastN, { n: 40 })} value={fmtRUsd(e40, a.expectancy_usd_40)} color={e40 !== null ? toneColor(e40) : undefined} />
           </div>
           <p className="mt-2 text-[11px] text-slate-400">
             {fill(ta.reliable, { reliable: a.reliable_lifecycle_episodes ?? 0, total: a.completed_episodes ?? 0 })}

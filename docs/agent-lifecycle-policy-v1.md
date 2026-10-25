@@ -343,6 +343,13 @@ expectancy_R =
   sum(episode_R) / N
 ```
 
+The dashboard (agent popup, "Expectancy", and `GET /v1/dashboard/overview`
+fields `expectancy_usd`, `expectancy_usd_10/20/40`, added 2026-10-25) shows
+beneath each R value the same episodes' mean `net_trade_pnl_usd` ("−0.31 USD
+per affär"). It is display only: it is `None` exactly when the R value is
+(fewer episodes than the window, or an unreliable episode), and the
+lifecycle policy keeps deciding on R alone.
+
 #### 8.2 Current peak drawdown
 
 Path/risk drawdown is measured from the agent's recorded peak net equity:
