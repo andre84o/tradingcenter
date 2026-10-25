@@ -257,8 +257,19 @@ def block_metrics(entry: dict[str, Any]) -> dict[str, Any]:
         "positive_windows": m.get("positive_windows") if m.get("positive_windows") is not None else (sum(1 for r in returns if r > 0) if windows is not None else None),
         "regimes": m.get("regimes"),
         "exit_reasons": m.get("exit_reasons"),
+        # Two-sided strategies: trades, wins and net PnL per side (None for
+        # a one-sided strategy), so the hub shows which side made the result.
+        "sides": block_sides(windows),
         **_coverage(entry),
     }
+
+
+def block_sides(windows: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """Per-side totals of a two-sided strategy's windows (``side_check``),
+    None when no window carries per-side figures."""
+    from app.services.futures_backtest import side_check
+
+    return side_check(windows or [])
 
 
 def block_analysis(entry: dict[str, Any]) -> dict[str, Any] | None:
@@ -587,6 +598,10 @@ def batch_summary(entries: list[dict[str, Any]], *, settings: Any = None) -> dic
             "aggregate": aggregate,
             "gate": gate,
             "evidence": evidence,
+            # Per side over the finished development blocks so far (the
+            # gate's side_check covers them once all are finished).
+            "sides": block_sides([w for e in dev if e.get("status") in FINISHED
+                                  for w in block_windows(e) or []]),
             # CVaR, liquidity stress and regime performance of the
             # development blocks together; shown and used only once the
             # whole planned run finished (``analysis_ready``).

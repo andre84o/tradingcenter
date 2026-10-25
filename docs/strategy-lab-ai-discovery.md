@@ -93,7 +93,7 @@ the knowledge fingerprint, and the next nightly run picks them up.
 2. Interval since the last completed run (`STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS`, default 24).
 3. One run at a time, using an advisory lock and the running row. A running row older than 2 h is failed as interrupted.
 4. Proposals still waiting for the operator, at most `STRATEGY_LAB_MAX_OPEN_PROPOSALS` (default 6).
-5. Strategy Lab AI spend since UTC midnight below `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (default 0.50), counting booked cost, open reservations and unsettled calls ("AI cost cap" below). The global `AI_*` budget guard also applies to every call.
+5. Strategy Lab AI spend since UTC midnight below `STRATEGY_LAB_DAILY_COST_LIMIT_USD` (default 0.50; production 1.50, the owner's setting, confirmed 2026-10-25), counting booked cost, open reservations and unsettled calls ("AI cost cap" below). The global `AI_*` budget guard also applies to every call.
 
 **Universe.** The candidate symbols are `MARKET_DATA_SYMBOLS`, the research
 profile symbols and `STRATEGY_LAB_EXTRA_SYMBOLS`. The candidate timeframes
@@ -538,7 +538,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | `STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS` | 24 | Minimum time between completed runs (1 to 720) |
 | `STRATEGY_LAB_MAX_PROPOSALS_PER_RUN` | 2 | Proposals considered per run (1 to 5) |
 | `STRATEGY_LAB_MAX_AI_CALLS_PER_RUN` | 2 | Calls per run, including the one retry (1 to 3) |
-| `STRATEGY_LAB_DAILY_COST_LIMIT_USD` | 0.50 | Strategy Lab AI spend per UTC day |
+| `STRATEGY_LAB_DAILY_COST_LIMIT_USD` | 0.50 | Strategy Lab AI spend per UTC day; production `/etc/tradingcenter/.env` sets 1.50 (owner, confirmed 2026-10-25) |
 | `STRATEGY_LAB_MAX_OPEN_PROPOSALS` | 6 | No discovery while this many wait for a decision |
 | `STRATEGY_LAB_TIMEFRAMES` | `1,5,15,30,60,180,240,1440` | Candidate timeframes (minutes); 1m only on the bounded 1m profile and only where 1m candles exist |
 | `STRATEGY_LAB_EXTRA_SYMBOLS` | empty | Symbols beyond `MARKET_DATA_SYMBOLS` and the profile symbols |

@@ -275,3 +275,17 @@ def test_spot_paper_refuses_a_futures_long_genome():
         ok, reasons = paper_runtime_compatibility(genome=build()["genome"],
                                                   strategy_type="research_rule_spec_v1")
         assert not ok and "futures_risk_not_paper_supported" in reasons
+
+
+def test_the_hub_shows_trades_wins_and_net_per_side_per_block():
+    from app.services.research_validation_batches import block_metrics, block_sides
+
+    rows = [{**window("5", "-1"), "window": {"index": i}} for i in range(1, 3)]
+    rows[0]["strategy"]["by_side"]["LONG"]["wins"] = 2
+    entry = {"status": "completed", "block": 1, "symbols": ["BTC/USD"],
+             "result": {"windows": {"BTC/USD": rows}}}
+    sides = block_metrics(entry)["sides"]
+    assert sides["passed"] is False and sides["failing_sides"] == ["SHORT"]
+    assert sides["sides"]["LONG"] == {"trades": 4, "wins": 2, "net_pnl_usd": "10"}
+    assert sides["sides"]["SHORT"]["net_pnl_usd"] == "-2"
+    assert block_sides([{"strategy": {}}]) is None  # one-sided: no per-side row

@@ -703,7 +703,45 @@ export type BatchBlockMetrics = {
   window_count?: number | null;
   positive_windows?: number | null;
   tested_share?: number | null;
+  /** Two-sided strategies only: trades, wins and net PnL per side. */
+  sides?: SideCheck | null;
 };
+
+/** The backend's per-side totals (futures_backtest.side_check). */
+export type SideCheck = {
+  passed: boolean;
+  failing_sides: string[];
+  sides: Record<string, { trades: number; wins?: number; net_pnl_usd: string }>;
+};
+
+export type SideRow = {
+  side: string;
+  trades: number;
+  wins: number | null;
+  winRatePct: number | null;
+  netUsd: number;
+  positive: boolean;
+};
+
+/** LONG first, then SHORT; win rate only when wins were stored. */
+export function sideRows(check: SideCheck | null | undefined): SideRow[] {
+  if (!check) return [];
+  const order = (side: string) => (side === "LONG" ? 0 : side === "SHORT" ? 1 : 2);
+  return Object.entries(check.sides)
+    .sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b))
+    .map(([side, v]) => {
+      const netUsd = Number(v.net_pnl_usd);
+      const wins = typeof v.wins === "number" ? v.wins : null;
+      return {
+        side,
+        trades: v.trades,
+        wins,
+        winRatePct: wins !== null && v.trades > 0 ? (wins / v.trades) * 100 : null,
+        netUsd,
+        positive: netUsd >= 0,
+      };
+    });
+}
 
 export type BatchBlock = {
   block: number;
@@ -790,7 +828,9 @@ export type HubBatch = {
   development: {
     blocks: number[];
     aggregate: BatchAggregate;
-    gate: { available: boolean; eligible?: boolean; reason?: string; window_count?: number } | null;
+    gate: { available: boolean; eligible?: boolean; reason?: string; window_count?: number; side_check?: SideCheck | null } | null;
+    /** Per side over the finished development blocks so far (two-sided only). */
+    sides?: SideCheck | null;
     evidence: { classification: string; reasons: string[] };
     /** CVaR, liquidity stress and regime performance of the development
      *  blocks; null until the whole planned run finished (absent on older APIs). */

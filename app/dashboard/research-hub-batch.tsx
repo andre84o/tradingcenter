@@ -60,8 +60,10 @@ import {
   isShortBatch,
   isTwoSidedBatch,
   resettableBlocks,
+  sideRows,
   type BatchBlockMetrics,
   type HubBatch,
+  type SideCheck,
   type HubJob,
   type JobTone,
   type LineageCard,
@@ -235,6 +237,51 @@ function Figures({ m }: { m: BatchBlockMetrics | null }) {
       {f.windows !== null && <span>{fill(tr.batch.windows, { n: f.windows })}</span>}
       {f.testedShare !== null && <span>{fill(tr.batch.tested, { share: `${Math.round(f.testedShare * 100)}%` })}</span>}
     </span>
+  );
+}
+
+/** A two-sided strategy's result per side: trades, win rate, net, and
+ *  which side lost money (every side must be net positive). */
+function SideTable({ check, compact = false }: { check: SideCheck | null | undefined; compact?: boolean }) {
+  const t = useT();
+  const tr = t.researchHub.batch;
+  const rows = sideRows(check);
+  if (rows.length === 0) return null;
+  return (
+    <div data-testid="research-hub-sides" className={compact ? "mt-1" : "mt-2"}>
+      {!compact && <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{tr.sidesTitle}</p>}
+      <table className="mt-0.5 w-full text-xs tabular-nums text-slate-600">
+        {!compact && (
+          <thead>
+            <tr className="text-left text-slate-500">
+              <th className="py-0.5 pr-2 font-medium" />
+              <th className="py-0.5 pr-2 font-medium">{tr.sideTrades}</th>
+              <th className="py-0.5 pr-2 font-medium">{tr.sideWinRate}</th>
+              <th className="py-0.5 pr-2 font-medium">{tr.sideNet}</th>
+              <th className="py-0.5" />
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.side}>
+              <td className="py-0.5 pr-2 font-semibold text-slate-800">{r.side}</td>
+              <td className="py-0.5 pr-2">{compact ? fill(t.researchHub.card.trades, { n: r.trades }) : r.trades}</td>
+              <td className="py-0.5 pr-2">{r.winRatePct !== null ? `${Math.round(r.winRatePct)} %` : "—"}</td>
+              <td className="py-0.5 pr-2" style={{ color: signColor(r.netUsd) }}>{usd(r.netUsd, 2)}</td>
+              <td className="py-0.5 text-right" style={{ color: r.positive ? SAGE.POS : SAGE.NEG }} aria-hidden>
+                {r.trades > 0 ? (r.positive ? "✓" : "✗") : ""}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!compact && check && check.failing_sides.length > 0 && (
+        <p className="mt-1 text-xs font-medium" style={{ color: SAGE.NEG }}>
+          {fill(tr.sideFailing, { sides: check.failing_sides.join(", ") })}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -618,6 +665,7 @@ export function BatchDetail({
                 <span className="mt-1 block">
                   <Figures m={block.metrics} />
                 </span>
+                <SideTable check={block.metrics?.sides} compact />
               </li>
             ))}
           </ul>
@@ -635,6 +683,7 @@ export function BatchDetail({
           <p className="mt-1 text-xs text-slate-600">
             <Figures m={dev.aggregate} />
           </p>
+          <SideTable check={dev.gate?.side_check ?? dev.sides} />
           {dev.gate?.available && (
             <p className="mt-1 text-xs text-slate-500">{fill(tr.batch.gateNote, { n: dev.gate.window_count ?? 0 })}</p>
           )}
@@ -654,6 +703,7 @@ export function BatchDetail({
                 <p className="mt-1 text-xs text-slate-600">
                   <Figures m={b.holdout.metrics} />
                 </p>
+                <SideTable check={b.holdout.metrics?.sides} compact />
                 <p className="mt-1 text-xs" style={{ color: SAGE.AMBER }}>{tr.batch.holdoutNote}</p>
               </>
             ) : (

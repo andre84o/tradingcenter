@@ -794,8 +794,9 @@ def side_check(windows: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
             continue
         seen = True
         for name, item in by_side.items():
-            total = totals.setdefault(str(name), {"trades": 0, "net_pnl_usd": ZERO})
+            total = totals.setdefault(str(name), {"trades": 0, "wins": 0, "net_pnl_usd": ZERO})
             total["trades"] += int(item.get("trades") or 0)
+            total["wins"] += int(item.get("wins") or 0)
             total["net_pnl_usd"] += Decimal(str(item.get("net_pnl_usd") or 0))
     if not seen:
         return None
@@ -804,7 +805,8 @@ def side_check(windows: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
         "version": SIDE_CHECK_VERSION,
         "passed": not failing,
         "failing_sides": failing,
-        "sides": {name: {"trades": item["trades"], "net_pnl_usd": str(item["net_pnl_usd"])}
+        "sides": {name: {"trades": item["trades"], "wins": item["wins"],
+                         "net_pnl_usd": str(item["net_pnl_usd"])}
                   for name, item in sorted(totals.items())},
     }
 

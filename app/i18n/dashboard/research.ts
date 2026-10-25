@@ -360,6 +360,11 @@ export const research = {
       holdoutSkipped:
         "Holdout körs inte: samma strategikedja har redan tittat på holdout-perioden en gång.",
       holdoutRuns: "Holdout-exponering i linjen: {n} körning(ar)",
+      sidesTitle: "Per sida",
+      sideTrades: "Affärer",
+      sideWinRate: "Vinstandel",
+      sideNet: "Netto",
+      sideFailing: "{sides} gick minus. Varje sida måste gå med vinst för att strategin ska godkännas.",
       twoSidedBadge: "LONG + SHORT",
       twoSidedNote:
         "En strategi med LONG- och SHORT-regler, simulerad på Kraken-priser med OKX:s futures-kostnader. Positionen stängs alltid innan den andra sidan öppnas, tidigast på nästa stapel. Varje sida måste gå med vinst på egen hand för att strategin ska godkännas. Funding är inte modellerad, och jämförelserna är buy-and-hold och SMA-trend åt båda hållen. Resultatet är aldrig OKX-bevis.",
@@ -624,6 +629,11 @@ export const research = {
       holdoutSkipped:
         "The holdout does not run: the same strategy chain already looked at the holdout period once.",
       holdoutRuns: "Holdout exposure in this lineage: {n} run(s)",
+      sidesTitle: "Per side",
+      sideTrades: "Trades",
+      sideWinRate: "Win rate",
+      sideNet: "Net",
+      sideFailing: "{sides} lost money. Every side must be profitable for the strategy to pass.",
       twoSidedBadge: "LONG + SHORT",
       twoSidedNote:
         "One strategy with LONG and SHORT rules, simulated on Kraken prices with OKX futures costs. The position is always closed before the other side opens, at the earliest on the next candle. Each side must be profitable on its own for the strategy to pass. Funding is not modelled, and the benchmarks are buy-and-hold and the SMA trend both ways. The result is never OKX evidence.",

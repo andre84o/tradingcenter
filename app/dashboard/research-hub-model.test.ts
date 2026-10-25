@@ -657,3 +657,23 @@ test("the picker filters on direction, timeframe and status, and lists only pres
   assert.deepEqual(pickerChoices(pickerOptions), { timeframes: [60, 240], directions: ["long", "short", "both"] });
   assert.deepEqual(pickerChoices([{ value: "x", label: "x" }]), { timeframes: [], directions: ["long"] });
 });
+
+import { sideRows } from "./research-hub-model.ts";
+
+test("a two-sided result lists LONG then SHORT with win rate and which side lost", () => {
+  const rows = sideRows({
+    passed: false,
+    failing_sides: ["SHORT"],
+    sides: {
+      SHORT: { trades: 9, wins: 3, net_pnl_usd: "-8.10" },
+      LONG: { trades: 14, wins: 8, net_pnl_usd: "23.40" },
+    },
+  });
+  assert.deepEqual(rows.map((r) => [r.side, r.trades, Math.round(r.winRatePct ?? -1), r.netUsd, r.positive]), [
+    ["LONG", 14, 57, 23.4, true],
+    ["SHORT", 9, 33, -8.1, false],
+  ]);
+  // Results stored before wins were counted: no win rate, never a guess.
+  assert.equal(sideRows({ passed: true, failing_sides: [], sides: { LONG: { trades: 2, net_pnl_usd: "1" } } })[0].winRatePct, null);
+  assert.deepEqual(sideRows(null), []);
+});
