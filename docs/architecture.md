@@ -2639,7 +2639,8 @@ Handelshistorik) backed by `GET /v1/agents/{agent_id}/plan`
 - **Latest decisions.** The ten newest `agent_decisions` rows with action,
   score and the stored `rationale_summary`, and what Risk Guard did with each
   (the latest `risk_evaluations` row: "Genomförd (12.19 USD)" or "Nekad:
-  väntetid mellan affärer"; none for a HOLD). A strategy that keeps signalling
+  väntetid mellan affärer"; none for a HOLD, also not for its `strategy_hold`
+  row). A strategy that keeps signalling
   BUY while it holds a position shows a refused BUY each cycle, never a
   second trade (`decisionOutcome`).
 - **Trail wording.** An ATR trail without `activation_r` runs from the buy

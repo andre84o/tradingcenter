@@ -44,14 +44,17 @@ type OutcomeWords = {
 /**
  * What became of a decision: "Genomförd (12.19 USD)" or "Nekad: väntetid
  * mellan affärer". A signal is not a trade, so a BUY Risk Guard refused is
- * shown as refused. null when there is no Risk Guard outcome (a HOLD).
+ * shown as refused. null for a HOLD (no Risk Guard row, or its
+ * "strategy_hold" row).
  */
 export function decisionOutcome(
   d: Pick<PlanDecision, "risk">,
   words: OutcomeWords,
 ): { tone: "pos" | "warn"; text: string } | null {
   const risk = d.risk;
-  if (!risk) return null;
+  // Risk Guard stores "strategy_hold" for a HOLD: nothing was refused, the
+  // strategy did not want to trade, so no outcome is shown.
+  if (!risk || risk.reason === "strategy_hold") return null;
   if (risk.approved) {
     const usd = risk.notional_usd;
     return {

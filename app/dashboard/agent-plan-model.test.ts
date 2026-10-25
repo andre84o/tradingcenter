@@ -57,5 +57,6 @@ test("decisionOutcome: a refused signal is not a trade", () => {
   assert.deepEqual(decisionOutcome({ risk: { approved: false, reason: "some_new_code", notional_usd: 0 } }, ow),
     { tone: "warn", text: "Nekad: some new code" });
   assert.equal(decisionOutcome({ risk: null }, ow), null);
+  assert.equal(decisionOutcome({ risk: { approved: false, reason: "strategy_hold", notional_usd: 0 } }, ow), null);
   assert.equal(decisionOutcome({}, ow), null);
 });
