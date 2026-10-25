@@ -72,7 +72,7 @@ inte är märkta Z.
 | Fas C mergad till `main` | **VERIFIED** (GitHub) | PR #424, merge `0f0ec8b7` 2026-10-22 16:03Z; Backend tests run 39810627813 grön på merge-committen |
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
 | P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`; #453 kortare testfönster; #454 fönsterrader v2, `e7333766`)**; manuellt skript, ingen driftsatt tjänst | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn. Körd manuellt två gånger 2026-10-25 (v1 från `0ca951df`, v2 från `e7333766`, båda låsta men inte aktiverade) på `37cb374d`; grinden inte godkänd, se "Futures-validering (P8c2)" |
-| API | **Aktuellt: `4ed60348`** (PR #466, P10), bytt 2026-10-25 11:13:13Z via Deploy VPS `deploy-api` (körning #93), rollback `d4113848`; releasen stagad av deploy-flödet och därefter låst med `tc-release-lock` (deploy-api låser inte). Föregående: `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
+| API | **Aktuellt: `5a8598bc`** (PR #468, futures-valideringsresultat), bytt 2026-10-25 12:48:15Z via Deploy VPS `deploy-api` (körning #96), rollback `4ed60348`; releasen låst med `tc-release-lock` efteråt; `/health` 200, 0 Traceback/`ValueError`. Workers står avsiktligt kvar på `4ed60348` (ingen worker-kod ändrad). Föregående: `4ed60348` (PR #466, P10, 11:13:13Z, körning #93),  `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
 | Workers och watchdog | **Aktuellt: alla tolv aktiva workers och `worker-watchdog` på `4ed60348`** (P10; workers från 2026-10-25 ca 11:14Z, colony 11:16:12Z direkt efter en cykel, watchdog 11:22:23Z), workers via `worker_release_switch.py` (`WORKER_RELEASE_VERIFIED … from=c5e6802f…`, alla `plan` READY, `NRestarts=0`), watchdog för hand (2b, backup `.bak-c5e6802f…`); releasen låst. Föregående: `c5e6802f` (2026-10-24 23:43) | Rapporterat av VPS-sessionen: cwd = drop-in, inga Traceback/`ValueError`, colony-cykeln ren (`agents=3`), research/research-runner bytta utan aktiva leases, watchdog `Result=success`. Inte bekräftat med `inventory` efter bytet; före bytet **VERIFIED** (inventory #90) på `c5e6802f`. knowledge-daily/-weekly är ofästa (avvikelse 4, öppen). |
 | Futures-workern (`tradingcenter-futures-paper`) | **Installerad 2026-10-25, inte aktiverad, inte startad**: `setup-futures-paper-worker.sh 4ed60348…` (från den låsta releasen) gav `FUTURES_WORKER_INSTALLED … (not enabled, not started)`; `LoadState=loaded`, `UnitFileState=disabled`, `ActiveState=inactive`, drop-in fäst på `4ed60348`. Root-kopian `/usr/local/sbin/tradingcenter-worker-switch` ominstallerad (identisk med `deploy/worker_release_switch.py`); dess `plan` för enheten är BLOCKED ("no running MainPID"), väntat för en enhet som inte körs | Rapporterat av VPS-sessionen; flaggorna `PAPER_FUTURES_WORKER_ENABLED` och `PAPER_FUTURES_EXECUTION_ENABLED` osatta |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `4ed60348`** (2026-10-25, när alla tre var inaktiva; `setup-research-orchestrator.sh` exit 0, path och timers aktiva). Föregående: `445395f7` (00:12:51) | Rapporterat av VPS-sessionen |
@@ -82,9 +82,9 @@ inte är märkta Z.
 | Migration 109 | **Körd 2026-10-24 16:18:11 CEST = 14:18:11Z** (samma sätt, direkt efter 108) | `fx_observations`, börskolumnerna på `agent_decisions` och `risk_evaluations`, `execution_orders.risk_evaluation_id`, `market_snapshots.source/received_at`, `realtime_market_observations.received_at` finns. Beslut sedan 16:24 har `venue=kraken`, `market_type=SPOT` |
 | Migration 110 | **Körd 2026-10-24 19:21:10 CEST = 17:21:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `paper_positions.stop_loss_price_native`/`take_profit_price_native`, `execution_fills.futures_market_snapshot_id` med FK, origin `protective_exit` i CHECK:arna på order och fills. Före körningen bröt 0 befintliga order/fills de nya CHECK:arna |
 | Migration 111 | **Körd 2026-10-24 21:48:10 CEST = 19:48:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `venue_historical_candles` och `venue_funding_history` med index finns. Historiskt (2026-10-24): 0 rader. Aktuellt (2026-10-25): importerad efter ägarens godkännande (BTC och ETH X-Perps trade 60m/240m och mark 60m från 2026-04-01, funding från 2026-07-20 08:00Z, 290 poster vardera; inga luckor) |
-| Migration 113 | **Inte körd** (i repot, "Futures-valideringsresultat") | Ny tabell `futures_research_validations`; körs med `--apply-explicit … --acknowledge-legacy-ledger` efter ägarens godkännande |
+| Migration 113 | **Körd 2026-10-25 12:47:18Z** (ägarens godkännande) via Deploy VPS `migrate` (körning #95, `MIGRATE_OK 5a8598bc… 113_futures_research_validations.sql`; `--apply-explicit … --acknowledge-legacy-ledger`) | Tabellen `futures_research_validations` med index finns; ledgern 35 rader. Rapporterat av deploy-körningen och VPS-sessionen, inte bekräftat med `inventory` än |
 | Migration 112 | **Körd 2026-10-24 22:51:10 CEST = 20:51:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `strategy_versions.venue` / `market_type` finns, båda befintliga rader NULL (ingen backfill), standard `kraken` / `SPOT`, CHECK, `strategy_version_market`, `enforce_champion_market_identity` och triggern `champion_history_market_identity` finns. Före: `champion_history` 1 rad (`seeded`) |
-| Ledgerns senaste rad | **112** (**VERIFIED**, inventory #90) | 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; ingen migration 113 finns |
+| Ledgerns senaste rad | **113** sedan 2026-10-25 12:47Z (35 rader; rapporterat av `migrate`-körningen #95). Vid inventory #90: **112** (**VERIFIED**) | Vid inventory #90: 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; ingen migration 113 finns |
 | Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** 2026-10-24 23:24Z (inventory #90); tidigare 2026-10-22 | LIVE av; `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` osatta (Kraken, ingen OKX-omställning); alla `OKX_FUTURES_*` osatta och `PAPER_FUTURES_EXECUTION_ENABLED` inte satt; `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (ägarens godkännande; historiskt osatta 2026-10-22); `PAPER_FUTURES_SLIPPAGE_BPS` osatt (standard 5); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` osatt. Fullständig lista i "Verifierad driftbild 2026-10-24 23:24Z" |
 | Futures/SHORT-behörigheter | Inga (**VERIFIED**, inventory #90) | 0 rader i `agent_trading_permissions`; summa `reserved_margin_usd` 0 |
 | Öppna positioner och ofärdiga ordrar | **VERIFIED** 0 / 0 (inventory #90, 2026-10-24 23:24Z) | `open_positions.total=0`, `unsettled_orders.total=0` |
@@ -1232,7 +1232,7 @@ gränser, PostgreSQL-läsarna).
 
 ### Futures-valideringsresultat (ägarens beslut 2026-10-25, delsteg A)
 
-Status: IMPLEMENTED i repot (migration 113, inte körd på VPS:en); en del av
+Status: mergad (PR #468, `5a8598bc`) och driftsatt 2026-10-25 (migration 113 körd, API på `5a8598bc`); en del av
 arbetet "Futures-resultat och SHORT-strategier" som ägaren godkände
 2026-10-25 (delsteg A; sedan knowledge-rättningen, B1, B2 och B3). Inget
 P-nummer.
@@ -1267,13 +1267,16 @@ P-nummer.
   över filer som nämner tabellen och repositoryt explicit och kontrollerar
   att futures-koden aldrig skriver `research_experiments`.
 
-Driftsättning: migration 113 med `--apply-explicit
-113_futures_research_validations.sql --acknowledge-legacy-ledger` (ägarens
-godkännande) före koden; API:t (fältet) och skriptet följer releasen.
-Barbro Lundgrens v2-resultat
+Driftsättning 2026-10-25 (ägarens godkännande): migration 113 via Deploy
+VPS `migrate` (körning #95, 12:47:18Z), därefter API:t på `5a8598bc`
+(`deploy-api`, körning #96). Barbro Lundgrens v2-resultat
 (`/var/lib/tradingcenter/research-futures/37cb374d-btc-long-20261025-v2.json`)
-kan sedan läsas in med `--import-json … --apply` (en databasskrivning,
-ägarens beslut).
+lästes in från den låsta releasen med `--import-json … --apply` (ägarens
+godkännande): `created: true`, en andra körning `created: false`. Tabellen
+har en rad: `37cb374d…`, BTC/USD:XPERP, long, hävstång 1, 4 fönster, 73
+affärer, medel −3,48 %, profit factor 0,33, grinden inte godkänd, `source =
+json_import`. v1-filen (`37cb374d-btc-long-20261025.json`, med null-profit
+factor-felet) lästes avsiktligt inte in.
 
 ### Futures-workerns tjänst (P10)
 
@@ -1411,7 +1414,7 @@ releasen (Test-Robot-enheterna ibland senare, när de var inaktiva; colony och
 realtime-execution direkt efter en cykel, rapporterat för P7 och P8a);
 watchdog flyttades för hand vid de tidigare bytena och till `c5e6802f` med
 `worker_release_switch.py`. Aktuella releaser:
-API, alla workers, watchdog och Test-Robot på `4ed60348` (avsnitt 1).
+API på `5a8598bc`; workers, watchdog och Test-Robot på `4ed60348` (avsnitt 1).
 
 ## 9. Acceptanskriterier
 
