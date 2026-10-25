@@ -2681,7 +2681,44 @@ async def research_strategies(
             strategies=ordered[offset:offset + limit],
         )
     await _add_strategy_deletions(page["strategies"], queue_payload)
+    await _add_futures_validations(page["strategies"])
     return page
+
+
+async def _add_futures_validations(strategies: list[dict]) -> None:
+    """OKX FUTURES research validations (migration 113) per candidate,
+    newest first, labelled ``market = okx:FUTURES``. Research evidence only:
+    they never change a strategy's status, origin or Challenger path. When
+    the table cannot be read the field is ``None`` (unknown), never ``[]``."""
+    ids = [s["candidate_id"] for s in strategies if s.get("candidate_id")]
+    settings = get_settings()
+    grouped: dict | None = {}
+    if ids:
+        if not settings.database_url:
+            grouped = None
+        else:
+            from app.services.postgres_repositories import (
+                PostgresFuturesResearchRepository,
+            )
+
+            try:
+                grouped = await PostgresFuturesResearchRepository(
+                    database_url=settings.database_url
+                ).list_for_candidates(ids)
+            except Exception:
+                grouped = None
+    for strategy in strategies:
+        candidate_id = strategy.get("candidate_id")
+        if not candidate_id:
+            strategy["futures_validations"] = []
+        elif grouped is None:
+            strategy["futures_validations"] = None
+        else:
+            strategy["futures_validations"] = [
+                {**row, "market": "okx:FUTURES",
+                 "research_only": True}
+                for row in grouped.get(str(candidate_id), [])
+            ]
 
 
 @protected_api.post("/research/strategies/{candidate_id}/archive")

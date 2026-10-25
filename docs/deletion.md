@@ -150,7 +150,9 @@ generation's first block.
 A library `id` is the candidate id; the delete removes that candidate and
 all its `research_experiments` (cascading windows, Research Hub cards and
 explanations; the candidate cascades checkpoints, feature gaps, diagnoses,
-counterfactuals, entry backfills and rankings, capability gap events).
+counterfactuals, entry backfills and rankings, capability gap events and,
+since migration 113, its stored OKX FUTURES research validations,
+`futures_research_validations`).
 Rules: the shared candidate rules. A `lineage:<lineage>` item (experiments
 without a candidate: baselines) is never deletable here
 (`has_dependent_tests`). Strategy Lab AI-built candidates are therefore not

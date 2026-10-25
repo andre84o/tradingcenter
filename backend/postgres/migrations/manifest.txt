@@ -104,3 +104,4 @@
 110_futures_protective_exits.sql
 111_okx_history.sql
 112_strategy_venue_identity.sql
+113_futures_research_validations.sql

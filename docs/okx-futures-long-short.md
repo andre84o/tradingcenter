@@ -25,7 +25,7 @@ reported by the read-only inventory run 40142603807 (#90, 2026-10-24
 19:48:10Z, 112 20:51:10Z (earlier records quoted the same times in VPS local
 time, CEST = UTC+2, e.g. 110 at 19:21). The ledger has 34 rows, all
 `applied`, checksums equal to the files at the app head, latest 112. There
-is no migration 113.
+is no migration 113 on the VPS yet; `113_futures_research_validations.sql` (stored futures research validations, `docs/multi-venue-inventory.md`, "Futures-valideringsresultat") is in the repository and not applied.
 
 Deployment: since 2026-10-25 (P10) the API, the workers, the watchdog and
 the Test-Robot units run `4ed60348`. All contain the phase C code: its

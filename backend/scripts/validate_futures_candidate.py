@@ -6,9 +6,13 @@ from the public OKX API and stored in the result.
 
 Dry-run by default: it checks the candidate, the contract, the fee and the
 stored history and prints the plan; nothing runs and nothing is written.
-``--apply`` runs the walk-forward, checkpoints completed windows and prints
-the result. A period longer than 90 days needs ``--long-range-approved``,
-the owner's decision per run. ``--test-days`` (only shorter than the
+``--apply`` runs the walk-forward, checkpoints completed windows, stores the
+result in ``futures_research_validations`` (migration 113; never in
+``research_experiments``, which Kraken SPOT readers use) and prints it.
+``--import-json FILE`` stores an earlier printed report's result instead
+(dry-run without ``--apply``); it needs no candidate, symbol or period. A
+period longer than 90 days needs ``--long-range-approved``, the owner's
+decision per run. ``--test-days`` (only shorter than the
 research setting) and ``--anchor`` change the walk-forward windows for this
 run; purge, embargo and the challenger gate stay the research settings.
 Nothing writes a candidate, Challenger or
@@ -34,6 +38,7 @@ from app.services.futures_research_validation import (
     FuturesValidationRefused,
     contract_snapshot,
     futures_strategy_plan,
+    futures_validation_record,
     futures_walk_forward_settings,
     futures_windows,
     load_futures_history,
@@ -82,6 +87,7 @@ async def run(
     history_repository: Any,
     client: Any,
     checkpoint_repository: Any | None = None,
+    record_repository: Any | None = None,
 ) -> dict[str, Any]:
     start, end, leverage = check_request(args)
     symbol = args.symbol.strip().upper()
@@ -142,15 +148,57 @@ async def run(
     except FuturesValidationRefused as exc:
         report["refused"] = exc.reason_code
         report["detail"] = str(exc)
+        return report
+    if record_repository is not None:
+        report["record"] = await record_repository.record_validation(
+            futures_validation_record(report["result"], source="validation_run")
+        )
+    return report
+
+
+async def import_json(
+    args: argparse.Namespace, *, research_repository: Any, record_repository: Any | None
+) -> dict[str, Any]:
+    """Store the ``result`` of an earlier printed report (dry-run without
+    ``--apply``). The candidate must still exist."""
+    with open(args.import_json, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    result = payload.get("result") if isinstance(payload, dict) else None
+    if not isinstance(result, dict):
+        raise SystemExit("--import-json: the file has no 'result' (was it run with --apply?)")
+    try:
+        row = futures_validation_record(
+            result, source="json_import", source_file=args.import_json
+        )
+    except FuturesValidationRefused as exc:
+        return {"import_json": args.import_json, "refused": exc.reason_code, "detail": str(exc)}
+    candidate = await research_repository.get_strategy_candidate(
+        candidate_id=UUID(row["candidate_id"])
+    )
+    if candidate is None:
+        raise SystemExit("candidate not found")
+    report = {
+        "import_json": args.import_json, "apply": bool(args.apply),
+        "candidate_id": row["candidate_id"], "symbol": row["symbol"],
+        "direction": row["direction"], "gate_eligible": row["gate_eligible"],
+        "validation_version": row["validation_version"],
+        "checkpoint_fingerprint": row["checkpoint_fingerprint"],
+    }
+    if args.apply and record_repository is not None:
+        report["record"] = await record_repository.record_validation(row)
     return report
 
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    result.add_argument("--candidate-id", required=True)
-    result.add_argument("--symbol", required=True)
-    result.add_argument("--start", required=True, help="UTC date or datetime")
-    result.add_argument("--end", required=True, help="UTC date or datetime (exclusive)")
+    result.add_argument("--candidate-id")
+    result.add_argument("--symbol")
+    result.add_argument("--start", help="UTC date or datetime")
+    result.add_argument("--end", help="UTC date or datetime (exclusive)")
+    result.add_argument(
+        "--import-json", default=None,
+        help="store the result of an earlier printed report (dry-run without --apply)",
+    )
     result.add_argument("--leverage", default="1", help="1..3, default 1")
     result.add_argument(
         "--test-days", type=int, default=None,
@@ -164,7 +212,10 @@ def parser() -> argparse.ArgumentParser:
         "--capital", default="100",
         help="capital per test window in the price currency (default 100, as Kraken research)",
     )
-    result.add_argument("--apply", action="store_true", help="run and checkpoint (default: dry-run)")
+    result.add_argument(
+        "--apply", action="store_true",
+        help="run, checkpoint and store the result (default: dry-run)",
+    )
     result.add_argument(
         "--long-range-approved", action="store_true",
         help=f"allow more than {MAX_DAYS_WITHOUT_APPROVAL} days (owner's decision)",
@@ -174,18 +225,33 @@ def parser() -> argparse.ArgumentParser:
 
 async def main() -> None:
     args = parser().parse_args()
+    if not args.import_json and not all(
+        (args.candidate_id, args.symbol, args.start, args.end)
+    ):
+        raise SystemExit("--candidate-id, --symbol, --start and --end are required")
     settings = get_settings()
     if settings.database_backend != "postgres":
         raise SystemExit("futures validation requires DATABASE_BACKEND=postgres")
-    from app.services.postgres_repositories import PostgresVenueHistoryRepository
+    from app.services.postgres_repositories import (
+        PostgresFuturesResearchRepository,
+        PostgresVenueHistoryRepository,
+    )
     from app.services.research_repository import PostgresResearchRepository
 
     research = PostgresResearchRepository(database_url=settings.database_url)
+    records = PostgresFuturesResearchRepository(database_url=settings.database_url)
+    if args.import_json:
+        report = await import_json(
+            args, research_repository=research, record_repository=records
+        )
+        print(json.dumps(report, sort_keys=True, default=str))
+        return
     report = await run(
         args,
         settings=settings,
         research_repository=research,
         checkpoint_repository=research,
+        record_repository=records,
         history_repository=PostgresVenueHistoryRepository(database_url=settings.database_url),
         client=OKXFuturesPublicClient(
             base_url=settings.okx_api_url, user_agent=settings.okx_http_user_agent,

@@ -546,6 +546,90 @@ class PostgresFuturesMarketRepository(_PostgresBase):
         return int(row_id["id"])
 
 
+class PostgresFuturesResearchRepository(_PostgresBase):
+    """Futures research validations (migration 113): one row per stored
+    ``validate_futures_candidate.py`` result.
+
+    Kept apart from ``research_experiments`` so no Kraken SPOT reader
+    (Challenger gate, calibration, learning, Knowledge Bank, discovery) ever
+    sees a futures result. Written only by the validation script, read only
+    by Strategy Lab (``tests/test_futures_research_records.py``).
+    """
+
+    async def record_validation(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Store one result; the same candidate, fingerprint and version is
+        one row, so a re-run returns the stored row (``created`` false)."""
+        columns = tuple(row)
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        f"insert into public.futures_research_validations "
+                        f"({', '.join(columns)}) "
+                        f"values ({', '.join(['%s'] * len(columns))}) "
+                        "on conflict (candidate_id, checkpoint_fingerprint, "
+                        "validation_version) do nothing returning id",
+                        tuple(
+                            Jsonb(_json_safe(row[name])) if name == "result" else row[name]
+                            for name in columns
+                        ),
+                    )
+                    inserted = await cur.fetchone()
+                    if inserted is not None:
+                        return {"id": str(inserted["id"]), "created": True}
+                    await cur.execute(
+                        "select id from public.futures_research_validations "
+                        "where candidate_id = %s and checkpoint_fingerprint = %s "
+                        "and validation_version = %s",
+                        (row["candidate_id"], row["checkpoint_fingerprint"],
+                         row["validation_version"]),
+                    )
+                    existing = await cur.fetchone()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Postgres futures research validation insert failed: {exc}"
+            ) from exc
+        return {"id": str(existing["id"]), "created": False}
+
+    async def list_for_candidates(
+        self, candidate_ids: list[str], *, limit_per_candidate: int = 10
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Newest validations per candidate, without the full result."""
+        if not candidate_ids:
+            return {}
+        rows = await self._fetchall(
+            """
+            select * from (
+              select id, candidate_id, venue, market_type, symbol, direction,
+                     leverage, initial_capital, accounting_currency,
+                     period_start, period_end, test_days, walk_forward_anchor,
+                     window_count, trade_count, mean_return_pct, profit_factor,
+                     gate_eligible, validation_version, engine_version, source,
+                     recorded_at,
+                     result #> '{walk_forward,buy_and_hold,mean_return_pct}'
+                       as buy_and_hold_mean_return_pct,
+                     result #> '{walk_forward,sma_trend,mean_return_pct}'
+                       as sma_trend_mean_return_pct,
+                     result #> '{walk_forward,strategy,total_execution_cost_usd}'
+                       as total_execution_cost,
+                     row_number() over (
+                       partition by candidate_id order by recorded_at desc, id
+                     ) as position
+              from public.futures_research_validations
+              where candidate_id = any(%s::uuid[])
+            ) ranked
+            where position <= %s
+            order by candidate_id, recorded_at desc, id
+            """,
+            (list(candidate_ids), limit_per_candidate),
+        )
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            row.pop("position", None)
+            grouped.setdefault(str(row["candidate_id"]), []).append(row)
+        return grouped
+
+
 class PostgresVenueHistoryRepository(_PostgresBase):
     """OKX research history (P7, migration 111): candles and funding.
 
