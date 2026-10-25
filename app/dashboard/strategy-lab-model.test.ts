@@ -26,6 +26,7 @@ import {
   strategyCopyText,
   paperOnlyBlockers,
   challengerReasonText,
+  qualifyingSymbolsText,
 } from "./strategy-lab-model.ts";
 import { hubHash, parseHubHash } from "./research-hub-model.ts";
 
@@ -239,4 +240,16 @@ test("paperOnlyBlockers: only PAPER stops full validation", () => {
 test("strategiesPath: the passed view asks the API for it", () => {
   assert.ok(strategiesPath(0, false, 20, false, false, true).includes("passed=true"));
   assert.ok(!strategiesPath(0, false, 20).includes("passed"));
+});
+
+test("qualifyingSymbolsText reads the preview's symbol → Sharpe object", () => {
+  // GET …/challenger-preview returns an object, not a list; .join on it took
+  // the whole page down (2026-10-25).
+  assert.equal(
+    qualifyingSymbolsText({ "BTC/USD": "0.6634731747691467", "ETH/USD": "0.5862336534142548" }),
+    "BTC/USD (0.66), ETH/USD (0.59)",
+  );
+  assert.equal(qualifyingSymbolsText({}), "—");
+  assert.equal(qualifyingSymbolsText(null), "—");
+  assert.equal(qualifyingSymbolsText({ "BTC/USD": "n/a" }), "BTC/USD");
 });

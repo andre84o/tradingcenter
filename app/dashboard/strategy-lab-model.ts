@@ -296,11 +296,24 @@ export type LabPromotion = {
 export type ChallengerPreview = {
   allowed: boolean;
   refusals: string[];
-  qualifying_symbols: string[];
+  /** Symbol → development window Sharpe as a decimal string
+   *  (`operator_manual_challenger.qualifying_symbols`), not a list. */
+  qualifying_symbols: Record<string, string>;
   validation_context: { holdout_independent?: boolean; holdout_note?: string } | null;
   evidence_fingerprint: string;
   can_promote: boolean;
 };
+
+/** "BTC/USD (0.66), ETH/USD (0.59)" for the promotion preview; "—" when no
+ *  symbol qualifies. Unreadable Sharpe values show the symbol alone. */
+export function qualifyingSymbolsText(symbols: ChallengerPreview["qualifying_symbols"] | null | undefined): string {
+  if (!symbols || typeof symbols !== "object") return "—";
+  const parts = Object.entries(symbols).map(([symbol, sharpe]) => {
+    const v = Number(sharpe);
+    return sharpe !== null && sharpe !== "" && Number.isFinite(v) ? `${symbol} (${v.toFixed(2)})` : symbol;
+  });
+  return parts.join(", ") || "—";
+}
 
 const strategyPath = (candidateId: string) => `/v1/research/strategies/${encodeURIComponent(candidateId)}`;
 export const fullValidationPath = (candidateId: string) => `${strategyPath(candidateId)}/full-validation`;

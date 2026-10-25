@@ -41,6 +41,7 @@ import {
   fullValidationPath,
   promoteChallengerPath,
   type ChallengerPreview,
+  qualifyingSymbolsText,
   hubLink,
   hubOutcomes,
   hubOutcomeTone,
@@ -1438,7 +1439,7 @@ function ChallengerPath({
           {preview && (
             <>
               {preview.allowed ? (
-                <p>{fill(cp.allowed, { symbols: preview.qualifying_symbols.join(", ") || "—" })}</p>
+                <p>{fill(cp.allowed, { symbols: qualifyingSymbolsText(preview.qualifying_symbols) })}</p>
               ) : (
                 <div className="text-xs">
                   <p>{cp.refused}</p>

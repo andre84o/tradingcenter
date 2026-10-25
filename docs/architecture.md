@@ -2736,7 +2736,9 @@ promotion or Challenger decision is derived from it.
 3. A `validated` candidate shows **"Förhandsgranska befordran"**
    (`GET …/challenger-preview`: `operator_manual_challenger.plan`, the
    validation context and an evidence fingerprint over status, `updated_at`
-   and `validation_summary`) and, for `CHALLENGER_APPROVER_EMAILS` only
+   and `validation_summary`; `qualifying_symbols` is an object, symbol →
+   window Sharpe as a decimal string, shown as "BTC/USD (0.66), …" by
+   `qualifyingSymbolsText`) and, for `CHALLENGER_APPROVER_EMAILS` only
    (decision: only the owner; empty = nobody), **"Befordra till
    Challenger"** (`POST …/promote-challenger` with a motivation of at least 10
    characters and the preview's fingerprint; 409 when the candidate changed
