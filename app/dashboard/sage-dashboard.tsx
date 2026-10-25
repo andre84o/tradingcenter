@@ -527,6 +527,7 @@ export function SageDashboard({
               apiUrl={apiUrl}
               agents={agents}
               capabilities={monitoring?.genome_capability_statuses ?? []}
+              positions={positions}
               maxH={H.colony}
             />
 

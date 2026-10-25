@@ -73,6 +73,7 @@ import { DeleteControl } from "./delete-control";
 import { InfoPopover } from "./info-popover";
 import { useDialog } from "./dialog";
 import { CopyName } from "./copy-name";
+import { openSymbolsByAgent } from "./colony-positions";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
 import {
   agentPlanPath,
@@ -3806,15 +3807,19 @@ export function ColonyTile({
   apiUrl,
   agents,
   capabilities,
+  positions = [],
   maxH,
 }: {
   apiUrl: string;
   agents: ColonyAgent[];
   capabilities: ColonyCapability[];
+  /** The colony's open PAPER positions (overview); each card shows its agent's. */
+  positions?: { agent_id: string; symbol: string }[];
   maxH?: number;
 }) {
   const t = useT();
   const tt = t.colony.tile;
+  const openBy = openSymbolsByAgent(positions);
   const te = t.colony.enums;
   const dateLocale = useDateLocale();
   const [open, toggleOpen] = usePersistentOpen("colony-open");
@@ -4037,6 +4042,12 @@ export function ColonyTile({
                         ) : (
                           <span className="font-normal text-slate-400">{tt.noneYet}</span>
                         )}
+                        {/* Whether that trade left a position open now. */}
+                        <span className="mt-0.5 block text-[11px] font-normal" style={{ color: (openBy.get(a.id) ?? []).length ? POS : "#64748b" }}>
+                          {(openBy.get(a.id) ?? []).length
+                            ? fill(tt.openNow, { n: (openBy.get(a.id) ?? []).length })
+                            : tt.noOpenPosition}
+                        </span>
                       </dd>
                     </div>
                   </dl>

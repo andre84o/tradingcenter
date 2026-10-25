@@ -9,7 +9,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "cross-env TAURI_BUILD=1 tauri build",
     "tauri:prepare": "node scripts/prepare-tauri.mjs",
-    "test": "node --test app/dashboard/research-hub-model.test.ts app/dashboard/strategy-lab-model.test.ts app/dashboard/strategy-lab-proposals-model.test.ts app/dashboard/capability-center-model.test.ts app/dashboard/advisor-issues-model.test.ts app/dashboard/delete-model.test.ts app/dashboard/research-robustness-model.test.ts app/dashboard/research-analysis-model.test.ts app/dashboard/agent-plan-model.test.ts"
+    "test": "node --test app/dashboard/research-hub-model.test.ts app/dashboard/strategy-lab-model.test.ts app/dashboard/strategy-lab-proposals-model.test.ts app/dashboard/capability-center-model.test.ts app/dashboard/advisor-issues-model.test.ts app/dashboard/delete-model.test.ts app/dashboard/research-robustness-model.test.ts app/dashboard/research-analysis-model.test.ts app/dashboard/agent-plan-model.test.ts app/dashboard/colony-positions.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

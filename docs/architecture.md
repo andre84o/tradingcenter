@@ -2668,6 +2668,10 @@ Handelshistorik) backed by `GET /v1/agents/{agent_id}/plan`
   genomes the score against the entry threshold, the Quant/News/Macro values
   and every filter or veto that blocked. Read from what the decision stored,
   never recomputed.
+- **Open position on the colony card.** Under "Senaste affär" each agent
+  card says how many positions are open now ("Öppen: 1" or "Ingen öppen
+  position"), from the overview's open `positions`
+  (`app/dashboard/colony-positions.ts`).
 - **Words.** The dashboard words every code in Swedish and English
   (`t.colony.agent.plan`, `app/dashboard/agent-plan-model.ts`).
 - Nothing here changes an agent, a genome, Risk Guard or PAPER. Tests:
