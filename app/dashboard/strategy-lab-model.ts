@@ -296,7 +296,9 @@ export type LabPromotion = {
 export type ChallengerPreview = {
   allowed: boolean;
   refusals: string[];
-  qualifying_symbols: string[];
+  /** {symbol: window Sharpe} (operator_manual_challenger.qualifying_symbols);
+   *  a list on older APIs. Read it through qualifyingSymbolsText. */
+  qualifying_symbols: Record<string, string> | string[] | null;
   validation_context: { holdout_independent?: boolean; holdout_note?: string } | null;
   evidence_fingerprint: string;
   can_promote: boolean;
@@ -313,6 +315,22 @@ export const promoteChallengerPath = (candidateId: string) => `${strategyPath(ca
  * passed), a full validation queued or running, offered, or not offered.
  */
 export type ChallengerStep = "challenger" | "promote" | "queued" | "offered" | "refused" | "none";
+
+/**
+ * "BTC/USD (0.66), ETH/USD (0.59)" from the preview's qualifying symbols.
+ * The API sends {symbol: sharpe}; calling .join on that object crashed the
+ * whole dashboard ("This page couldn't load") when the preview arrived.
+ */
+export function qualifyingSymbolsText(q: ChallengerPreview["qualifying_symbols"]): string {
+  if (!q) return "";
+  if (Array.isArray(q)) return q.join(", ");
+  return Object.entries(q)
+    .map(([symbol, sharpe]) => {
+      const n = Number(sharpe);
+      return Number.isFinite(n) ? `${symbol} (${n.toFixed(2)})` : symbol;
+    })
+    .join(", ");
+}
 
 export function challengerStep(
   s: Pick<LabStrategy, "challenger" | "candidate_status" | "promotion" | "validation">,
