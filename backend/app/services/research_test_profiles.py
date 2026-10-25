@@ -59,6 +59,7 @@ RESEARCH_WINDOW_CAPITAL_USD = Decimal("100")
 RUNNER_SCRIPTS: tuple[tuple[str, str], ...] = (
     ("run_breakout_trend_candidates.py", "breakout-trend-candidates"),
     ("run_breakout_trend_v2_candidates.py", "breakout-trend-v2-candidates"),
+    ("run_trend_1h_candidates.py", "trend-1h-candidates"),
     ("run_trend_following_candidates.py", "trend-following-candidates"),
     ("run_mean_reversion_candidates.py", "mean-reversion-candidates"),
     ("run_liquidity_sweep_candidates.py", "liquidity-sweep-candidates"),
@@ -324,6 +325,18 @@ PROFILES: dict[str, dict[str, Any]] = {
         "timeframe_minutes": 60,
         "intelligence_poll_seconds": 3600,
         "symbols": ("BTC/USD", "ETH/USD", "XRP/USD", "DOGE/USD"),
+    },
+    # Owner's specification 2026-10-25, replacing breakout-trend-v2 (1h):
+    # 1h EMA20/50 + ADX/DI + RSI + volume in a 4h EMA200 uptrend, structure
+    # stop capped at 2.2 ATR, ATR trail from +1R (run_trend_1h_candidates.py).
+    "trend-following-1h": {
+        "label": "Trend following 1h (EMA20/50, ADX/DI, 4h EMA200, strukturstopp)",
+        "added_at": "2026-10-25T22:30:00+00:00",
+        "strategy_family": "trend-following-1h",
+        "spec_version": "v1",
+        "timeframe_minutes": 60,
+        "intelligence_poll_seconds": 3600,
+        "symbols": ("BTC/USD", "ETH/USD"),
     },
     "trend-following": {
         "label": "Trend following v3 (1d)",

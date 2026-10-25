@@ -796,9 +796,24 @@ is validated before anything runs and a malformed entry fails closed.
 **Runner resolution.** `strategy_family` + `spec_version` must be built by
 exactly one allow-listed step 5b runner (`run_breakout_trend_candidates.py`,
 `run_breakout_trend_v2_candidates.py`, `run_trend_following_candidates.py`,
-`run_mean_reversion_candidates.py`, `run_liquidity_sweep_candidates.py`);
+`run_mean_reversion_candidates.py`, `run_liquidity_sweep_candidates.py`,
+and the later ones in `research_test_profiles.RUNNER_SCRIPTS`);
 the matching candidate gives the label, id and genome. Unknown or ambiguous
 fails closed.
+
+**Trend following 1h** (`run_trend_1h_candidates.py`, profile
+`trend-following-1h`, family `trend-following-1h`, spec `v1`; owner's
+specification 2026-10-25, replacing Breakout Trend v2 1h). One frozen long
+candidate on BTC/USD and ETH/USD. Entry on closed candles: 1h close > EMA20
+and EMA20 > EMA50, ADX(14) > 18 and +DI > -DI, RSI(14) 45–75,
+`volume_ratio_20 >= 1.1`, and 4h close above EMA200 with the warm-up
+complete. Stop `structure-20-atr-research-v1` on `low_20` (the 20-candle
+1h low, Quant's `support_20`) minus 0.3 ATR, capped at 2.2 ATR, refused
+under 1.0 ATR. Exit: 3 × ATR(14) 1h trail from +1R, no target, no partial,
+at most 7 days; 0.9 % risk per trade. The comparisons are snapshot
+`derived_expression` adapters (no history mode); the structure stop is
+research-only today, so the strategy is "Behöver i PAPER" until PAPER
+learns it. Tests: `backend/tests/test_trend_1h_candidates.py`.
 
 **Per entry**, each step a subprocess of the runner script with
 `--spec <spec_version>` and the candidate's label, logs and JSON outputs in
