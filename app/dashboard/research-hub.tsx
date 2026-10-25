@@ -76,6 +76,9 @@ import {
   failedChain,
   failedCard,
   visibleCards,
+  validatedCard,
+  validatedChain,
+  type HubView,
   startRequest,
   HUB_TILE_ID,
   parseHubHash,
@@ -468,10 +471,13 @@ export function ResearchHub({
   const allChains = useMemo(() => jobChains(legacyJobs(queue.data?.jobs ?? [])), [queue.data]);
   // Archived cards only with "Visa arkiverade"; "Arkivera alla underkända"
   // archives every failed card after a confirmation (nothing is deleted).
-  const [showArchived, setShowArchived] = useState(false);
-  const batchCards = useMemo(() => visibleCards(allBatchCards, showArchived), [allBatchCards, showArchived]);
+  // Active tests by default; archived cards and cards whose strategy passed
+  // full validation (or became a Challenger) each have their own view.
+  const [view, setView] = useState<HubView>("active");
+  const batchCards = useMemo(() => visibleCards(allBatchCards, view), [allBatchCards, view]);
   const archivedCount =
     allBatchCards.filter((c) => c.latest.archived).length + allChains.filter((c) => c.latest.archived).length;
+  const validatedCount = allBatchCards.filter(validatedCard).length + allChains.filter(validatedChain).length;
   const failedCards = allBatchCards.filter(failedCard);
   const failedChains = allChains.filter(failedChain);
   const failedTotal = failedCards.length + failedChains.length;
@@ -541,8 +547,11 @@ export function ResearchHub({
   const firstStep = blocks[0] ?? profile?.steps[0] ?? null;
   const lastStep = blocks[blocks.length - 1] ?? firstStep;
   const chains = useMemo(
-    () => allChains.filter((c) => Boolean(c.latest.archived) === showArchived),
-    [allChains, showArchived],
+    () =>
+      allChains.filter((c) =>
+        view === "archived" ? Boolean(c.latest.archived) : view === "validated" ? validatedChain(c) : !c.latest.archived && !validatedChain(c),
+      ),
+    [allChains, view],
   );
   // A link to a block job opens its batch.
   const linkedBatch = (queue.data?.jobs ?? []).find((j) => j.id === openId && j.batch_id)?.batch_id ?? null;
@@ -724,7 +733,7 @@ export function ResearchHub({
 
       {archiveDialog}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-        {!showArchived && failedTotal > 0 && (
+        {view === "active" && failedTotal > 0 && (
           <button
             type="button"
             onClick={() => void archiveFailed()}
@@ -734,19 +743,40 @@ export function ResearchHub({
             {fill(tr.archive.all, { n: failedTotal })}
           </button>
         )}
-        {(archivedCount > 0 || showArchived) && (
+        {view !== "active" && (
           <button
             type="button"
-            onClick={() => setShowArchived(!showArchived)}
+            onClick={() => setView("active")}
             className="rounded-lg border px-2.5 py-1 font-medium text-slate-600 hover:bg-black/[0.03]"
             style={{ borderColor: SAGE.BORDER }}
           >
-            {showArchived ? tr.archive.hide : fill(tr.archive.show, { n: archivedCount })}
+            {tr.archive.hide}
+          </button>
+        )}
+        {view !== "validated" && validatedCount > 0 && (
+          <button
+            type="button"
+            data-testid="research-hub-show-validated"
+            onClick={() => setView("validated")}
+            className="rounded-lg border px-2.5 py-1 font-medium hover:bg-black/[0.03]"
+            style={{ borderColor: SAGE.BORDER, color: SAGE.POS }}
+          >
+            {fill(tr.validatedView.show, { n: validatedCount })}
+          </button>
+        )}
+        {view !== "archived" && archivedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setView("archived")}
+            className="rounded-lg border px-2.5 py-1 font-medium text-slate-600 hover:bg-black/[0.03]"
+            style={{ borderColor: SAGE.BORDER }}
+          >
+            {fill(tr.archive.show, { n: archivedCount })}
           </button>
         )}
       </div>
-      {showArchived && batchCards.length === 0 && chains.length === 0 && (
-        <p className="mt-2 text-xs text-slate-500">{tr.archive.empty}</p>
+      {view !== "active" && batchCards.length === 0 && chains.length === 0 && (
+        <p className="mt-2 text-xs text-slate-500">{view === "archived" ? tr.archive.empty : tr.validatedView.empty}</p>
       )}
       <div className="mt-3 grid grid-cols-1 gap-3 @md:grid-cols-2 @5xl:grid-cols-4">
         {batchCards.map((card) => {

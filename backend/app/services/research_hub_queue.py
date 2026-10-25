@@ -371,6 +371,9 @@ def queue_jobs(
                 # Archived test card (archive_lineage / archive_chain).
                 "archived": bool(entry.get("archived_at")),
                 "strategy_full_name": name.get("full_name"),
+                # The candidate's status (validated, challenger, …): the
+                # Research Hub moves validated strategies to their own view.
+                "strategy_status": name.get("status"),
                 "strategy_number": name.get("strategy_number"),
                 "result": result,
                 # A batch's proposals belong to the batch (queue_batches).

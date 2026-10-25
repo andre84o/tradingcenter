@@ -44,6 +44,7 @@ import {
   declineRequest,
   fullValidationOffer,
   fullValidationRequest,
+  VALIDATED_STRATEGY_STATUSES,
   jobRunNow,
   hubCopyText,
   archiveLineagePath,
@@ -119,6 +120,9 @@ export function BatchCard({
   const tone = batchTone(b.state);
   const dev = blockFigures(b.development.aggregate);
   const proposals = b.proposals.filter((p) => p.can_approve).length;
+  const cardStatus =
+    card.batches.map((x) => x.strategy_status ?? "").find((v) => v !== "validated" && VALIDATED_STRATEGY_STATUSES.includes(v)) ??
+    (card.batches.some((x) => x.strategy_status === "validated") ? "validated" : null);
   return (
     <div
       data-testid="research-hub-batch-card"
@@ -185,6 +189,13 @@ export function BatchCard({
           ) : null}
           {proposals > 0 && <Chip tone="accent">{fill(tr.batch.proposalsTitle, { n: proposals })}</Chip>}
           {card.batches.length > 1 && <Chip tone="neutral">{fill(tr.batch.generation, { n: b.generation })}</Chip>}
+          {/* The strategy passed full validation or became a Challenger
+              (any generation of this card): it lives under "Visa validerade". */}
+          {cardStatus && (
+            <Chip tone="pos">
+              {cardStatus === "validated" ? tr.validatedView.validated : tr.validatedView.challenger}
+            </Chip>
+          )}
         </span>
       </button>
       <RunNowControl
@@ -320,7 +331,7 @@ export function BatchDetail({
   // "Kör full validering" from the Research Hub (same API and rules as
   // Strategy Lab's "Vägen till Challenger"); only on the newest generation.
   const isNewest = b.batch_id === card.latest.batch_id;
-  const offer = isNewest ? fullValidationOffer(allBatches, jobs, b.candidate_id) : { state: "none" as const };
+  const offer = isNewest ? fullValidationOffer(allBatches, jobs, b.candidate_id, b.strategy_status) : { state: "none" as const };
 
   const dev = b.development;
   const devBlocks = dev.blocks.join("–");
@@ -460,6 +471,12 @@ export function BatchDetail({
                 </ul>
               </div>
             )}
+            {offer.state === "validated" && (
+              <p data-testid="research-hub-full-validation-done" className="mt-1 text-slate-700">
+                {offer.status === "validated" ? cp.fullDone : cp.isChallenger}
+              </p>
+            )}
+            {offer.state === "failed" && <p className="mt-1 text-xs text-slate-600">{cp.fullFailed}</p>}
             {offer.state === "queued" && (
               <p className="mt-1 text-slate-700">
                 {fill(offer.entry.status === "running" ? cp.validating : cp.queued, { entry: offer.entry.id })}

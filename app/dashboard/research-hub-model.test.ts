@@ -558,3 +558,35 @@ test("variantSymbol: 'Testa på <symbol>' posts only the symbol to the batch", a
   assert.equal(init.method, "POST");
   assert.deepEqual(JSON.parse(String(init.body)), { symbol: "ETH/USD" });
 });
+
+
+test("validated strategies: no full-validation button, their cards in their own view", async () => {
+  const { fullValidationOffer, validatedCard, visibleCards } = await import("./research-hub-model.ts");
+  const batch = (symbol: string, status: string | null = null) =>
+    ({
+      candidate_id: "c", generation: 0, symbol, state: "completed", strategy_status: status,
+      development: { evidence: { classification: "passed", reasons: [] } },
+    }) as unknown as HubBatch;
+  const passed = [batch("BTC/USD"), batch("ETH/USD")];
+  // Passed on both symbols but already validated or a Challenger: no button.
+  assert.deepEqual(fullValidationOffer(passed, [], "c", "validated"), { state: "validated", status: "validated" });
+  assert.deepEqual(fullValidationOffer(passed, [], "c", "challenger"), { state: "validated", status: "challenger" });
+  // A finished full validation that rejected it.
+  const done = [{ id: "fv", kind: "candidate_validation", candidate_id: "c", status: "completed" }];
+  assert.deepEqual(fullValidationOffer(passed, done, "c", "rejected"), { state: "failed" });
+  // "rejected" without a full validation (an older status) still offers it.
+  assert.deepEqual(fullValidationOffer(passed, [], "c", "rejected"), { state: "offered", candidateId: "c" });
+  assert.deepEqual(fullValidationOffer(passed, [], "c", "draft"), { state: "offered", candidateId: "c" });
+
+  const card = (root: string, statuses: (string | null)[], archived = false) => ({
+    root,
+    batches: statuses.map((s) => batch("BTC/USD", s)),
+    latest: { ...batch("BTC/USD", statuses.at(-1) ?? null), archived } as HubBatch,
+  });
+  // A variant (newer generation) that became a Challenger moves the whole card.
+  const cards = [card("plain", [null]), card("variant", [null, "challenger"]), card("valid", ["validated"]), card("old", ["validated"], true)];
+  assert.equal(validatedCard(cards[1]), true);
+  assert.deepEqual(visibleCards(cards, "active").map((c) => c.root), ["plain"]);
+  assert.deepEqual(visibleCards(cards, "validated").map((c) => c.root), ["variant", "valid"]);
+  assert.deepEqual(visibleCards(cards, "archived").map((c) => c.root), ["old"]);
+});

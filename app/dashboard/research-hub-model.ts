@@ -90,6 +90,9 @@ export type HubJob = {
   /** The job whose approved AI proposal queued this one (next test step). */
   parent_id?: string | null;
   strategy_full_name?: string | null;
+  /** The candidate's status (strategy_candidates.status): validated,
+   *  challenger, … ; absent on older APIs. */
+  strategy_status?: string | null;
   strategy_number?: number | null;
   result?: {
     trade_count: number | null;
@@ -281,6 +284,10 @@ export const STANDARD_TEST_SYMBOLS = ["BTC/USD", "ETH/USD"] as const;
  */
 export type FullValidationOffer =
   | { state: "none" }
+  /** The full validation passed (validated) or the strategy went further. */
+  | { state: "validated"; status: string }
+  /** A finished full validation rejected it. */
+  | { state: "failed" }
   | { state: "queued"; entry: { id: string; status: string } }
   | { state: "offered"; candidateId: string }
   | { state: "not_passed"; results: { symbol: string; classification: string | null; state: string }[] };
@@ -289,12 +296,24 @@ export function fullValidationOffer(
   batches: readonly Pick<HubBatch, "candidate_id" | "generation" | "symbol" | "state" | "development">[],
   jobs: readonly { kind?: string | null; candidate_id?: string | null; status: string; id: string }[],
   candidateId: string | null | undefined,
+  /** The candidate's status (HubBatch.strategy_status), when known. */
+  candidateStatus?: string | null,
 ): FullValidationOffer {
   if (!candidateId) return { state: "none" };
   const active = jobs.find(
     (j) => j.kind === "candidate_validation" && j.candidate_id === candidateId && (j.status === "pending" || j.status === "running"),
   );
   if (active) return { state: "queued", entry: { id: active.id, status: active.status } };
+  // Already through: the button would only get "already_validated" back.
+  if (candidateStatus && VALIDATED_STRATEGY_STATUSES.includes(candidateStatus)) {
+    return { state: "validated", status: candidateStatus };
+  }
+  // Only a full validation writes the candidate's status (Test-Robot tests
+  // stay off it), so "rejected" after a finished one is its verdict.
+  const finished = jobs.some(
+    (j) => j.kind === "candidate_validation" && j.candidate_id === candidateId && (j.status === "completed" || j.status === "rejected"),
+  );
+  if (finished && candidateStatus === "rejected") return { state: "failed" };
   const mine = batches.filter((b) => b.candidate_id === candidateId);
   if (mine.length === 0) return { state: "none" };
   const newest = Math.max(...mine.map((b) => b.generation));
@@ -672,6 +691,9 @@ export type HubBatch = {
   profile: string;
   profile_label?: string | null;
   strategy_full_name?: string | null;
+  /** The candidate's status (strategy_candidates.status): validated,
+   *  challenger, … ; absent on older APIs. */
+  strategy_status?: string | null;
   strategy_number?: number | null;
   symbol: string | null;
   timeframe_minutes: number | null;
@@ -817,8 +839,37 @@ export function archiveLineageRequest(token: string): RequestInit {
 }
 
 /** A card the hub shows: archived ones only with "Visa arkiverade". */
-export function visibleCards<T extends { latest: Pick<HubBatch, "archived"> }>(cards: T[], showArchived: boolean): T[] {
-  return cards.filter((c) => Boolean(c.latest.archived) === showArchived);
+/** A strategy status that has passed full validation (or gone further). */
+export const VALIDATED_STRATEGY_STATUSES: readonly string[] = ["validated", "challenger", "promoted"];
+
+/** The Research Hub's card views: active tests, archived, validated. */
+export type HubView = "active" | "archived" | "validated";
+
+/** A test card whose strategy passed full validation or became a Challenger
+ *  (any generation of the card), and that is not archived. */
+export function validatedCard(card: {
+  latest: Pick<HubBatch, "archived"> & Partial<Pick<HubBatch, "strategy_status">>;
+  batches?: readonly Pick<HubBatch, "strategy_status">[];
+}): boolean {
+  const batches = card.batches ?? [card.latest];
+  return !card.latest.archived && batches.some((b) => VALIDATED_STRATEGY_STATUSES.includes(b.strategy_status ?? ""));
+}
+
+/** The same for an older-style job chain (e.g. a full validation's card). */
+export function validatedChain(chain: { latest: Pick<HubJob, "archived" | "strategy_status"> }): boolean {
+  return !chain.latest.archived && VALIDATED_STRATEGY_STATUSES.includes(chain.latest.strategy_status ?? "");
+}
+
+/** The cards of one view: archived ones only under "archived", validated
+ *  ones only under "validated", the rest under "active". */
+export function visibleCards<T extends Parameters<typeof validatedCard>[0]>(
+  cards: T[],
+  view: HubView | boolean,
+): T[] {
+  const v: HubView = view === true ? "archived" : view === false ? "active" : view;
+  return cards.filter((c) =>
+    v === "archived" ? Boolean(c.latest.archived) : v === "validated" ? validatedCard(c) : !c.latest.archived && !validatedCard(c),
+  );
 }
 
 /**
