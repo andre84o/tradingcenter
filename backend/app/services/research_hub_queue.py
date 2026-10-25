@@ -974,6 +974,37 @@ def variant_symbols(payload: dict[str, Any], source: dict[str, Any]) -> list[dic
     return out
 
 
+def original_symbols(payload: dict[str, Any], source: dict[str, Any]) -> list[dict[str, Any]]:
+    """For Strategy Lab: each other standard symbol of an original
+    (generation-0) batch's profile, and whether the original can still be
+    queued there ("Starta test" for that symbol, ``add_profile_test``):
+    None = it can, ``already_tested`` = an original test there is active or
+    has a result (the same check ``add_profile_test`` makes)."""
+    if (
+        not is_batch_entry(source) or int(source.get("generation") or 0) != 0
+        or source.get("parameter_overrides")
+    ):
+        return []
+    try:
+        profile = get_profile(source["profile"], batch_profile(source))
+    except ResearchProfileError:
+        return []
+    out = []
+    for symbol in standard_test_symbols(profile):
+        if [symbol] == list(source.get("symbols") or []):
+            continue
+        tested = any(
+            e.get("profile") == source.get("profile")
+            and (e.get("step") == 0 or (is_batch_entry(e) and e.get("generation") == 0))
+            and e.get("symbols") == [symbol]
+            and not e.get("parameter_overrides")
+            and e.get("status") in _ACTIVE_STATUSES
+            for e in payload.get("entries") or []
+        )
+        out.append({"symbol": symbol, "refusal": "already_tested" if tested else None})
+    return out
+
+
 def add_variant_symbol_test(queue: Queue, *, batch_id: str, symbol: str) -> dict[str, Any]:
     """Queue an approved variant's batch on another standard symbol (the
     robot runs it). Refusals are conflicts; nothing runs here."""
@@ -1133,6 +1164,7 @@ __all__ = [
     "remove_job",
     "variant_symbol_refusal",
     "variant_symbols",
+    "original_symbols",
     "request_run_now",
     "reset_job",
 ]

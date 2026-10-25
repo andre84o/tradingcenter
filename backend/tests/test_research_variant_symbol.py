@@ -192,3 +192,62 @@ def test_an_archived_variant_is_not_repeated(tmp_path):
         queue.update_entry(entry["id"], {"archived_at": "2026-10-25T00:00:00+00:00"})
     with pytest.raises(HubQueueConflict, match="archived"):
         add_variant_symbol_test(queue, batch_id=variant["batch_id"], symbol="ETH/USD")
+
+
+def test_strategy_lab_offers_the_same_button(tmp_path, monkeypatch):
+    # Strategy Lab's "Vägen till Challenger" shows "Testa på <symbol>" from
+    # the same offer as the Research Hub card (the API re-checks it), so the
+    # operator does not have to find the variant's card in the hub.
+    import app.main as main_module
+    from app.main import app
+    from tests.test_strategy_lab_api import FakeQueue, FakeRepository, _client
+
+    queue = new_queue(tmp_path)
+    _, _, variant = _variant_on_btc(queue)
+    for entry in batch(queue, variant["batch_id"]):
+        if entry["status"] == "pending":
+            finish_on_own_symbol(queue, entry)  # the result names "cand-1"
+    repository = FakeRepository()
+    page = repository.get_strategy_lab_page
+
+    async def as_cand_1(**kwargs):
+        raw = await page(**kwargs)
+        raw["identities"][0]["candidate_id"] = "cand-1"
+        raw["candidates"][0]["id"] = "cand-1"
+        raw["experiments"] = []
+        return raw
+
+    repository.get_strategy_lab_page = as_cand_1
+    client = _client(monkeypatch, repository, FakeQueue(queue.load()))
+    monkeypatch.setattr(main_module, "_add_futures_validations", lambda _s: _noop())
+    try:
+        response = client.get("/v1/research/strategies")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    [strategy] = response.json()["strategies"]
+    rows = {b["batch_id"]: b for b in strategy["research_hub"]["batches"]}
+    assert rows[variant["batch_id"]]["variant_symbols"] == [{"symbol": "ETH/USD", "refusal": None}]
+    assert rows[variant["batch_id"]]["original_symbols"] == []
+    # Both originals are tested: nothing to repeat there.
+    originals = [b for k, b in rows.items() if k != variant["batch_id"]]
+    assert originals and all(b["variant_symbols"] == [] for b in originals)
+    assert all(o["refusal"] == "already_tested" for b in originals for o in b["original_symbols"])
+
+
+async def _noop():
+    return None
+
+
+def test_an_original_tested_on_one_symbol_offers_the_other(tmp_path):
+    # Strategies tested before BTC/USD and ETH/USD ran together: Strategy
+    # Lab offers the missing symbol's original test (add_profile_test).
+    from app.services.research_hub_queue import add_profile_test, original_symbols
+
+    queue = new_queue(tmp_path)
+    root = add_profile_test(queue, profile=PROFILE, symbol="BTC/USD")
+    blocks = batch(queue, root["batch_id"])
+    assert original_symbols(queue.load(), blocks[0]) == [{"symbol": "ETH/USD", "refusal": None}]
+    add_profile_test(queue, profile=PROFILE, symbol="ETH/USD")
+    assert original_symbols(queue.load(), blocks[0]) == [{"symbol": "ETH/USD", "refusal": "already_tested"}]

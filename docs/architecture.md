@@ -2788,6 +2788,26 @@ refusal it lists every reason as before (`challengerReasonText` renders
 `paper_incompatible:<x>` as "Ej körbar i PAPER: <x>"). Display only; the
 backend refusal is unchanged.
 
+**The missing symbol test in Strategy Lab** (operator request 2026-10-25).
+"Vägen till Challenger" also offers the test a strategy still lacks on
+BTC/USD or ETH/USD, one button per missing symbol, so the operator does not
+have to find the right Research Hub card (a variant's batch sits in the
+lineage card named after the newest generation, which can be under **Visa
+validerade** because another variant was validated). Each Strategy Lab
+batch row (`hub_batch_verdict`) carries its `profile`, the Research Hub's
+`variant_symbols` and `original_symbols`
+(`research_hub_queue.original_symbols`: an original batch's other standard
+symbols, `already_tested` when an original test there is active or has a
+result, the check `add_profile_test` makes). `missingTests` turns them into
+"Testa på <symbol>" (an approved variant, `POST …/batches/{batch_id}/test-on-symbol`)
+or "Testa originalet på <symbol>" (`POST /v1/research/queue` with the
+profile and that one symbol), the latter both for an original tested on one
+symbol only and for a variant whose refusal is `original_not_tested`. Not
+shown once the strategy is validated or a Challenger. Both endpoints
+re-check everything; a batch the API cannot read offers nothing
+(`_lab_symbol_offers`) rather than hiding the strategy's outcomes. Only
+queue entries are written; no gate, block or PAPER rule changes.
+
 No migration and no lowered gate. Tests: `backend/tests/test_full_candidate_validation.py`,
 the full-validation cases in `test_research_orchestrator.py`,
 `test_breakout_trend_candidates.py` and `test_strategy_lab.py`,

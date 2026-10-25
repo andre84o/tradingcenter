@@ -640,11 +640,21 @@ def _promotion_view(
     }
 
 
-def hub_batch_verdict(summary: dict[str, Any]) -> dict[str, Any]:
+def hub_batch_verdict(
+    summary: dict[str, Any],
+    *,
+    variant_symbols: list[dict[str, Any]] | None = None,
+    original_symbols: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The Research Hub outcome of one validation batch as Strategy Lab
     shows it: the development blocks' evidence class from the batch's own
     summary (``research_validation_batches.batch_summary``), never the
-    holdout and never the candidate row's status."""
+    holdout and never the candidate row's status. ``variant_symbols`` is
+    the Research Hub's "Testa på <symbol>" offer for the batch
+    (``research_hub_queue.variant_symbols``) and ``original_symbols`` the
+    symbols an original batch is not yet tested on
+    (``research_hub_queue.original_symbols``), so Strategy Lab can offer
+    the missing test; the API re-checks both."""
     development = _dict(summary.get("development"))
     evidence = _dict(development.get("evidence"))
     return {
@@ -661,6 +671,9 @@ def hub_batch_verdict(summary: dict[str, Any]) -> dict[str, Any]:
         # "Klarar kraven" view sorts by.
         "window_sharpe": _dict(development.get("aggregate")).get("window_sharpe"),
         "trade_count": _dict(development.get("aggregate")).get("trade_count"),
+        "profile": summary.get("profile"),
+        "variant_symbols": list(variant_symbols or []),
+        "original_symbols": list(original_symbols or []),
     }
 
 

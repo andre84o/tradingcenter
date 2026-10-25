@@ -56,8 +56,16 @@ import {
   type LabPage,
   type LabRun,
   type LabStrategy,
+  missingTests,
 } from "./strategy-lab-model";
-import { TEST_FINISHED_EVENT, jobRunNow, openInResearchHub, runNowPath } from "./research-hub-model";
+import {
+  HUB_QUEUE_PATH,
+  TEST_FINISHED_EVENT,
+  jobRunNow,
+  openInResearchHub,
+  runNowPath,
+  variantSymbolPath,
+} from "./research-hub-model";
 import { RunNowControl } from "./research-hub-run-now";
 import { CAPABILITY_PATH, type CapabilityPayload } from "./capability-center-model";
 import { CollapseChevron, usePersistentOpen } from "./use-persistent-open";
@@ -1315,7 +1323,11 @@ function ChallengerPath({
   // card is an older-style card far down the list, hard to find on a phone.
   const [runNowSent, setRunNowSent] = useState<string | null>(null);
   const [runNowSending, setRunNowSending] = useState(false);
+  // The missing BTC/USD or ETH/USD test right here: its Research Hub card
+  // can sit under another strategy's name, or under "Visa validerade".
+  const [vsBusy, setVsBusy] = useState<string | null>(null);
   if (step === "none" || s.candidate_id === null) return null;
+  const offers = step === "challenger" || step === "promote" ? [] : missingTests(s);
   const id = s.candidate_id;
 
   const reasonText = (code: string) => challengerReasonText(code, cp.reasons as Record<string, string>, short);
@@ -1417,6 +1429,41 @@ function ChallengerPath({
               <li key={code} title={code}>{reasonText(code)}</li>
             ))}
           </ul>
+        </div>
+      )}
+      {offers.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <p className="w-full text-xs text-slate-600">{cp.testOnSymbolIntro}</p>
+          {offers.map((o) => (
+            <button
+              key={o.symbol}
+              type="button"
+              disabled={busy || vsBusy !== null}
+              onClick={() => {
+                setVsBusy(o.symbol);
+                void run(async () => {
+                  try {
+                    // A variant repeats its batch on the symbol; an original
+                    // gets "Starta test" for that one symbol.
+                    const url =
+                      o.kind === "variant" ? `${apiUrl}${variantSymbolPath(o.batchId)}` : `${apiUrl}${HUB_QUEUE_PATH}`;
+                    const body = o.kind === "variant" ? { symbol: o.symbol } : { profile: o.profile, symbol: o.symbol };
+                    const res = (await labPost(url, await getToken(), body)) as { entry: { id: string } };
+                    setMessage(fill(cp.testOnSymbolQueued, { symbol: o.symbol, entry: res.entry.id }));
+                    onChanged();
+                  } finally {
+                    setVsBusy(null);
+                  }
+                });
+              }}
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+              style={{ background: ACCENT }}
+            >
+              {vsBusy === o.symbol
+                ? cp.running
+                : fill(o.kind === "variant" ? cp.testOnSymbol : cp.testOriginalOnSymbol, { symbol: o.symbol })}
+            </button>
+          ))}
         </div>
       )}
       {step === "promote" && (
