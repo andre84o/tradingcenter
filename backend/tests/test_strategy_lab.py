@@ -674,3 +674,29 @@ def test_passed_ranking_needs_both_symbols_of_the_newest_generation_and_sorts_by
     # b's weaker symbol (0.9) beats a's (0.6), whatever a's BTC figure.
     assert [s["candidate_id"] for s in ordered] == ["b", "a"]
     assert ordered[0]["passed"]["min_window_sharpe"] == 0.9
+
+
+def test_passed_ranking_reads_the_stored_string_figures_as_numbers() -> None:
+    # The batch summary stores window_sharpe and trade_count as strings. min()
+    # over strings compares lexicographically ("10.2" < "9.5") and the sort
+    # key's unary minus raised TypeError (500 on ?passed=true, 2026-10-25).
+    from app.services.strategy_lab import passed_order, passed_ranking
+
+    def batch(cid, symbol, sharpe, trades="30"):
+        return {"candidate_id": cid, "symbol": symbol, "generation": 0, "state": "completed",
+                "classification": "passed", "window_sharpe": sharpe, "trade_count": trades}
+
+    ranking = passed_ranking([
+        batch("a", "BTC/USD", "1.1304"), batch("a", "ETH/USD", "0.8425", trades="22"),
+        # Lexicographically "10.2" < "9.5"; numerically 9.5 is the weaker one.
+        batch("b", "BTC/USD", "10.2"), batch("b", "ETH/USD", "9.5"),
+        batch("c", "BTC/USD", "1.5"), batch("c", "ETH/USD", None),
+        batch("d", "BTC/USD", "2.0"), batch("d", "ETH/USD", "not-a-number"),
+    ])
+    assert ranking["a"] == {"min_window_sharpe": 0.8425, "trade_count": 52, "generation": 0}
+    assert ranking["b"]["min_window_sharpe"] == 9.5
+    assert ranking["c"]["min_window_sharpe"] is None
+    assert ranking["d"]["min_window_sharpe"] is None
+    ordered = passed_order([{"candidate_id": c} for c in "abcd"], ranking)
+    assert [s["candidate_id"] for s in ordered][:2] == ["b", "a"]
+    assert {s["candidate_id"] for s in ordered[2:]} == {"c", "d"}
