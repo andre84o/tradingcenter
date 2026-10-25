@@ -76,6 +76,7 @@ import { CopyName } from "./copy-name";
 import { deleteRequest, sourceDeletePath, strategyDeletePath, type Deletion } from "./delete-model";
 import {
   agentPlanPath,
+  decisionOutcome,
   planItemText,
   timeframeLabel as planTimeframeLabel,
   type AgentPlan,
@@ -4337,6 +4338,19 @@ function ColonyAgentPlan({ apiUrl, agentId }: { apiUrl: string; agentId: string 
                   {d.symbol ?? "—"} · {labelFor(tp.action, d.action ?? "")}
                 </span>
                 {d.score !== null ? <span className="tabular-nums text-slate-500"> · {fill(tp.score, { score: d.score.toFixed(2) })}</span> : null}
+                {(() => {
+                  const outcome = decisionOutcome(d, {
+                    done: tp.outcome.done,
+                    doneAmount: tp.outcome.doneAmount,
+                    refused: tp.outcome.refused,
+                    reason: tp.outcome.reason as Record<string, string>,
+                  });
+                  return outcome ? (
+                    <span className="ml-1.5 inline-block">
+                      <Chip tone={outcome.tone}>{outcome.text}</Chip>
+                    </span>
+                  ) : null;
+                })()}
                 {d.rationale ? <p className="text-slate-600">{d.rationale}</p> : null}
               </li>
             ))}

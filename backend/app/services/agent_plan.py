@@ -309,11 +309,22 @@ class PostgresAgentPlanRepository:
                         return None
                     await cur.execute(
                         """
-                        select created_at, symbol, action::text as action, confidence,
-                               strategy_score, rationale_summary
-                          from public.agent_decisions
-                         where agent_id = %s
-                         order by created_at desc
+                        select d.created_at, d.symbol, d.action::text as action, d.confidence,
+                               d.strategy_score, d.rationale_summary,
+                               r.approved as risk_approved, r.reason as risk_reason,
+                               r.approved_notional_usd as risk_notional_usd
+                          from public.agent_decisions d
+                          -- What Risk Guard did with the decision (none for
+                          -- a HOLD that never reached it).
+                          left join lateral (
+                            select approved, reason, approved_notional_usd
+                              from public.risk_evaluations
+                             where decision_id = d.id
+                             order by id desc
+                             limit 1
+                          ) r on true
+                         where d.agent_id = %s
+                         order by d.created_at desc
                          limit %s
                         """,
                         (agent_id, decision_limit),
@@ -351,6 +362,12 @@ def agent_plan_view(row: dict[str, Any]) -> dict[str, Any]:
                 "confidence": _num(d.get("confidence")),
                 "score": _num(d.get("strategy_score")),
                 "rationale": d.get("rationale_summary"),
+                # Risk Guard's outcome: a signal is not a trade.
+                "risk": None if d.get("risk_approved") is None else {
+                    "approved": bool(d["risk_approved"]),
+                    "reason": d.get("risk_reason"),
+                    "notional_usd": _num(d.get("risk_notional_usd")),
+                },
             }
             for d in row.get("decisions") or []
         ],

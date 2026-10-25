@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { agentPlanPath, holdLabel, planItemText, timeframeLabel } from "./agent-plan-model.ts";
+import { agentPlanPath, decisionOutcome, holdLabel, planItemText, timeframeLabel } from "./agent-plan-model.ts";
 
 const words = {
   item: {
@@ -40,4 +40,22 @@ test("a missing value is a dash and an unknown code is still shown", () => {
 
 test("agentPlanPath encodes the id", () => {
   assert.equal(agentPlanPath("a b"), "/v1/agents/a%20b/plan");
+});
+
+test("a trail without an activation level runs from the buy", () => {
+  const trailWords = { ...words, item: { ...words.item, atr_trail: "Trailing {multiple}, från +{activation_r} R", atr_trail_now: "Trailing {multiple} från köpet" } };
+  assert.equal(planItemText({ code: "atr_trail", values: { multiple: 3 } }, trailWords), "Trailing 3 från köpet");
+  assert.equal(planItemText({ code: "atr_trail", values: { multiple: 3, activation_r: 1 } }, trailWords), "Trailing 3, från +1 R");
+});
+
+test("decisionOutcome: a refused signal is not a trade", () => {
+  const ow = { done: "Genomförd", doneAmount: "Genomförd ({usd} USD)", refused: "Nekad: {reason}", reason: { trade_cooldown: "väntetid" } };
+  assert.deepEqual(decisionOutcome({ risk: { approved: true, reason: "approved_entry", notional_usd: 12.19 } }, ow),
+    { tone: "pos", text: "Genomförd (12.19 USD)" });
+  assert.deepEqual(decisionOutcome({ risk: { approved: false, reason: "trade_cooldown", notional_usd: 0 } }, ow),
+    { tone: "warn", text: "Nekad: väntetid" });
+  assert.deepEqual(decisionOutcome({ risk: { approved: false, reason: "some_new_code", notional_usd: 0 } }, ow),
+    { tone: "warn", text: "Nekad: some new code" });
+  assert.equal(decisionOutcome({ risk: null }, ow), null);
+  assert.equal(decisionOutcome({}, ow), null);
 });

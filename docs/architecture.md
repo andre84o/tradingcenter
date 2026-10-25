@@ -2637,7 +2637,13 @@ Handelshistorik) backed by `GET /v1/agents/{agent_id}/plan`
   Fields it does not recognise are listed under "Övriga inställningar"
   rather than guessed at. A changed genome is a changed plan.
 - **Latest decisions.** The ten newest `agent_decisions` rows with action,
-  score and the stored `rationale_summary`.
+  score and the stored `rationale_summary`, and what Risk Guard did with each
+  (the latest `risk_evaluations` row: "Genomförd (12.19 USD)" or "Nekad:
+  väntetid mellan affärer"; none for a HOLD). A strategy that keeps signalling
+  BUY while it holds a position shows a refused BUY each cycle, never a
+  second trade (`decisionOutcome`).
+- **Trail wording.** An ATR trail without `activation_r` runs from the buy
+  ("Trailing 3 × ATR från köpet").
 - **Words.** The dashboard words every code in Swedish and English
   (`t.colony.agent.plan`, `app/dashboard/agent-plan-model.ts`).
 - Nothing here changes an agent, a genome, Risk Guard or PAPER. Tests:

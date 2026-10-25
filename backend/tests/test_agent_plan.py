@@ -98,7 +98,12 @@ def _row(**agent):
                   "genome": _seed("balanced-day"), **agent},
         "decisions": [{"created_at": datetime(2026, 10, 25, 18, 0, tzinfo=timezone.utc), "symbol": "BTC/USD",
                        "action": "hold", "confidence": "0.41000", "strategy_score": "0.2100000000",
-                       "rationale_summary": "score 0.21 below threshold 0.34"}],
+                       "rationale_summary": "score 0.21 below threshold 0.34",
+                       "risk_approved": None, "risk_reason": None, "risk_notional_usd": None},
+                      {"created_at": datetime(2026, 10, 25, 17, 45, tzinfo=timezone.utc), "symbol": "ETH/USD",
+                       "action": "buy", "confidence": "1", "strategy_score": "1",
+                       "rationale_summary": "research rule entry conditions matched",
+                       "risk_approved": False, "risk_reason": "trade_cooldown", "risk_notional_usd": "0"}],
     }
 
 
@@ -106,9 +111,12 @@ def test_the_view_adds_the_agents_hold_limit_and_its_decisions():
     view = agent_plan_view(_row())
     assert view["agent"]["execution_role"] == "evolution"
     assert {"code": "max_hold", "values": {"minutes": 1080}} in view["plan"]["risk"]
-    [decision] = view["decisions"]
-    assert decision == {"created_at": "2026-10-25T18:00:00+00:00", "symbol": "BTC/USD", "action": "hold",
-                        "confidence": 0.41, "score": 0.21, "rationale": "score 0.21 below threshold 0.34"}
+    hold, rejected = view["decisions"]
+    assert hold == {"created_at": "2026-10-25T18:00:00+00:00", "symbol": "BTC/USD", "action": "hold",
+                    "confidence": 0.41, "score": 0.21, "rationale": "score 0.21 below threshold 0.34",
+                    "risk": None}
+    # A BUY signal Risk Guard refused is shown as refused, not as a trade.
+    assert rejected["risk"] == {"approved": False, "reason": "trade_cooldown", "notional_usd": 0.0}
 
 
 class Repo:

@@ -30,7 +30,39 @@ export type PlanDecision = {
   confidence: number | null;
   score: number | null;
   rationale: string | null;
+  /** Risk Guard's outcome; null when the decision never reached it (a HOLD). */
+  risk?: { approved: boolean; reason: string | null; notional_usd: number | null } | null;
 };
+
+type OutcomeWords = {
+  done: string;
+  doneAmount: string;
+  refused: string;
+  reason: Record<string, string>;
+};
+
+/**
+ * What became of a decision: "Genomförd (12.19 USD)" or "Nekad: väntetid
+ * mellan affärer". A signal is not a trade, so a BUY Risk Guard refused is
+ * shown as refused. null when there is no Risk Guard outcome (a HOLD).
+ */
+export function decisionOutcome(
+  d: Pick<PlanDecision, "risk">,
+  words: OutcomeWords,
+): { tone: "pos" | "warn"; text: string } | null {
+  const risk = d.risk;
+  if (!risk) return null;
+  if (risk.approved) {
+    const usd = risk.notional_usd;
+    return {
+      tone: "pos",
+      text: usd !== null && usd > 0 ? words.doneAmount.replace("{usd}", usd.toFixed(2)) : words.done,
+    };
+  }
+  const code = risk.reason ?? "";
+  const reason = words.reason[code] ?? (code.replace(/_/g, " ") || "—");
+  return { tone: "warn", text: words.refused.replace("{reason}", reason) };
+}
 
 export type AgentPlanResponse = {
   agent: {
@@ -81,8 +113,12 @@ type ItemWords = {
  * "—"; an unknown code shows the code and its values rather than nothing.
  */
 export function planItemText(item: PlanItem, words: ItemWords): string {
-  const template = words.item[item.code];
   const v = item.values ?? {};
+  // A trail without an activation level runs from the entry on.
+  const code = item.code === "atr_trail" && (v.activation_r === undefined || v.activation_r === null)
+    ? "atr_trail_now"
+    : item.code;
+  const template = words.item[code];
   const value = (key: string): string => {
     const raw = v[key];
     if (raw === undefined || raw === null) return "—";
