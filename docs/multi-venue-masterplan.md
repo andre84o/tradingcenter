@@ -313,7 +313,7 @@ Avgifts-, slippage- och Shadow-inställningar var också konfigurerade.
   market-data, market-intel, okx-venue-observer, paper-shadow, quant,
   realtime-execution, research, research-review, research-runner),
   Test-Robot-enheterna och knowledge-daily/-weekly `f75a2cc7` med fästa
-  drop-ins; worker-watchdogen kör `4ed60348` tills ägaren flyttar den.
+  drop-ins; worker-watchdogen följde 13:20Z.
 - Futures-workerns enhet är installerad och fäst på `f75a2cc7` men inte
   aktiverad eller startad.
 - Vid inventory #90 körde workers och watchdog `c5e6802f`, API:t och
@@ -1162,7 +1162,7 @@ Rapporten visade också en avvikelse mellan aktiv API-release (`b1bca989`) och
 | Område | Aktuellt läge | Källa |
 | --- | --- | --- |
 | Migrationer | 106–113 körda (113 2026-10-25 12:47Z via `migrate`, ledgern 35 rader; inte inventeringsbekräftad än); vid inventory #90 ledgern 34 rader, alla `applied`, checksumma = filen, senaste 112 (108–112 körda 2026-10-24, i UTC 14:17:10Z–20:51:10Z, alla med `--apply-explicit … --acknowledge-legacy-ledger`); 69 historiska manifestfiler oregistrerade (avsiktligt) | Inventory #90 |
-| Releaser | API, alla workers, Test-Robot och knowledge-daily/-weekly på `f75a2cc7` sedan 2026-10-25 ca 13:01–13:13Z (PR #469); worker-watchdog på `4ed60348` tills ägaren flyttar den; futures-workerns enhet fäst på `f75a2cc7`, inte startad (vid inventory #90 workers och watchdog `c5e6802f`, API och Test-Robot `445395f7`) | VPS-sessionen (`WORKER_RELEASE_VERIFIED`, `API_RELEASE_VERIFIED`), inventory #90 |
+| Releaser | API, alla workers, Test-Robot och knowledge-daily/-weekly på `f75a2cc7` sedan 2026-10-25 ca 13:01–13:13Z (PR #469); worker-watchdog på `f75a2cc7` sedan 13:20Z; futures-workerns enhet fäst på `f75a2cc7`, inte startad (vid inventory #90 workers och watchdog `c5e6802f`, API och Test-Robot `445395f7`) | VPS-sessionen (`WORKER_RELEASE_VERIFIED`, `API_RELEASE_VERIFIED`), inventory #90 |
 | `api-verified` | Vid inventory #90 `445395f7`, `api_verified_matches_running=yes`, rollback `c73a93a3`; avvikelsen från 2026-10-22 är bekräftat löst. Senare `deploy-api`-körningar satte pekaren till `abcd9806`, `d4113848` och `4ed60348` (inte inventeringsbekräftat än) | Inventory #90, `API_RELEASE_VERIFIED` |
 | Futures-worker | Enheten installerad 2026-10-25, fäst på `f75a2cc7` (`disabled`, `inactive`); inte startad, `PAPER_FUTURES_WORKER_ENABLED` osatt | VPS-sessionen, `docs/multi-venue-inventory.md` "Futures-workerns tjänst (P10)" |
 | Futures-flaggor och behörigheter | `PAPER_FUTURES_EXECUTION_ENABLED` och `OKX_FUTURES_*` osatta; avgifterna satta (maker 0.0002, taker 0.0005); 0 behörighetsrader | Inventory #90 |

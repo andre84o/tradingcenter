@@ -73,7 +73,7 @@ inte är märkta Z.
 | P0–P8c1 mergade till `main` | **VERIFIED** (GitHub) | #427 P0-dokumentation (`92cc75a9`); #428 `api_release_switch.py adopt` + inventory-kontroller (`c0b19204`); #429 P1 ExecutionContext (`2f581d58`); #438 P2 börsidentitet, migration 109 (`5996a6f1`); #442 P3 gemensamt kapital (`982d847c`); #444 P4 futures marknadsrisk (`3ef6cc71`); #445 P5 futures SL/TP, migration 110 (`fdb8f7b5`); #446 P6 marknadstypsfilter (`e8a239f8`); #447 P7 OKX-historiktabeller + importskript, migration 111 (`a7810056`); #448 P8a strategiers börsidentitet + futures-Champion-spärr, migration 112 (`a97b58cb`); #449 P8b backtestavgift per börs (`3b3c80cd`); #450 P8c1 futures-backtestmotor (`c5e6802f`) |
 | P8c2 (futures-validering via skript: walk-forward, checkpoints, grind) | IMPLEMENTED; **mergad (PR #451, `24c9a47c`; #453 kortare testfönster; #454 fönsterrader v2, `e7333766`)**; manuellt skript, ingen driftsatt tjänst | Bara `backend/scripts/validate_futures_candidate.py` läser OKX-historiken och futures-motorn. Körd manuellt två gånger 2026-10-25 (v1 från `0ca951df`, v2 från `e7333766`, båda låsta men inte aktiverade) på `37cb374d`; grinden inte godkänd, se "Futures-validering (P8c2)" |
 | API | **Aktuellt: `f75a2cc7`** (PR #469, bläddrad knowledge-skanning), bytt 2026-10-25 13:01:15Z via Deploy VPS `deploy-api` (körning #97), rollback `5a8598bc`; releasen låst; `/health` 200, 0 Traceback/`ValueError`. Föregående: `5a8598bc` (PR #468, 12:48:15Z, körning #96), Föregående: `4ed60348` (PR #466, P10, 11:13:13Z, körning #93),  `d4113848` (PR #462, 10:13 UTC, körning #92), `abcd9806` (PR #459, 01:46 UTC), dessförinnan `445395f7` (= `c5e6802f` + Strategy Lab BTC+ETH-committen). | `4ed60348`: rapporterat av deploy-körningen och VPS-sessionen (`/health` 200, 0 Traceback/`ValueError`); varje aktivering med `API_RELEASE_VERIFIED` sätter `api-verified` till den nya releasen, men inte bekräftat med `inventory` efter bytet. Före bytet **VERIFIED** (inventory #90, 2026-10-24 23:24Z): `api_verified=445395f7`, `api_verified_matches_running=yes`, `api_rollback_sha=c73a93a3`. Historik nedan. |
-| Workers och watchdog | **Aktuellt: alla tolv aktiva workers på `f75a2cc7`** (2026-10-25 ca 13:04Z, colony och realtime-execution direkt efter en cykel, research/research-runner utan aktiva leases; `WORKER_RELEASE_VERIFIED … from=4ed60348…`, alla `plan` READY, `NRestarts=0`); **`worker-watchdog` kvar på `4ed60348`** tills ägaren flyttar den (2b). Tidigare samma dag: alla på `4ed60348` (P10, ca 11:14–11:22Z) | | Rapporterat av VPS-sessionen: cwd = drop-in, inga Traceback/`ValueError`, colony-cykeln ren. Inte bekräftat med `inventory` efter bytet. knowledge-daily/-weekly fästa på `f75a2cc7` sedan 2026-10-25 (avvikelse 4 löst). |
+| Workers och watchdog | **Aktuellt: alla tolv aktiva workers på `f75a2cc7`** (2026-10-25 ca 13:04Z, colony och realtime-execution direkt efter en cykel, research/research-runner utan aktiva leases; `WORKER_RELEASE_VERIFIED … from=4ed60348…`, alla `plan` READY, `NRestarts=0`); `worker-watchdog` på `f75a2cc7` sedan 13:20:20Z (ägaren, 2b; `Result=success`, timer aktiv). Tidigare samma dag: alla på `4ed60348` (P10, ca 11:14–11:22Z) | | Rapporterat av VPS-sessionen: cwd = drop-in, inga Traceback/`ValueError`, colony-cykeln ren. Inte bekräftat med `inventory` efter bytet. knowledge-daily/-weekly fästa på `f75a2cc7` sedan 2026-10-25 (avvikelse 4 löst). |
 | Futures-workern (`tradingcenter-futures-paper`) | **Installerad 2026-10-25, inte aktiverad, inte startad**: `setup-futures-paper-worker.sh 4ed60348…` (från den låsta releasen) gav `FUTURES_WORKER_INSTALLED … (not enabled, not started)`; `LoadState=loaded`, `UnitFileState=disabled`, `ActiveState=inactive`, drop-in fäst på `4ed60348`, sedan ca 13:05Z på `f75a2cc7` (samma skript; fortfarande `disabled`/`inactive`). Root-kopian `/usr/local/sbin/tradingcenter-worker-switch` ominstallerad (identisk med `deploy/worker_release_switch.py`); dess `plan` för enheten är BLOCKED ("no running MainPID"), väntat för en enhet som inte körs | Rapporterat av VPS-sessionen; flaggorna `PAPER_FUTURES_WORKER_ENABLED` och `PAPER_FUTURES_EXECUTION_ENABLED` osatta |
 | Test-Robot-enheterna (research-orchestrator, -now, strategy-lab-discovery) | **Aktuellt: `4ed60348`** (2026-10-25, när alla tre var inaktiva; `setup-research-orchestrator.sh` exit 0, path och timers aktiva). Föregående: `445395f7` (00:12:51) | Rapporterat av VPS-sessionen |
 | Migrationer 079–105 | **VERIFIED** (inventory 2026-10-22) | Ledgern då: 29 rader, alla `applied`, checksumma = filen på `main`, inga olösta rader |
@@ -126,7 +126,7 @@ Test-Robot kvar på `a7810056` under en Kör nu-körning), 23:43 `c5e6802f`
 watchdog; futures-workerns enhet installerad men inte startad); ca
 13:04–13:13Z `f75a2cc7` (PR #469: alla tolv workers, Test-Robot,
 futures-workerns enhet och för första gången knowledge-daily/-weekly via
-`setup-knowledge-maintenance.sh`; watchdog kvar på `4ed60348`). Vid bytena P3–P8a rapporterades för alla 13 aktiva enheter cwd =
+`setup-knowledge-maintenance.sh`); 13:20:20Z watchdog på `f75a2cc7` (ägaren). Vid bytena P3–P8a rapporterades för alla 13 aktiva enheter cwd =
 drop-in, `NRestarts=0` och inga Traceback/`ValueError`/`CandidateValidationFrozen`.
 Releaserna `a154e01d`, `03a503d8`, `c76a2325`, `7def6fcd`, `b1bca989`,
 `2f581d58`, `4e43993b`, `615290a6`, `1ef528d4`, `3af4c1a2`, `852e0945`,
@@ -1460,7 +1460,7 @@ releasen (Test-Robot-enheterna ibland senare, när de var inaktiva; colony och
 realtime-execution direkt efter en cykel, rapporterat för P7 och P8a);
 watchdog flyttades för hand vid de tidigare bytena och till `c5e6802f` med
 `worker_release_switch.py`. Aktuella releaser:
-API, workers, Test-Robot och knowledge-tjänsterna på `f75a2cc7`, watchdog på `4ed60348` (avsnitt 1).
+hela flottan (API, workers, watchdog, Test-Robot, knowledge-tjänsterna, futures-enheten) på `f75a2cc7` (avsnitt 1).
 
 ## 9. Acceptanskriterier
 
@@ -1534,7 +1534,12 @@ Aktuellt (2026-10-25):
   flaggor.~~ Gjord: run 40142603807 (#90, 2026-10-24 23:24Z, `INVENTORY_OK`).
 - ~~knowledge-daily/-weekly kör ofästa och daily föll 2026-10-25
   (avvikelse 4)~~ löst 2026-10-25: fästa på `f75a2cc7`, daglig körning grön.
-- worker-watchdog till `f75a2cc7` (ägaren, 2b): **öppet**.
+- ~~worker-watchdog till `f75a2cc7`~~ gjort 13:20:20Z (ägaren).
+- ~~Installerade `/usr/local/sbin/tradingcenter-deploy` saknade
+  `PAPER_FUTURES_WORKER_ENABLED`~~ ominstallerad 2026-10-25 13:19:11Z
+  (ägaren), identisk med `deploy/tradingcenter-deploy`; nästa `inventory`
+  bör visa 34 flaggor.
+- Ny skrivskyddad `inventory` efter bytet till `f75a2cc7`: **öppet**.
 - ~~P8c2 (PR #451): driftsättning och en första körning (efter import).~~
   Mergad (med #453 och #454) och körd manuellt två gånger 2026-10-25 från
   låsta releaser; grinden inte godkänd för `37cb374d`. Den förblir ett
