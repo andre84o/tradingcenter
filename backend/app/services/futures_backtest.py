@@ -34,7 +34,7 @@ returns, never a USD PAPER ledger figure.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -219,10 +219,20 @@ def _d(value: Any) -> Decimal:
     return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
+def _utc(value: datetime) -> datetime:
+    # PostgreSQL returns timestamptz in the session time zone (the VPS uses
+    # Europe/Stockholm). Two datetimes with the same tzinfo compare and
+    # subtract by wall clock, so at the autumn DST change 02:00 CEST and
+    # 02:00 CET look equal and the series looks unordered. UTC is unambiguous.
+    if value.tzinfo is None:
+        raise FuturesBacktestRefused("trade_history_naive_time", value.isoformat())
+    return value.astimezone(timezone.utc)
+
+
 def bars_from_rows(rows: Iterable[Mapping[str, Any]]) -> list[Bar]:
     return [
         Bar(
-            open_time=row["open_time"],
+            open_time=_utc(row["open_time"]),
             open=_d(row["open"]),
             high=_d(row["high"]),
             low=_d(row["low"]),

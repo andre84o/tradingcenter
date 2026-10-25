@@ -292,3 +292,23 @@ def test_bearish_v1_1_profiles_load_new_frozen_candidates_and_leave_v3():
     assert v4["evidence"]["design_version"] == "futures-short-candidates-v4-4h"
     features = {r["feature"] for r in v5["genome"]["rule_spec"]["entry_rules"]}
     assert "short_support_distance_atr" not in features
+
+
+def test_bars_are_utc_so_the_autumn_dst_change_is_not_a_duplicate():
+    # Europe/Stockholm timestamps (the VPS session time zone) across
+    # 2020-10-25: 02:00 CEST and 02:00 CET are different hours.
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.services.futures_backtest import bars_from_rows
+
+    zone = ZoneInfo("Europe/Stockholm")
+    start = datetime(2020, 10, 25, tzinfo=timezone.utc)
+    rows = [{"open_time": (start + timedelta(hours=i)).astimezone(zone), "open": D("1"),
+             "high": D("1"), "low": D("1"), "close": D("1")} for i in range(4)]
+    bars = sorted(bars_from_rows(rows), key=lambda bar: bar.open_time)
+    assert all(later.open_time - earlier.open_time == timedelta(hours=1)
+               for earlier, later in zip(bars, bars[1:]))
+    with pytest.raises(FuturesBacktestRefused) as refused:
+        bars_from_rows([{**rows[0], "open_time": datetime(2020, 10, 25)}])
+    assert refused.value.reason_code == "trade_history_naive_time"

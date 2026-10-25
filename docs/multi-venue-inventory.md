@@ -1532,6 +1532,16 @@ och LIVE använder bara OKX-data.
   och saknad funding.
 - **Ingen AI-analys** av SHORT-batcher än (`batch_analysis_for` hoppar över
   dem): prompten läser LONG-benchmarks och ett förslag kan inte köras om.
+- **Tider i UTC** (rättat 2026-10-25): PostgreSQL ger `timestamptz` i
+  sessionens tidszon (VPS: Europe/Stockholm), och två tider med samma
+  tidszonsobjekt jämförs på väggklocka. Vid höstens sommartidsomställning
+  (t.ex. 2020-10-25) såg 02:00 CEST och 02:00 CET lika ut, så motorn vägrade
+  1h-serien med `trade_history_unordered`. Det fällde block 1 för
+  `futures-short-overbought-fade-1h-v3` på BTC och ETH (ägarens test, release
+  `6546012a`; rapportsteget föll sedan). `bars_from_rows` gör nu varje tid
+  till UTC och vägrar en tid utan tidszon (`trade_history_naive_time`).
+  4h-serien träffades inte (4h-gränserna hamnar inte i den dubbla timmen).
+  Databasen har inga dubbletter (primärnyckel; kontrollerat i läsläge).
 - **Inte OKX-bevis:** en strategi som klarar grinden här valideras på
   OKX-historik (`validate_futures_candidate.py`, med funding) innan något går
   vidare; ingen PAPER, Risk Guard, behörighet, Champion eller LIVE.
