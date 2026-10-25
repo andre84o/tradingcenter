@@ -84,7 +84,7 @@ inte är märkta Z.
 | Migration 111 | **Körd 2026-10-24 21:48:10 CEST = 19:48:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `venue_historical_candles` och `venue_funding_history` med index finns. Historiskt (2026-10-24): 0 rader. Aktuellt (2026-10-25): importerad efter ägarens godkännande (BTC och ETH X-Perps trade 60m/240m och mark 60m från 2026-04-01, funding från 2026-07-20 08:00Z, 290 poster vardera; inga luckor) |
 | Migration 113 | **Körd 2026-10-25 12:47:18Z** (ägarens godkännande) via Deploy VPS `migrate` (körning #95, `MIGRATE_OK 5a8598bc… 113_futures_research_validations.sql`; `--apply-explicit … --acknowledge-legacy-ledger`) | Tabellen `futures_research_validations` med index finns; ledgern 35 rader. Rapporterat av deploy-körningen och VPS-sessionen, inte bekräftat med `inventory` än |
 | Migration 112 | **Körd 2026-10-24 22:51:10 CEST = 20:51:10Z** (ägarens godkännande, samma sätt; rapporterat av VPS-sessionen, bekräftat av inventory #90) | Checksumma = filen; `strategy_versions.venue` / `market_type` finns, båda befintliga rader NULL (ingen backfill), standard `kraken` / `SPOT`, CHECK, `strategy_version_market`, `enforce_champion_market_identity` och triggern `champion_history_market_identity` finns. Före: `champion_history` 1 rad (`seeded`) |
-| Ledgerns senaste rad | **113** sedan 2026-10-25 12:47Z (35 rader; rapporterat av `migrate`-körningen #95). Vid inventory #90: **112** (**VERIFIED**) | Vid inventory #90: 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; ingen migration 113 finns |
+| Ledgerns senaste rad | **113** sedan 2026-10-25 12:47Z (35 rader; rapporterat av `migrate`-körningen #95). Vid inventory #90: **112** (**VERIFIED**) | Vid inventory #90: 34 rader, alla `applied`, checksumma = filen, inga olösta; 69 historiska manifestfiler oregistrerade (avsiktligt). Alla från 106 med `--apply-explicit <fil> --acknowledge-legacy-ledger`; 113 är körd (se raden ovan), inte bekräftad med `inventory` än |
 | Flaggor i `/etc/tradingcenter/.env` | **VERIFIED** 2026-10-24 23:24Z (inventory #90); tidigare 2026-10-22 | LIVE av; `MARKET_DATA_PROVIDER` och `OKX_PAPER_CUTOVER_ENABLED` osatta (Kraken, ingen OKX-omställning); alla `OKX_FUTURES_*` osatta och `PAPER_FUTURES_EXECUTION_ENABLED` inte satt; `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (ägarens godkännande; historiskt osatta 2026-10-22); `PAPER_FUTURES_SLIPPAGE_BPS` osatt (standard 5); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` osatt. Fullständig lista i "Verifierad driftbild 2026-10-24 23:24Z" |
 | Futures/SHORT-behörigheter | Inga (**VERIFIED**, inventory #90) | 0 rader i `agent_trading_permissions`; summa `reserved_margin_usd` 0 |
 | Öppna positioner och ofärdiga ordrar | **VERIFIED** 0 / 0 (inventory #90, 2026-10-24 23:24Z) | `open_positions.total=0`, `unsettled_orders.total=0` |
@@ -1531,7 +1531,8 @@ aktivering):
 
 Aktuellt 2026-10-25: alla planerade migrationer hittills är körda, var och en
 med `--apply-explicit <fil> --acknowledge-legacy-ledger` efter ägarens
-godkännande. Senaste ledgerrad är 112; ingen 113 finns.
+godkännande. Senaste ledgerrad är 113 (körd 2026-10-25 12:47:18Z, Deploy VPS
+`migrate` #95; 35 rader).
 
 1. ~~Verifiera 106 och 107 med `inventory`.~~ Gjort 2026-10-22 (run
    39838169618); båda körda 2026-10-22.
@@ -1542,7 +1543,8 @@ godkännande. Senaste ledgerrad är 112; ingen 113 finns.
    110 19:21:10 (P5), 111 21:48:10 (P7) och 112 22:51:10 (P8a), alla
    2026-10-24 i VPS-lokal tid (CEST; i UTC 14:18:11Z, 17:21:10Z, 19:48:10Z
    och 20:51:10Z enligt inventory #90, som bekräftar 34 rader, alla
-   `applied`). Regeln gäller vidare för nya migrationer: additiva, inga
+   `applied`). 113 (PR A, futures-valideringsresultat) körd 2026-10-25
+   12:47:18Z via Deploy VPS `migrate` #95 (35 rader). Regeln gäller vidare för nya migrationer: additiva, inga
    uppdateringar av befintliga rader, en fil per PR, recovery-plan i PR:en,
    kontroll av öppna positioner och ordrar före körning.
 
