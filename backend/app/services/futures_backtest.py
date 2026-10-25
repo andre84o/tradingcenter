@@ -53,7 +53,9 @@ ZERO = Decimal("0")
 ONE = Decimal("1")
 HUNDRED = Decimal("100")
 BPS = Decimal("10000")
-ENGINE_VERSION = "futures-backtest-v1"
+# v2: optional exit management and risk sizing per signal (owner's SHORT
+# strategies, 2026-10-25); a signal without them behaves exactly as in v1.
+ENGINE_VERSION = "futures-backtest-v2"
 
 
 class FuturesBacktestRefused(ValueError):
@@ -76,12 +78,28 @@ class Bar:
 
 @dataclass(frozen=True)
 class FuturesSignal:
-    """``open`` (with a stop-loss distance) or ``close``, decided on the
-    close of the candle it is keyed by."""
+    """``open`` (with a stop-loss distance), ``close`` or ``partial`` (an exit
+    signal that only takes the planned partial), decided on the close of the
+    candle it is keyed by.
+
+    The optional exit management (v2) is fixed at the open, in R = the
+    entry's stop distance: ``partial_at_r``/``partial_fraction`` close part
+    of the position when the mark reaches the level; ``lock_r`` then moves
+    the stop to entry + lock_r R (never loosened); ``trail_distance_pct`` (of
+    the entry price) trails the stop from the best mark extreme since entry
+    once the excursion reached ``trail_activation_r`` R; ``risk_pct`` sizes
+    the position so the stop loses that share of cash (capped by the
+    margin budget)."""
 
     action: str
     stop_loss_pct: Decimal | None = None
     take_profit_pct: Decimal | None = None
+    risk_pct: Decimal | None = None
+    partial_at_r: Decimal | None = None
+    partial_fraction: Decimal | None = None
+    lock_r: Decimal | None = None
+    trail_activation_r: Decimal | None = None
+    trail_distance_pct: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +166,20 @@ class _Position:
     # Cost of the adverse fill against the candle price (already in PnL).
     slippage: Decimal = ZERO
     funding_events: list[dict[str, str]] = field(default_factory=list)
+    # v2 exit management (see FuturesSignal); R = |entry - initial stop|.
+    initial_contracts: Decimal = ZERO
+    risk_distance: Decimal | None = None
+    partial_at_r: Decimal | None = None
+    partial_fraction: Decimal | None = None
+    lock_r: Decimal | None = None
+    trail_activation_r: Decimal | None = None
+    trail_distance: Decimal | None = None
+    partial_done: bool = False
+    trail_active: bool = False
+    extreme: Decimal | None = None
+    partial_realized: Decimal = ZERO
+    partial_fees: Decimal = ZERO
+    partial_exits: list[dict[str, str]] = field(default_factory=list)
 
 
 def _d(value: Any) -> Decimal:
@@ -288,12 +320,14 @@ def run_futures_backtest(
                 - exit_fee
             )
         cash += realized
-        net = realized - position.fees + position.funding
+        net = realized + position.partial_realized - position.fees + position.funding
         closed.append({
             "side": side.value,
             "opened_at": position.opened_at.isoformat(),
             "closed_at": at.isoformat(),
-            "contracts": str(position.contracts),
+            "contracts": str(position.initial_contracts or position.contracts),
+            "contracts_at_close": str(position.contracts),
+            "partial_exits": position.partial_exits,
             "base_quantity": str(position.base_quantity),
             "entry_price": str(position.entry_price),
             "exit_price": str(fill),
@@ -307,7 +341,7 @@ def run_futures_backtest(
                 str(position.take_profit) if position.take_profit else None
             ),
             "margin": str(position.margin),
-            "fees": str(position.fees + exit_fee),
+            "fees": str(position.fees + exit_fee + position.partial_fees),
             "slippage": str(position.slippage),
             "funding": str(position.funding),
             "funding_events": position.funding_events,
@@ -327,9 +361,16 @@ def run_futures_backtest(
             return
         fill = _adverse(bar.close, slip, buying=longs)
         budget = cash * config.margin_fraction / (ONE + config.leverage * fee_rate)
-        contracts = contracts_for_base_quantity(
-            spec, budget * config.leverage / fill
-        )
+        notional_cap = budget * config.leverage
+        if signal.risk_pct is not None:
+            if signal.risk_pct <= ZERO or signal.stop_loss_pct is None:
+                rejections.append({"at": at.isoformat(), "reason": "risk_sizing_invalid"})
+                return
+            # The stop loses risk_pct of cash; never above the margin budget.
+            notional_cap = min(
+                notional_cap, cash * signal.risk_pct / signal.stop_loss_pct
+            )
+        contracts = contracts_for_base_quantity(spec, notional_cap / fill)
         if contracts <= ZERO:
             rejections.append({"at": at.isoformat(), "reason": "size_below_minimum"})
             return
@@ -369,7 +410,93 @@ def run_futures_backtest(
             entry_price=fill, margin=margin, liquidation_price=liquidation,
             stop_loss=stop, take_profit=take, fees=entry_fee,
             slippage=abs(fill - bar.close) * quantity,
+            initial_contracts=contracts,
+            risk_distance=None if stop is None else abs(fill - stop),
+            partial_at_r=signal.partial_at_r,
+            partial_fraction=signal.partial_fraction,
+            lock_r=signal.lock_r,
+            trail_activation_r=signal.trail_activation_r,
+            trail_distance=(
+                None if signal.trail_distance_pct is None
+                else fill * signal.trail_distance_pct / HUNDRED
+            ),
         )
+
+    def tighten(level: Decimal) -> None:
+        assert position is not None
+        if position.stop_loss is None or (
+            (longs and level > position.stop_loss)
+            or (not longs and level < position.stop_loss)
+        ):
+            position.stop_loss = level
+
+    def partial(at: datetime, price: Decimal, reason: str) -> None:
+        """Close the planned share at ``price``, then lock the stop."""
+        nonlocal cash
+        assert position is not None and position.risk_distance is not None
+        position.partial_done = True
+        reduce = contracts_for_base_quantity(
+            spec, position.base_quantity * (position.partial_fraction or ZERO)
+        )
+        if ZERO < reduce < position.contracts:
+            quantity = base_quantity_for_contracts(spec, reduce)
+            fill = _adverse(price, slip, buying=not longs)
+            fee = fee_amount(quantity * fill, fee_rate)
+            realized = pnl_for(side, quantity, position.entry_price, fill) - fee
+            cash += realized
+            position.margin = position.margin * (position.contracts - reduce) / position.contracts
+            position.contracts -= reduce
+            position.base_quantity -= quantity
+            position.slippage += abs(fill - price) * quantity
+            position.partial_realized += realized
+            position.partial_fees += fee
+            position.partial_exits.append({
+                "at": at.isoformat(), "reason": reason, "contracts": str(reduce),
+                "exit_price": str(fill), "realized": str(realized), "fee": str(fee),
+            })
+        else:
+            # One lot cannot be split: the whole position stays, the stop
+            # is still locked.
+            position.partial_exits.append({
+                "at": at.isoformat(), "reason": "partial_below_lot",
+                "contracts": "0",
+            })
+        if position.lock_r is not None:
+            offset = position.lock_r * position.risk_distance
+            tighten(position.entry_price + offset if longs else position.entry_price - offset)
+
+    def manage(bar: Bar, mark: Bar) -> None:
+        """v2 exit management after the stop/take/liquidation checks; the
+        trail uses this bar's extreme from the next bar on."""
+        assert position is not None
+        risk = position.risk_distance
+        if risk is None or risk <= ZERO:
+            return
+        if position.partial_at_r is not None and not position.partial_done:
+            offset = position.partial_at_r * risk
+            target = position.entry_price + offset if longs else position.entry_price - offset
+            if (longs and mark.high >= target) or (not longs and mark.low <= target):
+                partial(bar.open_time, target, "partial_take_profit")
+        best = mark.high if longs else mark.low
+        if position.extreme is None or (longs and best > position.extreme) or (
+            not longs and best < position.extreme
+        ):
+            position.extreme = best
+        if position.trail_distance is None:
+            return
+        excursion = (
+            position.extreme - position.entry_price if longs
+            else position.entry_price - position.extreme
+        )
+        if not position.trail_active and excursion >= (
+            position.trail_activation_r or ZERO
+        ) * risk:
+            position.trail_active = True
+        if position.trail_active:
+            tighten(
+                position.extreme - position.trail_distance if longs
+                else position.extreme + position.trail_distance
+            )
 
     for bar in trades:
         mark = marks[bar.open_time]
@@ -414,6 +541,8 @@ def run_futures_backtest(
                 )
             elif take_hit:
                 close(bar.open_time, position.take_profit, "take_profit")
+            if position is not None:
+                manage(bar, mark)
         signal = signals.get(bar.open_time)
         if (
             position is not None
@@ -425,9 +554,15 @@ def run_futures_backtest(
         if signal is not None:
             if signal.action == "close" and position is not None:
                 close(bar.open_time + step, bar.close, "signal")
+            elif signal.action == "partial" and position is not None:
+                if (
+                    not position.partial_done and position.risk_distance
+                    and position.partial_fraction is not None
+                ):
+                    partial(bar.open_time + step, bar.close, "partial_signal")
             elif signal.action == "open" and position is None:
                 open_position(bar, signal)
-            elif signal.action not in {"open", "close"}:
+            elif signal.action not in {"open", "close", "partial"}:
                 raise FuturesBacktestRefused("signal_action_invalid", signal.action)
         unrealized = ZERO
         if position is not None:

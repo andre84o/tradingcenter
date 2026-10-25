@@ -381,7 +381,15 @@ Aktuellt 2026-10-25. Överstruket är åtgärdat och mergat; kvarvarande punkter
   Historiskt (2026-10-24): ingen data importerad, tabellerna tomma.
   Aktuellt (2026-10-25): BTC och ETH X-Perps importerade efter ägarens
   godkännande (se "Futures-validering (P8c2)"); research läser dem bara via
-  P8c2:s manuella skript.
+  P8c2:s manuella skript. Andra importen samma dag (ägarens godkännande, för
+  de handskrivna SHORT-strategierna, från låsta releasen `f75a2cc7`, torr
+  körning först, inga luckor): trade 1d från 2026-04-01 (207 ljus per
+  symbol, t.o.m. 2026-10-24), mark 4h från 2026-04-01 (BTC 1 245, ETH 1 244),
+  trade och mark 15m från 2026-07-20 (9 366 per serie, t.o.m. 2026-10-25
+  13:15Z); funding oförändrad (290 per symbol). 207 dagsljus räcker till 1d
+  EMA200 först från ca 2026-10-18, så regimfiltret "1d close < 1d EMA200"
+  blockerar nästan hela valideringsperioden; kör Bearish Trend Short med
+  `--no-regime` tills mer 1d-historik finns.
 - ~~Backtesten kan inte hantera SHORT och saknar funding, margin och
   likvidation.~~ Motorn finns sedan P8c1 (PR #450), se "Futures- och
   SHORT-backtest (P8c1)"; candidate validation och walk-forward använder den
@@ -1324,6 +1332,91 @@ Tester: `backend/tests/test_futures_short_derivation.py` (behörighet och
 orsakskoder, gränser, oförändrade regler, deterministiskt id, en härledd
 kandidat genom futures-valideringen som SHORT, skriptets list-, torr- och
 lagringsläge, PostgreSQL: listning och idempotent `manual`-utkast).
+
+### Handskrivna SHORT-strategier (B2)
+
+Status: IMPLEMENTED i repot; ingen migration. Delsteg B2, ägarens två
+strategier 2026-10-25 ("Bearish Trend Short v1" 4h och "Overbought Fade
+Short" 1h).
+
+- **`backend/app/services/futures_short_strategies.py`** fryser den del av
+  ägarens text som futures-researchvägen kan köra i dag som
+  `research_rule_spec_v1`-genom med `direction = short` och ATR-stop,
+  märkta `v1-approx`. Jämförelser av två värden (EMA20 < EMA50, close <
+  EMA20, −DI > +DI, close över/under Bollinger, stödavstånd i ATR =
+  (close − `nearest_support`)/`atr_14`) är booleska
+  `derived_expression`-adaptrar, samma mekanism som Strategy Lab kompilerar
+  `compare_to` till; ett saknat värde gör adaptern okänd och entry
+  misslyckas (fail closed).
+- **Förenklingar (lagras i `hypothesis.approximations` och
+  härkomsten):** ATR-stop (2,0× resp. 1,5×) i stället för stopp ovanför
+  swing-high; hela positionen vid 1,4R resp. 1,0R (eller close under
+  BB-mitten) i stället för delutgång, breakeven och trailing; "close över
+  EMA20" en bar i stället för två i rad; motorns fasta kassaandel i stället
+  för risk-%; Fade på 1h (15m-historik saknas). 1d-regimen (close < 1d
+  EMA200) kräver 1d OKX-historik och 200 dagsljus; `--no-regime` lämnar
+  den ute. Motortilläggen för det som saknas är egna PR:er.
+- **Historik:** 1d, 4h-mark och 15m importerades 2026-10-25 (se "OKX-historik
+  (P7)"); 1d-regimen kan i praktiken inte användas förrän 200 dagsljus finns
+  före testfönstret.
+- **`v2-full` (standard sedan motorn v2):** samma regler med
+  `futures_risk`: swing-stopp (20 barer, buffert 0,35 resp. 0,3 ATR, band
+  1,1–2,3 resp. 0,8–1,8 ATR), 45 % ut vid 1,4R resp. 60 % vid 1,0R eller när
+  close går under BB-mitten, stoppet låst på +0,2R resp. +0,1R, trailing
+  2,0 resp. 1,5 ATR från 1,4R resp. 1,0R, "close över EMA20 två barer i
+  rad", risk 0,9 % resp. 0,7 %, maxtid 30 barer (4h) resp. 12 (1h) / 24
+  (15m). Fade kan köras på 15m. Kvar är tolkningarna i
+  `FULL_INTERPRETATIONS` (intervall eller tvetydigt tecken i ägarens text),
+  som lagras med kandidaten.
+- **`backend/scripts/create_futures_short_strategies.py`** visar genomen och
+  förenklingarna (torrkörning; `--variant full|approx`,
+  `--fade-timeframe 15|60`); `--apply --operator-approved` lagrar dem som
+  frysta `manual`-utkast (idempotent per design-fingeravtryck). Inget
+  validerar dem automatiskt; en futures-validering är ägarens beslut per
+  körning.
+
+Tester: `backend/tests/test_futures_short_strategies.py` (SHORT med stop och
+accepterad av futures-planen, ägarens siffror, adaptrar inkl. fail closed,
+körning genom futures-valideringen som SHORT, skriptets lägen, PostgreSQL).
+
+### Futures-motorn v2: stopp, delutgång, trailing och risk-% (ägarens beslut 2026-10-25)
+
+Status: IMPLEMENTED i repot; ingen migration. Steg 3 i ägarens beslut
+"Gör alla 3 punkter" för de handskrivna SHORT-strategierna.
+
+- **`futures_backtest.py` (`futures-backtest-v2`)**: en `FuturesSignal`
+  kan bära `risk_pct` (storlek så att stoppet kostar den andelen av
+  kassan, aldrig över marginalbudgeten), `partial_at_r`/`partial_fraction`
+  (del av positionen stängs när mark når nivån; hela kontrakt, en enda lot
+  delas inte och registreras som `partial_below_lot`), `lock_r` (stoppet
+  flyttas sedan till entry + lock_r R, aldrig bakåt) och
+  `trail_activation_r`/`trail_distance_pct` (trailing från bästa mark sedan
+  entry efter aktiveringen; uppdateras efter barens kontroller och gäller
+  från nästa bar). Åtgärden `partial` är en exit-signal som bara tar den
+  planerade delutgången. Stopp och take-profit kontrolleras som förut före
+  delutgången på samma bar (konservativt). En signal utan de nya fälten
+  beter sig exakt som v1. Avslutade affärer redovisar `partial_exits`,
+  `contracts_at_close` och alla avgifter.
+- **`futures_risk` (policy `futures-risk-v1`) i genomet**, validerad av
+  `futures_risk_for_genome`: stopp `atr` eller `swing` (bortom högsta high
+  för SHORT / lägsta low för LONG över de senaste `lookback_bars` stängda
+  bas-ljusen plus `buffer_atr` × ATR(14); en entry vars stopp ligger utanför
+  `min_atr`..`max_atr` avvisas), `take_profit_rr`, `partial_exit`,
+  `lock_r`, `trail`, `risk_per_trade_pct` (högst 5 %), `exit_confirm_bars`
+  (exit-reglerna måste gälla så många utvärderade ljus i rad) och
+  `exit_signal_action` (`close` eller `partial`). Okända nycklar och värden
+  utanför gränserna avvisas. Med `futures_risk` behövs ingen
+  `research_entry_risk`; swing-stoppet fungerar för SHORT, vilket
+  research-strukturstoppet inte gör. Spot-replay och PAPER läser inte
+  `futures_risk`.
+- Motorbytet till v2 ändrar checkpoint-fingeravtrycket för nya körningar;
+  redan lagrade resultat (Barbros v2) ligger kvar med sin version.
+
+Tester: `backend/tests/test_futures_exit_management.py` (handräknade
+SHORT-exempel för delutgång + låst stopp och trailing, trailing som inte
+lossnar eller aktiveras för tidigt, risk-%-storlek med tak, delutgång på
+exit-signal, en lot, oförändrat v1-beteende, policyvalidering, swing-stopp
+med ATR-band för SHORT och LONG, exit som måste gälla två ljus i rad).
 
 ### Futures-workerns tjänst (P10)
 

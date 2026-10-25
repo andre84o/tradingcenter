@@ -1,0 +1,338 @@
+"""Hand-written SHORT futures strategies (B2), owner's specification 2026-10-25.
+
+docs/multi-venue-inventory.md, "Handskrivna SHORT-strategier (B2)". The owner
+wrote two SHORT strategies for OKX FUTURES: "Bearish Trend Short v1" (4h)
+and "Overbought Fade Short" (1h). This module freezes the parts the futures
+research path can run today as ``research_rule_spec_v1`` genomes, labelled
+``v1-approx``; every rule of the owner's text that cannot run yet is listed
+in ``approximations`` with what replaced it, so a result is never read as a
+test of the full specification:
+
+* the structural stop above the swing-high (long-only today) becomes an
+  ATR stop of the same order (2x ATR, 1.5x ATR);
+* the partial scale-out, breakeven and ATR trail (no futures exit policy
+  yet) become one take-profit for the whole position at the scale-out R;
+* "close above EMA20 two bars in a row" becomes one bar;
+* risk-percent sizing becomes the engine's fixed share of cash;
+* the 1d regime filter needs 1d OKX history (imported separately) and 200
+  daily candles for EMA200.
+
+Since the futures engine v2 (``futures_risk``, ``futures-backtest-v2``) the
+``variant="full"`` genomes run the owner's rules as written: the swing stop
+with its ATR band, the partial scale-out, the locked stop, the ATR trail,
+"two bars in a row" and risk-percent sizing; what is left are the choices
+in ``FULL_INTERPRETATIONS`` (a range or an ambiguous sign in the text).
+Fade also runs on 15m in the full variant.
+
+Comparisons of two values (EMA20 < EMA50, -DI > +DI, the support distance
+in ATR) are boolean ``derived_expression`` feature adapters, the same
+mechanism Strategy Lab compiles ``compare_to`` rules into. A missing input
+makes the adapter unknown and the entry fails closed.
+
+Nothing here touches PAPER, Risk Guard, permissions or LIVE; the candidates
+are research-only and P8a refuses a futures Champion.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from app.services.futures_research_validation import (
+    FuturesValidationRefused,
+    futures_strategy_plan,
+)
+from app.services.knowledge_bank import canonical_fingerprint
+
+STRATEGY_VERSION = "futures-short-strategies-v1-approx"
+RESEARCH_HISTORY_CANDLES = 260  # covers EMA200 on the signal timeframe
+
+
+def _field(name: str) -> dict[str, str]:
+    return {"field": name}
+
+
+def _compare(key: str, op: str, left: Any, right: Any, primitives: list[str]) -> dict[str, Any]:
+    return {
+        "feature_key": key,
+        "mode": "derived_expression",
+        "value_type": "boolean",
+        "expression": {"op": op, "args": [left, right]},
+        "primitive_features": primitives,
+    }
+
+
+def _support_distance_atr(key: str, minimum: float) -> dict[str, Any]:
+    # (close - nearest support) / ATR(14) >= minimum; no support level, no
+    # ATR or support above close -> unknown or false, never an entry.
+    distance = {"op": "div", "args": [
+        {"op": "sub", "args": [_field("close_price"), _field("nearest_support")]},
+        _field("atr_14"),
+    ]}
+    return _compare(key, "gte", distance, {"const": minimum},
+                    ["close_price", "nearest_support", "atr_14"])
+
+
+def _rule(tf: int, feature: str, operator: str, value: Any) -> dict[str, Any]:
+    return {"timeframe_minutes": tf, "feature": feature, "operator": operator, "value": value}
+
+
+def _genome(
+    *,
+    lineage: str,
+    timeframe: int,
+    entry: list[dict[str, Any]],
+    exits: list[dict[str, Any]],
+    adapters: dict[str, Any],
+    atr_multiple: str,
+    take_profit_rr: str,
+    max_hold_bars: int,
+) -> dict[str, Any]:
+    return {
+        "lineage": lineage,
+        "strategy_type": "research_rule_spec_v1",
+        "research_only": True,
+        "trading_style": "swing",
+        "research_history_candles": RESEARCH_HISTORY_CANDLES,
+        "research_max_hold_minutes": max_hold_bars * timeframe,
+        "cooldown_minutes": timeframe,
+        "research_entry_risk": {
+            "policy_version": "atr-entry-risk-v1",
+            "atr_timeframe_minutes": timeframe,
+            "atr_multiple": atr_multiple,
+            "take_profit_rr": take_profit_rr,
+        },
+        "rule_spec": {
+            "version": "research_rule_spec_v1",
+            "direction": "short",
+            "trading_style": "swing",
+            "entry_logic": "all",
+            "exit_logic": "any",
+            "entry_rules": entry,
+            "exit_rules": exits,
+            "risk_rules": {},
+            "required_features": [],
+            "unresolved_rules": {"entry_rules": [], "exit_rules": []},
+            "feature_adapters": adapters,
+        },
+    }
+
+
+def _full_risk(**values: Any) -> dict[str, Any]:
+    return {"policy_version": "futures-risk-v1", **values}
+
+
+# Choices where the owner's text gives a range or an ambiguous sign; stored
+# with every v2-full candidate.
+FULL_INTERPRETATIONS = [
+    "swing lookback: 20 bars (owner: 12-20 or 10-20)",
+    "breakeven+: the stop moves to entry + 0.2R / 0.1R of profit after the scale-out "
+    "(owner wrote -0.2R and +0.1R, both called breakeven+)",
+    "trail: distance fixed at entry with that bar's ATR(14), from the best mark since entry",
+    "risk per trade: 0.9 % / 0.7 % (owner: 0.8-1.0 % / 0.6-0.8 %), capped by the margin budget",
+    "leverage: chosen per validation run (1-3x), not in the strategy",
+]
+
+
+def bearish_trend_short(*, regime_1d: bool = True, variant: str = "approx") -> dict[str, Any]:
+    """Bearish Trend Short v1 on 4h (owner's strategy 1)."""
+    tf = 240
+    adapters = {
+        "short_ema20_below_ema50": _compare(
+            "short_ema20_below_ema50", "lt", _field("ema_20"), _field("ema_50"),
+            ["ema_20", "ema_50"]),
+        "short_close_below_ema20": _compare(
+            "short_close_below_ema20", "lt", _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+        "short_minus_di_above_plus_di": _compare(
+            "short_minus_di_above_plus_di", "gt", _field("minus_di_14"),
+            _field("plus_di_14"), ["minus_di_14", "plus_di_14"]),
+        "short_support_1_5_atr_below": _support_distance_atr(
+            "short_support_1_5_atr_below", 1.5),
+        "short_close_above_ema20": _compare(
+            "short_close_above_ema20", "gt", _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+    }
+    entry = [
+        _rule(tf, "short_ema20_below_ema50", "eq", True),
+        _rule(tf, "short_close_below_ema20", "eq", True),
+        _rule(tf, "adx_14", "gt", 18),
+        _rule(tf, "short_minus_di_above_plus_di", "eq", True),
+        _rule(tf, "rsi_14", "between", [30, 60]),
+        _rule(tf, "short_support_1_5_atr_below", "eq", True),
+    ]
+    approximations = [
+        "stop: 2.0x ATR(14) instead of swing-high (12-20 bars) + 0.35x ATR with 1.1-2.3x ATR bounds",
+        "exit: whole position at 1.4R instead of 45 % scale-out, breakeven -0.2R and 2.0x ATR trail",
+        "exit: close above EMA20 on one bar instead of two bars in a row",
+        "sizing: engine's fixed share of cash instead of 0.8-1.0 % risk per trade",
+    ]
+    if regime_1d:
+        adapters["short_regime_1d_close_below_ema200"] = _compare(
+            "short_regime_1d_close_below_ema200", "lt", _field("close_price"),
+            _field("ema_200"), ["close_price", "ema_200"])
+        entry += [
+            _rule(1440, "short_regime_1d_close_below_ema200", "eq", True),
+            _rule(1440, "ema_200_warmup_complete", "eq", True),
+        ]
+    else:
+        approximations.append("regime: 1d close < 1d EMA200 left out")
+    exits = [_rule(tf, "short_close_above_ema20", "eq", True)]
+    genome = _genome(
+        lineage="futures-short-bearish-trend", timeframe=tf, entry=entry,
+        exits=exits, adapters=adapters, atr_multiple="2.0",
+        take_profit_rr="1.4", max_hold_bars=30,
+    )
+    if variant == "full":
+        genome.pop("research_entry_risk")
+        genome["futures_risk"] = _full_risk(
+            stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
+                  "min_atr": "1.1", "max_atr": "2.3"},
+            partial_exit={"at_r": "1.4", "fraction": "0.45"},
+            lock_r="0.2",
+            trail={"atr_multiple": "2.0", "activation_r": "1.4"},
+            risk_per_trade_pct="0.9",
+            exit_confirm_bars=2,
+            exit_signal_action="close",
+        )
+        return {
+            "key": "bearish-trend-short-v2-full",
+            "title": "Bearish Trend Short v1 (4h, v2-full)",
+            "genome": genome,
+            "approximations": FULL_INTERPRETATIONS + (
+                [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
+            ),
+        }
+    return {
+        "key": "bearish-trend-short-v1-approx",
+        "title": "Bearish Trend Short v1 (4h, v1-approx)",
+        "genome": genome,
+        "approximations": approximations,
+    }
+
+
+def overbought_fade_short(
+    *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60
+) -> dict[str, Any]:
+    """Overbought Fade Short on 1h, or 15m in the full variant (owner's
+    strategy 2)."""
+    if timeframe not in (15, 60) or (timeframe == 15 and variant != "full"):
+        raise ValueError("Overbought Fade Short runs on 1h, or 15m in the full variant")
+    tf = timeframe
+    adapters = {
+        "short_close_above_bb_upper": _compare(
+            "short_close_above_bb_upper", "gt", _field("close_price"),
+            _field("bollinger_upper_20"), ["close_price", "bollinger_upper_20"]),
+        "short_support_1_2_atr_below": _support_distance_atr(
+            "short_support_1_2_atr_below", 1.2),
+        "short_close_below_bb_middle": _compare(
+            "short_close_below_bb_middle", "lt", _field("close_price"),
+            _field("bollinger_middle_20"), ["close_price", "bollinger_middle_20"]),
+    }
+    entry = [
+        _rule(tf, "rsi_14", "gt", 68),
+        _rule(tf, "short_close_above_bb_upper", "eq", True),
+        _rule(tf, "adx_14", "lt", 25),
+        _rule(tf, "volume_ratio_20", "gte", 1.2),
+        _rule(tf, "short_support_1_2_atr_below", "eq", True),
+    ]
+    approximations = [
+        "timeframe: 1h (15m needs 15m OKX history)",
+        "stop: 1.5x ATR(14) instead of swing-high (10-20 bars) + 0.3x ATR with 0.8-1.8x ATR bounds",
+        "exit: whole position at 1.0R or close below the Bollinger middle instead of 60 % "
+        "scale-out, breakeven +0.1R and 1.5x ATR trail",
+        "sizing: engine's fixed share of cash instead of 0.6-0.8 % risk per trade",
+    ]
+    if regime_4h:
+        adapters["short_regime_4h_close_below_ema50"] = _compare(
+            "short_regime_4h_close_below_ema50", "lt", _field("close_price"),
+            _field("ema_50"), ["close_price", "ema_50"])
+        entry.append(_rule(240, "short_regime_4h_close_below_ema50", "eq", True))
+    else:
+        approximations.append("regime: 4h close < 4h EMA50 left out")
+    exits = [_rule(tf, "short_close_below_bb_middle", "eq", True)]
+    hold_bars = 24 if tf == 15 else 12
+    genome = _genome(
+        lineage="futures-short-overbought-fade", timeframe=tf, entry=entry,
+        exits=exits, adapters=adapters, atr_multiple="1.5",
+        take_profit_rr="1.0", max_hold_bars=hold_bars,
+    )
+    if variant == "full":
+        genome.pop("research_entry_risk")
+        # 60 % at 1.0R or when close falls below the Bollinger middle
+        # (the exit rule takes only that partial), then the trail.
+        genome["futures_risk"] = _full_risk(
+            stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.3",
+                  "min_atr": "0.8", "max_atr": "1.8"},
+            partial_exit={"at_r": "1.0", "fraction": "0.6"},
+            lock_r="0.1",
+            trail={"atr_multiple": "1.5", "activation_r": "1.0"},
+            risk_per_trade_pct="0.7",
+            exit_confirm_bars=1,
+            exit_signal_action="partial",
+        )
+        label = "15m" if tf == 15 else "1h"
+        return {
+            "key": f"overbought-fade-short-{label}-v2-full",
+            "title": f"Overbought Fade Short ({label}, v2-full)",
+            "genome": genome,
+            "approximations": FULL_INTERPRETATIONS + (
+                [] if regime_4h else ["regime: 4h close < 4h EMA50 left out"]
+            ),
+        }
+    return {
+        "key": "overbought-fade-short-v1-approx",
+        "title": "Overbought Fade Short (1h, v1-approx)",
+        "genome": genome,
+        "approximations": approximations,
+    }
+
+
+STRATEGIES = {
+    "bearish-trend-short": bearish_trend_short,
+    "overbought-fade-short": overbought_fade_short,
+}
+
+
+def candidate_fields(strategy: dict[str, Any]) -> dict[str, Any]:
+    """Fields for ``create_manual_research_candidate``; the futures
+    validation must accept the genome or nothing is stored."""
+    genome = deepcopy(strategy["genome"])
+    fingerprint = canonical_fingerprint({
+        "version": STRATEGY_VERSION, "key": strategy["key"], "genome": genome,
+    })
+    candidate_id = uuid5(NAMESPACE_URL, "tradingcenter:futures-short-strategy:" + fingerprint)
+    try:
+        plan = futures_strategy_plan({
+            "id": str(candidate_id), "strategy_type": "research_rule_spec_v1", "genome": genome,
+        })
+    except FuturesValidationRefused as exc:  # a broken spec is never stored
+        raise ValueError(f"{strategy['key']}: {exc}") from exc
+    return {
+        "candidate_id": UUID(str(candidate_id)),
+        "design_fingerprint": fingerprint,
+        "title": strategy["title"],
+        "strategy_type": "research_rule_spec_v1",
+        "lineage": genome["lineage"],
+        "hypothesis": {
+            "source": "owner_specification_2026-10-25",
+            "summary": strategy["title"],
+            "approximations": list(strategy["approximations"]),
+        },
+        "evidence": {
+            "manual_design_fingerprint": fingerprint,
+            "provenance": {
+                "futures_short_strategy": {
+                    "version": STRATEGY_VERSION,
+                    "key": strategy["key"],
+                    "written_by": "owner",
+                    "approximations": list(strategy["approximations"]),
+                    "market": "okx:FUTURES",
+                    "authority": {"paper": False, "promotion": False, "live": False},
+                }
+            },
+        },
+        "genome": genome,
+        "plan_side": plan["side"].value,
+        "plan_timeframes": plan["timeframes"],
+    }
