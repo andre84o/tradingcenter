@@ -28,8 +28,8 @@ time, CEST = UTC+2, e.g. 110 at 19:21). The ledger has 34 rows, all
 was then no migration 113. Since 2026-10-25 12:47Z `113_futures_research_validations.sql` (stored futures research validations, `docs/multi-venue-inventory.md`, "Futures-valideringsresultat") is applied (Deploy VPS `migrate`, ledger 35 rows).
 
 Deployment: since 2026-10-25 (P10) the workers, the watchdog and the
-Test-Robot units run `4ed60348`; the API runs `5a8598bc` (stored futures
-validations, 12:48Z). All contain the phase C code: its
+Test-Robot units run `4ed60348`; the API runs `7b9b9924` (13:13Z, after
+`5a8598bc` with the stored futures validations at 12:48Z). All contain the phase C code: its
 SPOT-side changes (free cash, SPOT filters, `apply_fill` against the locked
 cash) are in production, the futures engine has no caller and no futures
 rows exist. The futures worker (`python -m app.workers.futures_paper`) has a
