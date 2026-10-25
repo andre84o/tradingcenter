@@ -627,8 +627,15 @@ def _promotion_view(
     return {
         "full_validation_offered": not refusals,
         "full_validation_refusals": refusals,
+        # "Kör nu" in "Vägen till Challenger" needs whether it was already
+        # requested (the queue entry's run_now_requested_at).
         "full_validation_entry": (
-            {"id": active["id"], "status": active["status"]} if active else None
+            {
+                "id": active["id"],
+                "status": active["status"],
+                "run_now_requested_at": active.get("run_now_requested_at"),
+            }
+            if active else None
         ),
     }
 

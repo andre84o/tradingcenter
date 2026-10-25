@@ -48,7 +48,7 @@ in this README is a historical checkpoint.
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
   Migrations 079–105 were verified applied by the 2026-10-22 inventory.
 - **Releases:** all active workers and the worker watchdog run `c5e6802f`;
-  the API and the Test-Robot units run `445395f7`. Every release is staged and
+  the API runs `abcd9806` (2026-10-25) and the Test-Robot units `445395f7`. Every release is staged and
   locked before activation (`docs/staged-backend-release.md`); the API is
   switched with `deploy/api_release_switch.py`, workers with
   `deploy/worker_release_switch.py` (in production since `a154e01d`,
@@ -700,6 +700,7 @@ AI output is advisory input. Deterministic Python remains the execution authorit
 - `backend/app/services/research_validation.py` — historical candidate validation.
 - `backend/app/services/walk_forward.py` / `walk_forward_runner.py` — walk-forward evaluation and persisted observational selection-bias evidence.
 - `backend/app/services/selection_bias.py` — PSR/Deflated Sharpe diagnostics over OOS walk-forward returns; PBO/CPCV are not fabricated from ordinary rolling windows.
+- `backend/app/services/research_hub_queue.py` — `add_variant_symbol_test`: Research Hub "Testa på <symbol>" (`POST /v1/research/queue/batches/{batch_id}/test-on-symbol`) repeats an approved variant's frozen version on the other standard symbol (development blocks only, same derived candidate), so it can pass on BTC/USD and ETH/USD before "Kör full validering"; see `docs/architecture.md`, "A variant on the other standard symbol".
 - `backend/app/services/volatility_intelligence.py` / `monte_carlo_stress.py` / `research_robustness.py` — research-only robustness reports of stored experiments: point-in-time realized-volatility states of the real trades (Quant's `volatility_20_pct`, ATR and Bollinger bandwidth on closed candles; no implied volatility) and a reproducible block-bootstrap Monte Carlo stress test per walk-forward window with cost and market scenarios, plus BTC/ETH together on synchronized windows (`correlated_exposure`). Stored in `research_robustness_reports` (migration 104) by the Test-Robot (`RESEARCH_ROBUSTNESS_REPORTS_ENABLED`, off by default) or `backend/scripts/run_research_robustness.py`; read by `GET /v1/research/experiments/{id}/robustness` and the Research Hub popup. Strategy Lab discovery reads volatility profiles (never Monte Carlo) as `derived_analysis` attached to the experiment's existing evidence item, without the holdout or unverified provenance (`strategy_lab_knowledge.attach_volatility_profiles`). Simulations are never evidence and change no decision; see `docs/research-robustness.md`.
 - `backend/app/workers/research.py` / `research_runner.py` — ingestion and isolated heavy validation.
 - `backend/scripts/run_strategy_lab_candidates.py` — runs a built Strategy Lab strategy (`--family strategy-lab-<12 hex> --spec v1-5m`) through the unchanged step 5b chain; it loads the frozen candidate from the database and fails closed for anything not built by the Strategy Lab. The Test-Robot calls it for Strategy Lab profiles. `run_research_orchestrator.py discover [--force]` runs Strategy Lab discovery by hand (see `docs/strategy-lab-ai-discovery.md`).

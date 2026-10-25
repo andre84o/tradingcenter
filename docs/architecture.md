@@ -1371,6 +1371,32 @@ until it finished), cost (one analysis per batch, the daily cap, the flag)
 and repetition (idempotent per proposal, no repeated versions). The
 research-only Strategy Lab autopilot does not approve these proposals.
 
+**A variant on the other standard symbol** ("Testa på <symbol>", operator
+decision 2026-10-25). An approved variant runs only on the symbol whose
+analysis proposed it, and "Starta test" always queues the original, so a
+variant could never pass on both BTC/USD and ETH/USD, which "Kör full
+validering" requires. `POST /v1/research/queue/batches/{batch_id}/test-on-symbol`
+(`{"symbol": …}`, `research_hub_queue.add_variant_symbol_test`) queues the
+same frozen version (profile, spec, cumulative overrides) on another
+standard symbol of the profile, as a child of that symbol's original
+(generation 0) test, with the **source batch's generation**, on the
+development blocks only (generation 1+ never runs the holdout). The derived
+candidate's id comes from the base candidate and the overrides, never the
+symbol, so the robot reports the same candidate on both symbols and
+`full_candidate_validation.candidate_batches` finds both as its newest
+generation. The entries carry `added_by = research-hub-variant-symbol`,
+`variant_of_batch_id` and `variant_of_proposal_id`, never `proposal_id`
+(which marks a batch an approval queued). It is refused (409, codes in
+`VARIANT_SYMBOL_REFUSALS`, shown translated before the click through each
+batch's `variant_symbols` in `GET /v1/research/queue`) for a batch that is
+not a variant, an archived variant, a symbol outside the profile's standard
+symbols or the variant's own, a version already tested on that symbol, a
+symbol whose original was never tested ("Starta test" first), and while
+another batch of that symbol's lineage waits or runs. The robot analyses the
+new batch like any generation (one analysis, the daily cap). No gate, block
+or PAPER rule changes; a strategy PAPER cannot run (for example a
+`system_hypothesis` one) still gets no full validation.
+
 **Comparison with the parent** (`compare_generations`): every development
 block through `strategy_comparison.compare` (identical symbol, timeframe,
 period, fees, slippage, window capital and length, data source), then the
@@ -2683,7 +2709,13 @@ promotion or Challenger decision is derived from it.
    decision; `POST /v1/research/strategies/{candidate_id}/full-validation`
    re-checks it and only **appends a queue entry** (`kind:
    "candidate_validation"`, `add_full_validation` under the queue lock, 409
-   with the refusals otherwise). The API never runs a test.
+   with the refusals otherwise). The API never runs a test. While the
+   entry waits, "Vägen till Challenger" and the Research Hub test popup
+   show "Kör nu" for it right below the queued message (2026-10-25; the
+   same `POST /v1/research/queue/{entry_id}/run-now` and phases as a card,
+   `promotion.full_validation_entry.run_now_requested_at`), because its own
+   Research Hub card is an older-style card far down the list and was not
+   found on a phone.
 2. The Test-Robot runs that entry like a plain runner `validate`: the tested
    version (family, spec, approved overrides) on BTC/USD and ETH/USD over
    `RESEARCH_VALIDATION_START_DATE`..`END_DATE` (2019-01-01..2026-07-01), the
@@ -2713,7 +2745,16 @@ newest generation (`fullValidationOffer`: that candidate's newest generation
 loaded; "queued" while a `candidate_validation` job waits or runs, from the
 `kind` and `candidate_id` that `GET /v1/research/queue` now returns per
 job). It calls the same API, so the backend refuses what Strategy Lab
-refuses (for example `paper_incompatible:*`), shown as text.
+refuses (for example `paper_incompatible:*`). An approved variant's popup
+also has "Testa på <symbol>" for the other standard symbol (see "A variant
+on the other standard symbol" under Research Validation v2), so the variant
+can pass on both symbols before this offer appears. The queue cannot know that
+refusal in advance, so the 409 is shown in the full-validation box itself,
+where the button was (2026-10-25; before, it only reached the error line at
+the bottom of the popup, off screen on a phone, and the button seemed to do
+nothing): "Stöds inte i PAPER än" with what PAPER lacks written out when
+`paper_incompatible:*` codes are the only refusals, otherwise the list of
+reasons.
 
 When `paper_incompatible:*` codes are the only refusals (the Research Hub
 tests passed, only PAPER support is missing), Strategy Lab shows in place of
@@ -5037,7 +5078,7 @@ Short selling, leverage, futures and derivatives must be implemented as explicit
 
 That work is under way for OKX EEA X-Perps (`docs/okx-futures-long-short.md`; status on 2026-10-25: phases A–C done, phase D partly done, phase E not done, see that document's "Phases"). Phase B (merged as PR #421 and deployed; migration 107 applied on the VPS 2026-10-22, verified by inventory run 39838169618) adds the separate `MarketType`/`PositionSide`/`PositionEffect` model with a derived order side, migration 107 (legacy rows stay SPOT/LONG, futures symbols carry a `:XPERP` suffix and never share a row with spot), operator-owned `agent_trading_permissions` outside the genome, and a read-only OKX futures adapter. The PAPER venue still declares SPOT only and refuses FUTURES orders, so the broker behaviour listed above is unchanged.
 
-Phase C (merged in PR #424, `0f0ec8b7`, 2026-10-22; migration 108 applied 2026-10-24; first deployed on `a154e01d` 2026-10-24, and on 2026-10-25 the workers and watchdog run `c5e6802f`, the API and Test-Robot units `445395f7`) adds a separate futures PAPER engine with isolated margin, funding, liquidation and a futures Risk Guard; the colony does not call it, nothing else does either, and the futures maintenance worker (`python -m app.workers.futures_paper`) has no systemd unit and is not started (P10, phase E, not done). Every futures execution flag is off and no agent has a futures or SHORT permission (confirmed by the read-only inventory run 40142603807, #90, 2026-10-24 23:24Z: `PAPER_FUTURES_EXECUTION_ENABLED` and `OKX_FUTURES_*` unset, 0 `agent_trading_permissions` rows, reserved margin 0); only the futures fee rates are set (maker 0.0002, taker 0.0005, owner-approved). Its effect on the SPOT path, when an agent has futures positions: futures margin is reserved from the same `paper_accounts.cash_balance_usd`, so the Risk Guard context, protective exits and reproduction see free cash (cash − `reserved_margin_usd`) as available cash; `refresh_agent_equity` adds futures unrealized PnL at mark, subtracts `insolvency_deficit_usd`, and is skipped (previous equity kept) when a futures mark or FX is missing or stale; `colony_total_exposure_usd` includes each futures position's notional (conservative, never 0, when the mark is unusable); SPOT readers of `paper_positions` filter `market_type = 'SPOT'`. With no futures position and nothing reserved, every SPOT number is unchanged. Since P3 (`docs/multi-venue-inventory.md`, "Gemensamt kapital och skydd (P3)") there is one free-capital function for both (`app/services/paper_capital.py`, which also subtracts an unrealized futures loss); a colony SPOT entry refuses while a futures loss cannot be valued, counts futures notional on the same underlying asset toward `max_position_pct` and applies the agent's SPOT + FUTURES cap; a futures add passes the SPOT entry protections (`risk.evaluate_entry_protections`: lifecycle, colony daily loss, drawdown, cooldown, colony exposure; PROBATION and the recovery caps shrink its position cap) and Agent #1's adds are refused; the cooldown counts FUTURES fills. Since P4 a futures add also passes market-risk caps (spread, slippage against the mid, the funding rate its side pays, liquidation distance; `docs/multi-venue-inventory.md`, "Marknadsrisk på futures-ökningar (P4)"), needs a fresh order book, and its approved Risk Guard decision is stored on the order. Since P5 (migration 110) a futures OPEN needs a stop-loss, and the futures worker's own stop-loss/take-profit monitor (`run_protective_exits`, `origin = 'protective_exit'`) closes on mark before the liquidation check without flag, permission or decision; the SPOT protective exit still never acts on a futures position. Since P6 every reader of `trades`, `position_episodes` and `execution_fills` filters `market_type = 'SPOT'` or is listed as market-neutral with a reason (`backend/tests/test_market_type_readers.py`; `docs/multi-venue-inventory.md`, "Marknadstypsfilter för läsare (P6)"). Contract and the full reader list: `docs/okx-futures-long-short.md`, "Futures PAPER execution (phase C)".
+Phase C (merged in PR #424, `0f0ec8b7`, 2026-10-22; migration 108 applied 2026-10-24; first deployed on `a154e01d` 2026-10-24, and on 2026-10-25 the workers and watchdog run `c5e6802f`, the API `abcd9806` (since 01:46 UTC, `deploy-api`) and the Test-Robot units `445395f7`) adds a separate futures PAPER engine with isolated margin, funding, liquidation and a futures Risk Guard; the colony does not call it, nothing else does either, and the futures maintenance worker (`python -m app.workers.futures_paper`) has no systemd unit and is not started (P10, phase E, not done). Every futures execution flag is off and no agent has a futures or SHORT permission (confirmed by the read-only inventory run 40142603807, #90, 2026-10-24 23:24Z: `PAPER_FUTURES_EXECUTION_ENABLED` and `OKX_FUTURES_*` unset, 0 `agent_trading_permissions` rows, reserved margin 0); only the futures fee rates are set (maker 0.0002, taker 0.0005, owner-approved). Its effect on the SPOT path, when an agent has futures positions: futures margin is reserved from the same `paper_accounts.cash_balance_usd`, so the Risk Guard context, protective exits and reproduction see free cash (cash − `reserved_margin_usd`) as available cash; `refresh_agent_equity` adds futures unrealized PnL at mark, subtracts `insolvency_deficit_usd`, and is skipped (previous equity kept) when a futures mark or FX is missing or stale; `colony_total_exposure_usd` includes each futures position's notional (conservative, never 0, when the mark is unusable); SPOT readers of `paper_positions` filter `market_type = 'SPOT'`. With no futures position and nothing reserved, every SPOT number is unchanged. Since P3 (`docs/multi-venue-inventory.md`, "Gemensamt kapital och skydd (P3)") there is one free-capital function for both (`app/services/paper_capital.py`, which also subtracts an unrealized futures loss); a colony SPOT entry refuses while a futures loss cannot be valued, counts futures notional on the same underlying asset toward `max_position_pct` and applies the agent's SPOT + FUTURES cap; a futures add passes the SPOT entry protections (`risk.evaluate_entry_protections`: lifecycle, colony daily loss, drawdown, cooldown, colony exposure; PROBATION and the recovery caps shrink its position cap) and Agent #1's adds are refused; the cooldown counts FUTURES fills. Since P4 a futures add also passes market-risk caps (spread, slippage against the mid, the funding rate its side pays, liquidation distance; `docs/multi-venue-inventory.md`, "Marknadsrisk på futures-ökningar (P4)"), needs a fresh order book, and its approved Risk Guard decision is stored on the order. Since P5 (migration 110) a futures OPEN needs a stop-loss, and the futures worker's own stop-loss/take-profit monitor (`run_protective_exits`, `origin = 'protective_exit'`) closes on mark before the liquidation check without flag, permission or decision; the SPOT protective exit still never acts on a futures position. Since P6 every reader of `trades`, `position_episodes` and `execution_fills` filters `market_type = 'SPOT'` or is listed as market-neutral with a reason (`backend/tests/test_market_type_readers.py`; `docs/multi-venue-inventory.md`, "Marknadstypsfilter för läsare (P6)"). Contract and the full reader list: `docs/okx-futures-long-short.md`, "Futures PAPER execution (phase C)".
 
 ## PAPER cost control
 

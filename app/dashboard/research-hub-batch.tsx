@@ -30,7 +30,7 @@ import {
   ResearchAnalysisPanel,
 } from "./research-analysis";
 import { analysisState } from "./research-analysis-model";
-import { challengerReasonText, fullValidationPath } from "./strategy-lab-model";
+import { challengerReasonText, fullValidationPath, paperOnlyBlockers } from "./strategy-lab-model";
 import {
   approvePath,
   approveRequest,
@@ -44,10 +44,13 @@ import {
   declineRequest,
   fullValidationOffer,
   fullValidationRequest,
+  jobRunNow,
   hubCopyText,
   archiveLineagePath,
   archiveLineageRequest,
   unarchiveLineagePath,
+  variantSymbolPath,
+  variantSymbolRequest,
   resetPath,
   resetRequest,
   runNowPath,
@@ -267,6 +270,33 @@ export function BatchDetail({
   const b = card.batches.find((x) => x.batch_id === batchId) ?? card.latest;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The API's refusal of "Kör full validering", shown in the box itself:
+  // the queue cannot tell that PAPER will refuse the strategy, and the
+  // general error line at the bottom of the popup is off screen on a phone.
+  const [fvRefusals, setFvRefusals] = useState<string[] | null>(null);
+  // "Kör nu" for a queued full validation, in its own box (its error too).
+  const [fvRunSending, setFvRunSending] = useState(false);
+  const [fvRunError, setFvRunError] = useState<string | null>(null);
+  // "Testa på <symbol>" (an approved variant on another standard symbol):
+  // its own error line in its box, visible on a phone.
+  const [vsBusy, setVsBusy] = useState<string | null>(null);
+  const [vsError, setVsError] = useState<string | null>(null);
+  const vs = tr.batch.variantSymbol;
+  const vsReason = (code: string) => (vs.refusals as Record<string, string>)[code] ?? code.replace(/_/g, " ");
+  const testOnSymbol = async (symbol: string) => {
+    setVsBusy(symbol);
+    setVsError(null);
+    try {
+      const res = (await send(
+        `${apiUrl}${variantSymbolPath(b.batch_id)}`,
+        variantSymbolRequest(symbol, await requireAccessToken(supabase)),
+      )) as { entry: { id: string } };
+      onChanged(fill(vs.queued, { symbol, entry: res.entry.id }));
+    } catch (err) {
+      setVsError(fill(vs.refused, { symbol, reason: err instanceof Error ? err.message : String(err) }));
+      setVsBusy(null);
+    }
+  };
   const date = (v: string) => new Date(v).toLocaleDateString(locale);
   const parent = card.batches.find((x) => x.batch_id === b.parent_batch_id) ?? null;
 
@@ -376,26 +406,94 @@ export function BatchDetail({
             style={{ borderColor: SAGE.BORDER, background: "#f2f7f3" }}
           >
             <Label>{cp.title}</Label>
-            {offer.state === "offered" && (
+            {offer.state === "offered" && fvRefusals === null && (
               <button
                 type="button"
                 disabled={busy}
-                onClick={() =>
-                  void act(fullValidationPath(offer.candidateId), fullValidationRequest, (res) =>
-                    fill(cp.queuedNow, { entry: (res as { entry: { id: string } }).entry.id }),
-                  )
-                }
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    const res = (await send(
+                      `${apiUrl}${fullValidationPath(offer.candidateId)}`,
+                      fullValidationRequest(await requireAccessToken(supabase)),
+                    )) as { entry: { id: string } };
+                    onChanged(fill(cp.queuedNow, { entry: res.entry.id }));
+                  } catch (err) {
+                    if (err instanceof Refused) setFvRefusals(err.refusals);
+                    else setError(err instanceof Error ? err.message : String(err));
+                    setBusy(false);
+                  }
+                }}
                 className="mt-1 rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
                 style={{ background: SAGE.ACCENT }}
               >
                 {busy ? cp.running : cp.runFull}
               </button>
             )}
+            {offer.state === "offered" && fvRefusals !== null && paperOnlyBlockers(fvRefusals) !== null && (
+              // Only PAPER stops it (as in Strategy Lab); what it lacks is
+              // written out too, since a phone has no tooltip.
+              <div className="mt-1">
+                <span
+                  className="inline-block rounded-lg px-3 py-1.5 text-sm font-medium"
+                  style={{ background: "#f7f0df", color: SAGE.AMBER }}
+                >
+                  {cp.paperBlocked}
+                </span>
+                {paperOnlyBlockers(fvRefusals)!.length > 0 && (
+                  <p className="mt-1 break-words text-xs text-slate-600">
+                    {fill(cp.paperMissing, { v: paperOnlyBlockers(fvRefusals)!.join(", ") })}
+                  </p>
+                )}
+              </div>
+            )}
+            {offer.state === "offered" && fvRefusals !== null && paperOnlyBlockers(fvRefusals) === null && (
+              <div className="mt-1 text-xs text-slate-600">
+                <p>{cp.notOffered}</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {fvRefusals.map((code) => (
+                    <li key={code} title={code}>
+                      {challengerReasonText(code, cp.reasons as Record<string, string>, outcome)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {offer.state === "queued" && (
               <p className="mt-1 text-slate-700">
                 {fill(offer.entry.status === "running" ? cp.validating : cp.queued, { entry: offer.entry.id })}
               </p>
             )}
+            {offer.state === "queued" && (() => {
+              const job = jobs.find((j) => j.id === offer.entry.id);
+              if (!job) return null;
+              return (
+                <div className="-mx-3 mt-2 -mb-3">
+                  <RunNowControl
+                    view={jobRunNow(job)}
+                    sending={fvRunSending}
+                    disabled={busy}
+                    onRunNow={async () => {
+                      setFvRunSending(true);
+                      setFvRunError(null);
+                      try {
+                        await send(`${apiUrl}${runNowPath(job.id)}`, runNowRequest(await requireAccessToken(supabase)));
+                        onChanged(fill(tr.card.runNowToast, { entry: job.id }));
+                      } catch (err) {
+                        setFvRunError(fill(tr.card.runNowError, { error: err instanceof Error ? err.message : String(err) }));
+                        setFvRunSending(false);
+                      }
+                    }}
+                  />
+                  {fvRunError && (
+                    <p className="px-3 pb-3 text-xs" style={{ color: SAGE.NEG }}>
+                      {fvRunError}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             {offer.state === "not_passed" && (
               <p className="mt-1 text-xs text-slate-600">
                 {cp.notOffered}{" "}
@@ -413,6 +511,46 @@ export function BatchDetail({
               </p>
             )}
           </div>
+        )}
+        {/* "Testa på <symbol>": this approved variant on the other standard
+            symbols (the backend re-checks; codes come translated). */}
+        {(b.variant_symbols?.length ?? 0) > 0 && (
+          <div
+            data-testid="research-hub-variant-symbol"
+            className="rounded-xl border p-3 text-sm"
+            style={{ borderColor: SAGE.BORDER, background: "#f2f7f3" }}
+          >
+            <Label>{vs.title}</Label>
+            <p className="mb-2 text-xs text-slate-600">{vs.intro}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {b.variant_symbols!.map((x) =>
+                x.refusal === null ? (
+                  <button
+                    key={x.symbol}
+                    type="button"
+                    disabled={vsBusy !== null}
+                    onClick={() => void testOnSymbol(x.symbol)}
+                    className="rounded-lg px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+                    style={{ background: SAGE.ACCENT }}
+                  >
+                    {vsBusy === x.symbol ? vs.running : fill(vs.run, { symbol: x.symbol })}
+                  </button>
+                ) : (
+                  <p key={x.symbol} className="w-full text-xs text-slate-600">
+                    {fill(vs.refused, { symbol: x.symbol, reason: vsReason(x.refusal) })}
+                  </p>
+                ),
+              )}
+            </div>
+            {vsError && (
+              <p className="mt-2 break-words text-xs" style={{ color: SAGE.NEG }}>
+                {vsError}
+              </p>
+            )}
+          </div>
+        )}
+        {b.variant_of_batch_id && (
+          <p className="text-xs text-slate-600">{fill(vs.repeats, { batch: b.variant_of_batch_id })}</p>
         )}
         <p className="text-xs text-slate-500">{fill(tr.batch.intro, { n: b.blocks.length })}</p>
         <p className="text-xs text-slate-600">
