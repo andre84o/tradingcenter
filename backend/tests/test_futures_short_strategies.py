@@ -359,3 +359,162 @@ def test_v1_1_runs_through_the_futures_validation_as_short():
     result = asyncio.run(go())
     assert result["direction"] == PositionSide.SHORT.value
     assert result["engine_version"] == "futures-backtest-v2"
+
+
+# v3 + 1d regime with the owner's RSI bands (owner's choice 2026-10-26) ------------
+
+from app.services.futures_short_strategies import (  # noqa: E402
+    RSI_BAND_AGGRESSIVE,
+    RSI_BAND_NORMAL,
+)
+
+REGIME_VERSIONS = [
+    (RSI_BAND_NORMAL, "v6-4h", "futures-short-bearish-trend-4h-v3-regime"),
+    (RSI_BAND_AGGRESSIVE, "v7-4h", "futures-short-bearish-trend-4h-v3-regime-aggressive"),
+]
+
+
+def _regime(rsi):
+    return bearish_trend_short(variant="full", regime_1d=True, stop_cap=True, rsi=rsi)
+
+
+def _v3():
+    return bearish_trend_short(variant="full", regime_1d=False, stop_cap=True)
+
+
+@pytest.mark.parametrize("rsi", [RSI_BAND_NORMAL, RSI_BAND_AGGRESSIVE])
+def test_v3_regime_is_v3_plus_the_1d_regime_and_the_owners_rsi_band(rsi):
+    v3, regime = _v3(), _regime(rsi)
+    low, high = rsi
+    assert regime["key"] == f"bearish-trend-short-v3-full-cap-regime-1d-rsi{low}-{high}"
+    assert regime["title"] == (
+        f"Bearish Trend Short v1 (4h, v3 stop cap + 1d regime, RSI {low}-{high})")
+    v3_rules, regime_rules = (s["genome"]["rule_spec"]["entry_rules"] for s in (v3, regime))
+    # v3's rules in order, only the RSI band changed, then the regime.
+    expected = [dict(r, value=[low, high]) if r["feature"] == "rsi_14" else r for r in v3_rules]
+    assert regime_rules[:len(v3_rules)] == expected
+    assert [r["value"] for r in v3_rules if r["feature"] == "rsi_14"] == [[30, 60]]
+    assert regime_rules[len(v3_rules):] == [
+        {"timeframe_minutes": 1440, "feature": "short_regime_1d_close_below_ema200",
+         "operator": "eq", "value": True},
+        {"timeframe_minutes": 1440, "feature": "ema_200_warmup_complete",
+         "operator": "eq", "value": True},
+    ]
+    added = set(_adapters(regime)) - set(_adapters(v3))
+    assert added == {"short_regime_1d_close_below_ema200"}
+    assert _eval(_adapters(regime)["short_regime_1d_close_below_ema200"],
+                 close_price=90, ema_200=100) is True
+    assert verify_feature_spec(_adapters(regime)["short_regime_1d_close_below_ema200"])[
+        "verification"]["auto_implementable"]
+    # Stop, exits, hold and risk are v3's.
+    for key in set(v3["genome"]) | set(regime["genome"]):
+        if key != "rule_spec":
+            assert regime["genome"].get(key) == v3["genome"].get(key), key
+    assert regime["genome"]["rule_spec"]["exit_rules"] == v3["genome"]["rule_spec"]["exit_rules"]
+    assert regime["genome"]["research_history_candles"] >= 200  # 1d EMA200 warms up
+    fields = candidate_fields(regime)
+    assert fields["plan_side"] == PositionSide.SHORT.value
+    assert fields["plan_timeframes"] == [240, 1440]
+    notes = fields["hypothesis"]["approximations"]
+    assert any(a.startswith("regime (owner's choice 2026-10-26)") for a in notes)
+    assert any(a.startswith(f"RSI(14) {low}-{high}") for a in notes)
+    assert not any("left out" in a for a in notes)
+
+
+def test_a_changed_rsi_band_is_refused_outside_the_regime_version():
+    for options in ({"variant": "full", "regime_1d": False, "stop_cap": True},
+                    {"variant": "full", "regime_1d": True},
+                    {"variant": "approx", "regime_1d": True}):
+        with pytest.raises(ValueError):
+            bearish_trend_short(rsi=RSI_BAND_NORMAL, **options)
+
+
+def test_earlier_versions_keep_their_stored_candidates():
+    # The stored Research Hub candidates (#376 v2, v3); the regime versions
+    # must not change their keys, fingerprints or ids.
+    v2 = candidate_fields(bearish_trend_short(variant="full", regime_1d=False))
+    v3 = candidate_fields(_v3())
+    normal, aggressive = (candidate_fields(_regime(r)) for r in
+                          (RSI_BAND_NORMAL, RSI_BAND_AGGRESSIVE))
+    assert str(v2["candidate_id"]).startswith("2f7a77e3")
+    assert str(v3["candidate_id"]).startswith("c1fd2425")
+    ids = {v2["candidate_id"], v3["candidate_id"], normal["candidate_id"],
+           aggressive["candidate_id"]}
+    assert len(ids) == 4
+    assert normal["lineage"] == aggressive["lineage"] == v3["lineage"] == (
+        "futures-short-bearish-trend")
+
+
+def test_v3_regime_trades_only_in_a_1d_downtrend_and_widens_v3s_entries():
+    """Kraken proxy with 4h and 1d candles. Signals are decided per candle,
+    so a wider RSI band can only add entries: under a falling daily trend
+    the normal version opens every v3 entry and more, the aggressive one
+    every normal entry; under a rising daily trend neither opens any."""
+    import math
+
+    from app.services.futures_research_validation import futures_signals
+    from tests.test_futures_mft_health_short_v2 import (
+        END, H4, START, Candles, _history, _rows)
+
+    class Decline(Candles):
+        # A fall to 35 000 (the later support), a rally to 60 000, then a
+        # slow, choppy decline that stays >= 1.5 ATR above that support.
+        def __init__(self, daily_trend):
+            super().__init__(daily_trend)
+            first = START - 280 * H4
+            closes = []
+            for i in range(int((END - first) / H4)):
+                if i < 80:
+                    base = 60000 - 25000 * i / 80
+                elif i < 160:
+                    base = 35000 + 25000 * (i - 80) / 80
+                else:
+                    base = 60000 - 40 * (i - 160)
+                closes.append(base + 400 * math.sin(i / 2.0))
+            self.sets[240] = _rows(first, H4, closes)
+
+    cfg = p8c2.settings()
+
+    def entries(strategy, daily):
+        fields = candidate_fields(strategy)
+        plan = futures_strategy_plan({"id": str(fields["candidate_id"]),
+                                      "strategy_type": "research_rule_spec_v1",
+                                      "genome": fields["genome"]})
+        history = _history(Decline(daily), plan, cfg)
+        signals, _ = futures_signals(
+            plan=plan, candle_sets=history["candle_sets"], symbol="BTC/USD",
+            start=START, end=END, min_candles=cfg.quant_min_candles)
+        return {at for at, s in signals.items() if s.action == "open"}
+
+    v3 = entries(_v3(), -100)
+    normal = entries(_regime(RSI_BAND_NORMAL), -100)
+    aggressive = entries(_regime(RSI_BAND_AGGRESSIVE), -100)
+    assert v3 and v3 <= normal <= aggressive
+    assert entries(_regime(RSI_BAND_NORMAL), 100) == set()
+    assert entries(_regime(RSI_BAND_AGGRESSIVE), 100) == set()
+
+
+@pytest.mark.parametrize("rsi,spec,key", REGIME_VERSIONS)
+def test_v3_regime_profiles_run_blocks_1_to_4_through_the_futures_runner(rsi, spec, key):
+    import importlib.util
+
+    from app.services.research_test_profiles import PROFILES, is_short_profile
+
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+
+    def module(name):
+        loader = importlib.util.spec_from_file_location(name, scripts / f"{name}.py")
+        loaded = importlib.util.module_from_spec(loader)
+        loader.loader.exec_module(loaded)
+        return loaded
+
+    profile = PROFILES[key]
+    assert is_short_profile(key) and profile["direction"] == "short"
+    assert profile["development_only"] is True and profile["spec_version"] == spec
+    assert profile["symbols"] == ("BTC/USD", "ETH/USD")
+    resolved = module("run_research_orchestrator").resolve_runner(
+        profile["strategy_family"], profile["spec_version"])
+    assert resolved["script"] == "run_futures_short_candidates.py"
+    [built] = module("run_futures_short_candidates").load_candidates(spec)
+    assert built["id"] == candidate_fields(_regime(rsi))["candidate_id"]
+    assert built["lineage"] == profile["strategy_family"] == "futures-short-bearish-trend"

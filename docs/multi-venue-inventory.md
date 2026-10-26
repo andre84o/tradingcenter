@@ -1511,6 +1511,35 @@ och LIVE använder bara OKX-data.
   (`futures_short_strategies.bearish_trend_short_loosened`). Nästa steg om
   den fortfarande handlar för lite, utan stödfiltret: spec `v5-4h`, profil
   `futures-short-bearish-trend-4h-v1-1-nostructure`. v3 är oförändrad.
+- **Resultat block 1–4 (VPS-sessionen, 2026-10-26, läsläge):** v2 (#376,
+  `2f7a77e3`) svälter av stoppregeln (0–4 entries per block, BTC 1 affär,
+  ETH 0). v3 (`c1fd2425`) 0 avvisade entries men 24 resp. 27 affärer med
+  ca 25 % vinstandel, netto BTC −4,0 och ETH −3,6 USD (bara block 1
+  positivt på BTC). v1.1 (`5639fd09`) 36/42 affärer, netto −6,2/−4,4.
+  Utan strukturfilter (`1722a49c`) ca 250 affärer per symbol, netto
+  −25,5/−39,6 och upp till 8,5 % drawdown: stödavståndet håller strategin
+  selektiv. Alla underkända (`minimum_trades` eller `positive_mean_return`).
+  Ingen version har haft 1d-regimen, och block 1–4 domineras av upptrender.
+- **v3 + 1d-regim med ägarens RSI-band (ägarens val 2026-10-26):** v3
+  plus originaltextens "1d close < 1d EMA200" (senaste stängda dagsljuset,
+  bara när EMA200 har 200 dagsljus, `ema_200_warmup_complete`) på Krakens
+  egen 1d-historik, och RSI(14) enligt ägaren: normal 30–70 eller aggressiv
+  20–80 (v3: 30–60). Stopp, exits, maxtid och risk är v3:s. Två nya frysta
+  versioner: spec `v6-4h` (normal, nyckel
+  `bearish-trend-short-v3-full-cap-regime-1d-rsi30-70`, profil
+  `futures-short-bearish-trend-4h-v3-regime`) och `v7-4h` (aggressiv,
+  `…-rsi20-80`, profil `futures-short-bearish-trend-4h-v3-regime-aggressive`),
+  båda `development_only` (bara block 1–4; familjens holdoutår är redan
+  sedda). Jämfört med v3 ändras alltså två saker, regimen och RSI-bandet;
+  resultatet visar deras sammanlagda effekt. Ett ändrat RSI-band vägras
+  utanför dessa versioner, och v2, v3, v2-full med regim (B2-skriptens
+  standard) och övriga strategier har samma nyckel och kandidat-id som
+  förut (testat). Grindens krav på minst 10 affärer per symbol gäller
+  oförändrat. Tester: `backend/tests/test_futures_short_strategies.py`
+  (v3:s regler med bara RSI-bandet ändrat plus regimen, oförändrade lagrade
+  kandidater, Kraken-proxy där bredare RSI bara lägger till entries vid
+  fallande dagstrend och regimen ger inga vid stigande, profilerna löser
+  till runnern).
 - **Runner** `backend/scripts/run_futures_short_candidates.py` (i
   `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
   `create --apply` lagrar strategin som fryst `manual`-utkast första gången den

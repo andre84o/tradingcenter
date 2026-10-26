@@ -144,8 +144,15 @@ FULL_INTERPRETATIONS = [
 ]
 
 
+RSI_BAND_ORIGINAL = (30, 60)
+# Owner's bands for v3 + 1d regime (2026-10-26).
+RSI_BAND_NORMAL = (30, 70)
+RSI_BAND_AGGRESSIVE = (20, 80)
+
+
 def bearish_trend_short(
-    *, regime_1d: bool = True, variant: str = "approx", stop_cap: bool = False
+    *, regime_1d: bool = True, variant: str = "approx", stop_cap: bool = False,
+    rsi: tuple[int, int] = RSI_BAND_ORIGINAL,
 ) -> dict[str, Any]:
     """Bearish Trend Short v1 on 4h (owner's strategy 1).
 
@@ -154,9 +161,21 @@ def bearish_trend_short(
     because the 20-bar swing high lay more than 2.3 ATR away): "cap 2.3"
     read as a ceiling, so a farther swing stop is placed at 2.3 ATR and only
     a stop closer than 1.1 ATR refuses the entry. A new frozen version; the
-    uncapped v2-full stays as it was."""
+    uncapped v2-full stays as it was.
+
+    ``regime_1d`` with the full variant and the cap is v3 + 1d regime (the
+    owner's choice of 2026-10-26): v3 unchanged plus the original text's
+    "1d close < 1d EMA200", read from Kraken's own 1d history in the
+    Research Hub. Its own key, so v3 (``regime_1d=False``) keeps its key,
+    fingerprint and candidate; so does v2-full with the regime.
+
+    ``rsi`` (that version only): the owner's RSI(14) band, normal 30-70 or
+    aggressive 20-80, instead of the original 30-60, which every earlier
+    version keeps."""
     if stop_cap and variant != "full":
         raise ValueError("stop_cap applies to the full variant only")
+    if tuple(rsi) != RSI_BAND_ORIGINAL and not (variant == "full" and stop_cap and regime_1d):
+        raise ValueError("a changed RSI band applies to v3 + 1d regime only")
     tf = 240
     adapters = {
         "short_ema20_below_ema50": _compare(
@@ -178,7 +197,7 @@ def bearish_trend_short(
         _rule(tf, "short_close_below_ema20", "eq", True),
         _rule(tf, "adx_14", "gt", 18),
         _rule(tf, "short_minus_di_above_plus_di", "eq", True),
-        _rule(tf, "rsi_14", "between", [30, 60]),
+        _rule(tf, "rsi_14", "between", list(rsi)),
         _rule(tf, SUPPORT_DISTANCE_ATR, "gte", 1.5),
     ]
     approximations = [
@@ -220,16 +239,29 @@ def bearish_trend_short(
             ["stop: a swing stop farther than 2.3 ATR is placed at 2.3 ATR (owner: \"cap 2.3\"); "
              "only a stop closer than 1.1 ATR refuses the entry"] if stop_cap else []
         )
+        key = "bearish-trend-short-v3-full-cap" if stop_cap else "bearish-trend-short-v2-full"
+        title = (
+            "Bearish Trend Short v1 (4h, v3 stop cap)" if stop_cap
+            else "Bearish Trend Short v1 (4h, v2-full)"
+        )
+        regime_note = [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
+        if regime_1d and stop_cap:
+            # New in 2026-10-26; v2-full with the regime (the B2 scripts'
+            # default) keeps its key, so a stored draft keeps its id.
+            low, high = rsi
+            key += f"-regime-1d-rsi{low}-{high}"
+            title = title[:-1] + f" + 1d regime, RSI {low}-{high})"
+            regime_note = [
+                "regime (owner's choice 2026-10-26): the last closed 1d candle's close < "
+                "1d EMA200, only once EMA200 has 200 closed daily candles",
+                f"RSI(14) {low}-{high} (owner's choice 2026-10-26: 30-70 normal, 20-80 "
+                "aggressive) instead of v3's 30-60; otherwise the strategy is v3 unchanged",
+            ]
         return {
-            "key": "bearish-trend-short-v3-full-cap" if stop_cap else "bearish-trend-short-v2-full",
-            "title": (
-                "Bearish Trend Short v1 (4h, v3 stop cap)" if stop_cap
-                else "Bearish Trend Short v1 (4h, v2-full)"
-            ),
+            "key": key,
+            "title": title,
             "genome": genome,
-            "approximations": FULL_INTERPRETATIONS + cap_note + (
-                [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
-            ),
+            "approximations": FULL_INTERPRETATIONS + cap_note + regime_note,
         }
     return {
         "key": "bearish-trend-short-v1-approx",

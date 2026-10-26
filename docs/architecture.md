@@ -2049,7 +2049,10 @@ both languages). The job, form and approve logic is covered by
 The owner's SHORT strategies (2026-10-25) are fixed profiles with
 `direction = "short"` (`futures-short-bearish-trend-4h`, its capped-stop
 version `futures-short-bearish-trend-4h-v3`, its loosened-entry v1.1
-`futures-short-bearish-trend-4h-v1-1` (and `-v1-1-nostructure`),
+`futures-short-bearish-trend-4h-v1-1` (and `-v1-1-nostructure`), v3 with the
+1d regime and the owner's RSI band, `futures-short-bearish-trend-4h-v3-regime`
+(RSI 30–70) and `-v3-regime-aggressive` (RSI 20–80) (2026-10-26, blocks 1–4
+only),
 `futures-short-overbought-fade-1h` and its capped `-v3` version; the 15m
 Overbought Fade profiles were removed from the picker on 2026-10-26, their
 strategies stay in the runner), and the
