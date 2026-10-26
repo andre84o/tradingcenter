@@ -9,17 +9,16 @@ that checkout stays on `main` with a clean tree and is the staging source
 and the place `git pull` lands, not the running code. The futures worker's
 unit (P10) gets its first release pin from
 `deploy/setup-futures-paper-worker.sh`; it was installed on 2026-10-25,
-is pinned to `beb5cbb2` (2026-10-26) and is not enabled or started
+is pinned to `2f0aa406` (2026-10-26) and is not enabled or started
 (`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
-Current state (2026-10-26): the API runs `2f0aa406` (PR #488, Deploy VPS
-`deploy-api` run #112, 02:02:55Z, rollback `4774b5d9`) and so do the
+Current state (2026-10-26): the API runs `7d7e459a` (PR #490, Deploy VPS
+`deploy-api` run #113, 10:14:17Z, rollback `2f0aa406`) and so do the
 Test-Robot units (research-orchestrator, research-orchestrator-now,
-strategy-lab-discovery; 08:42:31Z, after the nightly run released the run
-lock). All active workers, the knowledge
+strategy-lab-discovery; 10:16:01Z). All active workers, the knowledge
 maintenance services, the futures worker's unit (pinned, not started) and
-the worker watchdog run `beb5cbb2` (workers since 2026-10-25 23:16Z,
-watchdog since 2026-10-26 00:56Z). The current releases and their history
+the worker watchdog run `2f0aa406` (workers since 08:53Z, watchdog since
+about 09:27Z). The current releases and their history
 are kept in `docs/multi-venue-inventory.md`, section 1. On 2026-10-25 at
 13:13Z the fleet ran `f75a2cc7` and the API `7b9b9924`.
 Earlier that day the workers and watchdog ran `c5e6802f`, the Test-Robot
