@@ -50,8 +50,9 @@ _SHARD_UNIT_SECONDS = {
     "tests/test_breakout_trend_v2_candidates.py": 25.0,
     "tests/test_research_risk_analysis.py": 15.0,
     "tests/test_research_evaluation_interval.py": 12.0,
-    # Kraken-proxy signal runs with 4h + 1d candles (2026-10-26).
-    "tests/test_futures_short_strategies.py": 26.0,
+    # Kraken-proxy signal runs with 4h + 1d candles (2026-10-26), including
+    # the pullback v2 volume/bearish-candle run.
+    "tests/test_futures_short_strategies.py": 42.0,
     "tests/test_futures_mft_health_short_v2.py": 9.0,
 }
 _SHARD_SECONDS_PER_TEST = 0.005

@@ -56,6 +56,7 @@ from app.services.futures_short_strategies import (
     RSI_BAND_AGGRESSIVE,
     RSI_BAND_NORMAL,
     bearish_pullback_short,
+    bearish_pullback_short_v2,
     bearish_trend_short,
     bearish_trend_short_loosened,
     candidate_fields,
@@ -100,6 +101,16 @@ STRATEGIES: dict[str, Any] = {
     # normal, >= 80 aggressive), shorting bounces in a 1d downtrend.
     "v8-4h": lambda: bearish_pullback_short(rsi_min=PULLBACK_RSI_NORMAL),
     "v9-4h": lambda: bearish_pullback_short(rsi_min=PULLBACK_RSI_AGGRESSIVE),
+    # Owner's diagnosis 2026-10-26: v8/v9 stay frozen. v10–v12 keep their
+    # stop, partial, trail, 1d regime, risk and hold, and tighten the entry
+    # (ADX > 25, volume_ratio_20 >= 1.2). v10 and v12 also require a bearish
+    # closed candle; v11 is the same RSI-70 entry without that confirmation.
+    "v10-4h-rsi70-adx25-vol-bearish": lambda: bearish_pullback_short_v2(
+        rsi_min=PULLBACK_RSI_NORMAL, bearish_candle=True),
+    "v11-4h-rsi70-adx25-vol": lambda: bearish_pullback_short_v2(
+        rsi_min=PULLBACK_RSI_NORMAL, bearish_candle=False),
+    "v12-4h-rsi80-adx25-vol-bearish": lambda: bearish_pullback_short_v2(
+        rsi_min=PULLBACK_RSI_AGGRESSIVE, bearish_candle=True),
     # Owner's choice 2026-10-25: Overbought Fade's swing stop capped at 1.8 ATR.
     "v3-1h": lambda: overbought_fade_short(variant="full", timeframe=60, stop_cap=True),
     "v3-15m": lambda: overbought_fade_short(variant="full", timeframe=15, stop_cap=True),

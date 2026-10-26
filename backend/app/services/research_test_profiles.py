@@ -458,6 +458,43 @@ PROFILES: dict[str, dict[str, Any]] = {
         "direction": "short",
         "development_only": True,
     },
+    # Owner's diagnosis 2026-10-26: v8/v9 stay. v2 tightens the entry
+    # (ADX > 25, volume_ratio_20 >= 1.2) and, on v10 and v12, waits for a
+    # bearish closed candle. v11 is v10 without that confirmation. Blocks
+    # 1-4 only: the family's holdout years were already seen.
+    "futures-short-bearish-pullback-4h-v10-rsi70-adx25-vol-bearish": {
+        "label": "SHORT · Bearish Pullback Short v2, RSI ≥ 70, ADX > 25, volym ≥ 1,2, bearish ljus, 1d-regim (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T13:20:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v10-4h-rsi70-adx25-vol-bearish",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+    },
+    "futures-short-bearish-pullback-4h-v11-rsi70-adx25-vol": {
+        "label": "SHORT · Bearish Pullback Short v2, RSI ≥ 70, ADX > 25, volym ≥ 1,2, 1d-regim (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T13:20:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v11-4h-rsi70-adx25-vol",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+    },
+    "futures-short-bearish-pullback-4h-v12-rsi80-adx25-vol-bearish": {
+        "label": "SHORT · Bearish Pullback Short v2, RSI ≥ 80, ADX > 25, volym ≥ 1,2, bearish ljus, 1d-regim (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T13:20:00+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v12-4h-rsi80-adx25-vol-bearish",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+    },
     # The 15m Overbought Fade profiles (v2-15m, v3-15m) were removed from the
     # picker on the owner's request (2026-10-26) after their tests were
     # deleted; the strategies stay in run_futures_short_candidates.STRATEGIES.
