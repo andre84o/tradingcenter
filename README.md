@@ -47,8 +47,9 @@ in this README is a historical checkpoint.
 - **Migrations:** 106–112 applied on the VPS (latest ledger row 112), each
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
   Migrations 079–105 were verified applied by the 2026-10-22 inventory.
-- **Releases:** the API (Deploy VPS `deploy-api` run #111) and the Test-Robot
-  units run `4774b5d9` (PR #486, 2026-10-26 00:57Z); all active workers, the
+- **Releases:** the API (Deploy VPS `deploy-api` run #112, 2026-10-26
+  02:02Z) and the Test-Robot units (08:42Z) run `2f0aa406` (PR #488); all
+  active workers, the
   knowledge maintenance services, the futures worker's unit (not started)
   and the worker watchdog run `beb5cbb2` (workers since 2026-10-25 23:16Z,
   watchdog since 2026-10-26 00:56Z). Current releases and their history:

@@ -12,10 +12,11 @@ unit (P10) gets its first release pin from
 is pinned to `beb5cbb2` (2026-10-26) and is not enabled or started
 (`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
-Current state (2026-10-26): the API runs `4774b5d9` (PR #486, Deploy VPS
-`deploy-api` run #111, 00:57:39Z, rollback `beb5cbb2`) and so do the
+Current state (2026-10-26): the API runs `2f0aa406` (PR #488, Deploy VPS
+`deploy-api` run #112, 02:02:55Z, rollback `4774b5d9`) and so do the
 Test-Robot units (research-orchestrator, research-orchestrator-now,
-strategy-lab-discovery; 00:57:52Z). All active workers, the knowledge
+strategy-lab-discovery; 08:42:31Z, after the nightly run released the run
+lock). All active workers, the knowledge
 maintenance services, the futures worker's unit (pinned, not started) and
 the worker watchdog run `beb5cbb2` (workers since 2026-10-25 23:16Z,
 watchdog since 2026-10-26 00:56Z). The current releases and their history
