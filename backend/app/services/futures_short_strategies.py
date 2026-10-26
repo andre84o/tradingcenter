@@ -326,6 +326,82 @@ def bearish_trend_short_loosened(*, structure: bool = True) -> dict[str, Any]:
     }
 
 
+PULLBACK_RSI_NORMAL = 70
+PULLBACK_RSI_AGGRESSIVE = 80
+
+
+def bearish_pullback_short(*, rsi_min: int = PULLBACK_RSI_NORMAL) -> dict[str, Any]:
+    """Bearish Pullback Short (4h), the owner's choice of 2026-10-26: RSI as
+    an overbought signal, not a band. In a downtrend (1d close < 1d EMA200,
+    4h EMA20 < EMA50) it shorts a bounce once RSI(14) is overbought:
+    >= 70 normal, >= 80 aggressive. v3's "close < EMA20" and "-DI > +DI" are
+    left out, since RSI 70+ practically never coincides with them; ADX(14) >
+    18 and the support distance >= 1.5 ATR are v3's. The exit is the trend
+    turning: EMA20 > EMA50 on two closed candles in a row (the owner's
+    choice; "two closes above EMA50" was dropped because a bounce strong
+    enough for RSI 70 is already above EMA50, so it fired on the entry
+    candle and nothing ever opened). A swing stop closer than 1.1 ATR is
+    placed at 1.1 ATR instead of refusing the entry. Partial exit, lock,
+    trail, risk and max hold are v3's."""
+    if rsi_min not in (PULLBACK_RSI_NORMAL, PULLBACK_RSI_AGGRESSIVE):
+        raise ValueError("rsi_min is the owner's 70 (normal) or 80 (aggressive)")
+    tf = 240
+    adapters = {
+        "short_ema20_below_ema50": _compare(
+            "short_ema20_below_ema50", "lt", _field("ema_20"), _field("ema_50"),
+            ["ema_20", "ema_50"]),
+        SUPPORT_DISTANCE_ATR: _support_distance_atr(),
+        "short_regime_1d_close_below_ema200": _compare(
+            "short_regime_1d_close_below_ema200", "lt", _field("close_price"),
+            _field("ema_200"), ["close_price", "ema_200"]),
+        "short_ema20_above_ema50": _compare(
+            "short_ema20_above_ema50", "gt", _field("ema_20"), _field("ema_50"),
+            ["ema_20", "ema_50"]),
+    }
+    entry = [
+        _rule(tf, "short_ema20_below_ema50", "eq", True),
+        _rule(tf, "adx_14", "gt", 18),
+        _rule(tf, "rsi_14", "gte", rsi_min),
+        _rule(tf, SUPPORT_DISTANCE_ATR, "gte", 1.5),
+        _rule(1440, "short_regime_1d_close_below_ema200", "eq", True),
+        _rule(1440, "ema_200_warmup_complete", "eq", True),
+    ]
+    exits = [_rule(tf, "short_ema20_above_ema50", "eq", True)]
+    genome = _genome(
+        lineage="futures-short-bearish-trend", timeframe=tf, entry=entry, exits=exits,
+        adapters=adapters, atr_multiple="2.0", take_profit_rr="1.4", max_hold_bars=30,
+    )
+    genome.pop("research_entry_risk")
+    genome["futures_risk"] = _full_risk(
+        stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
+              "min_atr": "1.1", "max_atr": "2.3", "over_max": "cap", "under_min": "floor"},
+        partial_exit={"at_r": "1.4", "fraction": "0.45"},
+        lock_r="0.2",
+        trail={"atr_multiple": "2.0", "activation_r": "1.4"},
+        risk_per_trade_pct="0.9",
+        exit_confirm_bars=2,
+        exit_signal_action="close",
+    )
+    label = "normal" if rsi_min == PULLBACK_RSI_NORMAL else "aggressive"
+    return {
+        "key": f"bearish-pullback-short-v1-rsi{rsi_min}",
+        "title": f"Bearish Pullback Short v1 (4h, RSI >= {rsi_min} {label}, 1d regime)",
+        "source": "owner_specification_2026-10-26",
+        "genome": genome,
+        "approximations": FULL_INTERPRETATIONS + [
+            f"entry (owner 2026-10-26): RSI(14) >= {rsi_min} as the overbought SHORT signal "
+            "(70 normal, 80 aggressive), in a downtrend: 4h EMA20 < EMA50 and the last "
+            "closed 1d close < 1d EMA200 (EMA200 warmed up); ADX(14) > 18 and support "
+            ">= 1.5 ATR below as in v3; v3's close < EMA20 and -DI > +DI left out",
+            "exit (owner 2026-10-26): EMA20 > EMA50 on two closed 4h candles in a row, the "
+            "downtrend turning (v3: two closes above EMA20; two closes above EMA50 was "
+            "dropped: it held on the RSI-70 entry candle, so nothing opened)",
+            "stop: 20-bar swing high + 0.35 ATR, placed at 2.3 ATR when farther and at "
+            "1.1 ATR when closer (never refused)",
+        ],
+    }
+
+
 def overbought_fade_short(
     *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60,
     stop_cap: bool = False,

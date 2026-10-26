@@ -1543,6 +1543,35 @@ och LIVE använder bara OKX-data.
   till runnern). Mergad (PR #488, `2f0aa406`) och driftsatt 2026-10-26
   (API 02:02:55Z, Test-Robot 08:42:31Z); kandidaterna `21409fb6` (v6, RSI
   30–70) och `38e43691` (v7, RSI 20–80). Inget test köat av driftsättningen.
+  **Borttagna ur profillistan samma dag före något test** (ägarens rättelse:
+  RSI är en överköpt/översåld-signal med mitten 50, inte ett band);
+  strategierna `v6-4h`/`v7-4h` finns kvar i runnern. Ersatta av Bearish
+  Pullback Short nedan.
+- **Bearish Pullback Short (ägarens val 2026-10-26):** RSI som signal: SHORT
+  när RSI(14) är överköpt, ≥ 70 (normal) eller ≥ 80 (aggressiv), i en
+  nedtrend (4h EMA20 < EMA50 och senaste stängda 1d close < 1d EMA200, EMA200
+  uppvärmd), med v3:s ADX(14) > 18 och stöd ≥ 1,5 ATR under priset. v3:s
+  close < EMA20 och −DI > +DI tas bort: en studs som ger RSI 70 ligger
+  praktiskt taget aldrig under EMA20 med säljtrycket kvar. Exit: EMA20 >
+  EMA50 på två stängda 4h-ljus i rad (nedtrenden vänder; ägarens val). Den
+  först valda "två stängningar över EMA50" togs bort före bygget: en studs
+  med RSI 70 ligger redan över EMA50, så exit gällde på entryljuset och
+  ingenting öppnades (0 entries på syntetiska data, 20/12 med EMA20 > EMA50).
+  Stopp: 20-staplars swing-high + 0,35 ATR, längre bort än 2,3 ATR läggs på
+  2,3 ATR och närmare än 1,1 ATR läggs på 1,1 ATR (`under_min = "floor"`,
+  nytt, ägarens val), aldrig avvisat. Delutgång 45 % vid +1,4R, låst +0,2R,
+  trailing 2,0 ATR, risk 0,9 %, maxtid 30 staplar som v3. Frysta versioner:
+  spec `v8-4h` (`bearish-pullback-short-v1-rsi70`, profil
+  `futures-short-bearish-pullback-4h-rsi70`) och `v9-4h` (`…-rsi80`, profil
+  `futures-short-bearish-pullback-4h-rsi80`), familj och lineage
+  `futures-short-bearish-trend`, båda `development_only` (block 1–4). Övriga
+  strategier har samma kandidat-id som förut (testat mot `main`). Tester:
+  `backend/tests/test_futures_short_strategies.py` (regler och siffror,
+  exit aldrig sann på ett entryljus, normal och aggressiv skiljer bara i
+  RSI-gränsen, `under_min` vägrar okända värden och saknas i tidigare
+  planer, golvet på 1,1 ATR, Kraken-proxy där studsar ger entries bara vid
+  fallande dagstrend och ≥ 80 ger en delmängd av ≥ 70, profilerna löser
+  till runnern).
 - **Runner** `backend/scripts/run_futures_short_candidates.py` (i
   `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
   `create --apply` lagrar strategin som fryst `manual`-utkast första gången den
@@ -1756,7 +1785,9 @@ Status: IMPLEMENTED i repot; ingen migration. Steg 3 i ägarens beslut
   för SHORT / lägsta low för LONG över de senaste `lookback_bars` stängda
   bas-ljusen plus `buffer_atr` × ATR(14); en entry vars stopp ligger närmare
   än `min_atr` avvisas, och längre bort än `max_atr` också, utom med
-  `over_max = "cap"` som lägger stoppet på `max_atr`), `take_profit_rr`, `partial_exit`,
+  `over_max = "cap"` som lägger stoppet på `max_atr`; `under_min = "floor"`,
+  2026-10-26, lägger på samma sätt ett för nära stopp på `min_atr` och sätts
+  bara i planen när det används), `take_profit_rr`, `partial_exit`,
   `lock_r`, `trail`, `risk_per_trade_pct` (högst 5 %), `exit_confirm_bars`
   (exit-reglerna måste gälla så många utvärderade ljus i rad) och
   `exit_signal_action` (`close` eller `partial`). Okända nycklar och värden
