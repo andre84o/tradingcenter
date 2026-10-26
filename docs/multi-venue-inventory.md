@@ -1770,6 +1770,63 @@ i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
 
 Tester: `backend/tests/test_futures_two_sided.py`.
 
+### Bear Rally Short (1d) (ägarens val B, 2026-10-26)
+
+Status: IMPLEMENTED i repot; ingen migration. Från VPS-sessionens
+offline-studie 2026-10-26 (ca 2 200 konfigurationer i 11 idéfamiljer, Research
+Hubs kostnader); ägaren valde alternativ B: BTC/USD och ETH/USD.
+
+- **Regler** (stängda dagsljus, bara SHORT;
+  `futures_short_strategies.bear_rally_short`, spec `bear-rally-v1-1d`,
+  familj och lineage `futures-short-bear-rally-1d`, profil
+  `futures-short-bear-rally-1d`, `development_only`, block 1–4): regim på
+  coinet: close < EMA75 och EMA75 < EMA75 20 ljus tidigare, **och samma på
+  BTC/USD** (marknadsfiltret; utan det var studien PF 0,92 i utveckling);
+  entry: dagens high ≥ EMA50 och close < EMA50 (avvisad björnrally); exit:
+  första close > EMA20 efter entryljuset; stopp 3 × ATR(14) (Wilder) över
+  entry; ingen take-profit, ingen trailing; maxtid 90 dagar, den högsta
+  tillåtna (studien hade ingen, längsta affären 66 dagar); hela
+  fönsterkapitalet med 1x per symbol.
+- **Feature provider** (`backend/app/services/research_feature_providers.py`,
+  `bear-rally-features-v1`, i genomet som `research_feature_provider`):
+  räknar ur samma stängda dagsljus EMA75 med sitt värde 20 ljus tidigare,
+  EMA50, EMA20 och ljusets high (Quants formel, `ewm(span, adjust=False)`),
+  och BTC/USD:s regim ur BTC/USD:s dagsljus med samma öppningstid;
+  `futures_signals` lägger in booleska features
+  (`bear_rally_coin_regime`, `bear_rally_market_regime`,
+  `bear_rally_rejected_at_ema50`, `bear_rally_exit_above_ema20`) i
+  bassnapshoten, där regelutvärderingen läser dem som Quant-features. Före
+  uppvärmningen (EMA75 + 20 ljus) eller utan BTC-ljus med samma öppningstid
+  är featuren okänd och ingen entry görs (fail closed). Exit-featuren gäller
+  aldrig på ett entryljus: annars vinner exit över entry på samma ljus (en
+  avvisad rally stänger ofta över EMA20) och ingen position öppnas; en ny
+  entry-signal medan positionen är öppen behåller den i stället för att
+  stänga och öppna igen till ungefär samma pris (studien). Providern är
+  versionsstyrd och valideras (okänd version, nyckel, marknadssymbol eller
+  tidsram vägras, och dess regler måste ligga på providerns tidsram).
+- **Kraken-proxyn** laddar BTC/USD:s dagsljus bredvid coinets (samma laddare
+  och uppvärmning; för BTC/USD dess egna) och vägrar utan dem
+  (`market_history_missing`); OKX-historiken vägrar providern
+  (`feature_provider_needs_kraken_history`), en tvåsidig strategi också.
+  Proxyns funding-intervall (funding ej modellerad) är nu minsta gemensamma
+  multipeln av 480 och ljusintervallet: 480 för 15m–4h som förut, 1440 för
+  dagsljus, så att motorns rutnätskontroll accepterar 1d.
+- **Studiens resultat** (VPS-sessionen, offline, Kraken-dagspriser, 5 bps
+  avgift + 5 bps glidning per sida, funding ej modellerad; BTC + ETH, 50 %
+  vardera): 2020–23 45 affärer, +21,4 %, PF 1,67; 2024 3 affärer, +0,4 %;
+  2025–26 21 affärer, +45,1 %, PF 4,78; 2019 H2 (enda orörda perioden) 6
+  affärer, +1,3 %, PF 1,22. 2025–26 sågs när idéfamiljen valdes och EMA75
+  valdes på 2020–23, så inget av dem är ett blint test. Fyllning på
+  signalljusets close i stället för nästa dags open ändrade resultatet
+  försumbart (+38,3 % i stället för +40,4 % med fyra coins). Research Hubs
+  egen validering (futures-motorn, Kraken-proxy, OKX-avgift) avgör.
+
+Tester: `backend/tests/test_futures_bear_rally.py` (reglerna, providerns
+validering och värden mot en oberoende EMA, okänd BTC-regim utan BTC-ljus,
+exit aldrig sann på ett entryljus, Kraken-proxy där ETH bara handlar när
+BTC är i nedtrend, BTC läser sina egna ljus, saknad BTC-historik vägras,
+OKX vägrar, profilen löser till runnern).
+
 ### MFT A 4h Health SHORT v2 (nedsida, ägarens specifikation 2026-10-26)
 
 Status: mergad (PR #486, `4774b5d9`) och driftsatt 2026-10-26 (API och

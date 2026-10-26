@@ -484,6 +484,65 @@ def bearish_pullback_short_v2(
     }
 
 
+BEAR_RALLY_INTERPRETATIONS = [
+    "source: the VPS session's offline study of 2026-10-26 (about 2,200 configurations, "
+    "11 idea families, Research Hub costs), built on the owner's \"ja\" to option B "
+    "(BTC/USD and ETH/USD); 2025-26 was seen while the idea family was chosen and "
+    "EMA75 was chosen on 2020-23, so neither is a blind test",
+    "regime on the last closed daily candle: close < EMA75 and EMA75 < EMA75 of 20 "
+    "candles earlier, on the coin AND on BTC/USD (the market filter; coin-only lost in "
+    "the study), from research_feature_provider bear-rally-features-v1",
+    "entry: the daily high >= EMA50 and the close < EMA50 (a rejected bear-market "
+    "rally); filled at the signal candle's close (the study: next open; the VPS session "
+    "measured the difference as negligible: dev +38.3 % vs +40.4 %)",
+    "exit: the first daily close > EMA20 after the entry candle (provider feature "
+    "bear_rally_exit_above_ema20; a new entry signal while short keeps the position "
+    "instead of closing and reopening at about the same price)",
+    "stop: 3 x ATR(14) above the entry (Wilder ATR of the signal candle); no take-profit, "
+    "no trail; max hold 90 days, the longest allowed (no time stop in the study, "
+    "longest trade 66 days)",
+    "sizing: the engine's whole window capital at 1x per symbol (the study: 50 % of "
+    "equity per coin across two coins); re-entry on any later signal, one position",
+]
+
+
+def bear_rally_short() -> dict[str, Any]:
+    """Bear Rally Short (1d), the owner's choice of 2026-10-26 (option B):
+    in a daily downtrend of the coin and of BTC/USD, short a rally that
+    touched EMA50 and closed back below it; out on the first close above
+    EMA20, 3 ATR stop. The regime and the rejection come from the versioned
+    feature provider (``research_feature_providers``), which reads BTC/USD's
+    closed daily candles next to the coin's own."""
+    tf = 1440
+    entry = [
+        _rule(tf, "bear_rally_coin_regime", "eq", True),
+        _rule(tf, "bear_rally_market_regime", "eq", True),
+        _rule(tf, "bear_rally_rejected_at_ema50", "eq", True),
+    ]
+    exits = [_rule(tf, "bear_rally_exit_above_ema20", "eq", True)]
+    genome = _genome(
+        lineage="futures-short-bear-rally-1d", timeframe=tf, entry=entry, exits=exits,
+        adapters={}, atr_multiple="3.0", take_profit_rr=None, max_hold_bars=90,
+    )
+    genome.pop("research_entry_risk")
+    genome["research_feature_provider"] = {
+        "version": "bear-rally-features-v1", "timeframe_minutes": tf,
+        "ema_length": 75, "slope_bars": 20, "market_symbol": "BTC/USD",
+    }
+    genome["futures_risk"] = _full_risk(
+        stop={"type": "atr", "atr_multiple": "3.0"},
+        exit_confirm_bars=1,
+        exit_signal_action="close",
+    )
+    return {
+        "key": "bear-rally-short-1d-v1",
+        "title": "Bear Rally Short (1d): rejected EMA50 rally in a coin + BTC downtrend",
+        "source": "vps_offline_study_2026-10-26",
+        "genome": genome,
+        "approximations": list(BEAR_RALLY_INTERPRETATIONS),
+    }
+
+
 def overbought_fade_short(
     *, regime_4h: bool = True, variant: str = "approx", timeframe: int = 60,
     stop_cap: bool = False,
