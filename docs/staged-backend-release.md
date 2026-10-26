@@ -12,16 +12,16 @@ unit (P10) gets its first release pin from
 is pinned to `2f0aa406` (2026-10-26) and is not enabled or started
 (`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
-Current state (2026-10-26): the API runs `04fd76ed` (PR #495, Bear Rally
-Short 1d, activated by the VPS session with `tc-api-activate` at 14:42:31Z,
-`API_RELEASE_VERIFIED` 14:42:35Z) and so do the Test-Robot units
-(research-orchestrator, research-orchestrator-now, strategy-lab-discovery;
-14:42:37Z). Before that both ran `12f1f7fb` (PR #492, 10:49Z). `7d7e459a`
-(10:14Z) answered 503 on every `/v1/research/queue` request: it had deleted
-two profiles that stored tests still used. All active workers, the knowledge
-maintenance services, the futures worker's unit (pinned, not started) and
-the worker watchdog run `2f0aa406` (workers since 08:53Z, watchdog since
-about 09:27Z). The current releases and their history
+Current state (2026-10-26): the API (`API_RELEASE_VERIFIED` 16:23:53Z), all
+active workers (colony 16:26:25Z, realtime-execution 16:26:35Z), the
+knowledge maintenance services, the futures worker's unit (pinned, not
+started) and the Test-Robot units (16:26:46Z) run `aed331d4` (PR #497, PAPER
+partial exit with `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED` off), after migration
+115 was applied at 16:23Z. The worker watchdog still runs `2f0aa406`: its
+drop-in is root-owned and needs the owner's sudo. Before that the API and the
+Test-Robot ran `04fd76ed` (PR #495, 14:42Z) and `12f1f7fb` (PR #492, 10:49Z);
+`7d7e459a` (10:14Z) answered 503 on every `/v1/research/queue` request: it
+had deleted two profiles that stored tests still used. The current releases and their history
 are kept in `docs/multi-venue-inventory.md`, section 1. On 2026-10-25 at
 13:13Z the fleet ran `f75a2cc7` and the API `7b9b9924`.
 Earlier that day the workers and watchdog ran `c5e6802f`, the Test-Robot

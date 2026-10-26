@@ -172,10 +172,12 @@ Macro model switch; on 2026-10-25, until P10, the workers and the watchdog
 ran `c5e6802f` while the API and the Test-Robot units ran `445395f7`; since
 P10 the whole fleet ran `4ed60348`; since PR #469 the workers, the
 watchdog (13:20Z) and the Test-Robot units run `f75a2cc7` and, since PR
-#471 at 13:13Z, the API `7b9b9924`; on 2026-10-26 the workers and the
-watchdog run `2f0aa406` while the API and the Test-Robot units run
-`04fd76ed`, deliberately: PRs #490, #492 and #495 changed only research code, see
-`docs/multi-venue-inventory.md`, section 1). Check the
+#471 at 13:13Z, the API `7b9b9924`; on 2026-10-26 until 16:23Z the workers
+and the watchdog ran `2f0aa406` while the API and the Test-Robot units ran
+`04fd76ed`, deliberately: PRs #490, #492 and #495 changed only research code;
+since PR #497 at about 16:26Z the whole fleet runs `aed331d4` except the
+watchdog, still on `2f0aa406` until the owner moves its root-owned drop-in,
+see `docs/multi-venue-inventory.md`, section 1). Check the
 whole fleet (the 13 active services, the Test-Robot units and the watchdog)
 with:
 

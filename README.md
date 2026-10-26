@@ -46,12 +46,13 @@ in this README is a historical checkpoint.
   manual script run from a locked release, not a deployed service.
 - **Migrations:** 106–112 applied on the VPS (latest ledger row 112), each
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
-  Migrations 079–105 were verified applied by the 2026-10-22 inventory.
-- **Releases:** the API (2026-10-26 14:42Z) and the Test-Robot units
-  (14:42Z) run `04fd76ed` (PR #495, Bear Rally Short 1d); all
-  active workers, the knowledge maintenance services, the futures worker's
-  unit (not started) and the worker watchdog run `2f0aa406` (workers since
-  2026-10-26 08:53Z, watchdog since about 09:27Z). Current releases and their history:
+  Migration 115 was applied on 2026-10-26 at 16:23Z (ledger 37 rows, latest
+  115). Migrations 079–105 were verified applied by the 2026-10-22 inventory.
+- **Releases:** the API, all active workers, the knowledge maintenance
+  services, the futures worker's unit (not started) and the Test-Robot units
+  run `aed331d4` (PR #497, PAPER partial exit with its flag off; 2026-10-26
+  16:23–16:27Z); the worker watchdog still runs `2f0aa406` (its root-owned
+  drop-in needs the owner's sudo). Current releases and their history:
   `docs/multi-venue-inventory.md`, section 1. Every release is staged and
   locked before activation (`docs/staged-backend-release.md`); the API is
   switched with `deploy/api_release_switch.py`, workers with
@@ -364,7 +365,7 @@ symbols, so do not change the runtime setting merely to validate these assets.
 
 **Migration 114 (`114_operator_strategy_assignments.sql`):** adds `operator_strategy_assignments` (an agent's operator-assigned research strategy, with its previous genome, version and role for `--revert`; at most one active row per agent) and widens `agents.execution_role` and `reproduction_events.parent_execution_role` to include `operator`. The colony reads it (fail closed: unreadable = no assignment) and `scripts/assign_agent_strategy.py` writes it, so apply it before moving the workers or running the script: `--apply-explicit 114_operator_strategy_assignments.sql --acknowledge-legacy-ledger`. When written: not yet applied on the VPS. PAPER only, behind `PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED` (off by default); no LIVE, futures, SHORT, Risk Guard or Champion change. See `docs/architecture.md`, "Operator strategy assignment".
 
-**Migration 115 (`115_paper_research_partial_exit.sql`):** adds the nullable `paper_positions.research_partial_exit_price_usd` (the scale-out trigger fixed at the BUY) and `research_partial_exit_at` (when it was taken, once per position) for the PAPER partial exit of research genomes (owner decision 2026-10-26; Multi-factor A 4h partial, #364). The code reads and writes them only while `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED` is true (off by default), so the order is: deploy, apply `--apply-explicit 115_paper_research_partial_exit.sql --acknowledge-legacy-ledger`, then enable the flag for the API and the workers. When written: not yet applied on the VPS. No LIVE, futures, SHORT, Champion or risk-limit change. See `docs/architecture.md`, "PAPER partial exit".
+**Migration 115 (`115_paper_research_partial_exit.sql`):** adds the nullable `paper_positions.research_partial_exit_price_usd` (the scale-out trigger fixed at the BUY) and `research_partial_exit_at` (when it was taken, once per position) for the PAPER partial exit of research genomes (owner decision 2026-10-26; Multi-factor A 4h partial, #364). The code reads and writes them only while `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED` is true (off by default), so the order is: deploy, apply `--apply-explicit 115_paper_research_partial_exit.sql --acknowledge-legacy-ledger`, then enable the flag for the API and the workers. **Applied on the VPS on 2026-10-26 at 16:23Z** (after a `paper_positions` backup; `applied_rows=37`, both columns verified); the flag is still off. No LIVE, futures, SHORT, Champion or risk-limit change. See `docs/architecture.md`, "PAPER partial exit".
 
 **Migration 102 (`102_operator_deletions.sql`):** adds the append-only-by-convention `operator_deletions` audit table: one row per item the operator deleted from the dashboard, written in the deleting transaction. The API's delete endpoints (`POST /v1/research/sources/{id}/delete`, `POST /v1/research/queue/{id}/delete`, `POST /v1/research/strategies/{id}/delete`) write it, so apply it before moving the API: `--apply-explicit 102_operator_deletions.sql --acknowledge-legacy-ledger`. When written: not yet applied on the VPS. **Status 2026-10-25:** applied (inventory 2026-10-22, migrations 079–105 verified). Research rows only, never PAPER/LIVE; see `docs/deletion.md`.
 
