@@ -44,6 +44,14 @@ TradingCenter ska kunna upptäcka svagheter, välja och vikta indikatorer utifr�
 - **Strategy Lab:** `docs/strategy-lab-ai-discovery.md` beskriver kunskapsdriven AI-upptäckt, godkännande/autopilot och research-only-testning. Det är en separat forskningsväg, inte bevis för att agenternas live-PAPER-genomes automatiskt tar över resultaten.
 - **Ägarskap:** `AGENTS.md` anger att Learning Worker äger automatiska learning-spår, medan isolerad Research Runner äger tunga valideringar. Denna gräns ska bevaras.
 
+### Fördjupad granskning: forskning till agent (2026-10-26)
+
+- `strategy_proposal.py` beskriver uttryckligen **research-only** behörighet: den skapar inte PAPER-shadow, ändrar inte PAPER-agenter och promoverar inte Champion. Därför kan inte Strategy Lab-förslag behandlas som direkt aktiva agentförbättringar.
+- `autonomous_trader_learning.py` läser aktiva agent #1-genome och sparade lärdomar, härleder hypoteser och bygger barnkandidater för separat validering. Detta är en **befintlig partiell återkopplingskedja**, inte en fullständig generell AI-väljare för alla agenter.
+- `knowledge_retrieval.py` har fokusbaserad retrieval för forskningsresultat och källor, men en retrieval-funktion i sig bevisar inte att agenternas runtime-vikter uppdateras.
+- `docs/agent1-autonomous-trader.md` anger att agent #1:s tre autonoma flaggor är avstängda enligt dokumentets status och beskriver tidigare aktivering/rollback. **Detta är historisk dokumentationsstatus, inte liveverifiering på VPS.**
+- Kodens behörighetsgräns mellan forskning och promotion ska bevaras. Nästa granskning ska spåra exakt anropskedja till Promotion Gate och eventuella operatörsgodkännanden.
+
 **Prioriterade öppna gap:** (1) kartlägg den faktiska dataöverföringen från Strategy Lab/Knowledge Bank till agentgenomes; (2) fastställ vilka av fem agenter som kan adaptivt välja indikatorer i runtime; (3) granska Promotion Gate och PAPER-shadow samt godkännandekrav; (4) verifiera feature flags, körande release och databas på VPS med endast läsrättigheter; (5) inventera tester som täcker återkopplingskedjan. Ingen av dessa punkter kan markeras klar från dokumentation ensam.
 
 ## 4. Indikatorer att utvärdera
@@ -124,7 +132,7 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 
 | Fas | Status | Nästa steg |
 |---|---|---|
-| 1. Nulägesanalys | Pågår (kodgranskning av learning- och forskningskedja, ej driftverifierad) | Spåra Strategy Lab → Knowledge Bank → agentgenome; granska Promotion Gate och VPS-status |
+| 1. Nulägesanalys | Pågår (research-only-gräns och agent #1 learning verifierade i kod, ej driftverifierad) | Granska Promotion Gate/agent #2–5 och VPS-status |
 | 2. Indikatorval | Väntar | Efter fas 1 |
 | 3. Autonom forskning | Väntar | Efter fas 1–2 |
 | 4. Kunskapsåterföring | Väntar | Efter fas 3 |
@@ -138,3 +146,4 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 | 2026-10-26 | Masterplan v1.0 skapad; ingen implementation påstås vara färdig | Dokumentations-PR | Fas 1: inventering och gap-analys |
 | 2026-10-26 | Fas 1 påbörjad: kodbaserad delinventering av RSI, Autonomous Trader och seed-agenternas forskningsprofiler; driftstatus återstår | `quant.py`, `autonomous_trader.py`, `agent_strategy_research.py`, `docs/agent1-autonomous-trader.md` | Kartlägg runtime- och learning-kedjorna, verifiera aktiva konfigurationer |
 | 2026-10-26 | Fas 1 fortsatt: verifierade learning-, advisor-, evolution- och Strategy Lab-vägar; dokumenterade integrationsgap och återstående kontroller | `autonomous_trader_learning.py`, `autonomous_strategy_evolution.py`, `agent_advisor_autonomy.py`, `AGENTS.md`, `docs/strategy-lab-ai-discovery.md` | Spåra genomgående kunskapsöverföring, promotion och driftstatus |
+| 2026-10-26 | Fas 1 fördjupad: bekräftat att Strategy Lab-förslag är research-only och att agent #1:s learning kan skapa kandidater utan direkt promotion; driftstatus fortfarande okänd | `strategy_proposal.py`, `knowledge_retrieval.py`, `autonomous_trader_learning.py`, `docs/agent1-autonomous-trader.md` | Promotion Gate, agent #2–5 och VPS-läsning |
