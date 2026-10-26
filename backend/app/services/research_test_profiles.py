@@ -402,10 +402,37 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
-    # v3 + 1d regime with RSI as a band (v6-4h 30-70, v7-4h 20-80) was removed
-    # from the picker on the owner's correction of 2026-10-26 (RSI is an
-    # overbought/oversold signal, not a band) before any test; the strategies
-    # stay in run_futures_short_candidates.STRATEGIES.
+    # v3 + 1d regime with RSI as a band (v6-4h 30-70, v7-4h 20-80): retired on
+    # the owner's correction of 2026-10-26 (RSI is an overbought/oversold
+    # signal, not a band). Retired, not deleted: the 30-70 version was
+    # already tested, and the queue validates every stored entry against its
+    # profile, so a deleted profile makes the whole queue unreadable (503 on
+    # 7d7e459a). A retired profile is hidden from the picker and refuses new
+    # tests; its stored tests stay readable.
+    "futures-short-bearish-trend-4h-v3-regime": {
+        "label": "SHORT · Bearish Trend Short v3 + 1d-regim, RSI 30–70 normal (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T01:52:21+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v6-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+        "retired": True,
+    },
+    "futures-short-bearish-trend-4h-v3-regime-aggressive": {
+        "label": "SHORT · Bearish Trend Short v3 + 1d-regim, RSI 20–80 aggressiv (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T01:52:21+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v7-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+        "retired": True,
+    },
     # Owner's choice 2026-10-26: shorts a bounce in a 1d downtrend once RSI(14)
     # is overbought, >= 70 normal or >= 80 aggressive. Blocks 1-4 only: the
     # family's holdout years were already seen.
@@ -627,6 +654,19 @@ def get_profile(key: str, lab_profiles: dict[str, dict[str, Any]] | None = None)
         raise ResearchProfileError(f"unknown research profile {key!r}") from exc
 
 
+def is_retired_profile(key: Any) -> bool:
+    """A fixed profile kept only so its stored tests stay readable: hidden
+    from the picker, and no new test may be queued for it."""
+    return isinstance(key, str) and bool((PROFILES.get(key) or {}).get("retired"))
+
+
+def _refuse_retired(key: str) -> None:
+    if is_retired_profile(key):
+        raise ResearchProfileError(
+            f"research profile {key!r} is retired: its tests stay readable, no new test"
+        )
+
+
 def get_step(step: Any, timeframe_minutes: Any = None) -> dict[str, Any]:
     steps = steps_for(timeframe_minutes)
     if isinstance(step, bool) or not isinstance(step, int) or not 0 <= step < len(steps):
@@ -672,6 +712,7 @@ def describe_profiles(
             "direction": profile.get("direction", "long"),
         }
         for key, profile in PROFILES.items()
+        if not profile.get("retired")
     ]
     for key, profile in (lab_profiles or {}).items():
         steps = [dict(step) for step in steps_for(profile["timeframe_minutes"])]
@@ -851,6 +892,7 @@ def profile_entry(
     lab_profiles: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """A pending queue entry for one profile, symbol and step."""
+    _refuse_retired(key)
     profile = get_profile(key, lab_profiles)
     period = get_step(step, profile.get("timeframe_minutes"))
     if symbol not in profile["symbols"]:
@@ -954,6 +996,7 @@ def validation_batch_entries(
     the batch carries the same family, spec, overrides, symbol and cadence,
     so the whole batch tests exactly one frozen version.
     """
+    _refuse_retired(key)
     profile = get_profile(key, lab_profiles)
     if symbol not in profile["symbols"]:
         raise ResearchProfileError(f"symbol {symbol!r} is not in profile {key}")

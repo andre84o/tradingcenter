@@ -505,13 +505,15 @@ def _script(name):
 
 
 @pytest.mark.parametrize("rsi,spec,key", REGIME_VERSIONS)
-def test_v3_regime_band_versions_left_the_picker_but_stay_in_the_runner(rsi, spec, key):
+def test_v3_regime_band_versions_are_retired_but_stay_in_the_runner(rsi, spec, key):
     # The owner's correction of 2026-10-26: RSI is an overbought/oversold
-    # signal, not a band; v6/v7 left the picker before any test.
-    from app.services.research_test_profiles import PROFILES
+    # signal, not a band. Retired (hidden, no new tests), never deleted: the
+    # 30-70 version had stored tests, and a deleted profile makes the queue
+    # unreadable (tests/test_retired_research_profiles.py).
+    from app.services.research_test_profiles import PROFILES, describe_profiles
 
-    assert key not in PROFILES
-    assert not any(p.get("spec_version") == spec for p in PROFILES.values())
+    assert PROFILES[key]["retired"] is True and PROFILES[key]["spec_version"] == spec
+    assert key not in {p["key"] for p in describe_profiles()}
     [built] = _script("run_futures_short_candidates").load_candidates(spec)
     assert built["id"] == candidate_fields(_regime(rsi))["candidate_id"]
 
