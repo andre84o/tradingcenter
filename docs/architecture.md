@@ -5967,7 +5967,8 @@ activation. Risk Guard itself reads neither genome field
 - PAPER partial exit (owner decision 2026-10-26, `paper-research-partial-exit-v1`,
   migration `115_paper_research_partial_exit.sql`, applied on the VPS
   2026-10-26 16:23Z, flag `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED`, off by
-  default and not set in production; deployed in `aed331d4`): with the flag on,
+  default; deployed in `aed331d4` and enabled in production on 2026-10-26 at
+  17:26Z for the API, colony and realtime-execution by the owner's decision): with the flag on,
   PAPER also runs a `research-exit-policy-v2` whose `atr_trail` is
   accompanied by a `partial_exit` (`trigger_r`, `fraction`), the shape of
   Multi-factor A 4h partial (#364: 50 % at +1.5R, 3 ATR trail after +1R).
