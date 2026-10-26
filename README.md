@@ -47,12 +47,11 @@ in this README is a historical checkpoint.
 - **Migrations:** 106–112 applied on the VPS (latest ledger row 112), each
   with `--apply-explicit <file> --acknowledge-legacy-ledger`, never `--apply`.
   Migrations 079–105 were verified applied by the 2026-10-22 inventory.
-- **Releases:** the API (Deploy VPS `deploy-api` run #112, 2026-10-26
-  02:02Z) and the Test-Robot units (08:42Z) run `2f0aa406` (PR #488); all
-  active workers, the
-  knowledge maintenance services, the futures worker's unit (not started)
-  and the worker watchdog run `beb5cbb2` (workers since 2026-10-25 23:16Z,
-  watchdog since 2026-10-26 00:56Z). Current releases and their history:
+- **Releases:** the API (Deploy VPS `deploy-api` run #113, 2026-10-26
+  10:14Z) and the Test-Robot units (10:16Z) run `7d7e459a` (PR #490); all
+  active workers, the knowledge maintenance services, the futures worker's
+  unit (not started) and the worker watchdog run `2f0aa406` (workers since
+  2026-10-26 08:53Z, watchdog since about 09:27Z). Current releases and their history:
   `docs/multi-venue-inventory.md`, section 1. Every release is staged and
   locked before activation (`docs/staged-backend-release.md`); the API is
   switched with `deploy/api_release_switch.py`, workers with
