@@ -74,6 +74,14 @@ TradingCenter ska kunna upptäcka svagheter, välja och vikta indikatorer utifr�
 
 **VPS-begränsning:** Ingen VPS/SSH-kommandokanal finns tillgänglig i denna session. Därför har varken `/etc/tradingcenter/.env`, körande service-releaser eller aktuella agent-/promotion-rader verifierats. Ändra inga flaggor för att fylla luckan.
 
+### VPS-kontroll 2026-10-26 19:42 CET (användarens skrivskyddade utskrift)
+
+- **Aktiva flaggor (`true`):** `PAPER_SHADOW_ENABLED`, `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED`, `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED`, `ADVISOR_AUTO_HYPOTHESIS_ENABLED`, `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED`, `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED`, `RESEARCH_AUTO_CHALLENGER_ENABLED`, `LEARNING_AUTO_LOSS_RESEARCH_ENABLED`, `LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED`, `LEARNING_AUTO_HISTORICAL_CANDIDATE_PRECOMMIT_ENABLED`, `PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED`.
+- **Avstängda flaggor (`false`):** `AGENT1_AUTONOMOUS_TRADER_ENABLED`, `AGENT1_AUTONOMOUS_LEARNING_ENABLED`, `AGENT1_AUTONOMOUS_VALIDATION_ENABLED`. Agent #1:s separata autonomi är alltså faktiskt av enligt visad `.env`, även om den gemensamma forskningskedjan är på.
+- `systemctl list-units` visade 14 laddade TradingCenter-tjänster, men enhetsnamn var trunkerade och en tjänst `activating`; därför är individuella servicehälsan ännu okänd.
+- **Akut driftvarning:** rotpartitionen `/` är **98,8 %** använd av 95,82 GB och swap **100 %** enligt Ubuntu-inloggningsstatus. Stoppa inga tjänster och radera inget utan separat diskdiagnos. Kör inga stora backtester eller imports innan lagringsläget bedömts. VPS har flera projekt; all eventuell åtgärd måste begränsas till TradingCenter efter kontroll.
+- **Verifieringsgräns:** flaggor visar konfiguration, inte att learning, validering, promotion eller faktisk agenthandel lyckas. Nästa steg är läs-only diskdiagnos och icke-trunkerad tjänst-/databasstatus.
+
 **Prioriterade öppna gap:** (1) kartlägg den faktiska dataöverföringen från Strategy Lab/Knowledge Bank till agentgenomes; (2) fastställ vilka av fem agenter som kan adaptivt välja indikatorer i runtime; (3) granska Promotion Gate och PAPER-shadow samt godkännandekrav; (4) verifiera feature flags, körande release och databas på VPS med endast läsrättigheter; (5) inventera tester som täcker återkopplingskedjan. Ingen av dessa punkter kan markeras klar från dokumentation ensam.
 
 ## 4. Indikatorer att utvärdera
@@ -154,7 +162,7 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 
 | Fas | Status | Nästa steg |
 |---|---|---|
-| 1. Nulägesanalys | Pågår (seed-agentmatris och aktiveringsgränser dokumenterade, ej driftverifierad) | Läs VPS-konfiguration och agent-/promotionstatus, granska runtime-anrop |
+| 1. Nulägesanalys | Pågår (VPS-feature-flaggor verifierade; akut diskbrist upptäckt) | Läs-only diskdiagnos och servicehälsa före ytterligare forskning |
 | 2. Indikatorval | Väntar | Efter fas 1 |
 | 3. Autonom forskning | Väntar | Efter fas 1–2 |
 | 4. Kunskapsåterföring | Väntar | Efter fas 3 |
@@ -171,3 +179,4 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 | 2026-10-26 | Fas 1 fördjupad: bekräftat att Strategy Lab-förslag är research-only och att agent #1:s learning kan skapa kandidater utan direkt promotion; driftstatus fortfarande okänd | `strategy_proposal.py`, `knowledge_retrieval.py`, `autonomous_trader_learning.py`, `docs/agent1-autonomous-trader.md` | Promotion Gate, agent #2–5 och VPS-läsning |
 | 2026-10-26 | Fas 1: identifierat separat manuell PAPER-strategitilldelning som inte får bli AI-genväg; bekräftat Shadow/Gate-kedjan i kod | `operator_strategy.py`, `paper_activation.py`, `workers/paper_shadow.py`, `docs/advisor-autonomous-activation.md` | Driftverifiering och agentmatris |
 | 2026-10-26 | Fas 1: agentmatris och begränsning för autonom runtime dokumenterade; ingen VPS-kanal tillgänglig, driftstatus obekräftad | `agent_strategy_research.py`, `strategy_registry.py`, `agent_advisor_autonomy.py`, `docs/agent1-autonomous-trader.md` | Läs-only VPS-granskning av flaggor, agenter och aktiveringskedja |
+| 2026-10-26 | VPS-utskrift verifierar påslagna gemensamma AI-/Shadow-/Gate-flaggor och avstängd agent #1-autonomi; kritisk diskbrist (98,8 %) och full swap upptäckta | Användarens `.env`-utskrift och Ubuntu-systemstatus 19:42 CET | Prioritera läs-only diskdiagnos, sedan tjänster/DB |
