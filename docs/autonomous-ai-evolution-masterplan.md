@@ -44,6 +44,9 @@ RSI(7/9/10/12/14), MACD(12/26/9), EMA(20/50/200), ADX(14), +DI/-DI(14), ATR(14),
 
 ### Fas 1 – Kodbaserad nuläges- och gap-analys
 - [ ] Inventera kod, konfiguration, databasschema och körningskedja per komponent.
+  - Pågående kodinventering 2026-10-26: Quant exponerar RSI(7/9/10/12/14), medan Autonomous Trader RSI-score läser `rsi_14` (`backend/app/services/autonomous_trader.py`). Verifiera vilka perioder som verkligen används i varje agent, och skilj forskningsfunktioner från aktiv runtime.
+  - `backend/app/services/agent_strategy_research.py` innehåller forskningsprofiler för fem seed-lineages; dessa profiler bevisar inte aktiv runtime-konfiguration.
+  - Agent #1 har valbara indikatorvikter och tidsramar inom ett versionsstyrt genome. Kod och dokumentation måste jämföras med driftstatus innan aktivering påstås.
 - [ ] Kartlägg varje agents faktiska indikatorer, vikter, signalvillkor och genome.
 - [ ] Identifiera dubblering, saknade återkopplingslänkar och säkerhetsrisker.
 - [ ] Dokumentera evidens med filväg, commit och vid behov verifierad driftstatus.
@@ -109,7 +112,7 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 
 | Fas | Status | Nästa steg |
 |---|---|---|
-| 1. Nulägesanalys | Ej påbörjad | Inventera faktiskt aktiva agentindikatorer och lärandekedjan |
+| 1. Nulägesanalys | Pågår (delgranskning av kod, ej driftverifierad) | Inventera faktiskt aktiva agentindikatorer och lärandekedjan |
 | 2. Indikatorval | Väntar | Efter fas 1 |
 | 3. Autonom forskning | Väntar | Efter fas 1–2 |
 | 4. Kunskapsåterföring | Väntar | Efter fas 3 |
@@ -121,3 +124,4 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 | Datum | Ändring | Evidens | Nästa uppgift |
 |---|---|---|---|
 | 2026-10-26 | Masterplan v1.0 skapad; ingen implementation påstås vara färdig | Dokumentations-PR | Fas 1: inventering och gap-analys |
+| 2026-10-26 | Fas 1 påbörjad: kodbaserad delinventering av RSI, Autonomous Trader och seed-agenternas forskningsprofiler; driftstatus återstår | `quant.py`, `autonomous_trader.py`, `agent_strategy_research.py`, `docs/agent1-autonomous-trader.md` | Kartlägg runtime- och learning-kedjorna, verifiera aktiva konfigurationer |
