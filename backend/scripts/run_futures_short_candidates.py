@@ -57,6 +57,7 @@ from app.services.futures_short_strategies import (
     mft_health_long,
     mft_health_long_short,
     mft_health_short,
+    mft_health_short_trend,
     overbought_fade_short,
     trend_long_short,
 )
@@ -93,6 +94,9 @@ STRATEGIES: dict[str, Any] = {
     "health-long-4h": mft_health_long,
     "health-short-4h": mft_health_short,
     "health-ls-4h": mft_health_long_short,
+    # Owner's SHORT-only health for the downside (2026-10-26): + ADX > 20,
+    # -DI > +DI and 1d close < EMA200, no RSI, stop cap 2.3 ATR.
+    "health-short-v2-4h": mft_health_short_trend,
     "v2-1h": lambda: overbought_fade_short(variant="full", timeframe=60),
     "v2-15m": lambda: overbought_fade_short(variant="full", timeframe=15),
 }

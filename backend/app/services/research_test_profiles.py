@@ -451,6 +451,21 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
+    # Owner's SHORT-only health for the downside (2026-10-26): v1's trend and
+    # support rules + ADX(14) > 20, -DI > +DI and 1d close < 1d EMA200, no
+    # RSI, swing stop capped at 2.3 ATR. Blocks 1-4 only: a variant of a
+    # strategy whose holdout years were already seen.
+    "futures-mft-health-short-4h-v2": {
+        "label": "SHORT · MFT A 4h Health nedsida v2: ADX/−DI + 1d EMA200, stopptak 2,3 ATR (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T00:43:42+00:00",
+        "strategy_family": "mft-a-4h-health-short",
+        "spec_version": "health-short-v2-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+    },
     "futures-mft-health-long-short-4h": {
         "label": "LONG + SHORT · MFT A 4h Health tvåsidig (4h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-25T21:00:00+00:00",
