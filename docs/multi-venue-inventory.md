@@ -1653,6 +1653,47 @@ i upptrend och SHORT i nedtrend, stänger alltid sin position innan den öppnar
 
 Tester: `backend/tests/test_futures_two_sided.py`.
 
+### MFT A 4h Health SHORT v2 (nedsida, ägarens specifikation 2026-10-26)
+
+Status: IMPLEMENTED i repot; ingen migration, ingen motorändring. En
+fristående SHORT-strategi (inte en sida av en tvåsidig) byggd på
+`multi-factor-trend-a-4h-health` för nedsidan
+(`futures_short_strategies.mft_health_short_trend`, spec
+`health-short-v2-4h`, familj och lineage `mft-a-4h-health-short`, samma som
+v1; profil `futures-mft-health-short-4h-v2`, `direction = "short"`). Ny fryst
+version; `health-short-4h` (v1) är oförändrad.
+
+- **Entry** (stängda 4h-ljus, alla måste gälla): EMA20 < EMA50, close <
+  EMA20, (close − närmaste stöd)/ATR(14) ≥ 2,0 (`short_support_distance_atr`;
+  inget stöd under priset ger ingen entry), ADX(14) > 20, −DI(14) > +DI(14),
+  och 1d-regimen: senaste stängda dagsljusets close < 1d EMA200, bara när
+  EMA200 har 200 stängda dagsljus (`ema_200_warmup_complete`). Inget
+  RSI-filter (v1 hade RSI 20–80). Ingen LONG-regel.
+- **Stopp:** 20-staplars högsta high + 0,35 ATR (v1:s och Bearish Trend v3:s
+  buffert); längre bort än 2,3 ATR läggs på 2,3 ATR (`over_max = "cap"`),
+  närmare än 1,1 ATR hoppar över entryn.
+- **Exit:** två stängda 4h-ljus i rad över EMA20 (`exit_confirm_bars = 2`);
+  trailing 3 × ATR(14) (originalets multipel) från lägsta mark sedan entry,
+  aktiv från +1R som originalet, avståndet fast med entryljusets ATR; inget
+  mål, ingen delutgång; maxtid 30 dagar (180 × 4h). Risk 0,9 % per affär.
+- **1d-historik:** Kraken-proxyn laddar Krakens egna 1d-ljus ur
+  `historical_candles` (inte OKX:s korta 1d-historik, som är skälet till att
+  Bearish Trend körs utan regimen) med 262 dagars uppvärmning före varje
+  block. Saknas dagsljus före blocket är regimen okänd och ingen entry görs
+  (fail closed).
+- **Bara block 1–4** (`development_only`): en variant av en strategi vars
+  holdoutår redan setts; block 5 körs aldrig för profilen. Resultat på
+  block 1–4 är explorativa, inte oberoende bevis; samma Kraken-proxy som
+  övriga SHORT-profiler (Kraken-pris, OKX-kostnad, funding ej modellerad).
+  En profil som klarar grinden valideras på OKX-historik innan något går
+  vidare; ingen PAPER, Risk Guard, behörighet, Champion eller LIVE.
+
+Tester: `backend/tests/test_futures_mft_health_short_v2.py` (reglerna och
+siffrorna, inget RSI/LONG, varje adapter upplösbar, slumpade snapshots mot
+ägarens villkor, Kraken-proxy med 4h och 1d där 1d-regimen stänger av
+entries, en körning som handlar SHORT, profilen löser till runnern och har
+bara block 1–4).
+
 ### Futures-motorn v2: stopp, delutgång, trailing och risk-% (ägarens beslut 2026-10-25)
 
 Status: IMPLEMENTED i repot; ingen migration. Steg 3 i ägarens beslut

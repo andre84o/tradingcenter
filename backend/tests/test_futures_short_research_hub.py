@@ -189,6 +189,7 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
         "futures-mft-health-long-4h",
         "futures-mft-health-long-short-4h",
         "futures-mft-health-short-4h",
+        "futures-mft-health-short-4h-v2",
         "futures-short-bearish-trend-4h",
         "futures-short-bearish-trend-4h-v1-1",
         "futures-short-bearish-trend-4h-v1-1-nostructure",

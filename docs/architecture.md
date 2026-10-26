@@ -2060,7 +2060,11 @@ mirrored `multi-factor-trend-a-4h-health` on the futures engine:
 `futures-mft-health-long-4h` (`direction = "long"`, `engine = "futures"`, so
 it is a futures-engine profile and never runs as SPOT),
 `futures-mft-health-short-4h` and the two-sided
-`futures-mft-health-long-short-4h`; SPOT PAPER refuses any genome with
+`futures-mft-health-long-short-4h`, and the SHORT-only downside version
+`futures-mft-health-short-4h-v2` (2026-10-26: + ADX(14) > 20, −DI > +DI and
+1d close < 1d EMA200, no RSI, swing stop capped at 2.3 ATR;
+`development_only`, blocks 1–4; inventory, "MFT A 4h Health SHORT v2
+(nedsida)"); SPOT PAPER refuses any genome with
 `futures_risk` or `two_sided` (`futures_risk_not_paper_supported`). The
 Test-Robot runs them with `backend/scripts/run_futures_short_candidates.py`:
 Kraken price history through the futures engine with OKX futures costs,

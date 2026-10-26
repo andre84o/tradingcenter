@@ -583,6 +583,88 @@ def mft_health_short() -> dict[str, Any]:
     }
 
 
+HEALTH_SHORT_TREND_INTERPRETATIONS = [
+    "original: multi-factor-trend-a-4h-health (LONG only, SPOT research engine); "
+    "a SHORT-only strategy for the downside, not a side of a two-sided one",
+    "entry (closed 4h candles): EMA20 < EMA50, close < EMA20, "
+    "(close - nearest support) / ATR(14) >= 2.0 (no support level below: no entry), "
+    "ADX(14) > 20, -DI(14) > +DI(14)",
+    "regime: the last closed 1d candle's close < 1d EMA200, only once EMA200 has "
+    "200 closed daily candles (ema_200_warmup_complete); Kraken 1d history",
+    "no RSI filter (the owner's entry list has none; health-short-v1 kept RSI 20-80)",
+    "stop: 20-bar highest high + 0.35 ATR (the buffer of health-short-v1 and Bearish "
+    "Trend v3); farther than 2.3 ATR is placed at 2.3 ATR, closer than 1.1 ATR skips "
+    "the entry",
+    "exit: two closed 4h candles in a row above EMA20 (exit_confirm_bars = 2)",
+    "trail: 3 x ATR(14) (the original health's multiple) from the lowest mark since "
+    "entry, active from +1R as the original; the distance is fixed with the entry "
+    "candle's ATR",
+    "no take-profit, no partial exit (as the original); max hold 30 days (180 x 4h)",
+    "risk per trade: 0.9 %, capped by the margin budget; leverage chosen per "
+    "validation run (1x in the Research Hub)",
+]
+
+
+def mft_health_short_trend() -> dict[str, Any]:
+    """MFT A 4h Health SHORT v2 (owner's specification 2026-10-26): a
+    SHORT-only strategy built from multi-factor-trend-a-4h-health for the
+    downside. health-short-v1's trend and support rules plus trend strength
+    (ADX(14) > 20, -DI > +DI) and the 1d regime (close < 1d EMA200), without
+    its RSI filter; the swing stop is capped at 2.3 ATR (v1: 2.5). Exit,
+    trail, max hold and risk are the health strategy's. A new frozen version
+    in health-short-v1's family; v1 stays as it was."""
+    tf = 240
+    prefix = "mft_health_short"
+    adapters = {
+        f"{prefix}_ema20_vs_ema50": _compare(
+            f"{prefix}_ema20_vs_ema50", "lt", _field("ema_20"), _field("ema_50"),
+            ["ema_20", "ema_50"]),
+        f"{prefix}_close_vs_ema20": _compare(
+            f"{prefix}_close_vs_ema20", "lt", _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+        SUPPORT_DISTANCE_ATR: _support_distance_atr(),
+        "short_minus_di_above_plus_di": _compare(
+            "short_minus_di_above_plus_di", "gt", _field("minus_di_14"),
+            _field("plus_di_14"), ["minus_di_14", "plus_di_14"]),
+        "short_regime_1d_close_below_ema200": _compare(
+            "short_regime_1d_close_below_ema200", "lt", _field("close_price"),
+            _field("ema_200"), ["close_price", "ema_200"]),
+        f"{prefix}_close_against_ema20": _compare(
+            f"{prefix}_close_against_ema20", "gt", _field("close_price"), _field("ema_20"),
+            ["close_price", "ema_20"]),
+    }
+    entry = [
+        _rule(tf, f"{prefix}_ema20_vs_ema50", "eq", True),
+        _rule(tf, f"{prefix}_close_vs_ema20", "eq", True),
+        _rule(tf, SUPPORT_DISTANCE_ATR, "gte", 2.0),
+        _rule(1440, "short_regime_1d_close_below_ema200", "eq", True),
+        _rule(1440, "ema_200_warmup_complete", "eq", True),
+        _rule(tf, "adx_14", "gt", 20),
+        _rule(tf, "short_minus_di_above_plus_di", "eq", True),
+    ]
+    exits = [_rule(tf, f"{prefix}_close_against_ema20", "eq", True)]
+    genome = _genome(
+        lineage="mft-a-4h-health-short", timeframe=tf, entry=entry, exits=exits,
+        adapters=adapters, atr_multiple="2.3", take_profit_rr=None, max_hold_bars=180,
+    )
+    genome.pop("research_entry_risk")
+    genome["futures_risk"] = _full_risk(
+        stop={"type": "swing", "lookback_bars": 20, "buffer_atr": "0.35",
+              "min_atr": "1.1", "max_atr": "2.3", "over_max": "cap"},
+        trail={"atr_multiple": "3.0", "activation_r": "1.0"},
+        risk_per_trade_pct="0.9",
+        exit_confirm_bars=2,
+        exit_signal_action="close",
+    )
+    return {
+        "key": "mft-a-4h-health-short-v2-trend",
+        "source": "owner_specification_2026-10-26",
+        "title": "MFT A 4h Health SHORT v2 (4h): downtrend + ADX/-DI + 1d EMA200, stop cap 2.3 ATR",
+        "genome": genome,
+        "approximations": list(HEALTH_SHORT_TREND_INTERPRETATIONS),
+    }
+
+
 def mft_health_long_short() -> dict[str, Any]:
     """The owner's two-sided multi-factor-trend-a-4h-health (2026-10-25):
     the LONG and SHORT sides above in one 4h strategy that closes before it
@@ -642,7 +724,7 @@ def candidate_fields(strategy: dict[str, Any]) -> dict[str, Any]:
         "strategy_type": "research_rule_spec_v1",
         "lineage": genome["lineage"],
         "hypothesis": {
-            "source": "owner_specification_2026-10-25",
+            "source": strategy.get("source", "owner_specification_2026-10-25"),
             "summary": strategy["title"],
             "approximations": list(strategy["approximations"]),
         },
