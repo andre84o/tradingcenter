@@ -172,7 +172,10 @@ Macro model switch; on 2026-10-25, until P10, the workers and the watchdog
 ran `c5e6802f` while the API and the Test-Robot units ran `445395f7`; since
 P10 the whole fleet ran `4ed60348`; since PR #469 the workers, the
 watchdog (13:20Z) and the Test-Robot units run `f75a2cc7` and, since PR
-#471 at 13:13Z, the API `7b9b9924`). Check the
+#471 at 13:13Z, the API `7b9b9924`; on 2026-10-26 the workers and the
+watchdog run `beb5cbb2` while the API and the Test-Robot units run
+`4774b5d9`, deliberately: PR #486 changed only research code, see
+`docs/multi-venue-inventory.md`, section 1). Check the
 whole fleet (the 13 active services, the Test-Robot units and the watchdog)
 with:
 
