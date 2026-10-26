@@ -5956,13 +5956,44 @@ activation. Risk Guard itself reads neither genome field
   triggers on the live bid and fills at the bid, and a base candle that
   opened before an intraday entry but closed after it counts toward the
   high water (replay enters at a candle close, so it has no such candle).
-  Partial exits, breakeven and the v1 percent trail are
-  refused at activation
+  Breakeven and the v1 percent trail are
+  refused at activation, and so are partial exits while
+  `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED` is off (next item)
   (`research_exit_policy_not_paper_supported:<key>`,
   `research_exit_policy_version_not_paper_supported`); before 2026-10-20 the
   research fields were silently ignored, so a Champion would have traded
   different exits than were validated. The new exit reason is not one of
   the reasons the loss-path analyzer tags; it counts as other.
+- PAPER partial exit (owner decision 2026-10-26, `paper-research-partial-exit-v1`,
+  migration `115_paper_research_partial_exit.sql`, flag
+  `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED`, off by default): with the flag on,
+  PAPER also runs a `research-exit-policy-v2` whose `atr_trail` is
+  accompanied by a `partial_exit` (`trigger_r`, `fraction`), the shape of
+  Multi-factor A 4h partial (#364: 50 % at +1.5R, 3 ATR trail after +1R).
+  At the BUY the colony's entry plan (`paper_entry_risk_plan`) carries the
+  partial exit into Risk Guard's audit snapshot, and `apply_fill` stores the
+  trigger, entry (`average_entry_price_usd`) + `trigger_r` × (entry −
+  initial stop), in `paper_positions.research_partial_exit_price_usd`:
+  replay's `r_unit`, fixed at entry because the trail later overwrites the
+  initial stop. No valid R, no trigger (replay then never scales out). The
+  realtime worker copies the trigger onto its cached position rows
+  (`attach_research_partial_exit_state`); when the live bid reaches it and
+  no stop, take-profit or maximum hold is due first (replay's order),
+  `execute_paper_protective_exit` re-reads the state and sells `fraction`
+  of the position through Risk Guard (`evaluate_risk(...,
+  forced_exit_fraction=...)`: action SELL, notional = quantity × fraction ×
+  SELL fill price, so exactly that quantity is sold) as
+  `research_partial_exit`; the colony fallback does the same. `apply_fill`
+  sets `research_partial_exit_at` in the same transaction and refuses a
+  second scale-out per position episode (`Stale research partial exit:
+  already taken`, the fill rolls back). The rest keeps its entry price,
+  stop, trail and maximum hold. Differences from replay, which scales out
+  at the trigger when a closed base candle's high reaches it: PAPER sells on
+  the live bid and fills at the bid with PAPER slippage. The columns are
+  read and written only while the flag is on, so apply migration 115 before
+  enabling it, and set the flag for the API and the workers alike (the
+  Strategy Lab label and the activation check read it). Other exit
+  mechanisms stay refused. Tests: `backend/tests/test_paper_research_partial_exit.py`.
 - No add-ons (2026-10-20, separate decision): Risk Guard rejects a BUY from
   a `research_rule_spec_v1` genome carrying any of `research_entry_risk`,
   `research_exit_policy` or `research_max_hold_minutes` while a position is

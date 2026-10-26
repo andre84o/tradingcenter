@@ -64,6 +64,7 @@ def test_v3_trail_is_the_supported_shape():
         "atr_timeframe": 1440,
         "activation_r": None,
         "base_interval_minutes": 1440,
+        "partial_exit": None,
     }
     without = dict(_trend_v3_genome())
     del without["research_exit_policy"]

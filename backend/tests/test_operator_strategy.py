@@ -218,7 +218,7 @@ def test_revert_needs_an_active_assignment_and_a_flat_agent():
 
 def test_migration_114_is_registered_and_widens_the_roles():
     manifest = (ROOT / "postgres/migrations/manifest.txt").read_text().split()
-    assert manifest[-1] == "114_operator_strategy_assignments.sql"
+    assert manifest[manifest.index("114_operator_strategy_assignments.sql") - 1].startswith("113_")
     sql = (ROOT / "postgres/migrations/114_operator_strategy_assignments.sql").read_text().lower()
     assert "check (execution_role in ('evolution', 'champion', 'operator'))" in sql
     assert "check (parent_execution_role in ('evolution', 'champion', 'operator'))" in sql

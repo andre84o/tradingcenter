@@ -387,6 +387,11 @@ class Settings(BaseSettings):
     # assignment (scripts/assign_agent_strategy.py) runs that research
     # strategy in PAPER without the Champion path. Off = such an agent holds.
     paper_operator_strategy_execution_enabled: bool = False
+    # Owner decision 2026-10-26: PAPER runs a rule-spec genome's validated
+    # research_exit_policy.partial_exit (scale-out at +trigger_r R) next to
+    # the ATR trail (paper_research_exits). Needs migration 115. Off = the
+    # activation check refuses such a genome, as before.
+    paper_research_partial_exit_enabled: bool = False
     paper_experiment_runtime_enabled: bool = False
 
     cors_allowed_origins: str = "http://localhost:3000"

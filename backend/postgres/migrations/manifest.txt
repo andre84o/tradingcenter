@@ -106,3 +106,4 @@
 112_strategy_venue_identity.sql
 113_futures_research_validations.sql
 114_operator_strategy_assignments.sql
+115_paper_research_partial_exit.sql

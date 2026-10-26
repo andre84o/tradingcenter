@@ -10,6 +10,7 @@ from app.services.autonomous_trader_risk_policy import (
 from app.services.clock import utc_now
 from app.services.portfolio_heat import project_portfolio_heat
 from app.domain.models import TradeAction
+from app.services.paper import paper_fill_price
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -455,6 +456,7 @@ def evaluate_risk(
     forced_exit_reason: str | None = None,
     now: datetime | None = None,
     slippage_bps: Decimal = ZERO,
+    forced_exit_fraction: Decimal | None = None,
 ) -> RiskApproval:
     current_time = now or utc_now()
     autonomous = autonomous_policy_applies(context)
@@ -492,6 +494,36 @@ def evaluate_risk(
     if forced_exit_reason:
         if context.position_quantity <= ZERO:
             return reject("no_open_position")
+        if forced_exit_fraction is not None:
+            # A validated research scale-out (paper_research_exits): sell
+            # exactly this fraction of the position. The notional is priced
+            # at the SELL fill so the PAPER order sells quantity × fraction.
+            if not ZERO < forced_exit_fraction < ONE:
+                return reject("invalid_forced_exit_fraction")
+            notional = (
+                context.position_quantity
+                * forced_exit_fraction
+                * paper_fill_price(
+                    context.market_price_usd,
+                    TradeAction.SELL,
+                    slippage_bps,
+                )
+            )
+            return RiskApproval(
+                approved=True,
+                requested_action=action,
+                approved_action=TradeAction.SELL,
+                reason=forced_exit_reason,
+                confidence=confidence,
+                drawdown_pct=drawdown,
+                requested_notional_usd=notional,
+                approved_notional_usd=notional,
+                stop_loss_price_usd=None,
+                take_profit_price_usd=None,
+                audit_snapshot={
+                    "forced_exit_fraction": str(forced_exit_fraction),
+                },
+            )
         return RiskApproval(
             approved=True,
             requested_action=action,
