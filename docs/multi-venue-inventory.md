@@ -1820,6 +1820,16 @@ Hubs kostnader); ägaren valde alternativ B: BTC/USD och ETH/USD.
   signalljusets close i stället för nästa dags open ändrade resultatet
   försumbart (+38,3 % i stället för +40,4 % med fyra coins). Research Hubs
   egen validering (futures-motorn, Kraken-proxy, OKX-avgift) avgör.
+- **Korskontroll på riktiga data (VPS-sessionen, 2026-10-26, läsläge, före
+  merge):** providern från PR #495 (`95e953d`) körd på Krakens 1d BTC/USD och
+  ETH/USD ur `historical_candles` 2019-04-01–2026-06-30 gav exakt studiens
+  entry-signaldatum: BTC 70 av 70, ETH 41 av 41, inga datum bara i den ena
+  (t.ex. BTC 2022: 26 signaldatum, ETH 2026: 11). Studien gav dessutom
+  signaler i februari 2019, som providern inte ger: studien saknade
+  uppvärmningsmasken (EMA75 + 20 ljus), vilket inte påverkar någon period i
+  resultaten. Samma EMA-initiering (`ewm(span, adjust=False)` från första
+  close). Signaldatum är inte affärer: en signal medan en position är öppen
+  öppnar ingen ny.
 
 Tester: `backend/tests/test_futures_bear_rally.py` (reglerna, providerns
 validering och värden mot en oberoende EMA, okänd BTC-regim utan BTC-ljus,
