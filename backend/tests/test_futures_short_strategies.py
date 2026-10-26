@@ -494,27 +494,198 @@ def test_v3_regime_trades_only_in_a_1d_downtrend_and_widens_v3s_entries():
     assert entries(_regime(RSI_BAND_AGGRESSIVE), 100) == set()
 
 
-@pytest.mark.parametrize("rsi,spec,key", REGIME_VERSIONS)
-def test_v3_regime_profiles_run_blocks_1_to_4_through_the_futures_runner(rsi, spec, key):
+def _script(name):
     import importlib.util
 
+    path = Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
+    loader = importlib.util.spec_from_file_location(name, path)
+    loaded = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(loaded)
+    return loaded
+
+
+@pytest.mark.parametrize("rsi,spec,key", REGIME_VERSIONS)
+def test_v3_regime_band_versions_left_the_picker_but_stay_in_the_runner(rsi, spec, key):
+    # The owner's correction of 2026-10-26: RSI is an overbought/oversold
+    # signal, not a band; v6/v7 left the picker before any test.
+    from app.services.research_test_profiles import PROFILES
+
+    assert key not in PROFILES
+    assert not any(p.get("spec_version") == spec for p in PROFILES.values())
+    [built] = _script("run_futures_short_candidates").load_candidates(spec)
+    assert built["id"] == candidate_fields(_regime(rsi))["candidate_id"]
+
+
+# Bearish Pullback Short: RSI as the overbought signal (owner 2026-10-26) ----------
+
+from app.services.futures_research_validation import (  # noqa: E402
+    _futures_risk_signal,
+    futures_risk_for_genome,
+)
+from app.services.futures_short_strategies import (  # noqa: E402
+    PULLBACK_RSI_AGGRESSIVE,
+    PULLBACK_RSI_NORMAL,
+    bearish_pullback_short,
+)
+
+PULLBACK_VERSIONS = [
+    (PULLBACK_RSI_NORMAL, "v8-4h", "futures-short-bearish-pullback-4h-rsi70"),
+    (PULLBACK_RSI_AGGRESSIVE, "v9-4h", "futures-short-bearish-pullback-4h-rsi80"),
+]
+
+
+@pytest.mark.parametrize("rsi", [PULLBACK_RSI_NORMAL, PULLBACK_RSI_AGGRESSIVE])
+def test_pullback_shorts_an_overbought_bounce_in_a_downtrend(rsi):
+    strategy = bearish_pullback_short(rsi_min=rsi)
+    genome = strategy["genome"]
+    spec = genome["rule_spec"]
+    assert spec["direction"] == "short" and strategy["key"] == f"bearish-pullback-short-v1-rsi{rsi}"
+    assert [(r["timeframe_minutes"], r["feature"], r["operator"], r["value"])
+            for r in spec["entry_rules"]] == [
+        (240, "short_ema20_below_ema50", "eq", True),
+        (240, "adx_14", "gt", 18),
+        (240, "rsi_14", "gte", rsi),
+        (240, "short_support_distance_atr", "gte", 1.5),
+        (1440, "short_regime_1d_close_below_ema200", "eq", True),
+        (1440, "ema_200_warmup_complete", "eq", True),
+    ]
+    # RSI 70+ practically never coincides with close < EMA20 or -DI > +DI.
+    assert "short_close_below_ema20" not in _adapters(strategy)
+    assert "short_minus_di_above_plus_di" not in _adapters(strategy)
+    # Exit: the trend turning, never true on an entry candle (EMA20 < EMA50).
+    assert [r["feature"] for r in spec["exit_rules"]] == ["short_ema20_above_ema50"]
+    exit_adapter = _adapters(strategy)["short_ema20_above_ema50"]
+    assert _eval(exit_adapter, ema_20=101, ema_50=100) is True
+    assert _eval(exit_adapter, ema_20=99, ema_50=100) is False
+    for key, adapter in _adapters(strategy).items():
+        assert verify_feature_spec(adapter)["verification"]["auto_implementable"], key
+    used = {r["feature"] for r in spec["entry_rules"] + spec["exit_rules"]}
+    assert set(_adapters(strategy)) <= used
+    # v3's stop band, partial, lock, trail, risk and hold; never refused by the stop.
+    v3 = _v3()["genome"]
+    risk = genome["futures_risk"]
+    assert risk["stop"] == {**v3["futures_risk"]["stop"], "under_min": "floor"}
+    assert {k: v for k, v in risk.items() if k != "stop"} == {
+        k: v for k, v in v3["futures_risk"].items() if k != "stop"}
+    for key in ("research_max_hold_minutes", "research_history_candles", "cooldown_minutes"):
+        assert genome[key] == v3[key], key
+    fields = candidate_fields(strategy)
+    assert fields["plan_side"] == PositionSide.SHORT.value
+    assert fields["plan_timeframes"] == [240, 1440]
+    assert fields["hypothesis"]["source"] == "owner_specification_2026-10-26"
+    with pytest.raises(ValueError):
+        bearish_pullback_short(rsi_min=75)
+
+
+def test_normal_and_aggressive_differ_only_in_the_rsi_threshold():
+    normal, aggressive = (bearish_pullback_short(rsi_min=r)["genome"]
+                          for r in (PULLBACK_RSI_NORMAL, PULLBACK_RSI_AGGRESSIVE))
+    rsi = [r for r in aggressive["rule_spec"]["entry_rules"] if r["feature"] == "rsi_14"]
+    assert rsi == [{"timeframe_minutes": 240, "feature": "rsi_14", "operator": "gte", "value": 80}]
+    swapped = [dict(r, value=70) if r["feature"] == "rsi_14" else r
+               for r in aggressive["rule_spec"]["entry_rules"]]
+    assert swapped == normal["rule_spec"]["entry_rules"]
+    assert {k: v for k, v in aggressive.items() if k != "rule_spec"} == {
+        k: v for k, v in normal.items() if k != "rule_spec"}
+    ids = {candidate_fields(bearish_pullback_short(rsi_min=r))["candidate_id"]
+           for r in (PULLBACK_RSI_NORMAL, PULLBACK_RSI_AGGRESSIVE)}
+    assert len(ids) == 2
+
+
+def _bars(highs, close):
+    return [{"open": close, "high": h, "low": close - 1, "close": close} for h in highs]
+
+
+def test_under_min_floor_places_a_close_swing_stop_at_min_atr():
+    base = {"policy_version": "futures-risk-v1", "risk_per_trade_pct": "0.9",
+            "stop": {"type": "swing", "lookback_bars": 3, "buffer_atr": "0",
+                     "min_atr": "1.1", "max_atr": "2.3", "over_max": "cap"}}
+    floored = {**base, "stop": {**base["stop"], "under_min": "floor"}}
+    bars = _bars([100.5, 100.4, 100.6], close=100)  # swing high 0.6 above: 0.3 ATR
+    snapshot = {"atr_14": 2}
+    signal = _futures_risk_signal(futures_risk_for_genome({"futures_risk": floored}),
+                                  side=PositionSide.SHORT, price=Decimal("100"),
+                                  snapshot=snapshot, bars=bars, index=2)
+    assert signal is not None and signal.stop_loss_pct == Decimal("2.2")  # 1.1 x 2 / 100
+    refused = _futures_risk_signal(futures_risk_for_genome({"futures_risk": base}),
+                                   side=PositionSide.SHORT, price=Decimal("100"),
+                                   snapshot=snapshot, bars=bars, index=2)
+    assert refused is None  # v3: closer than 1.1 ATR refuses
+    # Inside the band the floor changes nothing.
+    wide = _bars([102, 101, 103], close=100)  # 3 above: 1.5 ATR
+    assert _futures_risk_signal(futures_risk_for_genome({"futures_risk": floored}),
+                                side=PositionSide.SHORT, price=Decimal("100"),
+                                snapshot=snapshot, bars=wide, index=2).stop_loss_pct == Decimal("3")
+
+
+def test_under_min_is_validated_and_absent_from_earlier_plans():
+    from app.services.futures_research_validation import FuturesValidationRefused
+
+    bad = {"policy_version": "futures-risk-v1",
+           "stop": {"type": "swing", "lookback_bars": 20, "min_atr": "1.1", "max_atr": "2.3",
+                    "under_min": "clip"}}
+    with pytest.raises(FuturesValidationRefused):
+        futures_risk_for_genome({"futures_risk": bad})
+    # Every earlier genome validates to exactly the plan it had.
+    for build in (_v3, lambda: bearish_trend_short(variant="full", regime_1d=False)):
+        assert "under_min" not in futures_risk_for_genome(build()["genome"])["stop"]
+
+
+def test_pullback_trades_overbought_bounces_only_in_a_1d_downtrend():
+    """Kraken proxy with 4h and 1d candles: sharp bounces in a 4h downtrend
+    reach RSI 70 (some 80); entries only while the daily close is under its
+    EMA200, none above it, and >= 80 opens a subset of >= 70."""
+    from app.services.futures_research_validation import futures_signals
+    from tests.test_futures_mft_health_short_v2 import (
+        END, H4, START, Candles, _history, _rows)
+
+    class Bounces(Candles):
+        def __init__(self, daily_trend):
+            super().__init__(daily_trend)
+            first = START - 280 * H4
+            closes = []
+            for i in range(int((END - first) / H4)):
+                if i < 80:
+                    base = 60000 - 25000 * i / 80
+                elif i < 160:
+                    base = 35000 + 30000 * (i - 80) / 80
+                else:
+                    base = 65000 - 60 * (i - 160)
+                k = (i - 160) % 45 if i >= 160 else None
+                bump = 0 if k is None else (
+                    6000 * k / 12 if k < 12 else 6000 * max(0.0, 1 - (k - 12) / 12))
+                closes.append(base + bump)
+            self.sets[240] = _rows(first, H4, closes)
+
+    cfg = p8c2.settings()
+
+    def entries(rsi, daily):
+        fields = candidate_fields(bearish_pullback_short(rsi_min=rsi))
+        plan = futures_strategy_plan({"id": str(fields["candidate_id"]),
+                                      "strategy_type": "research_rule_spec_v1",
+                                      "genome": fields["genome"]})
+        history = _history(Bounces(daily), plan, cfg)
+        signals, _ = futures_signals(
+            plan=plan, candle_sets=history["candle_sets"], symbol="BTC/USD",
+            start=START, end=END, min_candles=cfg.quant_min_candles)
+        return {at for at, s in signals.items() if s.action == "open"}
+
+    normal, aggressive = entries(70, -100), entries(80, -100)
+    assert aggressive and aggressive <= normal
+    assert entries(70, 100) == set()
+
+
+@pytest.mark.parametrize("rsi,spec,key", PULLBACK_VERSIONS)
+def test_pullback_profiles_run_blocks_1_to_4_through_the_futures_runner(rsi, spec, key):
     from app.services.research_test_profiles import PROFILES, is_short_profile
-
-    scripts = Path(__file__).resolve().parents[1] / "scripts"
-
-    def module(name):
-        loader = importlib.util.spec_from_file_location(name, scripts / f"{name}.py")
-        loaded = importlib.util.module_from_spec(loader)
-        loader.loader.exec_module(loaded)
-        return loaded
 
     profile = PROFILES[key]
     assert is_short_profile(key) and profile["direction"] == "short"
     assert profile["development_only"] is True and profile["spec_version"] == spec
     assert profile["symbols"] == ("BTC/USD", "ETH/USD")
-    resolved = module("run_research_orchestrator").resolve_runner(
+    resolved = _script("run_research_orchestrator").resolve_runner(
         profile["strategy_family"], profile["spec_version"])
     assert resolved["script"] == "run_futures_short_candidates.py"
-    [built] = module("run_futures_short_candidates").load_candidates(spec)
-    assert built["id"] == candidate_fields(_regime(rsi))["candidate_id"]
+    [built] = _script("run_futures_short_candidates").load_candidates(spec)
+    assert built["id"] == candidate_fields(bearish_pullback_short(rsi_min=rsi))["candidate_id"]
     assert built["lineage"] == profile["strategy_family"] == "futures-short-bearish-trend"

@@ -190,12 +190,12 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
         "futures-mft-health-long-short-4h",
         "futures-mft-health-short-4h",
         "futures-mft-health-short-4h-v2",
+        "futures-short-bearish-pullback-4h-rsi70",
+        "futures-short-bearish-pullback-4h-rsi80",
         "futures-short-bearish-trend-4h",
         "futures-short-bearish-trend-4h-v1-1",
         "futures-short-bearish-trend-4h-v1-1-nostructure",
         "futures-short-bearish-trend-4h-v3",
-        "futures-short-bearish-trend-4h-v3-regime",
-        "futures-short-bearish-trend-4h-v3-regime-aggressive",
         "futures-short-overbought-fade-1h",
         "futures-short-overbought-fade-1h-v3",
         "futures-trend-long-short-4h",
@@ -243,7 +243,7 @@ def test_runner_never_persists_and_refuses_overrides(monkeypatch):
 
 def test_unknown_spec_is_refused():
     with pytest.raises(runner.FuturesShortStrategyMissing):
-        runner.load_candidates("v9-4h")
+        runner.load_candidates("v99-4h")
     assert runner.build_candidates("breakout-trend-candidates-v2") == []
 
 

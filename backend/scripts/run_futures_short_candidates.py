@@ -51,8 +51,11 @@ from app.services.futures_research_validation import (
     validate_futures_candidate,
 )
 from app.services.futures_short_strategies import (
+    PULLBACK_RSI_AGGRESSIVE,
+    PULLBACK_RSI_NORMAL,
     RSI_BAND_AGGRESSIVE,
     RSI_BAND_NORMAL,
+    bearish_pullback_short,
     bearish_trend_short,
     bearish_trend_short_loosened,
     candidate_fields,
@@ -93,6 +96,10 @@ STRATEGIES: dict[str, Any] = {
                                          rsi=RSI_BAND_NORMAL),
     "v7-4h": lambda: bearish_trend_short(variant="full", regime_1d=True, stop_cap=True,
                                          rsi=RSI_BAND_AGGRESSIVE),
+    # Owner's choice 2026-10-26: RSI as the overbought SHORT signal (>= 70
+    # normal, >= 80 aggressive), shorting bounces in a 1d downtrend.
+    "v8-4h": lambda: bearish_pullback_short(rsi_min=PULLBACK_RSI_NORMAL),
+    "v9-4h": lambda: bearish_pullback_short(rsi_min=PULLBACK_RSI_AGGRESSIVE),
     # Owner's choice 2026-10-25: Overbought Fade's swing stop capped at 1.8 ATR.
     "v3-1h": lambda: overbought_fade_short(variant="full", timeframe=60, stop_cap=True),
     "v3-15m": lambda: overbought_fade_short(variant="full", timeframe=15, stop_cap=True),

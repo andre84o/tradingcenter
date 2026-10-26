@@ -201,7 +201,9 @@ def futures_risk_for_genome(genome: Mapping[str, Any]) -> dict[str, Any] | None:
     than ``min_atr`` ATR(14) refuses the entry, and one farther than
     ``max_atr`` refuses it too unless ``over_max = "cap"``, which places the
     stop at ``max_atr`` instead, the owner's choice of 2026-10-25 for
-    Bearish Trend Short). Optional:
+    Bearish Trend Short; likewise ``under_min = "floor"`` places a stop
+    closer than ``min_atr`` at ``min_atr`` instead of refusing the entry,
+    the owner's choice of 2026-10-26 for Bearish Pullback Short). Optional:
     ``take_profit_rr``, ``partial_exit`` {``at_r``, ``fraction``},
     ``lock_r`` (stop to entry + lock_r R after the partial), ``trail``
     {``atr_multiple``, ``activation_r``} (from the best mark since entry,
@@ -235,10 +237,16 @@ def futures_risk_for_genome(genome: Mapping[str, Any]) -> dict[str, Any] | None:
         over_max = stop_raw.get("over_max", "reject")
         if over_max not in ("reject", "cap"):
             raise FuturesValidationRefused("futures_risk_invalid", "stop.over_max")
+        under_min = stop_raw.get("under_min", "reject")
+        if under_min not in ("reject", "floor"):
+            raise FuturesValidationRefused("futures_risk_invalid", "stop.under_min")
         stop = {"type": "swing", "lookback_bars": lookback,
                 "buffer_atr": _bounded_decimal(stop_raw.get("buffer_atr", 0),
                                                "stop.buffer_atr", ZERO, Decimal("5")),
                 "min_atr": low, "max_atr": high, "over_max": over_max}
+        if under_min == "floor":
+            # Only when set, so every earlier genome validates to the same plan.
+            stop["under_min"] = under_min
     else:
         raise FuturesValidationRefused("futures_risk_invalid", "stop.type")
     result: dict[str, Any] = {"policy_version": FUTURES_RISK_V1, "stop": stop}
@@ -557,6 +565,8 @@ def _futures_risk_signal(
             distance = price - level
         if distance > stop["max_atr"] * atr and stop.get("over_max") == "cap":
             distance = stop["max_atr"] * atr
+        if distance < stop["min_atr"] * atr and stop.get("under_min") == "floor":
+            distance = stop["min_atr"] * atr
         if distance <= ZERO or not stop["min_atr"] <= distance / atr <= stop["max_atr"]:
             return None
     stop_pct = distance / price * HUNDRED
