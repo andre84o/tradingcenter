@@ -12,10 +12,11 @@ unit (P10) gets its first release pin from
 is pinned to `2f0aa406` (2026-10-26) and is not enabled or started
 (`docs/okx-futures-long-short.md`, "Worker service (P10)").
 
-Current state (2026-10-26): the API runs `12f1f7fb` (PR #492, activated by
-the VPS session with `api_release_switch` at 10:49:02Z, `API_RELEASE_VERIFIED`,
-rollback `7d7e459a`) and so do the Test-Robot units (research-orchestrator,
-research-orchestrator-now, strategy-lab-discovery; 10:49:07Z). `7d7e459a`
+Current state (2026-10-26): the API runs `04fd76ed` (PR #495, Bear Rally
+Short 1d, activated by the VPS session with `tc-api-activate` at 14:42:31Z,
+`API_RELEASE_VERIFIED` 14:42:35Z) and so do the Test-Robot units
+(research-orchestrator, research-orchestrator-now, strategy-lab-discovery;
+14:42:37Z). Before that both ran `12f1f7fb` (PR #492, 10:49Z). `7d7e459a`
 (10:14Z) answered 503 on every `/v1/research/queue` request: it had deleted
 two profiles that stored tests still used. All active workers, the knowledge
 maintenance services, the futures worker's unit (pinned, not started) and
