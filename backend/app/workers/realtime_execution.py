@@ -18,8 +18,10 @@ from app.services.execution_context import (
     build_spot_execution_context,
 )
 from app.services.paper_protective_execution import (
+    attach_research_partial_exit_state,
     execute_paper_protective_exit,
     protective_exit_reason,
+    research_partial_exit_reached,
 )
 from app.services.repository_factory import (
     create_colony_repository,
@@ -81,8 +83,14 @@ class RealtimePaperExecutionWorker:
             >= self.settings.realtime_position_refresh_seconds
         ):
             self._positions[symbol] = (
-                await self.colony_repository.get_realtime_open_positions(
-                    symbol=symbol,
+                await attach_research_partial_exit_state(
+                    repository=self.colony_repository,
+                    positions=(
+                        await self.colony_repository.get_realtime_open_positions(
+                            symbol=symbol,
+                        )
+                    ),
+                    settings=self.settings,
                 )
             )
             self._last_position_refresh[symbol] = monotonic_now
@@ -139,7 +147,10 @@ class RealtimePaperExecutionWorker:
                 position=row,
                 trigger_price=trigger_price,
                 now=ticker.observed_at,
-            ) is None:
+            ) is None and not research_partial_exit_reached(
+                position=row,
+                trigger_price=trigger_price,
+            ):
                 continue
 
             if market_observation_id is None:

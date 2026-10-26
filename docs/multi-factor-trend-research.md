@@ -187,6 +187,11 @@ cost sensitivity. Preserve the existing promotion and evidence gates.
 so a separate rule "reject stops >2.2 ATR" would reject **100% of its
 trades**. The `stop` variant instead tests a fixed 2.2 ATR stop.
 The partial exit is an independently supported research v2 scale-out.
+Since 2026-10-26 (owner decision) PAPER can run the `partial` profile's
+scale-out too, behind `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED` (off by
+default, migration 115; `docs/architecture.md`, "PAPER partial exit").
+That only makes it runnable in PAPER; it grants no promotion, activation
+or assignment by itself.
 The `time` variant is a 96-hour *maximum holding period*, not
 "exit only if the trail has not activated". The `health` exit is
 rule-based and can close before the trail, consistent with

@@ -196,6 +196,9 @@ whether it would run it. When PAPER learns a rule, that check changes, and
 with it the list, its `fingerprint`, the prompt and every proposal's label,
 with no further step. On 2026-10-25 PAPER runs everything except
 `breakeven`, `partial_exit` and a new capability, on 15m, 30m, 1h, 4h and 1d.
+Since 2026-10-26 PAPER also runs `partial_exit` next to an ATR trail while
+`PAPER_RESEARCH_PARTIAL_EXIT_ENABLED` is on (`docs/architecture.md`, "PAPER
+partial exit"); with the flag off it stays listed as missing.
 
 Two checks the activation check does not make are added here, and are
 removed here once PAPER supports them and its check says so:

@@ -14,6 +14,10 @@ from app.services.execution_context import (
     assert_execution_matches_context,
 )
 from app.services.knowledge_bank import canonical_fingerprint
+from app.services.paper_research_exits import (
+    RESEARCH_PARTIAL_EXIT,
+    paper_partial_exit,
+)
 from app.services.risk import RiskContext, evaluate_risk
 
 
@@ -54,6 +58,88 @@ def protective_exit_reason(
     if now >= max_exit_at:
         return "maximum_holding_time_exit"
     return None
+
+
+async def research_partial_exit_due(
+    *,
+    repository: Any,
+    agent: dict[str, Any],
+    position: dict[str, Any],
+    trigger_price: Decimal,
+    settings: Any,
+) -> dict[str, Any] | None:
+    """The validated scale-out to take now, or None.
+
+    Only with ``PAPER_RESEARCH_PARTIAL_EXIT_ENABLED``, a genome PAPER runs
+    with a ``partial_exit`` and a position whose stored trigger (set at the
+    BUY, migration 115) has not been taken: due when the live price is at or
+    above it, like a take-profit. Columns are read only here, so nothing
+    touches them while the flag is off."""
+    if not bool(getattr(settings, "paper_research_partial_exit_enabled", False)):
+        return None
+    try:
+        partial = paper_partial_exit(agent.get("genome") or {}, enabled=True)
+    except ValueError:
+        return None
+    reader = getattr(repository, "get_research_partial_exit_state", None)
+    if partial is None or reader is None:
+        return None
+    state = await reader(agent_id=agent["id"], symbol=str(position["symbol"]))
+    if not state or state.get("research_partial_exit_at") is not None:
+        return None
+    price = state.get("research_partial_exit_price_usd")
+    if price is None or trigger_price < _d(price):
+        return None
+    return {
+        **partial,
+        "trigger_price_usd": _d(price),
+        "position_episode_id": state.get("position_episode_id"),
+    }
+
+
+async def attach_research_partial_exit_state(
+    *,
+    repository: Any,
+    positions: list[dict[str, Any]],
+    settings: Any,
+) -> list[dict[str, Any]]:
+    """Copy each scale-out position's stored trigger onto its cached row
+    (realtime worker), so a tick checks it without a database read. Only
+    with the flag on and for genomes PAPER runs with a ``partial_exit``."""
+    if not bool(getattr(settings, "paper_research_partial_exit_enabled", False)):
+        return positions
+    reader = getattr(repository, "get_research_partial_exit_state", None)
+    if reader is None:
+        return positions
+    for row in positions:
+        try:
+            partial = paper_partial_exit(row.get("genome") or {}, enabled=True)
+        except ValueError:
+            continue
+        if partial is None:
+            continue
+        state = await reader(agent_id=row["agent_id"], symbol=str(row["symbol"]))
+        if state:
+            row["research_partial_exit_price_usd"] = state.get(
+                "research_partial_exit_price_usd"
+            )
+            row["research_partial_exit_at"] = state.get("research_partial_exit_at")
+    return positions
+
+
+def research_partial_exit_reached(
+    *,
+    position: dict[str, Any],
+    trigger_price: Decimal,
+) -> bool:
+    """The cached row's untaken scale-out trigger is at or below the price
+    (the realtime pre-check; ``research_partial_exit_due`` re-reads)."""
+    price = position.get("research_partial_exit_price_usd")
+    return (
+        price is not None
+        and position.get("research_partial_exit_at") is None
+        and trigger_price >= _d(price)
+    )
 
 
 def _free_cash_usd(account: dict[str, Any]) -> Decimal:
@@ -125,8 +211,19 @@ async def execute_paper_protective_exit(
         trigger_price=trigger_price,
         now=now,
     )
+    partial = None
     if reason is None:
-        return False
+        # Stop, take-profit and max hold come first (replay's order).
+        partial = await research_partial_exit_due(
+            repository=repository,
+            agent=agent,
+            position=position,
+            trigger_price=trigger_price,
+            settings=settings,
+        )
+        if partial is None:
+            return False
+        reason = RESEARCH_PARTIAL_EXIT
 
     symbol = str(position["symbol"])
     context = await _risk_context(
@@ -138,12 +235,20 @@ async def execute_paper_protective_exit(
     )
     confidence = Decimal("1")
     approval = evaluate_risk(
-        action=TradeAction.CLOSE,
+        action=TradeAction.SELL if partial else TradeAction.CLOSE,
         confidence=confidence,
         context=context,
         fee_bps=_d(settings.paper_fee_bps),
         forced_exit_reason=reason,
         now=now,
+        **(
+            {
+                "forced_exit_fraction": partial["fraction"],
+                "slippage_bps": _d(settings.paper_slippage_bps),
+            }
+            if partial
+            else {}
+        ),
     )
     if not approval.approved or not approval.approved_action:
         return False
@@ -168,7 +273,7 @@ async def execute_paper_protective_exit(
             venue=venue.configured_market_venue(settings),
             symbol=symbol,
             market_type=MarketType.SPOT,
-            action=TradeAction.CLOSE,
+            action=approval.approved_action,
             execution_price=execution_price,
         )
     except VenueIntegrityError as exc:
@@ -180,16 +285,29 @@ async def execute_paper_protective_exit(
         )
         return False
 
+    partial_snapshot = (
+        {
+            "research_partial_exit": {
+                "version": partial["version"],
+                "trigger_r": str(partial["trigger_r"]),
+                "fraction": str(partial["fraction"]),
+                "trigger_price_usd": str(partial["trigger_price_usd"]),
+            }
+        }
+        if partial
+        else {}
+    )
     decision_id = await repository.save_decision(
         agent_id=agent["id"],
         symbol=symbol,
-        action=TradeAction.CLOSE,
+        action=approval.approved_action,
         confidence=confidence,
         rationale=reason,
         strategy_score=Decimal("0"),
         strategy_snapshot={
             "forced_exit": reason,
             "execution_path": source,
+            **partial_snapshot,
             "agent_genome": agent.get("genome") or {},
             "strategy_identity": {
                 "strategy_version_id": (
@@ -229,6 +347,7 @@ async def execute_paper_protective_exit(
             "trigger_price_usd": str(trigger_price),
             "execution_reference_price_usd": str(execution_price),
             "execution_path": source,
+            **partial_snapshot,
         },
     )
 

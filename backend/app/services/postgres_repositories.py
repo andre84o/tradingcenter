@@ -13,7 +13,11 @@ from psycopg.types.json import Jsonb
 
 from app.ai.providers import ProviderResult
 from app.domain.models import PaperFill, TradeAction
-from app.services.paper_research_exits import research_trail_active
+from app.services.paper_research_exits import (
+    RESEARCH_PARTIAL_EXIT,
+    partial_exit_trigger_price,
+    research_trail_active,
+)
 from app.services.backtest_repository import BacktestRepositoryError
 from app.services.colony_repository import ColonyRepositoryError
 from app.services.dashboard_repository import DashboardRepositoryError
@@ -3037,6 +3041,35 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Postgres research trailing-stop update failed: {exc}"
             ) from exc
 
+    async def get_research_partial_exit_state(
+        self,
+        *,
+        agent_id: UUID | str,
+        symbol: str,
+    ) -> dict[str, Any] | None:
+        """The open SPOT position's scale-out trigger and whether it was
+        taken (migration 115); None without an open position. Read only
+        with ``PAPER_RESEARCH_PARTIAL_EXIT_ENABLED`` (paper_protective_execution)."""
+        try:
+            rows = await self._fetchall(
+                """
+                select research_partial_exit_price_usd,
+                       research_partial_exit_at,
+                       position_episode_id
+                  from public.paper_positions
+                 where agent_id = %s
+                   and symbol = %s
+                   and quantity > 0
+                   and market_type = 'SPOT'
+                """,
+                (agent_id, symbol),
+            )
+        except Exception as exc:
+            raise ColonyRepositoryError(
+                f"Postgres research partial-exit read failed: {exc}"
+            ) from exc
+        return rows[0] if rows else None
+
     async def get_realtime_open_positions(
         self,
         *,
@@ -3960,6 +3993,63 @@ class PostgresColonyRepository(_PostgresBase):
                                 position_episode_id,
                             ),
                         )
+                        partial_plan = (
+                            (approval.audit_snapshot or {}).get(
+                                "research_entry_risk_plan"
+                            )
+                            or {}
+                        ).get("partial_exit")
+                        if (
+                            existing is None
+                            and fill.action == TradeAction.BUY
+                            and isinstance(partial_plan, dict)
+                        ):
+                            # A validated scale-out (migration 115): its
+                            # trigger is fixed now, entry + trigger_r × R,
+                            # because the trail later moves the stop. Only
+                            # in the plan with PAPER partial exits enabled.
+                            trigger = partial_exit_trigger_price(
+                                entry_price=fill.average_entry_price_after_usd,
+                                initial_stop=stop_loss,
+                                trigger_r=partial_plan.get("trigger_r"),
+                            )
+                            if trigger is not None:
+                                await cur.execute(
+                                    """
+                                    update public.paper_positions
+                                       set research_partial_exit_price_usd = %s
+                                     where agent_id = %s
+                                       and symbol = %s
+                                       and market_type = 'SPOT'
+                                    """,
+                                    (trigger, agent_id, fill.symbol),
+                                )
+                        if (
+                            fill.action == TradeAction.SELL
+                            and approval.reason == RESEARCH_PARTIAL_EXIT
+                        ):
+                            # Taken once per position episode; a second
+                            # attempt (realtime and colony fallback) fails
+                            # the whole fill instead of selling again.
+                            await cur.execute(
+                                """
+                                update public.paper_positions
+                                   set research_partial_exit_at = %s
+                                 where agent_id = %s
+                                   and symbol = %s
+                                   and market_type = 'SPOT'
+                                   and position_episode_id
+                                       is not distinct from %s
+                                   and research_partial_exit_price_usd
+                                       is not null
+                                   and research_partial_exit_at is null
+                                """,
+                                (now, agent_id, fill.symbol, position_episode_id),
+                            )
+                            if cur.rowcount != 1:
+                                raise ColonyRepositoryError(
+                                    "Stale research partial exit: already taken"
+                                )
                     elif existing:
                         await cur.execute(
                             """
