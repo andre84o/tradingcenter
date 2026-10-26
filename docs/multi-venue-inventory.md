@@ -1545,10 +1545,19 @@ och LIVE använder bara OKX-data.
   till runnern). Mergad (PR #488, `2f0aa406`) och driftsatt 2026-10-26
   (API 02:02:55Z, Test-Robot 08:42:31Z); kandidaterna `21409fb6` (v6, RSI
   30–70) och `38e43691` (v7, RSI 20–80). Inget test köat av driftsättningen.
-  **Borttagna ur profillistan samma dag före något test** (ägarens rättelse:
-  RSI är en överköpt/översåld-signal med mitten 50, inte ett band);
-  strategierna `v6-4h`/`v7-4h` finns kvar i runnern. Ersatta av Bearish
-  Pullback Short nedan.
+  **Pensionerade samma dag** (ägarens rättelse: RSI är en
+  överköpt/översåld-signal med mitten 50, inte ett band); ersatta av Bearish
+  Pullback Short nedan. RSI 30–70-versionen hann testas (8 klara block,
+  2026-10-26 08:34–09:42Z på `2f0aa406`). PR #490 tog bort profilerna ur
+  `PROFILES`; eftersom kön validerar varje lagrad post mot sin profil blev
+  hela kön oläsbar och varje `/v1/research/queue`-anrop gav 503 på
+  `7d7e459a` (2026-10-26 10:19Z och framåt, inga poster skrivna eller
+  förlorade). Rättelse: profilerna ligger kvar med `retired: True`
+  (`is_retired_profile`); en pensionerad profil visas inte i
+  `describe_profiles`, och `profile_entry`/`validation_batch_entries` vägrar
+  nya tester, medan lagrade tester laddas som förut. Ta aldrig bort en
+  profil som har lagrade tester; pensionera den. Test:
+  `backend/tests/test_retired_research_profiles.py`.
 - **Bearish Pullback Short (ägarens val 2026-10-26):** RSI som signal: SHORT
   när RSI(14) är överköpt, ≥ 70 (normal) eller ≥ 80 (aggressiv), i en
   nedtrend (4h EMA20 < EMA50 och senaste stängda 1d close < 1d EMA200, EMA200

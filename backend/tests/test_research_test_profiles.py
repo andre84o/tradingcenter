@@ -30,6 +30,7 @@ from app.services.research_test_profiles import (
     TEST_STEPS,
     ResearchProfileError,
     describe_profiles,
+    is_retired_profile,
     next_step_entry,
     profile_entry,
 )
@@ -55,11 +56,20 @@ def test_steps_are_sequential_and_never_overlap():
         assert earlier["end"] < later["start"]
 
 
+ACTIVE_PROFILES = sorted(key for key in PROFILES if not is_retired_profile(key))
+
+
 @pytest.mark.parametrize("key", sorted(PROFILES))
 def test_every_profile_resolves_to_its_frozen_candidate_and_timeframe(key):
     profile = PROFILES[key]
     runner = orchestrator.resolve_runner(profile["strategy_family"], profile["spec_version"])
     assert runner["signal_interval_minutes"] == profile["timeframe_minutes"]
+    if is_retired_profile(key):
+        # Its stored tests still resolve; no new test may be queued
+        # (tests/test_retired_research_profiles.py).
+        with pytest.raises(ResearchProfileError, match="retired"):
+            profile_entry(key, symbol="BTC/USD", existing_ids=set())
+        return
     entry = profile_entry(key, symbol="BTC/USD", existing_ids=set())
     orchestrator.check_profile_timeframe(entry, runner)
     env = orchestrator.entry_environment(entry, runner, base={})
@@ -323,7 +333,7 @@ def test_api_profiles_and_start_test_only_append_to_the_queue(tmp_path, monkeypa
     try:
         client = _client(monkeypatch, tmp_path, FakeProposals([]))
         profiles = client.get("/v1/research/profiles").json()["profiles"]
-        assert {p["key"] for p in profiles} == set(PROFILES)
+        assert {p["key"] for p in profiles} == set(ACTIVE_PROFILES)
         response = client.post("/v1/research/queue", json={"profile": "trend-following", "symbol": "ETH/USD"})
         assert response.status_code == 200, response.text
         assert response.json()["entry"]["step"] == 0
