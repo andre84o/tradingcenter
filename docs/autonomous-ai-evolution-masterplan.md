@@ -34,6 +34,18 @@ TradingCenter ska kunna upptäcka svagheter, välja och vikta indikatorer utifr�
 
 **Observera:** Implementerat i koden, konfigurerat, driftsatt och faktiskt aktivt är fyra olika saker. Fas 1 måste verifiera dem separat.
 
+### Fas 1 – verifierade kodfynd (2026-10-26)
+
+- **Agent #1:** `autonomous_trader.py` använder versionsstyrt genome med indikatorvikter och tidsramsvikter, men RSI-score läser `rsi_14`. Quant och Strategy Lab stödjer även RSI 7/9/10/12. **Gap:** adaptivt val av RSI-period i denna runtime-signal är inte visat.
+- **Agent #1 Learning:** `autonomous_trader_learning.py` läser aktivt genome, PAPER-utfall, hold-review och Knowledge Bank-referenser; skapar deterministiska hypoteser och högst en ny validering per 24 timmar med högst en öppen. Kör ingen backtest eller AI-provider och aktiverar inte genome själv.
+- **Övriga seed-lineages:** `agent_strategy_research.py` innehåller forskningsprofiler för momentum-day, balanced-day, news-reactive-day, conservative-day och macro-swing. Profilerna bevisar inte att samtliga agenter kan välja indikatorer autonomt i drift.
+- **Advisor:** `agent_advisor_autonomy.py` kan under separat feature flag skicka begränsade hypoteser via befintlig valideringskö; ingen direkt genome-/risk-/promotion-ändring.
+- **Evolution:** `autonomous_strategy_evolution.py` producerar avgränsade forskningshypoteser från sparad PAPER Learning-evidens. Koden väljer inte godtyckligt nya parametervärden och saknar direkt promotion-behörighet.
+- **Strategy Lab:** `docs/strategy-lab-ai-discovery.md` beskriver kunskapsdriven AI-upptäckt, godkännande/autopilot och research-only-testning. Det är en separat forskningsväg, inte bevis för att agenternas live-PAPER-genomes automatiskt tar över resultaten.
+- **Ägarskap:** `AGENTS.md` anger att Learning Worker äger automatiska learning-spår, medan isolerad Research Runner äger tunga valideringar. Denna gräns ska bevaras.
+
+**Prioriterade öppna gap:** (1) kartlägg den faktiska dataöverföringen från Strategy Lab/Knowledge Bank till agentgenomes; (2) fastställ vilka av fem agenter som kan adaptivt välja indikatorer i runtime; (3) granska Promotion Gate och PAPER-shadow samt godkännandekrav; (4) verifiera feature flags, körande release och databas på VPS med endast läsrättigheter; (5) inventera tester som täcker återkopplingskedjan. Ingen av dessa punkter kan markeras klar från dokumentation ensam.
+
 ## 4. Indikatorer att utvärdera
 
 RSI(7/9/10/12/14), MACD(12/26/9), EMA(20/50/200), ADX(14), +DI/-DI(14), ATR(14), Bollinger(20,2), VWAP(20), Momentum(10), Volume Ratio(20), Choppiness(14), volatilitet(20) och SMA-benchmark. Marknadsstruktur, stöd/motstånd och divergens utvärderas separat.
@@ -47,7 +59,7 @@ RSI(7/9/10/12/14), MACD(12/26/9), EMA(20/50/200), ADX(14), +DI/-DI(14), ATR(14),
   - Pågående kodinventering 2026-10-26: Quant exponerar RSI(7/9/10/12/14), medan Autonomous Trader RSI-score läser `rsi_14` (`backend/app/services/autonomous_trader.py`). Verifiera vilka perioder som verkligen används i varje agent, och skilj forskningsfunktioner från aktiv runtime.
   - `backend/app/services/agent_strategy_research.py` innehåller forskningsprofiler för fem seed-lineages; dessa profiler bevisar inte aktiv runtime-konfiguration.
   - Agent #1 har valbara indikatorvikter och tidsramar inom ett versionsstyrt genome. Kod och dokumentation måste jämföras med driftstatus innan aktivering påstås.
-- [ ] Kartlägg varje agents faktiska indikatorer, vikter, signalvillkor och genome.
+- [ ] Kartlägg varje agents faktiska indikatorer, vikter, signalvillkor och genome. (Forskningsprofiler och agent #1:s genome kodgranskade; faktisk runtime för samtliga agenter återstår.)
 - [ ] Identifiera dubblering, saknade återkopplingslänkar och säkerhetsrisker.
 - [ ] Dokumentera evidens med filväg, commit och vid behov verifierad driftstatus.
 
@@ -112,7 +124,7 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 
 | Fas | Status | Nästa steg |
 |---|---|---|
-| 1. Nulägesanalys | Pågår (delgranskning av kod, ej driftverifierad) | Inventera faktiskt aktiva agentindikatorer och lärandekedjan |
+| 1. Nulägesanalys | Pågår (kodgranskning av learning- och forskningskedja, ej driftverifierad) | Spåra Strategy Lab → Knowledge Bank → agentgenome; granska Promotion Gate och VPS-status |
 | 2. Indikatorval | Väntar | Efter fas 1 |
 | 3. Autonom forskning | Väntar | Efter fas 1–2 |
 | 4. Kunskapsåterföring | Väntar | Efter fas 3 |
@@ -125,3 +137,4 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 |---|---|---|---|
 | 2026-10-26 | Masterplan v1.0 skapad; ingen implementation påstås vara färdig | Dokumentations-PR | Fas 1: inventering och gap-analys |
 | 2026-10-26 | Fas 1 påbörjad: kodbaserad delinventering av RSI, Autonomous Trader och seed-agenternas forskningsprofiler; driftstatus återstår | `quant.py`, `autonomous_trader.py`, `agent_strategy_research.py`, `docs/agent1-autonomous-trader.md` | Kartlägg runtime- och learning-kedjorna, verifiera aktiva konfigurationer |
+| 2026-10-26 | Fas 1 fortsatt: verifierade learning-, advisor-, evolution- och Strategy Lab-vägar; dokumenterade integrationsgap och återstående kontroller | `autonomous_trader_learning.py`, `autonomous_strategy_evolution.py`, `agent_advisor_autonomy.py`, `AGENTS.md`, `docs/strategy-lab-ai-discovery.md` | Spåra genomgående kunskapsöverföring, promotion och driftstatus |
