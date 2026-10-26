@@ -2061,11 +2061,16 @@ version `futures-short-bearish-trend-4h-v3`, its loosened-entry v1.1
 `futures-short-bearish-trend-4h-v1-1` (and `-v1-1-nostructure`), Bearish
 Pullback Short `futures-short-bearish-pullback-4h-rsi70` and `-rsi80` (RSI(14)
 ≥ 70 / ≥ 80 as the overbought SHORT signal in a 1d downtrend, exit EMA20 >
-EMA50; 2026-10-26, blocks 1–4 only; the RSI-band versions `-v3-regime` and
-`-v3-regime-aggressive` are retired the same day: `retired: True` hides a
-profile from the picker and refuses new tests while its stored tests stay
-readable; a profile with stored tests is never deleted, since the queue
-validates every entry against its profile),
+EMA50; 2026-10-26, blocks 1–4 only) and its v2 entry
+`futures-short-bearish-pullback-4h-v10-rsi70-adx25-vol-bearish`,
+`-v11-rsi70-adx25-vol` and `-v12-rsi80-adx25-vol-bearish` (same stop, 45 %
+at 1.4R, trail, 1d regime, 0.9 % risk and 30 bars; ADX(14) > 25 and
+`volume_ratio_20` ≥ 1.2; v10 and v12 also require a bearish closed candle,
+close < open; v8/v9 stay frozen; blocks 1–4 only; the RSI-band versions
+`-v3-regime` and `-v3-regime-aggressive` are retired the same day:
+`retired: True` hides a profile from the picker and refuses new tests while
+its stored tests stay readable; a profile with stored tests is never
+deleted, since the queue validates every entry against its profile),
 `futures-short-overbought-fade-1h` and its capped `-v3` version; the 15m
 Overbought Fade profiles were removed from the picker on 2026-10-26, their
 strategies stay in the runner), and the

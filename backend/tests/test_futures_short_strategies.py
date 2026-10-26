@@ -6,6 +6,7 @@ import asyncio
 import os
 import sys
 from argparse import Namespace
+from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
@@ -527,7 +528,11 @@ from app.services.futures_research_validation import (  # noqa: E402
 from app.services.futures_short_strategies import (  # noqa: E402
     PULLBACK_RSI_AGGRESSIVE,
     PULLBACK_RSI_NORMAL,
+    PULLBACK_V2_ADX_MIN,
+    PULLBACK_V2_VOLUME_MIN,
+    SHORT_BEARISH_CANDLE,
     bearish_pullback_short,
+    bearish_pullback_short_v2,
 )
 
 PULLBACK_VERSIONS = [
@@ -691,3 +696,323 @@ def test_pullback_profiles_run_blocks_1_to_4_through_the_futures_runner(rsi, spe
     [built] = _script("run_futures_short_candidates").load_candidates(spec)
     assert built["id"] == candidate_fields(bearish_pullback_short(rsi_min=rsi))["candidate_id"]
     assert built["lineage"] == profile["strategy_family"] == "futures-short-bearish-trend"
+
+
+# Bearish Pullback Short v2: ADX > 25, relative volume, bearish candle --------
+# v8/v9 stay frozen (inventory: f3e9a574 and 5da53928). v10 is v8 plus the
+# three entry changes; v11 drops only the bearish candle; v12 is v10 at RSI 80.
+
+# Full ids pinned so a re-fingerprint of v8/v9 fails here. Prefixes match
+# docs/multi-venue-inventory.md (PR #490).
+V8_CANDIDATE_ID = "f3e9a574-791a-51e1-99b4-9294c22c9138"
+V9_CANDIDATE_ID = "5da53928-317c-5a9d-8f4a-1da83282fc52"
+
+PULLBACK_V2_VERSIONS = [
+    (PULLBACK_RSI_NORMAL, True, "v10-4h-rsi70-adx25-vol-bearish",
+     "futures-short-bearish-pullback-4h-v10-rsi70-adx25-vol-bearish",
+     "b7829a99-3544-561c-be63-6c374b5e8e0a"),
+    (PULLBACK_RSI_NORMAL, False, "v11-4h-rsi70-adx25-vol",
+     "futures-short-bearish-pullback-4h-v11-rsi70-adx25-vol",
+     "032e4d78-5a18-5e9a-8de7-6128f6cc74e5"),
+    (PULLBACK_RSI_AGGRESSIVE, True, "v12-4h-rsi80-adx25-vol-bearish",
+     "futures-short-bearish-pullback-4h-v12-rsi80-adx25-vol-bearish",
+     "ce2ffadc-eb4a-5f1c-8083-d2437bb2c823"),
+]
+
+
+def _pullback_rules(strategy):
+    return [(r["timeframe_minutes"], r["feature"], r["operator"], r["value"])
+            for r in strategy["genome"]["rule_spec"]["entry_rules"]]
+
+
+def test_v8_and_v9_keep_their_frozen_candidate_ids():
+    # Computed once on main before this change; the prefixes are the ones
+    # recorded in docs/multi-venue-inventory.md.
+    pinned = {
+        PULLBACK_RSI_NORMAL: V8_CANDIDATE_ID,
+        PULLBACK_RSI_AGGRESSIVE: V9_CANDIDATE_ID,
+    }
+    for rsi, expected in pinned.items():
+        fields = candidate_fields(bearish_pullback_short(rsi_min=rsi))
+        assert str(fields["candidate_id"]) == expected
+    # Building v2 must not rewrite the v1 genomes.
+    bearish_pullback_short_v2(rsi_min=PULLBACK_RSI_NORMAL, bearish_candle=True)
+    again = str(candidate_fields(bearish_pullback_short(rsi_min=PULLBACK_RSI_NORMAL))["candidate_id"])
+    assert again.startswith("f3e9a574")
+
+
+def test_pullback_v2_tightens_only_the_entry():
+    v8 = bearish_pullback_short(rsi_min=PULLBACK_RSI_NORMAL)
+    confirmed = bearish_pullback_short_v2(rsi_min=PULLBACK_RSI_NORMAL, bearish_candle=True)
+    plain = bearish_pullback_short_v2(rsi_min=PULLBACK_RSI_NORMAL, bearish_candle=False)
+    aggressive = bearish_pullback_short_v2(rsi_min=PULLBACK_RSI_AGGRESSIVE, bearish_candle=True)
+    assert _pullback_rules(confirmed) == [
+        (240, "short_ema20_below_ema50", "eq", True),
+        (240, "adx_14", "gt", PULLBACK_V2_ADX_MIN),
+        (240, "rsi_14", "gte", 70),
+        (240, "volume_ratio_20", "gte", PULLBACK_V2_VOLUME_MIN),
+        (240, SHORT_BEARISH_CANDLE, "eq", True),
+        (240, "short_support_distance_atr", "gte", 1.5),
+        (1440, "short_regime_1d_close_below_ema200", "eq", True),
+        (1440, "ema_200_warmup_complete", "eq", True),
+    ]
+    assert PULLBACK_V2_ADX_MIN == 25 and PULLBACK_V2_VOLUME_MIN == 1.2
+    # volume_ratio_20 is the existing primitive; the candle check is one new
+    # derived adapter and does not replace short_ema20_below_ema50.
+    assert "volume_ratio_20" not in _adapters(confirmed)
+    adapter = _adapters(confirmed)[SHORT_BEARISH_CANDLE]
+    assert adapter["expression"] == {"op": "lt", "args": [
+        {"field": "candle_close"}, {"field": "candle_open"}]}
+    assert adapter["primitive_features"] == ["candle_close", "candle_open"]
+    assert _eval(adapter, candle_close=99, candle_open=100) is True
+    assert _eval(adapter, candle_close=100, candle_open=99) is False
+    assert _eval(adapter, candle_close=100, candle_open=100) is False
+    assert _resolve(confirmed, SHORT_BEARISH_CANDLE, candle_close=99) is None
+    assert "short_close_below_ema20" not in _adapters(confirmed)
+    for key, item in _adapters(confirmed).items():
+        assert verify_feature_spec(item)["verification"]["auto_implementable"], key
+    used = {r["feature"] for r in confirmed["genome"]["rule_spec"]["entry_rules"]
+            + confirmed["genome"]["rule_spec"]["exit_rules"]}
+    assert set(_adapters(confirmed)) <= used
+    # Stop, partial, trail, risk and hold are v8's. Only the entry changed.
+    assert confirmed["genome"]["futures_risk"] == v8["genome"]["futures_risk"]
+    assert confirmed["genome"]["rule_spec"]["exit_rules"] == v8["genome"]["rule_spec"]["exit_rules"]
+    for key in ("research_max_hold_minutes", "research_history_candles", "cooldown_minutes",
+                "lineage"):
+        assert confirmed["genome"][key] == v8["genome"][key], key
+    assert confirmed["genome"]["futures_risk"]["partial_exit"] == {"at_r": "1.4", "fraction": "0.45"}
+    assert confirmed["genome"]["futures_risk"]["risk_per_trade_pct"] == "0.9"
+    assert confirmed["genome"]["research_max_hold_minutes"] == 30 * 240
+    # v11 is v10 without the bearish rule and its adapter.
+    without = [r for r in _pullback_rules(confirmed) if r[1] != SHORT_BEARISH_CANDLE]
+    assert _pullback_rules(plain) == without
+    assert SHORT_BEARISH_CANDLE not in _adapters(plain)
+    assert {k: v for k, v in plain["genome"].items() if k != "rule_spec"} == {
+        k: v for k, v in confirmed["genome"].items() if k != "rule_spec"}
+    # v12 differs from v10 only in the RSI threshold.
+    swapped = [dict(r) if not isinstance(r, dict) else (
+        {**r, "value": 70} if r["feature"] == "rsi_14" else r)
+        for r in aggressive["genome"]["rule_spec"]["entry_rules"]]
+    assert swapped == confirmed["genome"]["rule_spec"]["entry_rules"]
+    ids = {
+        candidate_fields(bearish_pullback_short(rsi_min=r))["candidate_id"]
+        for r in (PULLBACK_RSI_NORMAL, PULLBACK_RSI_AGGRESSIVE)
+    }
+    ids |= {
+        candidate_fields(bearish_pullback_short_v2(rsi_min=rsi, bearish_candle=flag))["candidate_id"]
+        for rsi, flag, _spec, _key, _cid in PULLBACK_V2_VERSIONS
+    }
+    assert len(ids) == 5
+    with pytest.raises(ValueError):
+        bearish_pullback_short_v2(rsi_min=75)
+
+
+@pytest.mark.parametrize("rsi,bearish,spec,key,candidate_id", PULLBACK_V2_VERSIONS)
+def test_pullback_v2_profiles_run_blocks_1_to_4_through_the_futures_runner(
+    rsi, bearish, spec, key, candidate_id,
+):
+    from app.services.research_test_profiles import (
+        PROFILES, describe_profiles, development_blocks, is_short_profile,
+        validation_batch_entries,
+    )
+
+    profile = PROFILES[key]
+    assert is_short_profile(key) and profile["direction"] == "short"
+    assert profile["development_only"] is True and not profile.get("retired")
+    assert profile["spec_version"] == spec
+    assert profile["symbols"] == ("BTC/USD", "ETH/USD")
+    assert key in {p["key"] for p in describe_profiles()}
+    entries = validation_batch_entries(key, symbol="BTC/USD", existing_ids=set())
+    assert [e["block"] for e in entries] == [b["block"] for b in development_blocks(240)] == [1, 2, 3, 4]
+    assert all(e["holdout_skipped"] == "chain_already_saw_holdout" for e in entries)
+    assert all(e["spec_version"] == spec for e in entries)
+    resolved = _script("run_research_orchestrator").resolve_runner(
+        profile["strategy_family"], profile["spec_version"])
+    assert resolved["script"] == "run_futures_short_candidates.py"
+    [built] = _script("run_futures_short_candidates").load_candidates(spec)
+    strategy = bearish_pullback_short_v2(rsi_min=rsi, bearish_candle=bearish)
+    assert str(built["id"]) == candidate_id
+    assert built["id"] == candidate_fields(strategy)["candidate_id"]
+    assert built["lineage"] == profile["strategy_family"] == "futures-short-bearish-trend"
+    assert built["evidence"]["design_version"] == f"futures-short-candidates-{spec}"
+    assert built["genome"]["rule_spec"]["direction"] == "short"
+    fields = candidate_fields(strategy)
+    assert fields["plan_side"] == PositionSide.SHORT.value
+    assert fields["plan_timeframes"] == [240, 1440]
+    assert fields["hypothesis"]["source"] == "owner_diagnosis_2026-10-26"
+
+
+def _v2_snapshots(*, rsi, adx, volume, bearish, support_atr=2.0, downtrend=True,
+                  daily_below=True, warmup=True):
+    close = 50000.0
+    atr = 100.0
+    return {
+        240: {
+            "close_price": close,
+            "ema_20": close * (0.99 if downtrend else 1.01),
+            "ema_50": close,
+            "atr_14": atr,
+            "nearest_support": close - support_atr * atr,
+            "adx_14": adx,
+            "rsi_14": rsi,
+            "volume_ratio_20": volume,
+            "candle_open": close + (10 if bearish else -10),
+            "candle_close": close,
+        },
+        1440: {
+            "close_price": close * (0.9 if daily_below else 1.1),
+            "ema_200": close,
+            "ema_200_warmup_complete": warmup,
+        },
+    }
+
+
+def _entry_signal(strategy, snapshots):
+    from app.domain.models import TradeAction
+    from app.services.strategy_registry import evaluate_registered_strategy
+
+    genome = deepcopy(strategy["genome"])
+    genome["rule_spec"]["direction"] = "long"  # side-agnostic evaluator; SHORT is the engine's
+    signal = evaluate_registered_strategy(
+        genome=genome, snapshots=snapshots,
+        current_price=Decimal(str(snapshots[240]["close_price"])))
+    return signal is not None and signal.action is TradeAction.BUY
+
+
+def test_pullback_v2_rules_accept_only_a_confirmed_overbought_bounce():
+    ready = dict(rsi=75, adx=30, volume=1.5, bearish=True)
+    confirmed = bearish_pullback_short_v2(rsi_min=70, bearish_candle=True)
+    plain = bearish_pullback_short_v2(rsi_min=70, bearish_candle=False)
+    aggressive = bearish_pullback_short_v2(rsi_min=80, bearish_candle=True)
+    v8 = bearish_pullback_short(rsi_min=70)
+    assert _entry_signal(confirmed, _v2_snapshots(**ready))
+    assert _entry_signal(plain, _v2_snapshots(**ready))
+    # A still-rising bounce (close >= open) passes v11 and v8, not v10.
+    bullish = {**ready, "bearish": False}
+    assert not _entry_signal(confirmed, _v2_snapshots(**bullish))
+    assert _entry_signal(plain, _v2_snapshots(**bullish))
+    assert _entry_signal(v8, _v2_snapshots(**bullish))
+    # Flat relative volume passes v8 and fails both v2 specs.
+    quiet = {**ready, "volume": 1.0}
+    assert not _entry_signal(confirmed, _v2_snapshots(**quiet))
+    assert not _entry_signal(plain, _v2_snapshots(**quiet))
+    assert _entry_signal(v8, _v2_snapshots(**quiet))
+    # ADX 20 is above v8's 18 and below v2's 25.
+    soft = {**ready, "adx": 20}
+    assert not _entry_signal(confirmed, _v2_snapshots(**soft))
+    assert _entry_signal(v8, _v2_snapshots(**soft))
+    # Exactly 25 fails the strict > 25.
+    assert not _entry_signal(confirmed, _v2_snapshots(**{**ready, "adx": 25}))
+    # RSI 75 is the normal signal and not the aggressive one.
+    assert not _entry_signal(aggressive, _v2_snapshots(**ready))
+    assert _entry_signal(aggressive, _v2_snapshots(**{**ready, "rsi": 80}))
+    # Missing candle open fails closed on the confirmation, not on v11.
+    missing = _v2_snapshots(**ready)
+    missing[240].pop("candle_open")
+    assert not _entry_signal(confirmed, missing)
+    assert _entry_signal(plain, missing)
+    # The 1d regime still gates every version.
+    assert not _entry_signal(confirmed, _v2_snapshots(**ready, daily_below=False))
+    assert not _entry_signal(v8, _v2_snapshots(**ready, daily_below=False))
+
+
+def _pullback_series(daily_trend, *, reject, spike_volume):
+    """The pullback test's 4h bounces. ``reject`` keeps RSI overbought on the
+    first bearish candles after the high; ``spike_volume`` lifts those bars'
+    volume_ratio_20 above 1.2."""
+    from decimal import Decimal as D
+
+    from tests.test_futures_mft_health_short_v2 import END, H4, START, Candles, _rows
+
+    class Series(Candles):
+        def __init__(self):
+            super().__init__(daily_trend)
+            first = START - 280 * H4
+            closes = []
+            phase = []
+            # reject: a 6-bar rally then three small down closes. The rally
+            # reaches RSI 80 while 4h EMA20 is still below EMA50, and those
+            # first bearish closes stay there, so the confirmation can fire.
+            # Otherwise the same sharp bounce the v8 test uses.
+            for i in range(int((END - first) / H4)):
+                if i < 80:
+                    base = 60000 - 25000 * i / 80
+                elif i < 160:
+                    base = 35000 + 30000 * (i - 80) / 80
+                else:
+                    base = 65000 - 60 * (i - 160)
+                if reject:
+                    k = (i - 160) % 40 if i >= 160 else None
+                    if k is None:
+                        bump = 0.0
+                    elif k < 6:
+                        bump = 6000 * k / 6
+                    elif k < 9:
+                        bump = 6000 - 20 * (k - 6)
+                    else:
+                        bump = 6000 * max(0.0, 1 - (k - 6) / 12)
+                else:
+                    k = (i - 160) % 45 if i >= 160 else None
+                    bump = 0.0 if k is None else (
+                        6000 * k / 12 if k < 12 else 6000 * max(0.0, 1 - (k - 12) / 12))
+                closes.append(base + bump)
+                phase.append(k)
+            rows = _rows(first, H4, closes)
+            if spike_volume:
+                for row, k in zip(rows, phase):
+                    if k is not None and k < 9:
+                        row["volume_base"] = D("40")
+            self.sets[240] = rows
+
+    return Series()
+
+
+def _pullback_opens(strategy, candles):
+    from app.services.futures_research_validation import futures_signals
+
+    from tests import test_futures_research_validation as p8c2
+    from tests.test_futures_mft_health_short_v2 import END, START, _history
+
+    cfg = p8c2.settings()
+    fields = candidate_fields(strategy)
+    plan = futures_strategy_plan({"id": str(fields["candidate_id"]),
+                                  "strategy_type": "research_rule_spec_v1",
+                                  "genome": fields["genome"]})
+    history = _history(candles, plan, cfg)
+    signals, counts = futures_signals(
+        plan=plan, candle_sets=history["candle_sets"], symbol="BTC/USD",
+        start=START, end=END, min_candles=cfg.quant_min_candles)
+    opened = {at for at, signal in signals.items() if signal.action == "open"}
+    by_time = {row["open_time"]: row for row in candles.sets[240]}
+    return opened, counts, by_time
+
+
+def test_pullback_v2_volume_and_bearish_candle_gate_the_kraken_proxy():
+    """Quant snapshots: flat volume blocks v2, and a bearish close removes
+    the still-rising overbought bars that v11 (and v8) still take."""
+    flat = _pullback_series(-100, reject=False, spike_volume=False)
+    v8_flat, _, _ = _pullback_opens(bearish_pullback_short(rsi_min=70), flat)
+    v10_flat, flat_counts, _ = _pullback_opens(
+        bearish_pullback_short_v2(rsi_min=70, bearish_candle=True), flat)
+    v11_flat, _, _ = _pullback_opens(
+        bearish_pullback_short_v2(rsi_min=70, bearish_candle=False), flat)
+    assert v8_flat and not v10_flat and not v11_flat
+    assert flat_counts["entry_risk_rejections"] == 0
+
+    series = _pullback_series(-100, reject=True, spike_volume=True)
+    v8, _, bars = _pullback_opens(bearish_pullback_short(rsi_min=70), series)
+    v10, counts, _ = _pullback_opens(
+        bearish_pullback_short_v2(rsi_min=70, bearish_candle=True), series)
+    v11, _, _ = _pullback_opens(
+        bearish_pullback_short_v2(rsi_min=70, bearish_candle=False), series)
+    v12, _, _ = _pullback_opens(
+        bearish_pullback_short_v2(rsi_min=80, bearish_candle=True), series)
+    assert counts["entry_risk_rejections"] == 0
+    assert v10 and v10 < v11 <= v8
+    assert v12 and v12 <= v10
+    assert all(bars[at]["close"] < bars[at]["open"] for at in v10)
+    assert any(bars[at]["close"] > bars[at]["open"] for at in v11)
+    rising = _pullback_series(100, reject=True, spike_volume=True)
+    blocked, _, _ = _pullback_opens(
+        bearish_pullback_short_v2(rsi_min=70, bearish_candle=True), rising)
+    assert blocked == set()

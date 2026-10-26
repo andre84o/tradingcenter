@@ -328,6 +328,12 @@ def bearish_trend_short_loosened(*, structure: bool = True) -> dict[str, Any]:
 
 PULLBACK_RSI_NORMAL = 70
 PULLBACK_RSI_AGGRESSIVE = 80
+# v2 entry (owner's diagnosis 2026-10-26). v8/v9 stay on ADX > 18 with no
+# volume filter. 1.2 is the same relative-volume floor Overbought Fade uses:
+# volume_ratio_20 is the last closed candle over the mean of the 20 previous.
+PULLBACK_V2_ADX_MIN = 25
+PULLBACK_V2_VOLUME_MIN = 1.2
+SHORT_BEARISH_CANDLE = "short_bearish_candle"
 
 
 def bearish_pullback_short(*, rsi_min: int = PULLBACK_RSI_NORMAL) -> dict[str, Any]:
@@ -398,6 +404,82 @@ def bearish_pullback_short(*, rsi_min: int = PULLBACK_RSI_NORMAL) -> dict[str, A
             "dropped: it held on the RSI-70 entry candle, so nothing opened)",
             "stop: 20-bar swing high + 0.35 ATR, placed at 2.3 ATR when farther and at "
             "1.1 ATR when closer (never refused)",
+        ],
+    }
+
+
+def bearish_pullback_short_v2(
+    *, rsi_min: int = PULLBACK_RSI_NORMAL, bearish_candle: bool = True,
+) -> dict[str, Any]:
+    """Bearish Pullback Short v2 (4h): the owner's diagnosis of 2026-10-26.
+
+    v8/v9 (``bearish_pullback_short``) stay frozen. This version keeps their
+    downtrend (4h EMA20 < EMA50, 1d close < 1d EMA200), support distance
+    >= 1.5 ATR, exit (EMA20 > EMA50 on two closed candles), swing stop with
+    the 1.1 ATR floor, 45 % partial at 1.4R, 0.2R lock, 2.0 ATR trail, 0.9 %
+    risk and 30-bar hold, and changes only the entry filters the diagnosis
+    named:
+
+    * ADX(14) > 25 (v8/v9: > 18; > 18 is too weak in crypto);
+    * ``volume_ratio_20`` >= 1.2, the same primitive Overbought Fade and the
+      multi-factor profiles use (last closed candle / mean of the previous
+      20; no new volume feature);
+    * ``bearish_candle``: the closed 4h candle is bearish (close < open), a
+      ``derived_expression`` adapter in the same style as
+      ``short_ema20_below_ema50``. It times the short after RSI is already
+      overbought, so a bounce that stays strong (close >= open) does not
+      enter. Close < EMA20 is not required: v8/v9 left it out because RSI
+      >= 70 almost never coincides with it, and requiring it would veto the
+      pullback instead of confirming the rejection.
+
+    ``bearish_candle=False`` is the sibling that isolates ADX and volume.
+    A new frozen key each; v8/v9 keep theirs."""
+    if rsi_min not in (PULLBACK_RSI_NORMAL, PULLBACK_RSI_AGGRESSIVE):
+        raise ValueError("rsi_min is the owner's 70 (normal) or 80 (aggressive)")
+    base = bearish_pullback_short(rsi_min=rsi_min)
+    genome = deepcopy(base["genome"])
+    spec = genome["rule_spec"]
+    if bearish_candle:
+        spec["feature_adapters"][SHORT_BEARISH_CANDLE] = _compare(
+            SHORT_BEARISH_CANDLE, "lt", _field("candle_close"), _field("candle_open"),
+            ["candle_close", "candle_open"],
+        )
+    entry: list[dict[str, Any]] = []
+    for rule in spec["entry_rules"]:
+        if rule["feature"] == "adx_14":
+            rule = {**rule, "value": PULLBACK_V2_ADX_MIN}
+        entry.append(rule)
+        if rule["feature"] == "rsi_14":
+            entry.append(_rule(240, "volume_ratio_20", "gte", PULLBACK_V2_VOLUME_MIN))
+            if bearish_candle:
+                entry.append(_rule(240, SHORT_BEARISH_CANDLE, "eq", True))
+    spec["entry_rules"] = entry
+    confirmation = (
+        "closed 4h candle is bearish (candle_close < candle_open) as the rejection "
+        "confirmation after RSI is already overbought"
+        if bearish_candle else
+        "no bearish-candle confirmation, so this sibling isolates ADX and volume"
+    )
+    label = "normal" if rsi_min == PULLBACK_RSI_NORMAL else "aggressive"
+    bearish_title = ", bearish candle" if bearish_candle else ""
+    return {
+        "key": (
+            f"bearish-pullback-short-v2-rsi{rsi_min}-adx25-vol"
+            + ("-bearish" if bearish_candle else "")
+        ),
+        "title": (
+            f"Bearish Pullback Short v2 (4h, RSI >= {rsi_min} {label}, "
+            f"ADX > {PULLBACK_V2_ADX_MIN}, volume >= {PULLBACK_V2_VOLUME_MIN}"
+            f"{bearish_title}, 1d regime)"
+        ),
+        "source": "owner_diagnosis_2026-10-26",
+        "genome": genome,
+        "approximations": list(base["approximations"]) + [
+            "v2 entry (owner diagnosis 2026-10-26): ADX(14) > 25 (v8/v9: > 18) and "
+            f"volume_ratio_20 >= {PULLBACK_V2_VOLUME_MIN} (last closed candle / mean of the "
+            f"previous 20); {confirmation}; close < EMA20 still not required (RSI >= 70 "
+            "almost never coincides with it); stop, 45 % at 1.4R, lock, trail, 1d regime, "
+            "0.9 % risk and 30 bars are v8/v9's",
         ],
     }
 

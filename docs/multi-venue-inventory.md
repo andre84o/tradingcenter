@@ -1588,6 +1588,41 @@ och LIVE använder bara OKX-data.
   till runnern). Mergad (PR #490, `7d7e459a`) och driftsatt 2026-10-26
   (API 10:14:17Z, Test-Robot 10:16:01Z); kandidaterna `f3e9a574` (v8, RSI
   ≥ 70) och `5da53928` (v9, RSI ≥ 80). Inget test köat av driftsättningen.
+- **Bearish Pullback Short v2 (ägarens diagnos 2026-10-26):** v8/v9 är
+  oförändrade (samma nyckel, fingerprint och kandidat-id). v2 behåller deras
+  nedtrend (4h EMA20 < EMA50, 1d close < 1d EMA200), stöd ≥ 1,5 ATR, exit
+  (EMA20 > EMA50 på två stängda ljus), swing-stopp med golv 1,1 ATR, delutgång
+  45 % vid +1,4R, låst +0,2R, trailing 2,0 ATR, risk 0,9 % och maxtid 30
+  staplar, och ändrar bara entry: ADX(14) > 25 (v8/v9: > 18) och
+  `volume_ratio_20` ≥ 1,2 (sista stängda ljuset / medel av de 20 föregående;
+  samma feature som Overbought Fade, ingen ny volymadapter). Bekräftelsen är
+  ett bearish stängt ljus (`candle_close` < `candle_open`, en
+  `derived_expression` i samma stil som `short_ema20_below_ema50`). Close <
+  EMA20 krävs inte: v8/v9 lämnade det eftersom RSI ≥ 70 praktiskt taget
+  aldrig sammanfaller med det, så det skulle stoppa entryn i stället för att
+  tajma den. Funding är fortfarande inte modellerad. Tre frysta versioner,
+  alla `development_only` (block 1–4), familj och lineage
+  `futures-short-bearish-trend`:
+
+  - spec `v10-4h-rsi70-adx25-vol-bearish`, nyckel
+    `bearish-pullback-short-v2-rsi70-adx25-vol-bearish`, profil
+    `futures-short-bearish-pullback-4h-v10-rsi70-adx25-vol-bearish`
+  - spec `v11-4h-rsi70-adx25-vol`, nyckel
+    `bearish-pullback-short-v2-rsi70-adx25-vol`, profil
+    `futures-short-bearish-pullback-4h-v11-rsi70-adx25-vol`
+  - spec `v12-4h-rsi80-adx25-vol-bearish`, nyckel
+    `bearish-pullback-short-v2-rsi80-adx25-vol-bearish`, profil
+    `futures-short-bearish-pullback-4h-v12-rsi80-adx25-vol-bearish`
+
+  v10 är v8:s filter plus ADX, volym och bearish ljus. v11 är v10 utan
+  bearish-ljuset, så bekräftelsens effekt kan jämföras mot v10 och mot v8.
+  v12 är v10 med RSI ≥ 80, så den kan jämföras mot v9. Kandidat-id (oförändrade
+  v8 `f3e9a574-791a-51e1-99b4-9294c22c9138` och v9
+  `5da53928-317c-5a9d-8f4a-1da83282fc52`): v10
+  `b7829a99-3544-561c-be63-6c374b5e8e0a`, v11
+  `032e4d78-5a18-5e9a-8de7-6128f6cc74e5`, v12
+  `ce2ffadc-eb4a-5f1c-8083-d2437bb2c823`. Inte driftsatt och inget test köat
+  av ändringen. Tester: `backend/tests/test_futures_short_strategies.py`.
 - **Runner** `backend/scripts/run_futures_short_candidates.py` (i
   `RUNNER_SCRIPTS`, prefix `futures-short-candidates`) följer step 5b-kontraktet:
   `create --apply` lagrar strategin som fryst `manual`-utkast första gången den
