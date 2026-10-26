@@ -402,14 +402,25 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "direction": "short",
     },
-    # Owner's choice 2026-10-26: v3 unchanged plus the 1d regime (close <
-    # 1d EMA200), to isolate the regime's effect. Blocks 1-4 only: the
-    # family's holdout years were already seen.
+    # Owner's choice 2026-10-26: v3 plus the 1d regime (close < 1d EMA200)
+    # with the owner's RSI band, normal 30-70 or aggressive 20-80 (v3:
+    # 30-60). Blocks 1-4 only: the family's holdout years were already seen.
     "futures-short-bearish-trend-4h-v3-regime": {
-        "label": "SHORT · Bearish Trend Short v3 + 1d-regim (close < 1d EMA200) (4h) [Kraken-pris, OKX-avgift]",
-        "added_at": "2026-10-26T01:41:56+00:00",
+        "label": "SHORT · Bearish Trend Short v3 + 1d-regim, RSI 30–70 normal (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T01:52:21+00:00",
         "strategy_family": "futures-short-bearish-trend",
         "spec_version": "v6-4h",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+    },
+    "futures-short-bearish-trend-4h-v3-regime-aggressive": {
+        "label": "SHORT · Bearish Trend Short v3 + 1d-regim, RSI 20–80 aggressiv (4h) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T01:52:21+00:00",
+        "strategy_family": "futures-short-bearish-trend",
+        "spec_version": "v7-4h",
         "timeframe_minutes": 240,
         "intelligence_poll_seconds": 14400,
         "symbols": ("BTC/USD", "ETH/USD"),
