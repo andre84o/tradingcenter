@@ -60,6 +60,20 @@ TradingCenter ska kunna upptäcka svagheter, välja och vikta indikatorer utifr�
 - `docs/advisor-autonomous-activation.md` beskriver befintlig kedja för fem PAPER-agenter via Learning → Research Runner → Challenger → PAPER Shadow → Promotion Gate, med separat flaggstyrning och operatörsgrindar. Dokumentationen bevisar inte att hela kedjan körs idag.
 - **Designkonsekvens:** Framtida självförbättring ska återanvända Promotion Gate för automatisk promotion och får inte återanvända operatörens direkttilldelning som AI-genväg. Agent #1:s separata generationsväg kräver egen shadow-/rollback- och godkännandegenomgång.
 
+### Fas 1 – agentmatris och aktiveringsgränser (2026-10-26)
+
+| Agent/linje | Forskningsprofil | Autonomt indikatorval i PAPER-runtime | Status |
+|---|---|---|---|
+| #1 conservative-day | Ja | Eget versionsstyrt `autonomous_trader_v1`-genome med indikatorvikter, **endast när separat aktiverat** | Dokumenterad senaste status: autonoma flaggor av, VPS ej verifierad |
+| #2 news-reactive-day | Ja | Inte bevisat av forskningsprofilen | Behöver kod-/VPS-spårning |
+| #3 balanced-day | Ja | Inte bevisat av forskningsprofilen | Behöver kod-/VPS-spårning |
+| #4 macro-swing | Ja | Inte bevisat av forskningsprofilen | Behöver kod-/VPS-spårning |
+| #5 momentum-day | Ja | Inte bevisat av forskningsprofilen | Behöver kod-/VPS-spårning |
+
+**Viktigt:** Nummerkopplingen i tabellen är enligt projektets dokumenterade seed-agentordning; verkliga agent-ID, nummer, strategi och exekveringsroll måste hämtas från aktuell databas. `agent_strategy_research.py` ger bara lineage-profiler. `strategy_registry.py` har särskild `autonomous_trader_v1`, medan övriga seed-genomes går via den gemensamma strategikedjan. `agent_advisor_autonomy.py` skapar forskningsköer men ändrar inte själv aktiva genomes.
+
+**VPS-begränsning:** Ingen VPS/SSH-kommandokanal finns tillgänglig i denna session. Därför har varken `/etc/tradingcenter/.env`, körande service-releaser eller aktuella agent-/promotion-rader verifierats. Ändra inga flaggor för att fylla luckan.
+
 **Prioriterade öppna gap:** (1) kartlägg den faktiska dataöverföringen från Strategy Lab/Knowledge Bank till agentgenomes; (2) fastställ vilka av fem agenter som kan adaptivt välja indikatorer i runtime; (3) granska Promotion Gate och PAPER-shadow samt godkännandekrav; (4) verifiera feature flags, körande release och databas på VPS med endast läsrättigheter; (5) inventera tester som täcker återkopplingskedjan. Ingen av dessa punkter kan markeras klar från dokumentation ensam.
 
 ## 4. Indikatorer att utvärdera
@@ -140,7 +154,7 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 
 | Fas | Status | Nästa steg |
 |---|---|---|
-| 1. Nulägesanalys | Pågår (Promotion Gate och separat operatörstilldelning kodgranskade, ej driftverifierad) | Verifiera agenter #2–5, feature flags och faktisk VPS-drift |
+| 1. Nulägesanalys | Pågår (seed-agentmatris och aktiveringsgränser dokumenterade, ej driftverifierad) | Läs VPS-konfiguration och agent-/promotionstatus, granska runtime-anrop |
 | 2. Indikatorval | Väntar | Efter fas 1 |
 | 3. Autonom forskning | Väntar | Efter fas 1–2 |
 | 4. Kunskapsåterföring | Väntar | Efter fas 3 |
@@ -156,3 +170,4 @@ En PR räknas inte som färdig förrän dokumentationen är uppdaterad. Uppdater
 | 2026-10-26 | Fas 1 fortsatt: verifierade learning-, advisor-, evolution- och Strategy Lab-vägar; dokumenterade integrationsgap och återstående kontroller | `autonomous_trader_learning.py`, `autonomous_strategy_evolution.py`, `agent_advisor_autonomy.py`, `AGENTS.md`, `docs/strategy-lab-ai-discovery.md` | Spåra genomgående kunskapsöverföring, promotion och driftstatus |
 | 2026-10-26 | Fas 1 fördjupad: bekräftat att Strategy Lab-förslag är research-only och att agent #1:s learning kan skapa kandidater utan direkt promotion; driftstatus fortfarande okänd | `strategy_proposal.py`, `knowledge_retrieval.py`, `autonomous_trader_learning.py`, `docs/agent1-autonomous-trader.md` | Promotion Gate, agent #2–5 och VPS-läsning |
 | 2026-10-26 | Fas 1: identifierat separat manuell PAPER-strategitilldelning som inte får bli AI-genväg; bekräftat Shadow/Gate-kedjan i kod | `operator_strategy.py`, `paper_activation.py`, `workers/paper_shadow.py`, `docs/advisor-autonomous-activation.md` | Driftverifiering och agentmatris |
+| 2026-10-26 | Fas 1: agentmatris och begränsning för autonom runtime dokumenterade; ingen VPS-kanal tillgänglig, driftstatus obekräftad | `agent_strategy_research.py`, `strategy_registry.py`, `agent_advisor_autonomy.py`, `docs/agent1-autonomous-trader.md` | Läs-only VPS-granskning av flaggor, agenter och aktiveringskedja |
