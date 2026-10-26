@@ -54,6 +54,7 @@ _SHARD_UNIT_SECONDS = {
     # the pullback v2 volume/bearish-candle run.
     "tests/test_futures_short_strategies.py": 42.0,
     "tests/test_futures_mft_health_short_v2.py": 9.0,
+    "tests/test_futures_bear_rally.py": 10.0,
 }
 _SHARD_SECONDS_PER_TEST = 0.005
 

@@ -38,6 +38,7 @@ Guard, permissions or LIVE.
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -70,6 +71,11 @@ from app.services.futures_backtest import (
 )
 from app.services.market_data.okx_futures import FuturesInstrumentSpec, PositionTier
 from app.services.research_feature_engine import history_requirements_for_genome
+from app.services.research_feature_providers import (
+    FeatureProviderInvalid,
+    bear_rally_features,
+    feature_provider_for_genome,
+)
 from app.services.research_test_profiles import RESEARCH_WINDOW_CAPITAL_USD
 from app.services.research_validation import challenger_eligibility
 from app.services.research_validation_checkpoint import (
@@ -298,6 +304,9 @@ TWO_SIDED_VERSION = "two-sided-v1"
 
 
 def _two_sided_plan(candidate: Mapping[str, Any], genome: Mapping[str, Any]) -> dict[str, Any]:
+    for side_genome in (genome.get("two_sided") or {}).values():
+        if isinstance(side_genome, Mapping) and side_genome.get("research_feature_provider"):
+            raise FuturesValidationRefused("feature_provider_not_supported_two_sided")
     """Owner's decision 2026-10-25 ("alternativ 2"): one strategy with a full
     LONG genome and a full SHORT genome under ``two_sided``; each side keeps
     its own rules, stop, exits and maximum hold. Both sides must decide on
@@ -370,9 +379,17 @@ def futures_strategy_plan(candidate: Mapping[str, Any]) -> dict[str, Any]:
     timeframes = sorted(required_timeframes_for_genome(genome))
     if not timeframes:
         raise FuturesValidationRefused("timeframes_missing")
+    try:
+        provider = feature_provider_for_genome(genome)
+    except FeatureProviderInvalid as exc:
+        raise FuturesValidationRefused("feature_provider_invalid", str(exc)) from exc
+    if provider is not None and timeframes != [provider["timeframe_minutes"]]:
+        # The provider's features go into the base snapshot only.
+        raise FuturesValidationRefused("feature_provider_timeframe_mismatch")
     return {
         "genome": genome,
         "side": side,
+        "feature_provider": provider,
         "entry_risk_plan": (
             None if entry_risk is None else build_research_entry_risk_plan(entry_risk)
         ),
@@ -414,6 +431,7 @@ def futures_signals(
     end: datetime,
     min_candles: int,
     prepared: Any = None,
+    market_candles: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[dict[datetime, FuturesSignal], dict[str, int]]:
     """Open/close signals keyed by the base candle they are decided on.
 
@@ -423,6 +441,15 @@ def futures_signals(
     if plan.get("two_sided"):
         return _two_sided_signals(plan=plan, candle_sets=candle_sets, symbol=symbol,
                                   start=start, end=end, min_candles=min_candles)
+    provider = plan.get("feature_provider")
+    provided: dict[datetime, dict[str, Any]] = {}
+    if provider:
+        # Computed once from the same closed candles; merged into the base
+        # snapshot of the candle they belong to (bear-rally-features-v1).
+        provided = bear_rally_features(
+            provider, rows=candle_sets.get(provider["timeframe_minutes"]) or [],
+            market_rows=market_candles,
+        )
     if prepared is None:
         prepared = _prepare(plan, candle_sets=candle_sets, symbol=symbol, start=start,
                             end=end, min_candles=min_candles)
@@ -442,6 +469,11 @@ def futures_signals(
     streak = 0
     for current, _now, snapshots in prepared.evaluation_points:
         price = Decimal(str(current["close"]))
+        if provider:
+            interval = provider["timeframe_minutes"]
+            key = interval if interval in snapshots else str(interval)
+            snapshots = {**snapshots, key: {**(snapshots.get(key) or {}),
+                                            **provided.get(current["open_time"], {})}}
         signal = evaluate_registered_strategy(
             genome=rules,
             snapshots=snapshots,
@@ -689,6 +721,9 @@ async def load_futures_history(
 ) -> dict[str, Any]:
     """Stored OKX history only: trade candles per timeframe (with warm-up),
     mark candles and funding. Nothing is synthesized, filled or converted."""
+    if plan.get("feature_provider"):
+        # A provider's market symbol is read from Kraken history only.
+        raise FuturesValidationRefused("feature_provider_needs_kraken_history")
     candle_sets: dict[int, list[dict[str, Any]]] = {}
     for interval in plan["timeframes"]:
         warmup = timedelta(minutes=interval * (plan["history_candles"] + 2))
@@ -773,12 +808,33 @@ async def load_kraken_proxy_history(
             raise FuturesValidationRefused("trade_history_missing", f"{interval}m")
         candle_sets[interval] = rows
     trade = bars_from_rows(candle_sets[plan["base_interval"]])
+    provider = plan.get("feature_provider")
+    market_candles = None
+    if provider:
+        interval = provider["timeframe_minutes"]
+        if provider["market_symbol"] == symbol:
+            market_candles = candle_sets[interval]
+        else:
+            # The market symbol's closed candles of the same period, same loader.
+            warmup = timedelta(minutes=interval * (plan["history_candles"] + 2))
+            loaded = await load_research_timeframe_candles(
+                repository=repository, exchange=exchange, symbol=provider["market_symbol"],
+                target_interval_minutes=interval, start=start - warmup, end=end,
+            )
+            market_candles = list(loaded["rows"])
+            if len(market_candles) < min_candles:
+                raise FuturesValidationRefused("market_history_missing",
+                                               provider["market_symbol"])
     return {
         "candle_sets": candle_sets,
+        "market_candles": market_candles,
         "trade_bars": trade,
         "mark_bars": trade,
         "funding": {},
-        "funding_interval_minutes": KRAKEN_PROXY_FUNDING_INTERVAL_MINUTES,
+        # Funding is not modelled here, but the engine wants its interval on the
+        # candle grid: 480 for 15m-4h as before, 1440 for daily candles.
+        "funding_interval_minutes": math.lcm(KRAKEN_PROXY_FUNDING_INTERVAL_MINUTES,
+                                             plan["base_interval"]),
         "funding_model": FUNDING_NOT_MODELLED,
         "kraken_proxy": True,
     }
@@ -845,6 +901,7 @@ async def validate_futures_candidate(
     signals, signal_counts = futures_signals(
         plan=plan, candle_sets=history["candle_sets"], symbol=symbol,
         start=windows[0].test_start, end=end, min_candles=settings.quant_min_candles,
+        market_candles=history.get("market_candles"),
     )
     lookback = BENCHMARK_SMA_LOOKBACK * max(1, 240 // base)
     results: list[dict[str, Any]] = []

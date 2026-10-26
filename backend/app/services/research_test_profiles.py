@@ -436,6 +436,21 @@ PROFILES: dict[str, dict[str, Any]] = {
     # Owner's choice 2026-10-26: shorts a bounce in a 1d downtrend once RSI(14)
     # is overbought, >= 70 normal or >= 80 aggressive. Blocks 1-4 only: the
     # family's holdout years were already seen.
+    # Owner's choice B (2026-10-26): Bear Rally Short on daily candles, from
+    # the VPS session's offline study; coin + BTC/USD daily downtrend, short a
+    # rally rejected at EMA50, out above EMA20, 3 ATR stop. Blocks 1-4 only:
+    # 2025-26 was seen while the idea was chosen.
+    "futures-short-bear-rally-1d": {
+        "label": "SHORT · Bear Rally Short: avvisad EMA50-rally i coin + BTC-nedtrend (1d) [Kraken-pris, OKX-avgift]",
+        "added_at": "2026-10-26T14:17:11+00:00",
+        "strategy_family": "futures-short-bear-rally-1d",
+        "spec_version": "bear-rally-v1-1d",
+        "timeframe_minutes": 1440,
+        "intelligence_poll_seconds": 86400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "direction": "short",
+        "development_only": True,
+    },
     "futures-short-bearish-pullback-4h-rsi70": {
         "label": "SHORT · Bearish Pullback Short, RSI ≥ 70 normal, 1d-regim (4h) [Kraken-pris, OKX-avgift]",
         "added_at": "2026-10-26T09:54:39+00:00",

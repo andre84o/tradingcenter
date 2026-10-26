@@ -2058,7 +2058,10 @@ both languages). The job, form and approve logic is covered by
 The owner's SHORT strategies (2026-10-25) are fixed profiles with
 `direction = "short"` (`futures-short-bearish-trend-4h`, its capped-stop
 version `futures-short-bearish-trend-4h-v3`, its loosened-entry v1.1
-`futures-short-bearish-trend-4h-v1-1` (and `-v1-1-nostructure`), Bearish
+`futures-short-bearish-trend-4h-v1-1` (and `-v1-1-nostructure`), Bear Rally
+Short `futures-short-bear-rally-1d` (daily; a coin + BTC/USD downtrend from
+the `bear-rally-features-v1` feature provider, which reads BTC/USD's daily
+candles next to the coin's; inventory, "Bear Rally Short (1d)"), Bearish
 Pullback Short `futures-short-bearish-pullback-4h-rsi70` and `-rsi80` (RSI(14)
 ≥ 70 / ≥ 80 as the overbought SHORT signal in a 1d downtrend, exit EMA20 >
 EMA50; 2026-10-26, blocks 1–4 only) and its v2 entry

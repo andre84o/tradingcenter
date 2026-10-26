@@ -55,6 +55,7 @@ from app.services.futures_short_strategies import (
     PULLBACK_RSI_NORMAL,
     RSI_BAND_AGGRESSIVE,
     RSI_BAND_NORMAL,
+    bear_rally_short,
     bearish_pullback_short,
     bearish_pullback_short_v2,
     bearish_trend_short,
@@ -101,6 +102,9 @@ STRATEGIES: dict[str, Any] = {
     # normal, >= 80 aggressive), shorting bounces in a 1d downtrend.
     "v8-4h": lambda: bearish_pullback_short(rsi_min=PULLBACK_RSI_NORMAL),
     "v9-4h": lambda: bearish_pullback_short(rsi_min=PULLBACK_RSI_AGGRESSIVE),
+    # Owner's choice B (2026-10-26): Bear Rally Short on daily candles,
+    # coin + BTC/USD regime from the bear-rally-features-v1 provider.
+    "bear-rally-v1-1d": bear_rally_short,
     # Owner's diagnosis 2026-10-26: v8/v9 stay frozen. v10–v12 keep their
     # stop, partial, trail, 1d regime, risk and hold, and tighten the entry
     # (ADX > 25, volume_ratio_20 >= 1.2). v10 and v12 also require a bearish
