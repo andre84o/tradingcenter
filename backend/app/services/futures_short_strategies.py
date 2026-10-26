@@ -154,7 +154,13 @@ def bearish_trend_short(
     because the 20-bar swing high lay more than 2.3 ATR away): "cap 2.3"
     read as a ceiling, so a farther swing stop is placed at 2.3 ATR and only
     a stop closer than 1.1 ATR refuses the entry. A new frozen version; the
-    uncapped v2-full stays as it was."""
+    uncapped v2-full stays as it was.
+
+    ``regime_1d`` with the full variant and the cap is v3 + 1d regime (the
+    owner's choice of 2026-10-26): v3 unchanged plus the original text's
+    "1d close < 1d EMA200", read from Kraken's own 1d history in the
+    Research Hub. Its own key, so v3 (``regime_1d=False``) keeps its key,
+    fingerprint and candidate; so does v2-full with the regime."""
     if stop_cap and variant != "full":
         raise ValueError("stop_cap applies to the full variant only")
     tf = 240
@@ -220,16 +226,27 @@ def bearish_trend_short(
             ["stop: a swing stop farther than 2.3 ATR is placed at 2.3 ATR (owner: \"cap 2.3\"); "
              "only a stop closer than 1.1 ATR refuses the entry"] if stop_cap else []
         )
+        key = "bearish-trend-short-v3-full-cap" if stop_cap else "bearish-trend-short-v2-full"
+        title = (
+            "Bearish Trend Short v1 (4h, v3 stop cap)" if stop_cap
+            else "Bearish Trend Short v1 (4h, v2-full)"
+        )
+        regime_note = [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
+        if regime_1d and stop_cap:
+            # New in 2026-10-26; v2-full with the regime (the B2 scripts'
+            # default) keeps its key, so a stored draft keeps its id.
+            key += "-regime-1d"
+            title = title[:-1] + " + 1d regime)"
+            regime_note = [
+                "regime (owner's choice 2026-10-26): the last closed 1d candle's close < "
+                "1d EMA200, only once EMA200 has 200 closed daily candles; otherwise "
+                "the strategy is v3 unchanged"
+            ]
         return {
-            "key": "bearish-trend-short-v3-full-cap" if stop_cap else "bearish-trend-short-v2-full",
-            "title": (
-                "Bearish Trend Short v1 (4h, v3 stop cap)" if stop_cap
-                else "Bearish Trend Short v1 (4h, v2-full)"
-            ),
+            "key": key,
+            "title": title,
             "genome": genome,
-            "approximations": FULL_INTERPRETATIONS + cap_note + (
-                [] if regime_1d else ["regime: 1d close < 1d EMA200 left out"]
-            ),
+            "approximations": FULL_INTERPRETATIONS + cap_note + regime_note,
         }
     return {
         "key": "bearish-trend-short-v1-approx",

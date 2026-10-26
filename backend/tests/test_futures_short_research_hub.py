@@ -194,6 +194,7 @@ def test_the_owners_three_short_profiles_resolve_to_the_runner():
         "futures-short-bearish-trend-4h-v1-1",
         "futures-short-bearish-trend-4h-v1-1-nostructure",
         "futures-short-bearish-trend-4h-v3",
+        "futures-short-bearish-trend-4h-v3-regime",
         "futures-short-overbought-fade-1h",
         "futures-short-overbought-fade-1h-v3",
         "futures-trend-long-short-4h",

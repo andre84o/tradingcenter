@@ -359,3 +359,125 @@ def test_v1_1_runs_through_the_futures_validation_as_short():
     result = asyncio.run(go())
     assert result["direction"] == PositionSide.SHORT.value
     assert result["engine_version"] == "futures-backtest-v2"
+
+
+# v3 + 1d regime (owner's choice 2026-10-26) ----------------------------------------
+
+def test_v3_regime_is_v3_plus_the_1d_regime_only():
+    v3 = bearish_trend_short(variant="full", regime_1d=False, stop_cap=True)
+    regime = bearish_trend_short(variant="full", regime_1d=True, stop_cap=True)
+    assert regime["key"] == "bearish-trend-short-v3-full-cap-regime-1d"
+    assert regime["title"] == "Bearish Trend Short v1 (4h, v3 stop cap + 1d regime)"
+    v3_rules, regime_rules = (s["genome"]["rule_spec"]["entry_rules"] for s in (v3, regime))
+    assert regime_rules[:len(v3_rules)] == v3_rules
+    assert regime_rules[len(v3_rules):] == [
+        {"timeframe_minutes": 1440, "feature": "short_regime_1d_close_below_ema200",
+         "operator": "eq", "value": True},
+        {"timeframe_minutes": 1440, "feature": "ema_200_warmup_complete",
+         "operator": "eq", "value": True},
+    ]
+    added = set(_adapters(regime)) - set(_adapters(v3))
+    assert added == {"short_regime_1d_close_below_ema200"}
+    assert _eval(_adapters(regime)["short_regime_1d_close_below_ema200"],
+                 close_price=90, ema_200=100) is True
+    assert verify_feature_spec(_adapters(regime)["short_regime_1d_close_below_ema200"])[
+        "verification"]["auto_implementable"]
+    # Everything else is v3's.
+    for key in set(v3["genome"]) | set(regime["genome"]):
+        if key != "rule_spec":
+            assert regime["genome"].get(key) == v3["genome"].get(key), key
+    assert regime["genome"]["rule_spec"]["exit_rules"] == v3["genome"]["rule_spec"]["exit_rules"]
+    assert regime["genome"]["research_history_candles"] >= 200  # 1d EMA200 warms up
+    fields = candidate_fields(regime)
+    assert fields["plan_side"] == PositionSide.SHORT.value
+    assert fields["plan_timeframes"] == [240, 1440]
+    assert any(a.startswith("regime (owner's choice 2026-10-26)") for a in
+               fields["hypothesis"]["approximations"])
+    assert not any("left out" in a for a in fields["hypothesis"]["approximations"])
+
+
+def test_v2_and_v3_keep_their_stored_candidates():
+    # The stored Research Hub candidates (#376 v2, v3); adding the regime
+    # version must not change their keys, fingerprints or ids.
+    v2 = candidate_fields(bearish_trend_short(variant="full", regime_1d=False))
+    v3 = candidate_fields(bearish_trend_short(variant="full", regime_1d=False, stop_cap=True))
+    regime = candidate_fields(bearish_trend_short(variant="full", regime_1d=True, stop_cap=True))
+    assert str(v2["candidate_id"]).startswith("2f7a77e3")
+    assert str(v3["candidate_id"]).startswith("c1fd2425")
+    assert regime["candidate_id"] not in {v2["candidate_id"], v3["candidate_id"]}
+    assert regime["lineage"] == v3["lineage"] == "futures-short-bearish-trend"
+
+
+def test_v3_regime_trades_as_v3_in_a_1d_downtrend_and_never_in_an_uptrend():
+    """Kraken proxy with 4h and 1d candles: the regime version opens exactly
+    v3's entries while the daily close is under its EMA200, none above it."""
+    import math
+
+    from app.services.futures_research_validation import futures_signals
+    from tests.test_futures_mft_health_short_v2 import (
+        END, H4, START, Candles, _history, _rows)
+
+    class Decline(Candles):
+        # A fall to 35 000 (the later support), a rally to 60 000, then a
+        # slow, choppy decline that stays >= 1.5 ATR above that support.
+        def __init__(self, daily_trend):
+            super().__init__(daily_trend)
+            first = START - 280 * H4
+            closes = []
+            for i in range(int((END - first) / H4)):
+                if i < 80:
+                    base = 60000 - 25000 * i / 80
+                elif i < 160:
+                    base = 35000 + 25000 * (i - 80) / 80
+                else:
+                    base = 60000 - 40 * (i - 160)
+                closes.append(base + 400 * math.sin(i / 2.0))
+            self.sets[240] = _rows(first, H4, closes)
+
+    cfg = p8c2.settings()
+    entries = {}
+    for regime, daily in ((False, -100), (True, -100), (True, 100)):
+        fields = candidate_fields(bearish_trend_short(variant="full", regime_1d=regime,
+                                                      stop_cap=True))
+        plan = futures_strategy_plan({"id": str(fields["candidate_id"]),
+                                      "strategy_type": "research_rule_spec_v1",
+                                      "genome": fields["genome"]})
+        # v3 reads only 4h; the regime version also loads 1d.
+        assert plan["timeframes"] == ([240, 1440] if regime else [240])
+        history = _history(Decline(daily), plan, cfg)
+        signals, _ = futures_signals(
+            plan=plan, candle_sets=history["candle_sets"], symbol="BTC/USD",
+            start=START, end=END, min_candles=cfg.quant_min_candles)
+        entries[(regime, daily)] = sorted(at for at, s in signals.items()
+                                          if s.action == "open")
+    assert entries[(False, -100)]
+    assert entries[(True, -100)] == entries[(False, -100)]  # downtrend: v3's entries
+    assert entries[(True, 100)] == []  # uptrend: none
+
+
+def test_v3_regime_profile_runs_blocks_1_to_4_through_the_futures_runner():
+    import importlib.util
+
+    from app.services.research_test_profiles import PROFILES, is_short_profile
+
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+
+    def module(name):
+        spec = importlib.util.spec_from_file_location(name, scripts / f"{name}.py")
+        loaded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(loaded)
+        return loaded
+
+    key = "futures-short-bearish-trend-4h-v3-regime"
+    profile = PROFILES[key]
+    assert is_short_profile(key) and profile["direction"] == "short"
+    assert profile["development_only"] is True and profile["spec_version"] == "v6-4h"
+    assert profile["symbols"] == ("BTC/USD", "ETH/USD")
+    resolved = module("run_research_orchestrator").resolve_runner(
+        profile["strategy_family"], profile["spec_version"])
+    assert resolved["script"] == "run_futures_short_candidates.py"
+    [built] = module("run_futures_short_candidates").load_candidates("v6-4h")
+    expected = candidate_fields(bearish_trend_short(variant="full", regime_1d=True,
+                                                    stop_cap=True))
+    assert built["id"] == expected["candidate_id"]
+    assert built["lineage"] == profile["strategy_family"] == "futures-short-bearish-trend"

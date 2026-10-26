@@ -84,6 +84,9 @@ STRATEGIES: dict[str, Any] = {
     # next step without the support-distance filter.
     "v4-4h": lambda: bearish_trend_short_loosened(structure=True),
     "v5-4h": lambda: bearish_trend_short_loosened(structure=False),
+    # Owner's choice 2026-10-26: v3 unchanged plus the 1d regime (close <
+    # 1d EMA200) from the original text, on Kraken's 1d history.
+    "v6-4h": lambda: bearish_trend_short(variant="full", regime_1d=True, stop_cap=True),
     # Owner's choice 2026-10-25: Overbought Fade's swing stop capped at 1.8 ATR.
     "v3-1h": lambda: overbought_fade_short(variant="full", timeframe=60, stop_cap=True),
     "v3-15m": lambda: overbought_fade_short(variant="full", timeframe=15, stop_cap=True),
