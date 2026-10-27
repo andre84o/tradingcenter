@@ -30,12 +30,31 @@ type Execution = {
   exchange_fee_usd: string | null;
   realized_pnl_usd: string | null;
 };
+type IndicatorPoint = { time: string; value: number };
 type LiveExecutionChart = {
   symbol: string;
   interval_minutes: number;
   generated_at: string;
   candles: Candle[];
   executions: Execution[];
+  // Quant's own indicator code (app.services.quant.chart_indicator_series).
+  indicators?: { version: string; series: Record<string, IndicatorPoint[]> };
+};
+
+type Point = { time: UTCTimestamp; value: number };
+type IndicatorKey = "ema_20" | "ema_50" | "ema_200" | "adx_14";
+// The strategies' indicators (EMA trend filters, ADX trend strength); RSI has
+// its own pane and ATR (the stop and trail distance) is shown as a value.
+const OVERLAYS: { key: IndicatorKey; label: string; color: string }[] = [
+  { key: "ema_20", label: "EMA 20", color: "#f59e0b" },
+  { key: "ema_50", label: "EMA 50", color: "#0ea5e9" },
+  { key: "ema_200", label: "EMA 200", color: "#7c3aed" },
+  { key: "adx_14", label: "ADX 14", color: "#475569" },
+];
+type IndicatorLines = Record<IndicatorKey | "rsi_14" | "atr_14", Point[]>;
+type Hover = {
+  time: number; open: number; high: number; low: number; close: number;
+  values: Partial<Record<keyof IndicatorLines, number>>;
 };
 
 type Bar = {
@@ -67,6 +86,18 @@ const number = (raw: string | null | undefined): number | null => {
 
 const money = (n: number) =>
   n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const moneyOrDash = (n: number | undefined) => (n === undefined ? "—" : money(n));
+const fixed = (n: number | undefined, digits: number) => (n === undefined ? "—" : n.toFixed(digits));
+
+function indicatorPoints(points: IndicatorPoint[] | undefined, cutoff: number): Point[] {
+  const output: Point[] = [];
+  for (const point of points ?? []) {
+    const timestamp = Date.parse(point.time);
+    if (!Number.isFinite(timestamp) || !Number.isFinite(point.value) || timestamp < cutoff) continue;
+    output.push({ time: Math.floor(timestamp / 1000) as UTCTimestamp, value: point.value });
+  }
+  return output.sort((a, b) => Number(a.time) - Number(b.time));
+}
 
 const dateTime = (timestamp: number, locale: string = "en-GB") =>
   new Date(timestamp).toLocaleString(locale, {
@@ -99,10 +130,10 @@ function rsi14(bars: Bar[]): { time: UTCTimestamp; value: number }[] {
 }
 
 function ExecutionChart({
-  bars, rsi, fills, intervalMinutes, context,
+  bars, lines, fills, intervalMinutes, context,
 }: {
   bars: Bar[];
-  rsi: { time: UTCTimestamp; value: number }[];
+  lines: IndicatorLines;
   fills: Fill[];
   intervalMinutes: number;
   context: string;
@@ -111,12 +142,17 @@ function ExecutionChart({
   const chartRef = useRef<IChartApi | null>(null);
   const candlesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const rsiRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const overlayRefs = useRef<Partial<Record<IndicatorKey, ISeriesApi<"Line">>>>({});
+  const atrRef = useRef<Map<number, number>>(new Map());
+  const [shown, setShown] = useState<Record<IndicatorKey, boolean>>({
+    ema_20: true, ema_50: true, ema_200: true, adx_14: true,
+  });
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<UTCTimestamp>[]) => void } | null>(null);
   const previousContext = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const t = useT().portfolio.chart;
   const dateLocale = useDateLocale();
-  const [hover, setHover] = useState<{ time: number; open: number; high: number; low: number; close: number; rsi: number | null } | null>(null);
+  const [hover, setHover] = useState<Hover | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,7 +162,7 @@ function ExecutionChart({
       if (cancelled || !mountRef.current) return;
       const chart = lib.createChart(mountRef.current, {
         width: mountRef.current.clientWidth || 320,
-        height: 480,
+        height: 560,
         layout: { background: { type: lib.ColorType.Solid, color: "#ffffff" }, textColor: "#64748b", fontSize: 12 },
         grid: { vertLines: { color: "#f1f5f9" }, horzLines: { color: "#f1f5f9" } },
         crosshair: { mode: lib.CrosshairMode.Normal },
@@ -147,17 +183,37 @@ function ExecutionChart({
       }, 1);
       indicator.createPriceLine({ price: 70, color: "#cd4954", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "70" });
       indicator.createPriceLine({ price: 30, color: "#18885a", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "30" });
-      chart.panes()[0].setHeight(340);
-      chart.panes()[1].setHeight(140);
+      for (const overlay of OVERLAYS) {
+        overlayRefs.current[overlay.key] = chart.addSeries(lib.LineSeries, {
+          color: overlay.color,
+          lineWidth: overlay.key === "adx_14" ? 2 : 1,
+          priceLineVisible: false,
+          lastValueVisible: overlay.key === "adx_14",
+          crosshairMarkerVisible: false,
+        }, overlay.key === "adx_14" ? 2 : 0);
+      }
+      // Price : RSI : ADX.
+      chart.panes()[0].setStretchFactor(0.6);
+      chart.panes()[1].setStretchFactor(0.2);
+      chart.panes()[2]?.setStretchFactor(0.2);
       const markerPlugin = lib.createSeriesMarkers(price, []);
       chart.subscribeCrosshairMove((param) => {
         const candle = param.seriesData.get(price);
-        const rsiPoint = param.seriesData.get(indicator);
         if (typeof param.time === "number" && candle && "open" in candle && "high" in candle && "low" in candle && "close" in candle) {
+          const values: Hover["values"] = {};
+          const rsiPoint = param.seriesData.get(indicator);
+          if (rsiPoint && "value" in rsiPoint) values.rsi_14 = rsiPoint.value;
+          for (const overlay of OVERLAYS) {
+            const series = overlayRefs.current[overlay.key];
+            const point = series ? param.seriesData.get(series) : undefined;
+            if (point && "value" in point && typeof point.value === "number") values[overlay.key] = point.value;
+          }
+          const atr = atrRef.current.get(param.time);
+          if (atr !== undefined) values.atr_14 = atr;
           setHover({
             time: param.time * 1000,
             open: candle.open, high: candle.high, low: candle.low, close: candle.close,
-            rsi: rsiPoint && "value" in rsiPoint ? rsiPoint.value : null,
+            values,
           });
         } else {
           setHover(null);
@@ -180,14 +236,24 @@ function ExecutionChart({
       chartRef.current = null;
       candlesRef.current = null;
       rsiRef.current = null;
+      overlayRefs.current = {};
       markersRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    if (!ready) return;
+    for (const overlay of OVERLAYS) {
+      overlayRefs.current[overlay.key]?.applyOptions({ visible: shown[overlay.key] });
+    }
+  }, [ready, shown]);
+
+  useEffect(() => {
     if (!ready || !chartRef.current || !candlesRef.current || !rsiRef.current) return;
     candlesRef.current.setData(bars);
-    rsiRef.current.setData(rsi);
+    rsiRef.current.setData(lines.rsi_14);
+    for (const overlay of OVERLAYS) overlayRefs.current[overlay.key]?.setData(lines[overlay.key]);
+    atrRef.current = new Map(lines.atr_14.map((p) => [Number(p.time), p.value]));
     const candleTimes = new Set(bars.map((c) => Number(c.time)));
     const grouped = new Map<string, { time: UTCTimestamp; side: "buy" | "sell"; count: number }>();
     for (const fill of fills) {
@@ -219,7 +285,7 @@ function ExecutionChart({
       }
       previousContext.current = context;
     }
-  }, [ready, bars, rsi, fills, intervalMinutes, context]);
+  }, [ready, bars, lines, fills, intervalMinutes, context]);
 
   return (
     <div>
@@ -227,15 +293,31 @@ function ExecutionChart({
         {hover ? (
           <span>
             {dateTime(hover.time, dateLocale)} · O {money(hover.open)} · H {money(hover.high)} · L {money(hover.low)} · C {money(hover.close)}
-            {" · "}RSI {hover.rsi === null ? "—" : hover.rsi.toFixed(1)}
+            {" · "}RSI {fixed(hover.values.rsi_14, 1)}
+            {" · "}EMA 20 {moneyOrDash(hover.values.ema_20)} · EMA 50 {moneyOrDash(hover.values.ema_50)} · EMA 200 {moneyOrDash(hover.values.ema_200)}
+            {" · "}ADX {fixed(hover.values.adx_14, 1)} · ATR {moneyOrDash(hover.values.atr_14)}
           </span>
         ) : <span>{t.hoverHelp}</span>}
       </div>
       <div ref={mountRef} className="w-full" aria-label={t.ariaChart} role="img" />
-      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
+      <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-500">
         <span><span className="font-semibold text-emerald-700">▲</span> {t.legendBuy}</span>
         <span><span className="font-semibold text-rose-600">▼</span> {t.legendSell}</span>
         <span><span className="font-semibold text-indigo-600">━</span> RSI (14) · 30 / 70</span>
+        <span className="flex flex-wrap gap-1" aria-label={t.ariaIndicators}>
+          {OVERLAYS.map((overlay) => (
+            <button key={overlay.key} type="button" aria-pressed={shown[overlay.key]}
+              onClick={() => setShown((current) => ({ ...current, [overlay.key]: !current[overlay.key] }))}
+              className="rounded-md px-2 py-0.5 font-semibold"
+              style={{
+                background: shown[overlay.key] ? "#f1f5f9" : "transparent",
+                color: shown[overlay.key] ? overlay.color : "#94a3b8",
+                textDecoration: shown[overlay.key] ? "none" : "line-through",
+              }}>
+              ━ {overlay.label}
+            </button>
+          ))}
+        </span>
         <span>{t.legendTimes}</span>
       </div>
     </div>
@@ -306,14 +388,15 @@ export function ExecutedTradesChartTile({
   const t = useT().portfolio.chart;
   const dateLocale = useDateLocale();
 
-  // Extra historical bars allow RSI 14 to be accurate at the visible window start.
+  // Extra historical bars keep the browser RSI fallback accurate at the window
+  // start; the server adds its own warm-up for the strategy indicators.
   const fetchMinutes = rangeMinutes + 20 * interval;
   const state = useLoad<LiveExecutionChart>(
     [apiUrl, symbol, interval, fetchMinutes],
     async (getToken, force) =>
       apiGet<LiveExecutionChart>(
         apiUrl,
-        `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${interval}&minutes=${fetchMinutes}&executions_only=true`,
+        `/v1/agent-replay/live?symbol=${encodeURIComponent(symbol)}&interval_minutes=${interval}&minutes=${fetchMinutes}&executions_only=true&indicators=true`,
         await getToken(),
         force,
       ),
@@ -335,7 +418,18 @@ export function ExecutedTradesChartTile({
     }
     const allBars = [...raw.values()].sort((a, b) => Number(a.time) - Number(b.time));
     const bars = allBars.filter((b) => Number(b.time) * 1000 >= cutoff);
-    const indicator = rsi14(allBars).filter((p) => Number(p.time) * 1000 >= cutoff);
+    const server = activeData?.indicators?.series;
+    // RSI from Quant when the server sends it; the browser's Wilder RSI only
+    // as a fallback for an API without indicators.
+    const lines: IndicatorLines = {
+      rsi_14: server ? indicatorPoints(server.rsi_14, cutoff)
+        : rsi14(allBars).filter((p) => Number(p.time) * 1000 >= cutoff),
+      ema_20: indicatorPoints(server?.ema_20, cutoff),
+      ema_50: indicatorPoints(server?.ema_50, cutoff),
+      ema_200: indicatorPoints(server?.ema_200, cutoff),
+      adx_14: indicatorPoints(server?.adx_14, cutoff),
+      atr_14: indicatorPoints(server?.atr_14, cutoff),
+    };
     const fills: Fill[] = [];
     const seen = new Set<string>();
     for (const execution of activeData?.executions ?? []) {
@@ -349,11 +443,13 @@ export function ExecutedTradesChartTile({
       fills.push({ ...execution, timestamp: Math.floor(timestamp / 1000), price, quantityNumber: quantity, side: execution.side });
     }
     fills.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
-    return { bars, indicator, fills };
+    return { bars, lines, fills, serverIndicators: Boolean(server) };
   }, [activeData, rangeMinutes]);
 
   const latest = model.bars.at(-1);
-  const latestRsi = model.indicator.at(-1);
+  const latestRsi = model.lines.rsi_14.at(-1);
+  const latestAdx = model.lines.adx_14.at(-1);
+  const latestAtr = model.lines.atr_14.at(-1);
   const counts = {
     buy: model.fills.filter((f) => f.side === "buy").length,
     sell: model.fills.filter((f) => f.side === "sell").length,
@@ -405,14 +501,17 @@ export function ExecutedTradesChartTile({
         <div className="mb-4 flex flex-wrap gap-2">
           <Chip>{fillText(t.close, { value: latest ? money(latest.close) : "—" })}</Chip>
           <Chip>RSI 14: {latestRsi ? latestRsi.value.toFixed(1) : "—"}</Chip>
+          <Chip>ADX 14: {latestAdx ? latestAdx.value.toFixed(1) : "—"}</Chip>
+          <Chip>ATR 14: {latestAtr ? money(latestAtr.value) : "—"}</Chip>
           <Chip tone="pos">{fillText(t.buys, { n: counts.buy })}</Chip>
           <Chip tone="neg">{fillText(t.sells, { n: counts.sell })}</Chip>
         </div>
         {state.error && <p className="mb-2 text-sm text-rose-600">{fillText(t.dataUnavailable, { error: state.error })}</p>}
+        {activeData && !model.serverIndicators && <p className="mb-2 text-xs text-slate-500">{t.indicatorsUnavailable}</p>}
         {!activeData && !state.error ? (
           <p className="py-12 text-sm text-slate-500">{t.loading}</p>
         ) : model.bars.length ? (
-          <ExecutionChart bars={model.bars} rsi={model.indicator} fills={model.fills}
+          <ExecutionChart bars={model.bars} lines={model.lines} fills={model.fills}
             intervalMinutes={interval} context={`${symbol}:${interval}:${rangeMinutes}`} />
         ) : (
           <p className="py-12 text-sm text-slate-500">{t.noCandles}</p>

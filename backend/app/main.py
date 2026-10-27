@@ -194,6 +194,8 @@ from app.services.agent_replay import (
     build_decision_timeline,
     build_episode_replay,
     build_live_replay,
+    candles_from,
+    chart_indicators,
 )
 from app.services.agent_replay_repository import (
     AgentReplayRepositoryError,
@@ -822,12 +824,17 @@ async def agent_replay_trade_detail(
     )
 
 
+# EMA 200 needs 200 bars; a margin covers gaps in the candle feed.
+CHART_INDICATOR_WARMUP_BARS = 260
+
+
 @protected_api.get("/agent-replay/live")
 async def agent_replay_live(
     symbol: str | None = None,
     interval_minutes: int = 1,
     minutes: int = 240,
     executions_only: bool = False,
+    indicators: bool = False,
 ):
     settings = get_settings()
     normalized_symbol = (symbol or settings.market_data_symbol_list[0]).strip().upper()
@@ -860,12 +867,19 @@ async def agent_replay_live(
         minutes=interval_minutes
     )
     start = end - timedelta(minutes=minutes)
+    # The chart's indicators need their warm-up before the visible window
+    # (EMA 200 the longest); those candles are read but not returned.
+    candle_start = (
+        start - timedelta(minutes=interval_minutes * CHART_INDICATOR_WARMUP_BARS)
+        if indicators
+        else start
+    )
     try:
         candle_query = repository.get_candles(
             exchange=settings.market_data_provider.lower(),
             symbol=normalized_symbol,
             interval_minutes=interval_minutes,
-            start=start,
+            start=candle_start,
             end=end,
         )
         execution_query = repository.get_recent_executions(
@@ -896,6 +910,10 @@ async def agent_replay_live(
             detail="Live agent replay unavailable",
         ) from exc
 
+    chart_indicator_payload = None
+    if indicators:
+        chart_indicator_payload = chart_indicators(candles, visible_from=start)
+        candles = candles_from(candles, start)
     return build_live_replay(
         symbol=normalized_symbol,
         interval_minutes=interval_minutes,
@@ -903,6 +921,7 @@ async def agent_replay_live(
         decisions=decisions,
         positions=positions,
         executions=executions,
+        indicators=chart_indicator_payload,
     )
 
 
