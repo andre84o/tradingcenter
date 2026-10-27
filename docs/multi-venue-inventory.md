@@ -62,7 +62,7 @@ bekräftelse: run 40215130154 (#109), 2026-10-25 17:10Z, på `main` `c9ebc10c`
 
 ## Ägarens beslut 2026-10-27
 
-Givna i chatt till kodagenten 2026-10-27. Punkt 1–4 är inte implementerade; punkt 5 (OKX-arkivet), 6 (stående beslut) och 7 (#364 i Shadow) är genomförda; punkt 8 väntar på ägaren. Punkt 1–2 ändrar
+Givna i chatt till kodagenten 2026-10-27. Punkt 1–4 är inte implementerade; punkt 5 (OKX-arkivet), 6 (stående beslut), 7 (#364 i Shadow) och 8 (entrypointen) är genomförda. Punkt 1–2 ändrar
 masterplanens riktning på två punkter och ska föras in där i en egen
 dokument-PR efter ägarens ok. Konsekvenser och ordning:
 `docs/self-improving-system-plan.md`, avsnitt 6b och 6c.
@@ -106,9 +106,11 @@ dokument-PR efter ägarens ok. Konsekvenser och ordning:
    (`paper-shadow-v1`, horisont 240 min, golv 192 observationer). Ingen
    PAPER-, Risk Guard- eller LIVE-behörighet.
 8. **Ominstallation av deploy-entrypointen delegerad till VPS-sessionen**
-   (2026-10-27, den här gången). Inte utförd: VPS-sessionen har ingen sudo
-   för `install` till `/usr/local/sbin`, så ägaren kör de två raderna själv
-   (`docs/manual-vps-deploy.md`).
+   (2026-10-27, den här gången). VPS-sessionen saknar sudo för `install`
+   till `/usr/local/sbin`, så **ägaren installerade om den själv** som root
+   samma dag; `verify` gav `VERIFY_OK bdc1cdc4…`, filen är byte-identisk
+   med `deploy/tradingcenter-deploy` på `3be6ad00`/`bdc1cdc4`. Bekräftad av
+   inventory #117.
 
 ## 1. Nuläge
 
@@ -215,6 +217,33 @@ under kontrollen); efter P6 hade ingen aktiv agent eller strategiversion
 `activation_r` och det fanns inga öppna PAPER-positioner (2026-10-24 20:35);
 efter P8a var colony-cykeln ren (`agents=3`) och paper-shadow
 `champion_ready=1`.
+
+## Verifierad driftbild 2026-10-27 14:45Z (inventory run 40524177903, #117)
+
+Skrivskyddad `inventory` på `main` `bdc1cdc4` (`INVENTORY_OK`), första
+körningen med entrypointen från `3be6ad00` (sektionen `equity_snapshots`).
+
+- Ledgern 38 rader, alla applicerade (116 inräknad).
+- **Tidsstyrda enheter:** `tradingcenter-okx-candle-archive.timer` och
+  `tradingcenter-equity-snapshot.timer` aktiva; tjänsterna fästa vid
+  `75337b2b` respektive `f2e0e2cd`. Övriga tjänster oförändrade på
+  `aed331d4`.
+- **Promotion:** fyra Challengers, alla `manual` och i Shadow; den nyaste är
+  #364 (`20517f53…`, Shadow sedan 14:29:40Z). `paper_shadow_runs` 6;
+  Promotion Gate oförändrad (två `DEFERRED`), inga aktiveringar; Champion
+  fortfarande seedad från `news-reactive-day`.
+- **Equity-snapshots:** 7 kedjor (5 agenter, 2 baslinjepriser), 0 brutna,
+  första raden 14:00Z. GitHub maskerar varje delsträng som är lika med ett
+  hemligt värde i workflowen (`***`); där en hash innehåller den delsträngen
+  syns den maskerad i loggen. Förankringen gäller resten av hashen, och
+  ägaren kan jämföra hela värdet mot `--verify` på VPS:en.
+- **OKX-arkivet:** 56 grupper, `missing=0` i alla. Backfillen pågår och gav
+  redan **BTC/USDC 1m och 5m från september 2025** (576 072 respektive
+  115 214 candlar) och 15m från 2025-11-01: OKX behåller mer än tre
+  månader för SPOT. Futures 1m–5m och 30m, index och de övriga
+  SPOT-målen har bara arkivets två dagar vid körningen (backfillen tar dem
+  i tur och ordning). Funding 298 rader per kontrakt, senast 2026-10-27
+  08:00Z.
 
 ## Verifierad driftbild 2026-10-27 13:03Z (inventory run 40508700638, #115)
 
