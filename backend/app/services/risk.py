@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.risk_classes import risk_class as risk_class_limits
 from app.services.autonomous_trader_risk_policy import (
     autonomous_position_sizing,
     drawdown_pause_limit,
@@ -86,6 +87,10 @@ class RiskContext:
     # colony uses only when the agent has no futures position.
     agent_combined_exposure_usd: Decimal = ZERO
     agent_max_combined_exposure_pct: Decimal = ZERO
+    # S2 risk class (app.services.risk_classes): set by the colony only while
+    # PAPER_RISK_CLASSES_ENABLED. Its risk per trade and largest position
+    # replace the genome's; None = the genome decides, as before.
+    risk_class: str | None = None
 
 
 @dataclass(frozen=True)
@@ -677,6 +682,10 @@ def evaluate_risk(
         "max_position_pct",
         "0.20",
     )
+    class_limits = risk_class_limits(context.risk_class)
+    if class_limits is not None:
+        risk_per_trade_pct = class_limits.risk_per_trade_pct
+        max_position_pct = class_limits.max_position_pct
     entry_cash_pct = max(
         ZERO,
         min(

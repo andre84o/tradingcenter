@@ -216,6 +216,15 @@ för alla agenter, Shadow-golven och slippage i kod (med OKX-avgifterna).
 - **Kolonins tak:** `COLONY_MAX_DAILY_LOSS_PCT` och
   `COLONY_MAX_TOTAL_EXPOSURE_PCT` får riktiga värden (ägarbeslut), och
   portfolio heat / korrelerad exponering blir grindar, inte observationer.
+  **Status 2026-10-27 (ägarens ja till förslaget):** systemet väljer själv.
+  Riskklasser LOW/NORMAL/HIGH i kod bakom `PAPER_RISK_CLASSES_ENABLED`
+  (migration 117, `docs/architecture.md`, "Risk classes"): klassen ersätter
+  genomets risk per affär och största position, en ny strategi börjar i LOW,
+  30 dagar och 20 stängda affärer med vinst efter avgifter ger ett steg upp,
+  halva klassens drawdown ett steg ned, hela klassens drawdown är döden
+  (RETIRED). Kolonins tak räknas ur klasserna med hårda tak i kod (5 % /
+  60 %); inställningarna får bara skärpa. Portfolio heat och korrelerad
+  exponering är fortfarande observationer.
 - **Champion-seed:** baslinjen är en validerad strategiversion (ägarens val),
   aldrig "högst equity".
   **Status 2026-10-27 (ägarens alternativ A):** Promotion Gate behandlar

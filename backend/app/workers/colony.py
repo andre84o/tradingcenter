@@ -8,6 +8,12 @@ from uuid import UUID
 
 from app.services.backtest_fees import paper_spot_fee_bps
 from app.services.clock import utc_now
+from app.services.risk_classes import (
+    RISK_CLASS_POLICY_VERSION,
+    derived_colony_caps,
+    effective_colony_cap,
+    evaluate_risk_class,
+)
 from app.services.portfolio_heat import build_portfolio_heat
 from app.config import get_settings
 from app.domain.models import ExecutionMode, TradeAction
@@ -449,9 +455,17 @@ async def _colony_risk_snapshot(
     repository: Any,
     settings,
     exchange: str,
+    derived_caps: tuple[Decimal, Decimal] | None = None,
 ) -> dict[str, Any]:
-    max_daily_loss = _d(settings.colony_max_daily_loss_pct)
-    max_exposure = _d(settings.colony_max_total_exposure_pct)
+    # S2 risk classes: caps derived from the agents' classes; a setting may
+    # only tighten them (app.services.risk_classes.effective_colony_cap).
+    derived_loss, derived_exposure = derived_caps or (Decimal("0"), Decimal("0"))
+    max_daily_loss = effective_colony_cap(
+        derived_loss, settings.colony_max_daily_loss_pct
+    )
+    max_exposure = effective_colony_cap(
+        derived_exposure, settings.colony_max_total_exposure_pct
+    )
     if max_daily_loss <= 0 and max_exposure <= 0:
         return {
             "starting_net_equity_usd": Decimal("0"),
@@ -838,6 +852,7 @@ async def _risk_context(
             market_reference_source=str(
                 (market_reference or {}).get("source") or ""
             ),
+            risk_class=agent.get("risk_class"),
             futures_valuation_unavailable=bool(
                 futures_capital.get("futures_valuation_unavailable")
             ),
@@ -1441,6 +1456,110 @@ def _reproduction_gated(settings: Any) -> bool:
 REPRODUCTION_GATED = "reproduction_gated_awaiting_validation"
 
 
+def _risk_classes_enabled(settings: Any) -> bool:
+    return bool(getattr(settings, "paper_risk_classes_enabled", False))
+
+
+async def _process_risk_classes(
+    *,
+    repository: Any,
+    agents: list[dict[str, Any]],
+    exchange: str,
+    settings,
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Give every active agent its class; retire the ones past its drawdown.
+
+    S2 (app.services.risk_classes). Returns the agents that trade this
+    cycle, each with ``risk_class`` attached, and the classes by agent id.
+    An agent whose class drawdown is breached has its positions closed
+    normally and is RETIRED; while a close is pending it does not trade.
+    Agent #1's autonomous genome keeps its own fixed policy.
+    """
+    survivors: list[dict[str, Any]] = []
+    classes: dict[str, str] = {}
+    for agent in agents:
+        genome = agent.get("genome") or {}
+        if str(genome.get("strategy_type") or "") == "autonomous_trader_v1":
+            survivors.append(agent)
+            continue
+        now = utc_now()
+        state = await repository.get_risk_class_state(agent_id=agent["id"])
+        closed_trades = 0
+        if state is not None:
+            closed_trades = await repository.count_closed_trades_since(
+                agent_id=agent["id"], since=state["created_at"]
+            )
+        decision = evaluate_risk_class(
+            current=state,
+            peak_net_equity_usd=(state or {}).get("peak_net_equity_usd"),
+            net_equity_usd=agent.get("net_equity_usd"),
+            strategy_version_id=agent.get("strategy_version_id"),
+            closed_trades_since=closed_trades,
+            now=now,
+        )
+        if decision.action == "death":
+            closed = await _close_all_positions_for_lifecycle(
+                repository=repository,
+                agent=agent,
+                exchange=exchange,
+                settings=settings,
+                forced_exit_reason="risk_class_death_exit",
+            )
+            if closed:
+                await repository.refresh_agent_equity(
+                    agent=agent, exchange=exchange
+                )
+                await repository.retire_agent_for_risk_class(
+                    agent_id=agent["id"],
+                    reason=decision.reason,
+                    evidence=decision.evidence,
+                    policy_version=RISK_CLASS_POLICY_VERSION,
+                    transitioned_at=now,
+                )
+            print(
+                "[colony] risk class death "
+                f"agent={agent.get('lineage')} class={decision.risk_class} "
+                f"drawdown={decision.evidence.get('drawdown_pct')} "
+                f"{'retired' if closed else 'close_pending'}",
+                flush=True,
+            )
+            continue
+        if decision.records_event:
+            if decision.baseline_net_equity_usd <= 0:
+                # No positive equity to start a class from: no entries.
+                print(
+                    "[colony] risk class skipped "
+                    f"agent={agent.get('lineage')} reason=non_positive_equity",
+                    flush=True,
+                )
+                continue
+            await repository.record_risk_class_event(
+                agent_id=agent["id"],
+                risk_class=decision.risk_class,
+                previous_class=decision.previous_class,
+                reason=decision.action,
+                policy_version=RISK_CLASS_POLICY_VERSION,
+                strategy_version_id=agent.get("strategy_version_id"),
+                baseline_net_equity_usd=decision.baseline_net_equity_usd,
+                evidence={"reason": decision.reason, **decision.evidence},
+            )
+            print(
+                "[colony] risk class "
+                f"agent={agent.get('lineage')} {decision.previous_class}"
+                f"->{decision.risk_class} reason={decision.reason}",
+                flush=True,
+            )
+        else:
+            await repository.raise_risk_class_peak(
+                agent_id=agent["id"],
+                class_event_id=state["id"],
+                net_equity_usd=_d(agent.get("net_equity_usd")),
+            )
+        classes[str(agent["id"])] = decision.risk_class
+        survivors.append({**agent, "risk_class": decision.risk_class})
+    return survivors, classes
+
+
 async def _process_lifecycle_v1(
     *,
     repository: Any,
@@ -1648,9 +1767,11 @@ async def run_once() -> None:
         exchange=exchange,
     )
 
+    risk_classes_enabled = _risk_classes_enabled(settings)
     colony_risk_enabled = (
         settings.colony_max_daily_loss_pct > 0
         or settings.colony_max_total_exposure_pct > 0
+        or risk_classes_enabled
     )
     if colony_risk_enabled:
         for agent in agents:
@@ -1659,10 +1780,21 @@ async def run_once() -> None:
                 exchange=exchange,
             )
         agents = await colony.get_active_agents()
+    risk_class_by_agent: dict[str, str] = {}
+    derived_caps: tuple[Decimal, Decimal] | None = None
+    if risk_classes_enabled:
+        agents, risk_class_by_agent = await _process_risk_classes(
+            repository=colony,
+            agents=agents,
+            exchange=exchange,
+            settings=settings,
+        )
+        derived_caps = derived_colony_caps(agents)
     initial_colony_risk = await _colony_risk_snapshot(
         repository=colony,
         settings=settings,
         exchange=exchange,
+        derived_caps=derived_caps,
     )
     if colony_risk_enabled:
         print(
@@ -1837,6 +1969,8 @@ async def run_once() -> None:
             ]
             if refreshed_agents:
                 agent = refreshed_agents[0]
+            if risk_classes_enabled:
+                agent["risk_class"] = risk_class_by_agent.get(str(agent["id"]))
             attach_operator_assignments([agent], operator_assignments)
             operator_authorized = operator_paper_authorized(
                 agent,
@@ -2177,6 +2311,7 @@ async def run_once() -> None:
                         repository=colony,
                         settings=settings,
                         exchange=exchange,
+                        derived_caps=derived_caps,
                     )
                 context, position = await _risk_context(
                     repository=colony,

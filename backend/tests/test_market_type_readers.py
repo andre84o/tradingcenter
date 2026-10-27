@@ -24,6 +24,9 @@ READ = re.compile(
 
 # (file, function) -> why it reads every market on purpose.
 MARKET_NEUTRAL = {
+    ("app/services/postgres_repositories.py", "count_closed_trades_since"):
+        "a risk class review counts the agent's closed trades in every market "
+        "(app.services.risk_classes); the class covers the whole agent",
     ("app/services/decision_provenance_repository.py", "get_decision_provenance"):
         "the provenance of one decision shows every trade and fill it produced",
     ("app/services/futures_paper_repository.py", "find_order"):

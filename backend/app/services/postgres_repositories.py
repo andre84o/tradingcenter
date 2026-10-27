@@ -4811,6 +4811,171 @@ class PostgresColonyRepository(_PostgresBase):
                 f"Probation evidence status update failed: {exc}"
             ) from exc
 
+    # Risk classes (S2, migration 117, app/services/risk_classes.py) -------
+
+    async def get_risk_class_state(
+        self,
+        *,
+        agent_id: UUID | str,
+    ) -> dict[str, Any] | None:
+        """The agent's latest class event with its peak, or None."""
+        return await self._fetchone(
+            """
+            select e.*, p.peak_net_equity_usd
+              from public.agent_risk_class_events e
+              left join public.agent_risk_class_peaks p
+                on p.agent_id = e.agent_id and p.class_event_id = e.id
+             where e.agent_id = %s
+             order by e.id desc
+             limit 1
+            """,
+            (agent_id,),
+        )
+
+    async def count_closed_trades_since(
+        self,
+        *,
+        agent_id: UUID | str,
+        since: datetime,
+    ) -> int:
+        row = await self._fetchone(
+            """
+            select count(*) as closed
+              from public.trades
+             where agent_id = %s
+               and side = 'sell'
+               and created_at >= %s
+            """,
+            (agent_id, since),
+        )
+        return int((row or {}).get("closed") or 0)
+
+    async def record_risk_class_event(
+        self,
+        *,
+        agent_id: UUID | str,
+        risk_class: str,
+        previous_class: str | None,
+        reason: str,
+        policy_version: str,
+        strategy_version_id: UUID | str | None,
+        baseline_net_equity_usd: Decimal,
+        evidence: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Append a class event and start its peak at the baseline."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.agent_risk_class_events (
+                      agent_id, risk_class, previous_class, reason,
+                      policy_version, strategy_version_id,
+                      baseline_net_equity_usd, evidence
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    returning *
+                    """,
+                    (
+                        agent_id, risk_class, previous_class, reason,
+                        policy_version, strategy_version_id,
+                        baseline_net_equity_usd, _json(evidence),
+                    ),
+                )
+                event = dict(await cur.fetchone())
+                await cur.execute(
+                    """
+                    insert into public.agent_risk_class_peaks (
+                      agent_id, class_event_id, peak_net_equity_usd
+                    )
+                    values (%s, %s, %s)
+                    on conflict (agent_id) do update
+                      set class_event_id = excluded.class_event_id,
+                          peak_net_equity_usd = excluded.peak_net_equity_usd,
+                          updated_at = now()
+                    """,
+                    (agent_id, event["id"], baseline_net_equity_usd),
+                )
+                return event
+
+    async def raise_risk_class_peak(
+        self,
+        *,
+        agent_id: UUID | str,
+        class_event_id: int,
+        net_equity_usd: Decimal,
+    ) -> None:
+        if net_equity_usd <= 0:
+            return
+        await self._execute(
+            """
+            insert into public.agent_risk_class_peaks (
+              agent_id, class_event_id, peak_net_equity_usd
+            )
+            values (%s, %s, %s)
+            on conflict (agent_id) do update
+              set peak_net_equity_usd = greatest(
+                    public.agent_risk_class_peaks.peak_net_equity_usd,
+                    excluded.peak_net_equity_usd
+                  ),
+                  updated_at = now()
+            where public.agent_risk_class_peaks.class_event_id
+                  = excluded.class_event_id
+            """,
+            (agent_id, class_event_id, net_equity_usd),
+        )
+
+    async def retire_agent_for_risk_class(
+        self,
+        *,
+        agent_id: UUID | str,
+        reason: str,
+        evidence: dict[str, Any],
+        policy_version: str,
+        transitioned_at: datetime,
+    ) -> None:
+        """Death by class drawdown: RETIRED, terminal, never reseeded."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.lifecycle_decisions (
+                      agent_id, from_state, to_state, transition_applied,
+                      decision, reason, policy_version, metrics_snapshot,
+                      evidence_quality, created_at
+                    )
+                    select a.id, coalesce(a.lifecycle_state, 'ACTIVE'),
+                           'RETIRED', true, 'retire', %s, %s, %s,
+                           'NOT_APPLICABLE', %s
+                      from public.agents a
+                     where a.id = %s and a.status = 'active'
+                    """,
+                    (
+                        reason, policy_version, _json(evidence),
+                        transitioned_at, agent_id,
+                    ),
+                )
+                await cur.execute(
+                    """
+                    update public.agents
+                       set status = 'paused',
+                           lifecycle_state = case
+                             when lifecycle_policy_version
+                                  <> 'legacy-lifecycle-v0'
+                             then 'RETIRED'
+                             else lifecycle_state
+                           end,
+                           retired_at = %s,
+                           lifecycle_updated_at = %s,
+                           updated_at = now()
+                     where id = %s and status = 'active'
+                    """,
+                    (transitioned_at, transitioned_at, agent_id),
+                )
+                if cur.rowcount != 1:
+                    raise ColonyRepositoryError(
+                        "Agent was not active when the risk class retired it"
+                    )
+
     async def apply_lifecycle_transition(
         self,
         *,
