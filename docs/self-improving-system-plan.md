@@ -305,7 +305,7 @@ Steg 2, 3, 4 och 6 är implementerade bakom `FEE_MODEL=okx-fees-v1`
 (`OKX_SHADOW_TAKER_FEE_BPS`) i stället för en ny variabel, och `fee_source`
 sparas i fill-händelsens detaljer (ingen migration). Steg 5:
 equity-snapshots bär ingen modellversion; bytets tidpunkt dokumenteras i
-inventeringen. Flaggan sätts i `.env` efter ägarens ja.
+inventeringen. **På i produktionen sedan 2026-10-27 17:11:54Z** (ägarens ja).
 
 ### 6c. Ägarbeslut 2026-10-27: OKX blir börsen för PAPER och LIVE, Kraken bara candlar
 
