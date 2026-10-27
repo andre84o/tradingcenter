@@ -409,6 +409,56 @@ def quant_volatility_series(
     }
 
 
+# Display warm-ups for the chart series (bars needed before a value is
+# shown). EMA uses ewm(span, adjust=False) like the snapshot, which has a
+# value from the first bar; it is shown from bar N on, as the snapshot's
+# ``ema_200_warmup_complete`` does for the 200.
+CHART_INDICATOR_WARMUPS: dict[str, int] = {
+    "ema_20": 20,
+    "ema_50": 50,
+    "ema_200": 200,
+    "rsi_14": 15,
+    "adx_14": 28,
+    "atr_14": 14,
+}
+
+
+def chart_indicator_series(
+    candles: list[dict[str, Any]],
+) -> dict[str, list[Any]]:
+    """The strategies' indicators for every closed candle, for display.
+
+    Same normalization (``prepare_quant_frame``) and the same indicator code
+    as the Quant snapshot (EMA ``ewm(span, adjust=False)``, ``_rsi_14_series``,
+    ``_adx_14_series``, ``_atr_14_series``), so the dashboard chart shows the
+    values the agents' rules read. A value inside its warm-up
+    (``CHART_INDICATOR_WARMUPS``) is ``None``. Display only: nothing here
+    enters a decision.
+    """
+    frame = prepare_quant_frame(candles)
+    close = frame["close"].astype(float)
+    high = frame["high"].astype(float)
+    low = frame["low"].astype(float)
+    series = {
+        "ema_20": close.ewm(span=20, adjust=False).mean(),
+        "ema_50": close.ewm(span=50, adjust=False).mean(),
+        "ema_200": close.ewm(span=200, adjust=False).mean(),
+        "rsi_14": _rsi_14_series(close),
+        "adx_14": _adx_14_series(high, low, close),
+        "atr_14": _atr_14_series(high, low, close),
+    }
+    result: dict[str, list[Any]] = {
+        "open_time": [value.to_pydatetime() for value in frame["open_time"]],
+    }
+    for key, values in series.items():
+        array = values.to_numpy(dtype=float).copy()
+        array[: CHART_INDICATOR_WARMUPS[key] - 1] = np.nan
+        result[key] = [
+            float(value) if np.isfinite(value) else None for value in array
+        ]
+    return result
+
+
 def _validate_quant_request(
     *,
     interval_minutes: int,

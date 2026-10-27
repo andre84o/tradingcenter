@@ -469,6 +469,60 @@ def build_episode_replay(
     }
 
 
+CHART_INDICATORS_VERSION = "chart-indicators-v1"
+
+
+def candles_from(
+    candles: list[dict[str, Any]],
+    start: datetime,
+) -> list[dict[str, Any]]:
+    """The candles opening at or after ``start`` (drops indicator warm-up)."""
+    return [
+        candle for candle in candles
+        if (opened := _time(candle.get("open_time"))) is not None and opened >= start
+    ]
+
+
+def chart_indicators(
+    candles: list[dict[str, Any]],
+    *,
+    visible_from: datetime,
+) -> dict[str, Any]:
+    """The strategies' indicators per candle from ``visible_from`` on.
+
+    ``candles`` include the warm-up before ``visible_from``; the values come
+    from Quant's own code (``quant.chart_indicator_series``). Display only.
+    """
+    if not candles:
+        return {"version": CHART_INDICATORS_VERSION, "series": {}}
+    from app.services.quant import QuantComputationError, chart_indicator_series
+
+    try:
+        series = chart_indicator_series(
+            [
+                # vwap is required by the frame but read by none of these.
+                {**candle, "vwap": candle.get("vwap") or candle.get("close")}
+                for candle in candles
+            ]
+        )
+    except QuantComputationError:
+        return {"version": CHART_INDICATORS_VERSION, "series": {}}
+    times = series.pop("open_time")
+    visible = [index for index, time in enumerate(times) if time >= visible_from]
+    return {
+        "version": CHART_INDICATORS_VERSION,
+        "source": "app.services.quant.chart_indicator_series",
+        "series": {
+            key: [
+                {"time": times[index].isoformat(), "value": round(values[index], 6)}
+                for index in visible
+                if values[index] is not None
+            ]
+            for key, values in series.items()
+        },
+    }
+
+
 def build_live_replay(
     *,
     symbol: str,
@@ -477,8 +531,10 @@ def build_live_replay(
     decisions: list[dict[str, Any]],
     positions: list[dict[str, Any]],
     executions: list[dict[str, Any]] | None = None,
+    indicators: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
+        **({"indicators": indicators} if indicators is not None else {}),
         "version": REPLAY_CHART_VERSION,
         "mode": "live",
         "symbol": symbol,
