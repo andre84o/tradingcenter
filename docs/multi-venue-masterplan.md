@@ -48,6 +48,10 @@ planen följer dem (avsnitt 23).
    ska fortsätta fungera" (avsnitt 1), "Ersätta Kraken med OKX" (avsnitt 14)
    och den parallella OKX Spot-kedjan (avsnitt 18). Avsnitt 2
    (venue-integritet) gäller oförändrat, LIVE förblir avstängt.
+3. Kontovalutan är USDC i hela systemet; ingen FX i order eller bokföring
+   (stänger avsnitt 17:s öppna fråga).
+4. OKX-candlar arkiveras löpande till P7-tabellerna för att bygga egen
+   OKX-historik.
 
 Texten nedan beskriver planen före dessa beslut tills en dokument-PR, godkänd
 av ägaren, arbetar in dem. Belägg och konsekvenser:

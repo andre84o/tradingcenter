@@ -77,8 +77,17 @@ dokument-PR efter ägarens ok. Konsekvenser och ordning:
    (avsnitt 1), "Ersätta Kraken med OKX" i avsnitt 14 och den parallella
    OKX Spot-kedjan i avsnitt 18. Venue-integriteten (avsnitt 2) gäller
    oförändrat. LIVE förblir avstängt och oimplementerat. Öppet att besluta:
-   kontovaluta (USDC rekommenderas) och om den gamla globala omställningens
-   adapter återanvänds (ja, adaptern; nej, USD-värderingen via Kraken-FX).
+   om den gamla globala omställningens adapter återanvänds (ja, adaptern;
+   nej, USD-värderingen via Kraken-FX).
+3. **Kontovalutan är USDC i hela systemet.** USD finns bara som historik
+   före bytet och som visning; ingen FX i order eller bokföring. Stänger
+   avsnitt 17:s öppna FX-fråga.
+4. **Första Shadow-kandidatens klocka räknar Kraken-dagarna**, märkta per
+   venue; ingen omstart vid bytet till OKX.
+5. **OKX-candlar arkiveras löpande från nu** (OKX erbjuder ~3 månader
+   bakåt): stängda candlar append-only till `venue_historical_candles` och
+   funding till `venue_funding_history`, samma kontrakt som P7-importen.
+   `docs/self-improving-system-plan.md`, S0b.
 
 ## 1. Nuläge
 
