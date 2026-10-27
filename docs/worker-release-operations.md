@@ -151,7 +151,8 @@ workers stayed on `aed331d4`).
 The equity snapshots (`tradingcenter-equity-snapshot`, oneshot, started at
 :05 every hour by its timer; S1-lite) are installed the same way with
 `sudo bash /opt/tradingcenter/releases/<sha>/deploy/setup-equity-snapshot.sh <sha>`,
-after migration 116. Not yet installed on the VPS.
+after migration 116. Installed 2026-10-27 on `f2e0e2cd` (timer enabled; API
+and workers stayed on `aed331d4`).
 The Strategy Lab discovery timer (`tradingcenter-strategy-lab-discovery`,
 00/06/12/18; the test timer runs at 03/09/15/21) is installed and pinned by
 the same setup script, so rerunning it with the new SHA moves all three
