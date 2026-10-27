@@ -1221,6 +1221,51 @@ medan den finns går förlorad. Arkivet håller P7-tabellerna växande.
 
 Tester: `backend/tests/test_okx_candle_archive.py`.
 
+#### Equity-snapshots med hash-kedja (S1-lite, migration 116)
+
+Status: **IMPLEMENTED, inte mergad, inte driftsatt** (2026-10-27).
+`docs/self-improving-system-plan.md`, "S1. Oföränderlig mätning".
+
+- **Vad:** tabellen `equity_snapshots` (migration 116). En rad per agent
+  (alla statusar, även pausade och pensionerade, så kurvan kan inte läsas
+  ur överlevarna) och per baslinjepris (`BTC/USD`, `ETH/USD` på
+  `MARKET_DATA_PROVIDER`) per hel UTC-timme. Agentraden kopierar det
+  systemet självt lagrat (`agents`: equity, peak, status, roll,
+  strategiversion, genomfingeravtryck; `paper_accounts`: kassa, margin,
+  avgifter, AI-kostnad separat; antal öppna positioner; när agentraden
+  senast uppdaterades). Inget prissätts om eller uppskattas.
+- **Hash-kedja i databasen:** en BEFORE INSERT-trigger tar föregående rad
+  för samma subjekt, vägrar en tidpunkt som inte är senare och sätter
+  `row_hash = sha256(prev_hash | kanonisk rad)`
+  (`equity_snapshot_canonical`). Skrivaren kan inte välja hash. UPDATE,
+  DELETE och TRUNCATE vägras av triggers. Att skriva om historiken kräver
+  att någon stänger av triggern och räknar om alla senare hashar; den
+  senaste hashen per kedja skrivs därför i `inventory`-loggen på GitHub
+  (sektionen `equity_snapshots`, rader `EQUITY_CHAIN`), så en omskrivning
+  syns utanför databasen.
+- **Skrivare:** `backend/scripts/snapshot_equity.py` (`app/services/equity_snapshots.py`,
+  repository `PostgresEquitySnapshotRepository`): torrkörning som standard,
+  `--apply` skriver (en omkörning samma timme skriver inget), `--verify`
+  räknar om varje kedja (exit 4 vid bruten länk). Ett baslinjepris som
+  saknas eller är äldre än 15 minuter vägras (exit 3), agentraderna
+  skrivs ändå.
+- **Drift:** `tradingcenter-equity-snapshot.timer` (`:05` varje timme),
+  installeras och fästs vid en release med `sudo bash
+  /opt/tradingcenter/releases/<sha>/deploy/setup-equity-snapshot.sh <sha>`
+  efter att migration 116 körts (`--apply-explicit 116_equity_snapshots.sql
+  --acknowledge-legacy-ledger`). Bootstrap installerar och
+  driftkontrollerar enheterna men aktiverar dem aldrig.
+- **Inte med i S1-lite (kvar i S1):** skrivskydd på `trades`,
+  `agent_ledger`, `agent_decisions` och positionshistorik; en rad per fill;
+  den kodade definitionen av förbättring (`improvement_score_v1`) och
+  dashboardkurvan.
+- Mätning bara: ingen PAPER-, Risk Guard-, genom-, Champion-, behörighets-
+  eller LIVE-ändring.
+
+Tester: `backend/tests/test_equity_snapshots.py` (bland annat mot
+PostgreSQL: kedjan, omkörning samma timme, vägrad UPDATE/DELETE och att en
+rad som skrivits om med avstängd trigger syns som bruten länk).
+
 ### Börs och marknadstyp på strategier (P8a)
 
 P8 delas i tre PR:er efter ägarens beslut 2026-10-24: P8a (identitet och

@@ -778,6 +778,120 @@ class PostgresVenueHistoryRepository(_PostgresBase):
         return [dict(row) for row in rows]
 
 
+class PostgresEquitySnapshotRepository(_PostgresBase):
+    """Append-only equity snapshots (S1-lite, migration 116).
+
+    Reads every agent with its PAPER account as the system stored it and
+    inserts one row per subject and ``captured_at``; the database computes
+    the hash chain and refuses UPDATE, DELETE and TRUNCATE. A subject that
+    already has a row at or after ``captured_at`` is skipped, so a rerun in
+    the same hour writes nothing.
+    """
+
+    _COLUMNS = (
+        "snapshot_run_id", "snapshot_version", "captured_at", "subject_kind",
+        "subject_key", "agent_id", "agent_number", "lineage", "agent_status",
+        "execution_role", "strategy_version_id", "strategy_type",
+        "genome_fingerprint", "birth_capital_usd", "gross_equity_usd",
+        "net_equity_usd", "peak_net_equity_usd", "cash_balance_usd",
+        "reserved_margin_usd", "insolvency_deficit_usd", "realized_pnl_usd",
+        "cumulative_exchange_fee_usd", "cumulative_slippage_cost_usd",
+        "cumulative_funding_fee_usd", "cumulative_ai_cost_usd",
+        "open_positions", "equity_source_updated_at", "venue", "symbol",
+        "price_bid", "price_ask", "price_last", "price_observed_at",
+        "price_source", "currency",
+    )
+
+    async def snapshot_agents(self) -> list[dict[str, Any]]:
+        """Every agent, every status (no survivorship), with its account."""
+        rows = await self._fetchall(
+            """
+            select a.id, a.agent_number, a.lineage, a.status::text as status,
+                   a.execution_role, a.strategy_version_id, a.genome,
+                   a.birth_capital_usd, a.gross_equity_usd, a.net_equity_usd,
+                   a.peak_net_equity_usd, a.updated_at,
+                   p.cash_balance_usd, p.reserved_margin_usd,
+                   p.insolvency_deficit_usd, p.realized_pnl_usd,
+                   p.cumulative_exchange_fee_usd,
+                   p.cumulative_slippage_cost_usd,
+                   p.cumulative_funding_fee_usd, p.cumulative_ai_cost_usd,
+                   (select count(*)
+                      from public.paper_positions pp
+                     where pp.agent_id = a.id and pp.quantity > 0
+                   )::integer as open_positions
+              from public.agents a
+              left join public.paper_accounts p on p.agent_id = a.id
+             order by a.agent_number nulls last, a.id
+            """
+        )
+        return [dict(row) for row in rows]
+
+    async def insert_snapshots(self, rows: list[dict[str, Any]]) -> int:
+        """Insert rows whose subject has nothing at or after captured_at."""
+        if not rows:
+            return 0
+        columns = ", ".join(self._COLUMNS)
+        placeholders = ", ".join(["%s"] * len(self._COLUMNS))
+        insert = (
+            f"insert into public.equity_snapshots ({columns}) "
+            f"values ({placeholders})"
+        )
+        exists = (
+            "select 1 from public.equity_snapshots "
+            "where subject_kind = %s and subject_key = %s and captured_at >= %s "
+            "limit 1"
+        )
+        inserted = 0
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    for row in rows:
+                        await cur.execute(
+                            exists,
+                            (row["subject_kind"], row["subject_key"], row["captured_at"]),
+                        )
+                        if await cur.fetchone() is not None:
+                            continue
+                        await cur.execute(
+                            insert, tuple(row.get(name) for name in self._COLUMNS),
+                        )
+                        inserted += max(cur.rowcount, 0)
+        except Exception as exc:
+            raise RuntimeError(f"Postgres equity_snapshots insert failed: {exc}") from exc
+        return inserted
+
+    async def chain_status(self) -> list[dict[str, Any]]:
+        """Per subject: rows, newest capture and hash, and broken links
+        (a stored hash or prev_hash that the canonical recomputation does
+        not reproduce)."""
+        rows = await self._fetchall(
+            """
+            with c as (
+              select e.subject_kind, e.subject_key, e.id, e.captured_at,
+                     e.row_hash, e.prev_hash,
+                     lag(e.row_hash) over w as expected_prev,
+                     encode(sha256(convert_to(
+                       coalesce(e.prev_hash, '') || '|'
+                       || public.equity_snapshot_canonical(e), 'UTF8')), 'hex')
+                       as expected_hash
+                from public.equity_snapshots e
+              window w as (partition by e.subject_kind, e.subject_key order by e.id)
+            )
+            select subject_kind, subject_key, count(*)::bigint as rows,
+                   max(captured_at) as last_captured_at,
+                   (array_agg(row_hash order by id desc))[1] as last_hash,
+                   count(*) filter (
+                     where row_hash <> expected_hash
+                        or prev_hash is distinct from expected_prev
+                   )::bigint as broken
+              from c
+             group by subject_kind, subject_key
+             order by subject_kind, subject_key
+            """
+        )
+        return [dict(row) for row in rows]
+
+
 class PostgresQuantRepository(_PostgresBase):
     async def get_candles(
         self,

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the TradingCenter equity snapshot every hour
+
+[Timer]
+# Five minutes past each hour; the row is stamped with the whole UTC hour,
+# so a late or repeated run in the same hour writes nothing new.
+OnCalendar=*-*-* *:05:00
+Persistent=true
+Unit=tradingcenter-equity-snapshot.service
+
+[Install]
+WantedBy=timers.target

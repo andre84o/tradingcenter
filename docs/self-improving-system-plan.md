@@ -165,6 +165,15 @@ veckor.
 
 ### S1. Oföränderlig mätning (fundamentet) (M)
 
+**Status 2026-10-27: S1-lite implementerad (migration 116, timvisa
+hash-kedjade equity-snapshots för alla agenter och två baslinjepriser),
+inte driftsatt än.** Detaljer: `docs/multi-venue-inventory.md`,
+"Equity-snapshots med hash-kedja". Kvar av S1: skrivskydd på handelstabellerna,
+en rad per fill, `improvement_score_v1` och dashboardkurvan. Avvikelse från
+texten nedan: timvis i stället för daglig rad (bättre drawdown-upplösning),
+och benchmarkkurvorna räknas ur de lagrade priserna i stället för egna rader
+per benchmarkstrategi.
+
 - Ny tabell `agent_equity_snapshots` (append-only, trigger mot UPDATE/DELETE,
   som futures-ledgern i migration 108): en rad per agent och dag (UTC 00:00)
   och en rad per fill, med cash, positionsvärde, reserverad margin, avgifter,

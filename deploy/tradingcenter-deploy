@@ -366,6 +366,7 @@ if db_ok:
         "paper_strategy_activation_events": "to_regclass('public.paper_strategy_activation_events') is not null",
         "venue_historical_candles": "to_regclass('public.venue_historical_candles') is not null",
         "venue_funding_history": "to_regclass('public.venue_funding_history') is not null",
+        "equity_snapshots": "to_regclass('public.equity_snapshots') is not null",
     }
     names = list(checks)
     row, error = one("select " + ", ".join(f"({checks[n]})::text" for n in names))
@@ -601,6 +602,29 @@ if db_ok and facts:
         else:
             for symbol, count, first, last in rows:
                 print(f"OKX_FUNDING symbol={clean(symbol)} rows={count} first={first} last={last}")
+
+    # Equity snapshots (S1-lite, migration 116): per chain the rows, newest
+    # capture, newest hash and broken links. Printing the newest hash into
+    # the GitHub log anchors the chain outside the database.
+    section("equity_snapshots")
+    if not facts.get("equity_snapshots"):
+        print("equity_snapshots=TABLE_ABSENT")
+    else:
+        rows, error = psql(
+            "with c as (select e.subject_kind, e.subject_key, e.id, e.captured_at, e.row_hash, e.prev_hash, "
+            "lag(e.row_hash) over (partition by e.subject_kind, e.subject_key order by e.id) as expected_prev, "
+            "encode(sha256(convert_to(coalesce(e.prev_hash, '') || '|' || public.equity_snapshot_canonical(e), 'UTF8')), 'hex') as expected_hash "
+            "from public.equity_snapshots e) "
+            "select subject_kind, subject_key, count(*), " + ts.format("max(captured_at)") + ", "
+            "(array_agg(row_hash order by id desc))[1], "
+            "count(*) filter (where row_hash <> expected_hash or prev_hash is distinct from expected_prev) "
+            "from c group by 1, 2 order by 1, 2 limit 100")
+        if error:
+            print(f"BLOCKED: equity_snapshots unreadable ({error})")
+        else:
+            print(f"equity_snapshots.chains={len(rows)} equity_snapshots.broken={sum(int(r[5]) for r in rows)}")
+            for kind, key, count, last, last_hash, broken in rows:
+                print(f"EQUITY_CHAIN kind={clean(kind)} key={clean(key)} rows={count} last={last} last_hash={clean(last_hash)} broken={broken}")
 
 # ------------------------------------------------------------- OKX public FX facts
 section("okx_fx")

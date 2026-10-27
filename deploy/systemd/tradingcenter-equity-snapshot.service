@@ -1,0 +1,20 @@
+[Unit]
+Description=TradingCenter equity snapshots (append-only, hash-chained measurement)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+Environment=PYTHONPATH=/opt/tradingcenter/app/backend
+# S1-lite (docs/self-improving-system-plan.md): one row per agent (every
+# status) and per benchmark price into equity_snapshots (migration 116);
+# the database computes the hash chain and refuses UPDATE/DELETE/TRUNCATE.
+# Measurement only: no PAPER, Risk Guard, genome, Champion or LIVE change.
+# Exit 3 = a benchmark price was refused (agent rows still written).
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python scripts/snapshot_equity.py --apply
+TimeoutStartSec=10min
+Nice=10
