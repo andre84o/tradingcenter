@@ -2257,8 +2257,12 @@ class PostgresColonyRepository(_PostgresBase):
                     (
                       current_activation.champion_history_id
                       = latest_champion.id
-                    ) as paper_activation_is_current_champion
+                    ) as paper_activation_is_current_champion,
+                    sv.config_snapshot
+                      as strategy_version_config_snapshot
                   from public.agents a
+                  left join public.strategy_versions sv
+                    on sv.id = a.strategy_version_id
                   left join lateral (
                     select current_activation.*
                     from public.paper_strategy_activation_agents aa

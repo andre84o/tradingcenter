@@ -222,6 +222,13 @@ för alla agenter, Shadow-golven och slippage i kod (med OKX-avgifterna).
   `strategy_version_id`; colonyn vägrar handla en agent vars genome inte
   matchar versionen. Legacy-runtime-defaults (`legacy_genome.py`) fryses in i
   versionen så att "sparat genome = effektivt beteende".
+  **Status 2026-10-27:** kontrollen finns bakom
+  `PAPER_STRATEGY_VERSION_REQUIRED` (av som standard; `docs/architecture.md`,
+  "Strategy version binding"): ett köp hålls om agentens genome inte är exakt
+  dess version; utgångar hålls aldrig. I produktionen har de tre aktiva
+  agenterna redan en version som stämmer, och de två legacy-agenterna utan
+  version är pausade, så någon backfill behövs inte nu. En legacy-agent som
+  ska handla igen får sin version via operatörstilldelningen.
 - **Avgiftsmodell = OKX (ägarbeslut 2026-10-27, avsnitt 6b):** `PAPER_FEE_BPS`
   och Kraken-grenen i `backtest_fees.py` tas bort som kostnadskälla; PAPER,
   research och Shadow hämtar avgiften från OKX:s verifierade kontovärden
