@@ -2,7 +2,8 @@
 
 docs/architecture.md, "Risk classes"; app/services/risk_classes.py;
 migration 117. The class, never the genome, sets the risk per trade and the
-largest position; a class drawdown breach is death (RETIRED).
+largest position; a class drawdown breach pauses the agent and marks the
+strategy version failed in PAPER (v2, migration 118).
 """
 import asyncio
 import os
@@ -47,11 +48,12 @@ def decide(current, net, closed=0, peak=None, version=VERSION):
 
 def test_class_limits_are_the_approved_values():
     assert (rc.LOW.risk_per_trade_pct, rc.LOW.max_position_pct, rc.LOW.max_drawdown_pct) == (
-        Decimal("0.005"), Decimal("0.25"), Decimal("0.10"))
+        Decimal("0.005"), Decimal("0.25"), Decimal("0.15"))
     assert (rc.NORMAL.risk_per_trade_pct, rc.NORMAL.max_position_pct, rc.NORMAL.max_drawdown_pct) == (
-        Decimal("0.01"), Decimal("0.50"), Decimal("0.20"))
+        Decimal("0.01"), Decimal("0.50"), Decimal("0.25"))
     assert (rc.HIGH.risk_per_trade_pct, rc.HIGH.max_position_pct, rc.HIGH.max_drawdown_pct) == (
-        Decimal("0.02"), Decimal("0.75"), Decimal("0.30"))
+        Decimal("0.02"), Decimal("0.75"), Decimal("0.35"))
+    assert rc.RISK_CLASS_POLICY_VERSION == "risk-class-policy-v2"
     with pytest.raises(TypeError):
         rc.RISK_CLASSES["LOW"] = rc.HIGH
 
@@ -65,18 +67,19 @@ def test_a_new_agent_and_a_changed_strategy_start_in_low():
         "strategy_changed", "LOW", "HIGH")
 
 
-def test_death_at_the_class_drawdown_from_the_peak_since_the_class_started():
-    assert decide(state("LOW", peak="1200"), "1081").action == "keep"  # 9.9 %
-    died = decide(state("LOW", peak="1200"), "1080")  # 10 % from 1200
-    assert (died.action, died.reason) == ("death", "class_max_drawdown_breached")
-    assert decide(state("HIGH", baseline="1000"), "700").action == "death"
+def test_failure_at_the_class_drawdown_from_the_peak_since_the_class_started():
+    assert decide(state("LOW", peak="1200"), "1021").action == "keep"  # 14.9 %
+    failed = decide(state("LOW", peak="1200"), "1020")  # 15 % from 1200
+    assert (failed.action, failed.reason) == ("failed", "class_max_drawdown_breached")
+    assert not failed.records_event
+    assert decide(state("HIGH", baseline="1000"), "650").action == "failed"
 
 
-def test_half_the_limit_moves_one_class_down_and_low_only_dies():
-    demoted = decide(state("NORMAL"), "900")  # 10 % = half of 20 %
+def test_half_the_limit_moves_one_class_down_and_low_only_fails():
+    demoted = decide(state("NORMAL"), "875")  # 12.5 % = half of 25 %
     assert (demoted.action, demoted.risk_class, demoted.baseline_net_equity_usd) == (
-        "demoted", "LOW", Decimal("900"))
-    assert decide(state("LOW"), "950").action == "keep"
+        "demoted", "LOW", Decimal("875"))
+    assert decide(state("LOW"), "930").action == "keep"
 
 
 def test_review_after_30_days_and_20_closed_trades():
@@ -97,10 +100,10 @@ def test_colony_caps_follow_the_classes_and_settings_only_tighten():
         {"risk_class": None, "net_equity_usd": "5000"},
     ]
     loss, exposure = rc.derived_colony_caps(agents)
-    assert loss == Decimal("0.05")  # mean 5 %, at the ceiling
+    assert loss == Decimal("0.05")  # mean 6.25 %, capped at the ceiling
     assert exposure == Decimal("0.50")
     assert rc.derived_colony_caps([{"risk_class": "LOW", "net_equity_usd": "1"}]) == (
-        Decimal("0.025"), Decimal("0.25"))
+        Decimal("0.0375"), Decimal("0.25"))
     assert rc.derived_colony_caps([]) == (Decimal("0"), Decimal("0"))
     assert rc.effective_colony_cap(Decimal("0.025"), "0") == Decimal("0.025")
     assert rc.effective_colony_cap(Decimal("0.025"), "0.01") == Decimal("0.01")
@@ -147,7 +150,7 @@ def test_the_class_replaces_the_genome_risk():
 def test_exits_are_never_sized_by_the_class():
     held = RiskContext(**{**context("LOW").__dict__, "position_quantity": Decimal("1")})
     result = evaluate_risk(action=TradeAction.CLOSE, confidence=Decimal("1"), context=held,
-                           forced_exit_reason="risk_class_death_exit")
+                           forced_exit_reason="risk_class_failure_exit")
     assert result.approved is True and result.approved_action == TradeAction.CLOSE
 
 
@@ -158,7 +161,8 @@ class FakeRepository:
         self.states = states or {}
         self.events = []
         self.peaks = []
-        self.retired = []
+        self.paused = []
+        self.verdicts = []
         self.open_positions = []
 
     async def get_risk_class_state(self, *, agent_id):
@@ -180,8 +184,12 @@ class FakeRepository:
     async def refresh_agent_equity(self, *, agent, exchange):
         return None
 
-    async def retire_agent_for_risk_class(self, **values):
-        self.retired.append(values)
+    async def pause_agent_for_risk_class(self, **values):
+        self.paused.append(values)
+
+    async def record_strategy_paper_verdict(self, **values):
+        self.verdicts.append(values)
+        return {"id": len(self.verdicts), **values}
 
 
 def run(repository, agents):
@@ -207,15 +215,17 @@ def test_colony_classes_new_agents_and_keeps_existing_ones():
                                  "net_equity_usd": Decimal("1050")}]
 
 
-def test_colony_retires_an_agent_past_its_class_drawdown():
+def test_colony_pauses_an_agent_past_its_class_drawdown_and_fails_its_strategy():
     agent_id = str(uuid4())
     repository = FakeRepository({agent_id: state("LOW", peak="1000")})
     survivors, classes = run(repository, [
-        {"id": agent_id, "lineage": "x", "net_equity_usd": "899", "strategy_version_id": VERSION},
+        {"id": agent_id, "lineage": "x", "net_equity_usd": "849", "strategy_version_id": VERSION},
     ])
     assert survivors == [] and classes == {}
-    assert repository.retired[0]["reason"] == "class_max_drawdown_breached"
-    assert repository.retired[0]["policy_version"] == rc.RISK_CLASS_POLICY_VERSION
+    assert repository.paused[0]["reason"] == "class_max_drawdown_breached"
+    assert repository.paused[0]["policy_version"] == rc.RISK_CLASS_POLICY_VERSION
+    assert repository.verdicts[0]["strategy_version_id"] == VERSION
+    assert repository.verdicts[0]["verdict"] == "failed_in_paper"
 
 
 def test_flag_defaults_off():
@@ -278,23 +288,62 @@ def test_postgres_events_are_append_only_and_peaks_only_rise():
                     with pytest.raises(psycopg.errors.RaiseException):
                         await cur.execute(statement, (agent_id,))
                     await conn.rollback()
-        await repository.retire_agent_for_risk_class(
-            agent_id=agent_id, reason="class_max_drawdown_breached", evidence={"drawdown_pct": "0.1"},
+        async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """insert into public.strategy_versions (lineage, version, strategy_type, config_snapshot)
+                       values (%s, 'v1', 'research_rule_spec_v1', %s) returning id""",
+                    (f"risk-class-test-{uuid4().hex[:8]}", Jsonb({"strategy_type": "research_rule_spec_v1"})),
+                )
+                (version_id,) = await cur.fetchone()
+            await conn.commit()
+        verdict = await repository.record_strategy_paper_verdict(
+            strategy_version_id=version_id, agent_id=agent_id, verdict="failed_in_paper",
+            policy_version=rc.RISK_CLASS_POLICY_VERSION, evidence={"drawdown_pct": "0.15"})
+        await repository.pause_agent_for_risk_class(
+            agent_id=agent_id, reason="class_max_drawdown_breached", evidence={"drawdown_pct": "0.15"},
             policy_version=rc.RISK_CLASS_POLICY_VERSION, transitioned_at=NOW)
-        retired = await repository._fetchone(
-            "select status, retired_at from public.agents where id = %s", (agent_id,))
+        paused = await repository._fetchone(
+            "select status, retired_at, lifecycle_state from public.agents where id = %s", (agent_id,))
         decision = await repository._fetchone(
-            "select to_state, policy_version from public.lifecycle_decisions where agent_id = %s",
-            (agent_id,))
+            "select to_state, transition_applied, decision, policy_version"
+            " from public.lifecycle_decisions where agent_id = %s", (agent_id,))
         with pytest.raises(Exception):
-            await repository.retire_agent_for_risk_class(
+            await repository.pause_agent_for_risk_class(
                 agent_id=agent_id, reason="again", evidence={},
                 policy_version=rc.RISK_CLASS_POLICY_VERSION, transitioned_at=NOW)
-        return current, closed, retired, decision
+        async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+            async with conn.cursor() as cur:
+                for statement in (
+                    "update public.strategy_paper_verdicts set verdict = 'failed_in_paper' where id = %s",
+                    "delete from public.strategy_paper_verdicts where id = %s",
+                ):
+                    with pytest.raises(psycopg.errors.RaiseException):
+                        await cur.execute(statement, (verdict["id"],))
+                    await conn.rollback()
+        return current, closed, paused, decision, verdict
 
-    current, closed, retired, decision = asyncio.run(scenario())
+    current, closed, paused, decision, verdict = asyncio.run(scenario())
     assert current["risk_class"] == "LOW"
     assert current["peak_net_equity_usd"] == Decimal("1100")
     assert closed == 0
-    assert retired["status"] == "paused" and retired["retired_at"] is not None
-    assert decision == {"to_state": "RETIRED", "policy_version": rc.RISK_CLASS_POLICY_VERSION}
+    assert paused["status"] == "paused" and paused["retired_at"] is None
+    assert paused["lifecycle_state"] is None  # legacy lifecycle agent: untouched
+    assert decision == {"to_state": None, "transition_applied": False, "decision": "pause",
+                        "policy_version": rc.RISK_CLASS_POLICY_VERSION}
+    assert verdict["verdict"] == "failed_in_paper" and verdict["candidate_id"] is None
+
+
+def test_a_failed_strategy_is_never_assignable_again():
+    from app.services.operator_strategy import assignment_refusals
+
+    base = dict(
+        agent={"id": str(uuid4()), "status": "active", "execution_mode": "paper",
+               "execution_role": "evolution", "agent_number": 7},
+        candidate={"status": "validated", "strategy_type": "research_rule_spec_v1"},
+        genome={"strategy_type": "research_rule_spec_v1", "rule_spec": {"direction": "long"}},
+        open_positions=0, agent1_id=None, market_type="SPOT",
+    )
+    clean = assignment_refusals(**base)
+    assert "strategy_failed_in_paper" not in clean
+    assert "strategy_failed_in_paper" in assignment_refusals(**base, paper_verdict="failed_in_paper")

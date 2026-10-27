@@ -3,16 +3,20 @@
 docs/self-improving-system-plan.md, "S2. Stäng sidodörrarna", and
 docs/architecture.md, "Risk classes". Every PAPER trading agent trades in one
 of three fixed classes. The class, never the genome, sets the risk per trade
-and the largest position, and its drawdown limit decides when the agent dies.
-No agent, evolution, advisor or AI can choose or change a class: the rules
-below are code, and every class change is an append-only event
+and the largest position, and its drawdown limit decides when the strategy
+has failed. No agent, evolution, advisor or AI can choose or change a class:
+the rules below are code, and every class change is an append-only event
 (``agent_risk_class_events``, migration 117).
 
 * A new agent, or an agent whose strategy version changed, starts in LOW
   with its current net equity as the baseline.
 * Drawdown since the class started (from the highest net equity since then)
-  at or above the class limit is death: positions are closed normally and
-  the agent is RETIRED (terminal; ``status = 'paused'``, never reseeded).
+  at or above the class limit means the strategy failed in PAPER (v2, owner
+  decision 2026-10-27): positions are closed normally, the agent is paused
+  (``status = 'paused'``, it keeps its lifecycle state and can be given a
+  new validated strategy later) and the strategy version it traded gets an
+  append-only ``failed_in_paper`` verdict (migration 118) that forbids
+  every later assignment of it. The agent itself is not the thing judged.
 * Half that drawdown moves the agent one class down (LOW cannot go lower).
 * After at least ``REVIEW_MIN_DAYS`` days and ``REVIEW_MIN_CLOSED_TRADES``
   closed trades in the class, net equity above the baseline (after fees)
@@ -29,7 +33,7 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
-RISK_CLASS_POLICY_VERSION = "risk-class-policy-v1"
+RISK_CLASS_POLICY_VERSION = "risk-class-policy-v2"
 
 
 @dataclass(frozen=True)
@@ -40,9 +44,12 @@ class RiskClass:
     max_drawdown_pct: Decimal
 
 
-LOW = RiskClass("LOW", Decimal("0.005"), Decimal("0.25"), Decimal("0.10"))
-NORMAL = RiskClass("NORMAL", Decimal("0.01"), Decimal("0.50"), Decimal("0.20"))
-HIGH = RiskClass("HIGH", Decimal("0.02"), Decimal("0.75"), Decimal("0.30"))
+# v2 limits: validation allows 20 % drawdown at 1 % risk per trade, so a
+# LOW agent (half that risk) is expected to see about 10 %; the failure line
+# sits above the validated swing, not on it.
+LOW = RiskClass("LOW", Decimal("0.005"), Decimal("0.25"), Decimal("0.15"))
+NORMAL = RiskClass("NORMAL", Decimal("0.01"), Decimal("0.50"), Decimal("0.25"))
+HIGH = RiskClass("HIGH", Decimal("0.02"), Decimal("0.75"), Decimal("0.35"))
 ORDER = ("LOW", "NORMAL", "HIGH")
 RISK_CLASSES: Mapping[str, RiskClass] = MappingProxyType(
     {item.name: item for item in (LOW, NORMAL, HIGH)}
@@ -65,7 +72,7 @@ def risk_class(name: Any) -> RiskClass | None:
 
 @dataclass(frozen=True)
 class RiskClassDecision:
-    action: str  # keep | initial | strategy_changed | promoted | demoted | death
+    action: str  # keep | initial | strategy_changed | promoted | demoted | failed
     risk_class: str
     previous_class: str | None
     reason: str
@@ -74,7 +81,7 @@ class RiskClassDecision:
 
     @property
     def records_event(self) -> bool:
-        return self.action not in {"keep", "death"}
+        return self.action not in {"keep", "failed"}
 
 
 def _d(value: Any) -> Decimal:
@@ -146,7 +153,7 @@ def evaluate_risk_class(
     }
     if drawdown >= limits.max_drawdown_pct:
         return RiskClassDecision(
-            "death", name, name, "class_max_drawdown_breached", baseline, evidence
+            "failed", name, name, "class_max_drawdown_breached", baseline, evidence
         )
     if name != "LOW" and drawdown >= limits.max_drawdown_pct * DEMOTION_DRAWDOWN_FRACTION:
         return RiskClassDecision(

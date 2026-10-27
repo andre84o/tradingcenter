@@ -2726,15 +2726,21 @@ on since 2026-10-27 16:33Z (owner's decision); no BUY held so far.
 ## Risk classes (S2, `PAPER_RISK_CLASSES_ENABLED`, migration 117)
 
 Owner decision 2026-10-27: the system, not a person and not the genome,
-chooses how much risk an agent may take, and an agent that does badly dies.
-`backend/app/services/risk_classes.py` (`risk-class-policy-v1`) holds the
-rules as code; no agent, evolution, advisor or AI can change them.
+chooses how much risk an agent may take, and a strategy that does badly is
+out. `backend/app/services/risk_classes.py` (`risk-class-policy-v2`) holds
+the rules as code; no agent, evolution, advisor or AI can change them.
 
-| Class | Risk per trade | Largest position | Drawdown = death | Half of it = one class down |
+| Class | Risk per trade | Largest position | Drawdown = strategy failed | Half of it = one class down |
 | --- | --- | --- | --- | --- |
-| LOW | 0.5 % | 25 % | 10 % | (LOW only dies) |
-| NORMAL | 1 % | 50 % | 20 % | 10 % |
-| HIGH | 2 % | 75 % | 30 % | 15 % |
+| LOW | 0.5 % | 25 % | 15 % | (LOW only fails) |
+| NORMAL | 1 % | 50 % | 25 % | 12.5 % |
+| HIGH | 2 % | 75 % | 35 % | 17.5 % |
+
+v1 (10 / 20 / 30 %, death = RETIRED) ran in production from 2026-10-27
+18:10Z until v2 replaced it the same day: validation allows a 20 % drawdown
+at 1 % risk per trade, so a LOW agent at half that risk is expected to see
+about 10 %, and the v1 line sat on the validated swing instead of above
+it.
 
 - **Start:** an agent without a class, or one whose strategy version changed,
   starts in LOW with its current net equity as the baseline.
@@ -2744,12 +2750,17 @@ rules as code; no agent, evolution, advisor or AI can change them.
 - **Review:** after at least 30 days and 20 closed trades in the class, net
   equity above the baseline (after fees) moves the agent one class up, below
   it one class down. Every move starts a new baseline and peak.
-- **Death:** drawdown at the class limit closes the agent's positions through
-  the normal forced-exit path (`risk_class_death_exit`) and retires it:
-  `status = 'paused'`, `retired_at`, `lifecycle_state = 'RETIRED'` for
-  lifecycle-v1 agents, and a `lifecycle_decisions` row with policy
-  `risk-class-policy-v1`. Terminal, never reseeded. While a close is
-  pending the agent makes no new decisions.
+- **Failure:** drawdown at the class limit closes the agent's positions
+  through the normal forced-exit path (`risk_class_failure_exit`), writes
+  the strategy version the agent traded an append-only `failed_in_paper`
+  verdict (`strategy_paper_verdicts`, migration 118: UPDATE, DELETE and
+  TRUNCATE refused) and pauses the agent: `status = 'paused'`, the
+  lifecycle state untouched, and a `lifecycle_decisions` row (`decision =
+  pause`, no transition, policy `risk-class-policy-v2`). The strategy is
+  judged, not the agent: a failed version is refused by every later
+  assignment (`assignment_refusals`: `strategy_failed_in_paper`), while the
+  paused agent can trade again once it gets a new validated strategy. While
+  a close is pending the agent makes no new decisions.
 - **Sizing:** the colony puts the class in `RiskContext.risk_class`;
   `evaluate_risk` then uses the class's risk per trade and largest position
   instead of the genome's (the genome's stop, entry-cash share and ATR plan
@@ -2771,7 +2782,10 @@ Status: deployed 2026-10-27 (migration 117 applied 17:19Z, colony on
 
 With the flag off (default) nothing changes. Turning it on changes PAPER
 sizing (today's operator agents start in LOW, half of today's 1 % / 50 %) and
-can retire agents, so it is the owner's decision; apply migration 117 first.
+can pause agents, so it is the owner's decision; apply migrations 117 and
+118 first. On in production since 2026-10-27 18:10Z (owner's decision; the
+three operator agents got LOW at 18:11:21Z with baselines 100.00 / 97.40 /
+97.27).
 
 ## Shared AI Intelligence
 

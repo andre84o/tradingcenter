@@ -104,6 +104,7 @@ async def run(args: argparse.Namespace, *, repository: Any = None) -> dict[str, 
         market_type=(version or {}).get("market_type"),
         include_agent1=bool(getattr(args, "include_agent1", False)),
         agent1_trader_enabled=bool(getattr(settings, "agent1_autonomous_trader_enabled", False)),
+        paper_verdict=plan.get("paper_verdict"),
     )
     if plan.get("active_assignment") is not None:
         refusals.append("agent_already_has_an_active_assignment:revert_first")

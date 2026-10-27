@@ -221,10 +221,13 @@ för alla agenter, Shadow-golven och slippage i kod (med OKX-avgifterna).
   (migration 117, `docs/architecture.md`, "Risk classes"): klassen ersätter
   genomets risk per affär och största position, en ny strategi börjar i LOW,
   30 dagar och 20 stängda affärer med vinst efter avgifter ger ett steg upp,
-  halva klassens drawdown ett steg ned, hela klassens drawdown är döden
-  (RETIRED). Kolonins tak räknas ur klasserna med hårda tak i kod (5 % /
-  60 %); inställningarna får bara skärpa. Portfolio heat och korrelerad
-  exponering är fortfarande observationer.
+  halva klassens drawdown ett steg ned, hela klassens drawdown (v2: LOW
+  15 %, NORMAL 25 %, HIGH 35 %) betyder att strategin misslyckats i PAPER:
+  agenten pausas och versionen får en oföränderlig `failed_in_paper`-dom
+  (migration 118) som förbjuder varje senare tilldelning. Kolonins tak
+  räknas ur klasserna med hårda tak i kod (5 % / 60 %); inställningarna får
+  bara skärpa. **På i produktionen sedan 2026-10-27 18:10Z.** Portfolio heat
+  och korrelerad exponering är fortfarande observationer.
 - **Champion-seed:** baslinjen är en validerad strategiversion (ägarens val),
   aldrig "högst equity".
   **Status 2026-10-27 (ägarens alternativ A):** Promotion Gate behandlar
