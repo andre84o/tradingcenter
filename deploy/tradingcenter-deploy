@@ -183,6 +183,25 @@ FLAG_ALLOW_LIST = (
     "RESEARCH_ISOLATED_RUNNER_ENABLED", "PAPER_SHADOW_ENABLED",
     "PAPER_PROMOTION_GATE_ENABLED", "PAPER_CHAMPION_ACTIVATION_ENABLED",
     "PAPER_CHAMPION_EXECUTION_ENABLED", "PAPER_VENUE_SHADOW_ENABLED",
+    # Learning, evolution, advisor, Strategy Lab and runtime flags
+    # (docs/self-improving-system-plan.md, S0): none of these names
+    # carries a secret marker; values are booleans or percentages.
+    "LEARNING_ENABLED", "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED",
+    "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED",
+    "LEARNING_AUTO_LOSS_RESEARCH_ENABLED",
+    "LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED",
+    "RESEARCH_LEARNING_ENABLED", "RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED",
+    "RESEARCH_AUTO_CHALLENGER_ENABLED", "RESEARCH_AI_PROPOSAL_ENABLED",
+    "RESEARCH_ROBUSTNESS_REPORTS_ENABLED",
+    "ADVISOR_AUTO_HYPOTHESIS_ENABLED", "ADVISOR_FOLLOWUP_ENABLED",
+    "ADVISOR_VALIDATION_QUEUE_ENABLED", "ADVISOR_AI_AUTO_SYNTHESIS_ENABLED",
+    "ADVISOR_ISSUE_SYNC_ENABLED",
+    "STRATEGY_LAB_DISCOVERY_ENABLED", "STRATEGY_LAB_AUTOPILOT_ENABLED",
+    "PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED",
+    "PAPER_RESEARCH_PARTIAL_EXIT_ENABLED",
+    "PAPER_AUTOMATIC_ROLLBACK_ENABLED", "PAPER_CHAMPION_HEALTH_HALT_ENABLED",
+    "PAPER_EXPERIMENT_RUNTIME_ENABLED", "CAPABILITY_REPAIR_AGENT_ENABLED",
+    "COLONY_MAX_DAILY_LOSS_PCT", "COLONY_MAX_TOTAL_EXPOSURE_PCT",
 )
 OKX_DEFAULT = "https://eea.okx.com"
 OKX_UA_DEFAULT = "TradingCenter-ConnectivityCheck/1.0"
@@ -337,6 +356,14 @@ if db_ok:
         "autonomous_trader_validation_runs": "to_regclass('public.autonomous_trader_validation_runs') is not null",
         "agent_cycles.intelligence_run_id_nullable": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='agent_cycles' and column_name='intelligence_run_id' and is_nullable='YES')",
         "agents.agent_number": "exists(select 1 from information_schema.columns where table_schema='public' and table_name='agents' and column_name='agent_number')",
+        "challengers": "to_regclass('public.challengers') is not null",
+        "challenger_events": "to_regclass('public.challenger_events') is not null",
+        "paper_shadow_runs": "to_regclass('public.paper_shadow_runs') is not null",
+        "paper_shadow_results": "to_regclass('public.paper_shadow_results') is not null",
+        "promotion_gate_decisions": "to_regclass('public.promotion_gate_decisions') is not null",
+        "champion_history": "to_regclass('public.champion_history') is not null",
+        "paper_strategy_activations": "to_regclass('public.paper_strategy_activations') is not null",
+        "paper_strategy_activation_events": "to_regclass('public.paper_strategy_activation_events') is not null",
     }
     names = list(checks)
     row, error = one("select " + ", ".join(f"({checks[n]})::text" for n in names))
@@ -468,6 +495,80 @@ if db_ok and facts:
                 print(f"BLOCKED: agent1 validation runs unreadable ({error})")
             else:
                 print("agent1.validation_runs=" + (",".join(f"{s}:{c}" for s, c in rows) or "none"))
+
+    # Champion / Challenger / Shadow / Promotion Gate / activation: the
+    # read-only answer to "has the gate decided anything, and what runs".
+    section("promotion")
+    ts = "to_char({} at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+    if not facts.get("champion_history"):
+        print("champion_history=TABLE_ABSENT")
+    else:
+        row, error = one(
+            "select count(*), coalesce((select h.action || ' ' || coalesce(h.reason_code, 'none') || ' ' || "
+            "coalesce(sv.lineage || '@' || sv.version, 'none') || ' ' || " + ts.format("h.created_at") +
+            " from public.champion_history h left join public.strategy_versions sv on sv.id = h.strategy_version_id "
+            "order by h.id desc limit 1), 'none') from public.champion_history")
+        if error:
+            print(f"BLOCKED: champion_history unreadable ({error})")
+        else:
+            print(f"champion_history.rows={row[0]} champion_history.latest={clean(row[1])}")
+    if not (facts.get("challengers") and facts.get("challenger_events")):
+        print("challengers=TABLES_ABSENT")
+    else:
+        rows, error = psql(
+            "select c.id::text, coalesce(sv.lineage || '@' || sv.version, 'none'), c.source_kind, "
+            "coalesce((select e.event_type || ' ' || coalesce(e.reason_code, 'none') || ' ' || " + ts.format("e.created_at") +
+            " from public.challenger_events e where e.challenger_id = c.id order by e.id desc limit 1), 'none'), " +
+            ts.format("c.created_at") +
+            " from public.challengers c left join public.strategy_versions sv on sv.id = c.strategy_version_id "
+            "order by c.created_at desc limit 10")
+        if error:
+            print(f"BLOCKED: challengers unreadable ({error})")
+        else:
+            row, error = one("select count(*) from public.challengers")
+            print(f"challengers.rows={row[0] if row else 'unknown'}")
+            for cid, version, source, last_event, created in rows:
+                print(f"CHALLENGER id={clean(cid)} version={clean(version)} source={clean(source)} last_event={clean(last_event)} created_at={created}")
+    if not (facts.get("paper_shadow_runs") and facts.get("paper_shadow_results")):
+        print("paper_shadow=TABLES_ABSENT")
+    else:
+        row, error = one(
+            "select (select count(*) from public.paper_shadow_runs), "
+            "(select count(*) from public.paper_shadow_results), "
+            "coalesce((select r.challenger_id::text || ' ' || " + ts.format("r.created_at") +
+            " from public.paper_shadow_runs r order by r.created_at desc limit 1), 'none'), "
+            "coalesce((select " + ts.format("s.created_at") + " || ' obs_end=' || coalesce(" + ts.format("s.observation_end") + ", 'none')"
+            " from public.paper_shadow_results s order by s.id desc limit 1), 'none')")
+        if error:
+            print(f"BLOCKED: paper shadow unreadable ({error})")
+        else:
+            print(f"paper_shadow.runs={row[0]} paper_shadow.results={row[1]} paper_shadow.latest_run_challenger={clean(row[2])} paper_shadow.latest_result={clean(row[3])}")
+    if not facts.get("promotion_gate_decisions"):
+        print("promotion_gate_decisions=TABLE_ABSENT")
+    else:
+        row, error = one(
+            "select count(*), count(*) filter (where decision = 'PROMOTED'), count(*) filter (where decision = 'REJECTED'), "
+            "coalesce((select d.decision || ' ' || d.reason_code || ' ' || d.policy_version || ' challenger=' || d.challenger_id::text || ' ' || " + ts.format("d.created_at") +
+            " from public.promotion_gate_decisions d order by d.id desc limit 1), 'none') from public.promotion_gate_decisions")
+        if error:
+            print(f"BLOCKED: promotion_gate_decisions unreadable ({error})")
+        else:
+            print(f"promotion_gate.decisions={row[0]} promotion_gate.promoted={row[1]} promotion_gate.rejected={row[2]} promotion_gate.latest={clean(row[3])}")
+    if not (facts.get("paper_strategy_activations") and facts.get("paper_strategy_activation_events")):
+        print("paper_strategy_activations=TABLES_ABSENT")
+    else:
+        rows, error = psql(
+            "select a.id::text, a.activation_reason, coalesce(sv.lineage || '@' || sv.version, 'none'), "
+            "coalesce((select e.to_status from public.paper_strategy_activation_events e where e.activation_id = a.id order by e.id desc limit 1), 'none'), " +
+            ts.format("a.created_at") +
+            " from public.paper_strategy_activations a left join public.strategy_versions sv on sv.id = a.strategy_version_id "
+            "order by a.id desc limit 5")
+        if error:
+            print(f"BLOCKED: paper_strategy_activations unreadable ({error})")
+        else:
+            print(f"paper_strategy_activations.listed={len(rows)}")
+            for aid, reason, version, status, created in rows:
+                print(f"ACTIVATION id={clean(aid)} reason={clean(reason)} version={clean(version)} status={clean(status)} created_at={created}")
 
 # ------------------------------------------------------------- OKX public FX facts
 section("okx_fx")

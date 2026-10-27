@@ -54,6 +54,7 @@ Kort. Detaljer och radreferenser finns i avsnitt 8.
 | Knowledge Bank | 13 itemtyper, normalisering, omprövning, dedup | Aktiv; saknar holdout-filter och venue/market_type-nyckel |
 | Futures | Motor med margin, funding, likvidation, SL/TP, Risk Guard, backtest LONG/SHORT | Driftsatt utan anropare; ingen agent har behörighet; inga futures-rader i `trades`/`agent_decisions` |
 | Mätning i drift | `agents.gross/net/peak` (nuvärde), `agent_ledger` (PnL-rader) | Ingen daglig equity-serie, ingen benchmark-serie, inget skrivskydd på spot-ledgern |
+| Agent #1 | Egen strategityp, fasta riskgränser, generationer | **Verifierat 2026-10-27 (inventory #114):** alla tre `AGENT1_*`-flaggor `false`, G0 aktiv, G1:s validering `failed:1`. Experimentet är avslutat enligt ägarbeslutet 2026-10-25 |
 
 ---
 
@@ -352,7 +353,7 @@ räknas sedan i efterhand över den sparade rådatan.
 
 - S1-lite: tabellen `agent_equity_snapshots` (append-only, trigger, hash-kedja)
   och benchmark-raderna. Bara det. Dashboard-kurvan kan vänta.
-- Välj första kandidat (ägarbeslut, tre alternativ):
+- Välj första kandidat. **Ägarens val 2026-10-27: alternativ C.** De tre alternativen var:
   - A. Challengern som redan ligger i Shadow (ingen ny kod, klockan går redan).
   - B. En av de tre validerade operatörsstrategierna (Ellen #4, Selma #1,
     Rut #3) som Challenger mot en fryst baslinje.
@@ -360,6 +361,14 @@ räknas sedan i efterhand över den sparade rådatan.
     fått Challenger-status; promoteras av `CHALLENGER_APPROVER_EMAILS`).
 - Frys kandidatens kontrakt (förväntad avkastning, DD, trades/månad från
   valideringen) i en rad i databasen. Dag 0 = den dagen.
+- Med alternativ C blir vecka 1-PR:en konkret: (1) lista de `validated`
+  strategierna utan Challenger ur kön (`GET /v1/research/strategies`,
+  Strategy Lab "Vägen till Challenger"); (2) ägaren väljer en som passerat
+  på både BTC/USD och ETH/USD; (3) promotion till Challenger på den vanliga
+  vägen (`CHALLENGER_APPROVER_EMAILS`, evidensfingerprint); (4) Shadow
+  startar automatiskt (`PAPER_SHADOW_ENABLED` är på); (5) kontraktsraden och
+  S1-tabellen skrivs samma dag. Ingen ny genväg: samma Challenger-väg som i
+  dag, bara med klockan och mätningen på plats från dag 0.
 - Rätta de fyra dokumentmotsägelserna (S0) i samma PR.
 
 **Vecka 2–3 – stäng sidodörrarna (S2)** medan klockan går. Kandidaten i
@@ -411,16 +420,27 @@ Champion-baslinje för senare kandidater förrän den klarat båda.
 
 ---
 
-## 9. Vad jag inte har verifierat
+## 9. Verifiering av nuläget (2026-10-27)
 
-- Vilka `LEARNING_*`, `RESEARCH_AUTO_*`, `ADVISOR_*` och
-  `STRATEGY_LAB_*`-flaggor som faktiskt är satta på VPS:en i dag. Inventory
-  listar dem inte; README och `research-knowledge-strategy-evolution-plan.md`
-  säger olika. S0 löser det.
-- Om Promotion Gate har fattat något beslut om Challengern i Shadow sedan
-  2026-10-20. Inget dokument säger det.
-- Agent #1:s flaggor efter ägarbeslutet 2026-10-25 (dokument och inventory
-  säger olika).
+Källa: skrivskyddad `inventory`-körning i "Deploy VPS", run 40498462599
+(#114, 2026-10-27 11:45Z, på `main` `047dbf43`, `INVENTORY_OK`, inget
+skrivet). Den installerade rapporten listar bara en fast flagglista och
+inga Challenger-tabeller, så två av tre punkter kunde inte besvaras av den.
+
+| Punkt | Resultat |
+| --- | --- |
+| Agent #1:s flaggor efter ägarbeslutet 2026-10-25 | **Verifierat:** `AGENT1_AUTONOMOUS_TRADER_ENABLED`, `AGENT1_AUTONOMOUS_LEARNING_ENABLED`, `AGENT1_AUTONOMOUS_VALIDATION_ENABLED` är alla `false`. G0 aktiv, G1 `failed:1`. Inventeringsdokumentets tabellrad (som sade `true`) är rättad i samma ändring. |
+| Lärande-flaggor (`LEARNING_*`, `RESEARCH_AUTO_*`, `ADVISOR_*`, `STRATEGY_LAB_*`, operatörs- och delvinstflaggorna) | **Inte verifierbart i dag:** de står inte på den installerade rapportens allow-list. Denna ändring lägger till dem i `deploy/tradingcenter-deploy` (60 flaggor i stället för 34, alla utan hemlighetsmarkör). De syns först när ägaren installerat om entrypointen på VPS:en (`docs/manual-vps-deploy.md`, "Install or update the entrypoint", ett `sudo install`-kommando) och kört `inventory` igen. |
+| Promotion Gate-beslut om Challengern i Shadow sedan 2026-10-20 | **Inte verifierbart i dag:** rapporten läser inte `challengers`, `paper_shadow_runs`, `promotion_gate_decisions`, `champion_history` eller `paper_strategy_activations`. Denna ändring lägger till en skrivskyddad `promotion`-sektion som läser dem (begränsade frågor, inga evidens-snapshots). Verifierad mot en färsk databas med alla 106 migrationer, tom och med testrader. Samma ominstallation krävs. |
+
+Övrigt som #114 visade och som inte stod i dokumenten: watchdogen kör
+`aed331d4` (avvikelsen stängd); `/opt/tradingcenter/app` står rent på
+`main` men på `7d7e459a`, bakom `047dbf43` (tjänsterna kör från låsta
+releaser, så det påverkar inget körande); `PAPER_CHAMPION_EXECUTION_ENABLED`
+är fortfarande `false`.
+
+**Nästa steg för ägaren:** installera om entrypointen och kör `inventory`
+en gång. Då besvaras de två återstående punkterna utan att något ändras.
 
 ---
 
