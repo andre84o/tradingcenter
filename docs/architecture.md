@@ -2441,6 +2441,42 @@ liten syntetisk serie sätter dem med `Settings().model_copy(update=...)`,
 som går förbi validatorn; produktionskod gör aldrig det. Att sänka ett golv
 kräver en kodändring i en granskad PR och ett nytt `EVIDENCE_FLOORS_VERSION`.
 
+### Första Champion utan validerad baslinje (S2, ägarens alternativ A)
+
+Ägarbeslut 2026-10-27: Champion-baslinjen är en validerad strategi, aldrig
+"högst equity". PAPER Shadow seedar sin incumbent automatiskt ur en agent
+(`paper_shadow.ensure_incumbent_champion`, `champion_history` med
+`action = seeded`, `reason_code = paper_incumbent_seed`); i produktionen är
+det den pausade legacy-agenten `news-reactive-day` (version `f82e7a66`),
+aldrig validerad. Seeden ligger kvar som den referensstrategi Shadow behöver
+för att köra (kolumnen `champion_strategy_version_id` är NOT NULL), men
+Promotion Gate (`is_unvalidated_incumbent_seed` i `promotion_gate.py`)
+behandlar den inte som en baslinje:
+
+- **Champion-relativa krav tillämpas inte** när den aktuella Champion är
+  seeden: Championsidans `actionable`-golv och båda deltan
+  (`mean_action_quality_not_superior`, `positive_action_rate_not_superior`)
+  sparas men fäller inte. `checks.champion_baseline_validated = false` och
+  `reason_details.first_champion_without_validated_baseline` visar det.
+- **Alla absoluta krav gäller oförändrat:** observationer, Challengerns egna
+  `actionable`-golv, kvalitet > 0, positiv andel ≥ 50 %, historisk evidens
+  (buy & hold och SMA eller riskjusterade vägen), drawdown, netto-PnL,
+  kostnadsevidens, Evidence Policy eller operatörens substitut, regimer.
+- **Ingen återgång till seeden:** den första Champion skrivs med
+  `previous_champion_version_id = NULL` och `reason_details.first_champion =
+  true` (seedens version i `replaced_unvalidated_seed_version_id`), så den
+  automatiska rollbacken aldrig kan välja seeden.
+- Regeln ingår i `promotion_policy_snapshot`
+  (`first_champion_without_validated_baseline`), så policyfingeravtrycket
+  ändras och pågående Challengers får ett nytt beslut.
+
+Följd: den Challenger som först klarar Shadow och grinden blir den första
+Champion. Därefter blir de andra Shadow-körningarna inaktuella
+(`stale_champion_baseline`) och körs om mot den nya, validerade Champion,
+som de då måste slå. En `PROMOTED` ger som förut bara en `PENDING`-aktivering;
+inget handlar förrän `PAPER_CHAMPION_EXECUTION_ENABLED` slås på (ägarens
+beslut).
+
 ### `promotion_gate_v2` – riskjusterad väg
 
 **Status:** Implementerad 2026-10-20 (`promotion_gate_version =

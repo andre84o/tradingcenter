@@ -218,6 +218,11 @@ för alla agenter, Shadow-golven och slippage i kod (med OKX-avgifterna).
   portfolio heat / korrelerad exponering blir grindar, inte observationer.
 - **Champion-seed:** baslinjen är en validerad strategiversion (ägarens val),
   aldrig "högst equity".
+  **Status 2026-10-27 (ägarens alternativ A):** Promotion Gate behandlar
+  den automatiska seeden som "ingen validerad Champion": den första Champion
+  bedöms bara på de absoluta kraven och kan aldrig rullas tillbaka till
+  seeden (`docs/architecture.md`, "Första Champion utan validerad
+  baslinje").
 - **Strategiversion för alla:** varje handlande agent, även legacy, får en
   `strategy_version_id`; colonyn vägrar handla en agent vars genome inte
   matchar versionen. Legacy-runtime-defaults (`legacy_genome.py`) fryses in i

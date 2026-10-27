@@ -108,6 +108,22 @@ def _fingerprint(value: Any) -> str:
     return sha256(payload.encode("utf-8")).hexdigest()
 
 
+def is_unvalidated_incumbent_seed(champion: dict[str, Any] | None) -> bool:
+    """The PAPER Shadow incumbent seed, picked from an agent, not validated.
+
+    S2, owner decision 2026-10-27 (option A): a Champion baseline is a
+    validated strategy, never "highest equity". The automatic seed
+    (``paper_shadow.ensure_incumbent_champion``) stays only as the reference
+    strategy Shadow needs to run; the gate never measures a Challenger
+    against it and never lets a rollback return to it.
+    """
+    return bool(
+        champion
+        and champion.get("action") == "seeded"
+        and champion.get("reason_code") == "paper_incumbent_seed"
+    )
+
+
 def promotion_policy_snapshot() -> dict[str, Any]:
     return {
         "policy_version": PROMOTION_POLICY_VERSION,
@@ -129,6 +145,13 @@ def promotion_policy_snapshot() -> dict[str, Any]:
             "exposed_window": "trade_count > 0",
             "required": "> 0",
             "min_exposed_windows": RISK_ADJUSTED_MIN_EXPOSED_WINDOWS,
+        },
+        "first_champion_without_validated_baseline": {
+            "unvalidated_seed": "action=seeded, reason_code=paper_incumbent_seed",
+            "champion_relative_checks": "not_applied",
+            "absolute_checks": "unchanged",
+            "previous_champion_version_id": None,
+            "authority": "owner_decision_2026_10_27_option_a",
         },
         "min_observations": MIN_OBSERVATIONS,
         "min_actionable_signals_per_side": MIN_ACTIONABLE_SIGNALS,
@@ -577,7 +600,15 @@ def evaluate_promotion_policy(
     evidence_policy_substitute: dict[str, Any] | None = None,
     challenger_market: str | None = None,
     champion_market: str | None = None,
+    champion_baseline_validated: bool = True,
 ) -> dict[str, Any]:
+    """Decide one Shadow result.
+
+    With ``champion_baseline_validated=False`` (the current Champion is the
+    unvalidated incumbent seed) the Champion-relative checks (its actionable
+    floor and both deltas) are not applied: a first Champion is judged on
+    the absolute checks alone.
+    """
     floors = shadow_floors(shadow_config)
     min_observations = floors["min_observations"]
     min_actionable = floors["min_actionable_signals_per_side"]
@@ -631,6 +662,7 @@ def evaluate_promotion_policy(
         ),
         "manual_evidence_override": manual_evidence_override,
         "shadow_floors": floors,
+        "champion_baseline_validated": champion_baseline_validated,
     }
 
     # P8a: before any evidence is weighed, a futures version or a version of
@@ -888,9 +920,8 @@ def evaluate_promotion_policy(
             "required": min_observations,
         }
 
-    if (
-        champion_actionable < min_actionable
-        or challenger_actionable < min_actionable
+    if challenger_actionable < min_actionable or (
+        champion_baseline_validated and champion_actionable < min_actionable
     ):
         deferred.append("insufficient_actionable_signals")
         reason_details["insufficient_actionable_signals"] = {
@@ -902,8 +933,10 @@ def evaluate_promotion_policy(
     if (
         challenger_quality is None
         or challenger_positive_rate is None
-        or quality_delta is None
-        or positive_rate_delta is None
+        or (
+            champion_baseline_validated
+            and (quality_delta is None or positive_rate_delta is None)
+        )
     ):
         deferred.append("incomplete_shadow_metrics")
 
@@ -919,10 +952,19 @@ def evaluate_promotion_policy(
             < MIN_CHALLENGER_POSITIVE_ACTION_RATE_PCT
         ):
             rejected.append("challenger_positive_rate_below_floor")
-        if quality_delta is not None and quality_delta <= Decimal("0"):
+        if not champion_baseline_validated:
+            reason_details["first_champion_without_validated_baseline"] = {
+                "meaning": (
+                    "The current Champion is the unvalidated incumbent "
+                    "seed; the Champion-relative deltas are recorded but "
+                    "not applied."
+                ),
+            }
+        elif quality_delta is not None and quality_delta <= Decimal("0"):
             rejected.append("mean_action_quality_not_superior")
         if (
-            positive_rate_delta is not None
+            champion_baseline_validated
+            and positive_rate_delta is not None
             and positive_rate_delta <= Decimal("0")
         ):
             rejected.append("positive_action_rate_not_superior")
@@ -1073,6 +1115,9 @@ class PostgresPromotionGateRepository:
                             "Promotion Gate requires an incumbent Champion"
                         )
                     current_champion = dict(current_champion)
+                    champion_baseline_validated = (
+                        not is_unvalidated_incumbent_seed(current_champion)
+                    )
 
                     candidate_filter = (
                         "and c.id = %s"
@@ -1549,6 +1594,9 @@ class PostgresPromotionGateRepository:
                                 candidate.get("champion_venue"),
                                 candidate.get("champion_market_type"),
                             ),
+                            champion_baseline_validated=(
+                                champion_baseline_validated
+                            ),
                         )
                         if not champion_is_current:
                             policy_result["reason_details"][
@@ -1851,9 +1899,16 @@ class PostgresPromotionGateRepository:
                                     candidate[
                                         "challenger_strategy_version_id"
                                     ],
-                                    current_champion[
-                                        "strategy_version_id"
-                                    ],
+                                    # A first Champion has no previous
+                                    # one: a rollback can never return to
+                                    # the unvalidated seed.
+                                    (
+                                        current_champion[
+                                            "strategy_version_id"
+                                        ]
+                                        if champion_baseline_validated
+                                        else None
+                                    ),
                                     candidate["challenger_id"],
                                     policy_result[
                                         "primary_reason_code"
@@ -1877,6 +1932,18 @@ class PostgresPromotionGateRepository:
                                             "checks": policy_result[
                                                 "checks"
                                             ],
+                                            "first_champion": (
+                                                not champion_baseline_validated
+                                            ),
+                                            "replaced_unvalidated_seed_version_id": (
+                                                None
+                                                if champion_baseline_validated
+                                                else str(
+                                                    current_champion[
+                                                        "strategy_version_id"
+                                                    ]
+                                                )
+                                            ),
                                         }
                                     ),
                                     Jsonb(
