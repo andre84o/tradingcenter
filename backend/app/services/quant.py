@@ -232,6 +232,11 @@ def _choppiness_14_series(
     return 100.0 * np.log10(ratio) / np.log10(14)
 
 
+def _sma_200_series(close: pd.Series) -> pd.Series:
+    """Simple 200-bar moving average of closes; NaN before 200 bars."""
+    return close.rolling(window=200, min_periods=200).mean()
+
+
 QUANT_RESEARCH_FEATURE_WARMUPS = {
     "bollinger_bandwidth_pct": 20,
     "ema_50_distance_pct": 50,
@@ -245,6 +250,10 @@ QUANT_RESEARCH_FEATURE_WARMUPS = {
     "rsi_10": 11,
     "rsi_12": 13,
     "choppiness_14": 15,
+    # SMA 200 (owner decision 2026-10-27: SMA 200 replaces EMA 200 in new
+    # strategy versions; EMA 200 stays for every existing one).
+    "sma_200": 200,
+    "sma_200_distance_pct": 200,
 }
 
 
@@ -276,6 +285,13 @@ def quant_research_feature_series(
             ema
             if feature == "ema_50"
             else (close - ema) / ema.where(ema > 0) * 100.0
+        )
+    elif feature in {"sma_200", "sma_200_distance_pct"}:
+        sma = _sma_200_series(close)
+        result = (
+            sma
+            if feature == "sma_200"
+            else (close - sma) / sma.where(sma > 0) * 100.0
         )
     else:
         high = pd.to_numeric(
@@ -411,12 +427,12 @@ def quant_volatility_series(
 
 # Display warm-ups for the chart series (bars needed before a value is
 # shown). EMA uses ewm(span, adjust=False) like the snapshot, which has a
-# value from the first bar; it is shown from bar N on, as the snapshot's
-# ``ema_200_warmup_complete`` does for the 200.
+# value from the first bar; it is shown from bar N on. SMA 200 has none
+# before 200 bars.
 CHART_INDICATOR_WARMUPS: dict[str, int] = {
     "ema_20": 20,
     "ema_50": 50,
-    "ema_200": 200,
+    "sma_200": 200,
     "rsi_14": 15,
     "adx_14": 28,
     "atr_14": 14,
@@ -429,8 +445,9 @@ def chart_indicator_series(
     """The strategies' indicators for every closed candle, for display.
 
     Same normalization (``prepare_quant_frame``) and the same indicator code
-    as the Quant snapshot (EMA ``ewm(span, adjust=False)``, ``_rsi_14_series``,
-    ``_adx_14_series``, ``_atr_14_series``), so the dashboard chart shows the
+    as the Quant snapshot (EMA ``ewm(span, adjust=False)``, ``_sma_200_series``,
+    ``_rsi_14_series``, ``_adx_14_series``, ``_atr_14_series``), so the
+    dashboard chart shows the
     values the agents' rules read. A value inside its warm-up
     (``CHART_INDICATOR_WARMUPS``) is ``None``. Display only: nothing here
     enters a decision.
@@ -442,7 +459,7 @@ def chart_indicator_series(
     series = {
         "ema_20": close.ewm(span=20, adjust=False).mean(),
         "ema_50": close.ewm(span=50, adjust=False).mean(),
-        "ema_200": close.ewm(span=200, adjust=False).mean(),
+        "sma_200": _sma_200_series(close),
         "rsi_14": _rsi_14_series(close),
         "adx_14": _adx_14_series(high, low, close),
         "atr_14": _atr_14_series(high, low, close),
@@ -543,6 +560,12 @@ def _compute_quant_snapshot_from_frame(
     resistance_20 = float(high.tail(20).max())
     close_price = float(close.iloc[-1])
     ema_200 = float(ema_200_series.iloc[-1])
+    sma_200_value = _sma_200_series(close).iloc[-1]
+    sma_200 = (
+        float(sma_200_value)
+        if pd.notna(sma_200_value) and np.isfinite(sma_200_value)
+        else None
+    )
     ema_200_distance_pct = (
         ((close_price - ema_200) / ema_200) * 100.0
         if ema_200 > 0
@@ -775,6 +798,13 @@ def _compute_quant_snapshot_from_frame(
             if len(frame) >= 50 and float(ema_50_series.iloc[-1]) > 0
             else None
         ),
+        "sma_200": sma_200,
+        "sma_200_distance_pct": (
+            (close_price - sma_200) / sma_200 * 100.0
+            if sma_200 is not None and sma_200 > 0
+            else None
+        ),
+        "sma_200_warmup_complete": sma_200 is not None,
         "ema_50_distance_pct": (
             float((close_price - float(ema_50_series.iloc[-1]))
                   / float(ema_50_series.iloc[-1]) * 100.0)

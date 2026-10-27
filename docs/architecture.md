@@ -4444,6 +4444,21 @@ symbol: ett nytt för BTC/USD (`2e0e6690-…`) och det befintliga för ETH/USD
 BTC/USD-raden från körningen med båda symbolerna ligger kvar eftersom den har
 ett annat valideringsfingerprint.
 
+**v4, "SMA200" (ägarbeslut 2026-10-27, inte körd än):** spec
+`trend-following-candidates-v4`, lineage `trend-following-1d-sma200`,
+Research Hub-profilen `trend-following-sma200` (BTC/USD och ETH/USD,
+bara utvecklingsblocken eftersom v3:s holdout redan setts). Exakt v3 med
+SMA200 i stället för EMA200 i alla regler: entry `sma_200_warmup_complete`
+och `sma_200_distance_pct > 0` på 1d, exit `sma_200_distance_pct < 0`
+(`exit_rules("daily_close_below_sma200")`); allt annat (ATR-stopp, chandelier,
+90 dagar, storlek) är v3:s, och `provenance.derived_from` pekar på v3. v1–v3
+och deras fingeravtryck är oförändrade. SMA200 räknas i Quant
+(`_sma_200_series`, enkelt glidande medel över 200 stängda candles, inget
+värde före 200), i snapshoten och i researchens snabbväg med samma kod;
+EMA200 finns kvar för alla befintliga strategier. Ellen #4 handlar v3 tills
+v4 klarat Research Hub, full validering, Challenger och PAPER Shadow och
+ägaren godkänt en ny operatörstilldelning.
+
 #### `TREND_FOLLOWING_NO_EDGE`
 
 **Status:** REJECTED. Registrerad 2026-10-20. Gäller den testade
@@ -5374,7 +5389,7 @@ Periods are capped at 366 days, dates are UTC, and the endpoint is read-only wit
 
 ## Market chart indicators (dashboard)
 
-The Portfolio tile "Marknad & utförda affärer" (`app/dashboard/executed-trades-chart.tsx`) draws real OHLC candles, the actual PAPER fills and the indicators the agents' strategies read: EMA 20, EMA 50 and EMA 200 over the price (each can be hidden), RSI 14 with 30 / 70 in its own pane, ADX 14 in its own pane, and ATR 14 (the distance the ATR stop and trail use) as a value. It requests `GET /v1/agent-replay/live?…&indicators=true`; the API then reads `CHART_INDICATOR_WARMUP_BARS` (260) extra candles before the window, computes the series with Quant's own code (`quant.chart_indicator_series`: the snapshot's `ewm(span, adjust=False)` EMA, `_rsi_14_series`, `_adx_14_series`, `_atr_14_series`) and returns them in `indicators` (`chart-indicators-v1`, `agent_replay.chart_indicators`) for the visible window only. The warm-up candles are not returned, and a value inside its warm-up (`CHART_INDICATOR_WARMUPS`, EMA 200 needs 200 bars) is left out rather than drawn from too little history. Without `indicators=true` the response is unchanged; when an older API sends no indicators the chart falls back to its browser RSI and says so. Display only: nothing here enters a decision, Risk Guard or PAPER.
+The Portfolio tile "Marknad & utförda affärer" (`app/dashboard/executed-trades-chart.tsx`) draws real OHLC candles, the actual PAPER fills and the indicators the strategies read: EMA 20, EMA 50 and SMA 200 over the price (each can be hidden; SMA 200 replaced EMA 200 by the owner's decision of 2026-10-27, and Ellen #4's v3 still reads EMA 200 until its SMA version is validated), RSI 14 with 30 / 70 in its own pane, ADX 14 in its own pane, and ATR 14 (the distance the ATR stop and trail use) as a value. It requests `GET /v1/agent-replay/live?…&indicators=true`; the API then reads `CHART_INDICATOR_WARMUP_BARS` (260) extra candles before the window, computes the series with Quant's own code (`quant.chart_indicator_series`: the snapshot's `ewm(span, adjust=False)` EMA, `_sma_200_series`, `_rsi_14_series`, `_adx_14_series`, `_atr_14_series`) and returns them in `indicators` (`chart-indicators-v1`, `agent_replay.chart_indicators`) for the visible window only. The warm-up candles are not returned, and a value inside its warm-up (`CHART_INDICATOR_WARMUPS`, SMA 200 needs 200 bars) is left out rather than drawn from too little history. Without `indicators=true` the response is unchanged; when an older API sends no indicators the chart falls back to its browser RSI and says so. Display only: nothing here enters a decision, Risk Guard or PAPER.
 
 ## Correlated Exposure Context v1
 

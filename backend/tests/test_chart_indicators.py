@@ -1,8 +1,9 @@
 """The dashboard chart's strategy indicators come from Quant's own code.
 
 ``quant.chart_indicator_series`` and ``agent_replay.chart_indicators``: the
-"Marknad & utförda affärer" chart shows EMA 20/50/200, RSI 14, ADX 14 and
-ATR 14 exactly as the agents' rules read them, warm-up hidden.
+"Marknad & utförda affärer" chart shows EMA 20/50, SMA 200 (the owner's
+choice over EMA 200, 2026-10-27), RSI 14, ADX 14 and ATR 14 exactly as the
+rules read them, warm-up hidden.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -39,7 +40,8 @@ def test_values_equal_the_quant_snapshot_code_and_warmups_are_hidden():
     close = pd.Series([row["close"] for row in rows], dtype=float)
     high = pd.Series([row["high"] for row in rows], dtype=float)
     low = pd.Series([row["low"] for row in rows], dtype=float)
-    assert series["ema_200"][-1] == close.ewm(span=200, adjust=False).mean().iloc[-1]
+    assert series["sma_200"][-1] == close.rolling(window=200, min_periods=200).mean().iloc[-1]
+    assert "ema_200" not in series
     assert series["ema_20"][-1] == close.ewm(span=20, adjust=False).mean().iloc[-1]
     assert series["rsi_14"][-1] == _rsi_14_series(close).iloc[-1]
     assert series["adx_14"][-1] == _adx_14_series(high, low, close).iloc[-1]
@@ -54,16 +56,16 @@ def test_only_the_visible_window_is_returned_and_warmup_candles_dropped():
     visible_from = START + timedelta(hours=250)
     payload = chart_indicators(rows, visible_from=visible_from)
     assert payload["version"] == "chart-indicators-v1"
-    ema_200 = payload["series"]["ema_200"]
-    assert len(ema_200) == 50
-    assert ema_200[0]["time"] == visible_from.isoformat()
-    assert set(payload["series"]) == {"ema_20", "ema_50", "ema_200", "rsi_14", "adx_14", "atr_14"}
+    sma_200 = payload["series"]["sma_200"]
+    assert len(sma_200) == 50
+    assert sma_200[0]["time"] == visible_from.isoformat()
+    assert set(payload["series"]) == {"ema_20", "ema_50", "sma_200", "rsi_14", "adx_14", "atr_14"}
     assert len(candles_from(rows, visible_from)) == 50
 
 
-def test_too_few_candles_give_no_ema_200_and_no_candles_give_nothing():
+def test_too_few_candles_give_no_sma_200_and_no_candles_give_nothing():
     payload = chart_indicators(candles(120), visible_from=START)
-    assert payload["series"]["ema_200"] == []
+    assert payload["series"]["sma_200"] == []
     assert len(payload["series"]["ema_20"]) == 120 - 19
     assert chart_indicators([], visible_from=START)["series"] == {}
 

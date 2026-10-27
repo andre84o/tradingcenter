@@ -347,6 +347,19 @@ PROFILES: dict[str, dict[str, Any]] = {
         "intelligence_poll_seconds": 900,
         "symbols": ("BTC/USD", "ETH/USD", "XRP/USD", "DOGE/USD"),
     },
+    # Owner decision 2026-10-27: SMA200 instead of EMA200. v4 is the
+    # validated v3 (Ellen #4's strategy) with that one swap; specified after
+    # v3's holdout had been seen, so development blocks only.
+    "trend-following-sma200": {
+        "label": "Trend following v4 (1d, SMA200)",
+        "added_at": "2026-10-27T18:28:27+00:00",
+        "strategy_family": "trend-following-1d-sma200",
+        "spec_version": "v4",
+        "timeframe_minutes": 1440,
+        "intelligence_poll_seconds": 900,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+    },
     "mean-reversion": {
         "label": "Mean reversion v6 (1h)",
         "added_at": "2026-10-21T11:35:03+00:00",

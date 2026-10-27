@@ -42,13 +42,13 @@ type LiveExecutionChart = {
 };
 
 type Point = { time: UTCTimestamp; value: number };
-type IndicatorKey = "ema_20" | "ema_50" | "ema_200" | "adx_14";
-// The strategies' indicators (EMA trend filters, ADX trend strength); RSI has
+type IndicatorKey = "ema_20" | "ema_50" | "sma_200" | "adx_14";
+// The strategies' indicators (EMA and SMA trend filters, ADX trend strength); RSI has
 // its own pane and ATR (the stop and trail distance) is shown as a value.
 const OVERLAYS: { key: IndicatorKey; label: string; color: string }[] = [
   { key: "ema_20", label: "EMA 20", color: "#f59e0b" },
   { key: "ema_50", label: "EMA 50", color: "#0ea5e9" },
-  { key: "ema_200", label: "EMA 200", color: "#7c3aed" },
+  { key: "sma_200", label: "SMA 200", color: "#7c3aed" },
   { key: "adx_14", label: "ADX 14", color: "#475569" },
 ];
 type IndicatorLines = Record<IndicatorKey | "rsi_14" | "atr_14", Point[]>;
@@ -145,7 +145,7 @@ function ExecutionChart({
   const overlayRefs = useRef<Partial<Record<IndicatorKey, ISeriesApi<"Line">>>>({});
   const atrRef = useRef<Map<number, number>>(new Map());
   const [shown, setShown] = useState<Record<IndicatorKey, boolean>>({
-    ema_20: true, ema_50: true, ema_200: true, adx_14: true,
+    ema_20: true, ema_50: true, sma_200: true, adx_14: true,
   });
   const markersRef = useRef<{ setMarkers: (m: SeriesMarker<UTCTimestamp>[]) => void } | null>(null);
   const previousContext = useRef<string | null>(null);
@@ -294,7 +294,7 @@ function ExecutionChart({
           <span>
             {dateTime(hover.time, dateLocale)} · O {money(hover.open)} · H {money(hover.high)} · L {money(hover.low)} · C {money(hover.close)}
             {" · "}RSI {fixed(hover.values.rsi_14, 1)}
-            {" · "}EMA 20 {moneyOrDash(hover.values.ema_20)} · EMA 50 {moneyOrDash(hover.values.ema_50)} · EMA 200 {moneyOrDash(hover.values.ema_200)}
+            {" · "}EMA 20 {moneyOrDash(hover.values.ema_20)} · EMA 50 {moneyOrDash(hover.values.ema_50)} · SMA 200 {moneyOrDash(hover.values.sma_200)}
             {" · "}ADX {fixed(hover.values.adx_14, 1)} · ATR {moneyOrDash(hover.values.atr_14)}
           </span>
         ) : <span>{t.hoverHelp}</span>}
@@ -426,7 +426,7 @@ export function ExecutedTradesChartTile({
         : rsi14(allBars).filter((p) => Number(p.time) * 1000 >= cutoff),
       ema_20: indicatorPoints(server?.ema_20, cutoff),
       ema_50: indicatorPoints(server?.ema_50, cutoff),
-      ema_200: indicatorPoints(server?.ema_200, cutoff),
+      sma_200: indicatorPoints(server?.sma_200, cutoff),
       adx_14: indicatorPoints(server?.adx_14, cutoff),
       atr_14: indicatorPoints(server?.atr_14, cutoff),
     };

@@ -81,6 +81,7 @@ NUMERIC_FEATURES: dict[str, tuple[float, float, str]] = {
     "minus_di_14": (0, 100, "Wilder -DI(14)"),
     "adx_14": (0, 100, "ADX(14) trendstyrka, 0-100"),
     "ema_200_distance_pct": (-60, 60, "stängning mot EMA200 i procent"),
+    "sma_200_distance_pct": (-60, 60, "stängning mot SMA200 i procent"),
     "ema_50_distance_pct": (-60, 60, "stängning mot EMA50 i procent"),
     "bollinger_bandwidth_pct": (0, 100, "Bollinger-bandens bredd i procent av mitten"),
     "volume_ratio_20": (0, 20, "volym mot snittet av de 20 föregående ljusen"),
@@ -104,6 +105,7 @@ SIGN_ONLY_FEATURES: dict[str, str] = {
 }
 BOOLEAN_FEATURES: dict[str, str] = {
     "ema_200_warmup_complete": "minst 200 stängda ljus finns (EMA200 är klar)",
+    "sma_200_warmup_complete": "minst 200 stängda ljus finns (SMA200 är klar)",
     "bollinger_breakout_up": "stängning över övre Bollinger-bandet",
     "bollinger_breakout_down": "stängning under nedre Bollinger-bandet",
     "higher_high": "nytt högre swing-high",
@@ -128,6 +130,7 @@ ENUM_FEATURES: dict[str, tuple[tuple[str, ...], str]] = {
 LEVEL_FEATURES: dict[str, str] = {
     "close_price": "senaste stängningspris",
     "ema_200": "EMA200",
+    "sma_200": "SMA200",
     "ema_20": "EMA20",
     "ema_50": "EMA50",
     "bollinger_upper_20": "övre Bollinger-bandet (20, 2)",
@@ -146,6 +149,7 @@ NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte", "between")
 # warm-up rule).
 WARMUP_BARS: dict[str, int] = {
     "ema_200": 200, "ema_200_distance_pct": 200, "ema_200_warmup_complete": 200,
+    "sma_200": 200, "sma_200_distance_pct": 200, "sma_200_warmup_complete": 200,
     "ema_20": 20, "ema_50": 50, "ema_50_distance_pct": 50,
     "macd": 35, "macd_signal": 35, "macd_histogram": 35,
     "adx_14": 28, "plus_di_14": 15, "minus_di_14": 15,
@@ -725,17 +729,18 @@ def compile_genome(spec: dict[str, Any], *, timeframe: int, lineage: str) -> dic
     entry = [_compile_rule(r, timeframe, adapters) for r in spec["entry_rules"] if not r.get("unresolved")]
     exits = [_compile_rule(r, timeframe, adapters) for r in spec["exit_rules"] if not r.get("unresolved")]
     unresolved = [r["feature"] for r in spec["entry_rules"] + spec["exit_rules"] if r.get("unresolved")]
-    # EMA200 only means something after 200 closed candles: require the
-    # warm-up on every timeframe a rule reads EMA200 from.
-    ema_frames = sorted({
-        r["timeframe_minutes"] for r in entry + exits
-        if r["feature"].startswith("ema_200")
-        or any(f.startswith("ema_200") for f in (adapters.get(r["feature"]) or {}).get("primitive_features", []))
-    })
-    for tf in ema_frames:
-        warm = {"timeframe_minutes": tf, "feature": "ema_200_warmup_complete", "operator": "eq", "value": True}
-        if warm not in entry:
-            entry.append(warm)
+    # EMA200 and SMA200 only mean something after 200 closed candles:
+    # require the warm-up on every timeframe a rule reads either from.
+    for prefix in ("ema_200", "sma_200"):
+        frames = sorted({
+            r["timeframe_minutes"] for r in entry + exits
+            if r["feature"].startswith(prefix)
+            or any(f.startswith(prefix) for f in (adapters.get(r["feature"]) or {}).get("primitive_features", []))
+        })
+        for tf in frames:
+            warm = {"timeframe_minutes": tf, "feature": f"{prefix}_warmup_complete", "operator": "eq", "value": True}
+            if warm not in entry:
+                entry.append(warm)
     risk = spec["risk"]
     stop = risk["stop"]
     genome: dict[str, Any] = {

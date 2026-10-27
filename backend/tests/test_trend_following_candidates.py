@@ -148,3 +148,37 @@ def test_entry_requires_daily_trend_and_bullish_4h_structure():
         hits += int(expected)
         assert (signal.action == TradeAction.BUY) is expected
     assert hits == 3
+
+
+V4 = "trend-following-candidates-v4"
+
+
+def test_v4_is_v3_with_sma_200_only_and_v3_is_unchanged():
+    (v3,) = module.build_candidates(V3)
+    (v4,) = module.build_candidates(V4)
+    assert str(v3["id"]) == "60e369dc-b5e4-50b9-8f5f-a6a64cffec32"
+    assert v4["id"] != v3["id"]
+    assert v4["lineage"] == v4["genome"]["lineage"] == "trend-following-1d-sma200"
+    spec = v4["genome"]["rule_spec"]
+    assert [rule["feature"] for rule in spec["entry_rules"]] == [
+        "sma_200_warmup_complete",
+        "sma_200_distance_pct",
+    ]
+    assert spec["exit_rules"] == [
+        {"timeframe_minutes": 1440, "feature": "sma_200_distance_pct", "operator": "lt", "value": 0}
+    ]
+    # Everything else is v3's: swap the trend indicator back and the genomes match.
+    swapped = {
+        **v4["genome"],
+        "lineage": v3["genome"]["lineage"],
+        "rule_spec": {**spec, **{
+            key: [
+                {**rule, "feature": rule["feature"].replace("sma_200", "ema_200")}
+                for rule in spec[key]
+            ]
+            for key in ("entry_rules", "exit_rules")
+        }},
+    }
+    assert swapped == v3["genome"]
+    assert v4["evidence"]["provenance"]["derived_from"]["spec_version"] == V3
+    assert "SMA200" in v4["title"] and "EMA200" not in v4["title"]
