@@ -256,6 +256,14 @@ class Settings(BaseSettings):
     market_intel_snapshot_max_age_seconds: int = 1800
 
     colony_poll_seconds: int = 60
+    # S2 (docs/self-improving-system-plan.md, "Stäng sidodörrarna"): when
+    # true, an agent that reaches the reproduction threshold no longer
+    # clones a mutated child that trades at once without validation (and
+    # with mutated risk parameters). Strategy evolution then reaches PAPER
+    # only through the validated path (candidate -> Challenger -> Shadow ->
+    # Promotion Gate). Default off: behaviour unchanged until the owner
+    # turns it on.
+    lifecycle_gated_reproduction_enabled: bool = False
     agent_birth_capital_usd: Decimal = Decimal("1000")
     colony_max_daily_loss_pct: Decimal = Decimal("0")
     colony_max_total_exposure_pct: Decimal = Decimal("0")
