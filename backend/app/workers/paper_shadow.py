@@ -98,6 +98,37 @@ async def _research_history_run(
     }
 
 
+async def promote_validated_candidates(settings: Any) -> list[dict[str, Any]]:
+    """Autonomous chain: validated candidates become Challengers here, with
+    the system's decision (AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED)."""
+    if not getattr(settings, "autonomous_challenger_promotion_enabled", False):
+        return []
+    from app.services.operator_manual_challenger import (
+        OperatorManualChallengerError,
+        PostgresOperatorManualChallengerService,
+    )
+
+    service = PostgresOperatorManualChallengerService(
+        database_url=settings.database_url
+    )
+    limit = int(getattr(settings, "autonomous_challenger_max_per_cycle", 1))
+    out: list[dict[str, Any]] = []
+    for candidate in await service.list_promotable_candidates(limit=limit):
+        try:
+            result = await service.promote_autonomously(candidate_id=candidate["id"])
+        except OperatorManualChallengerError as exc:
+            out.append({"candidate_id": str(candidate["id"]), "status": "refused", "reason": str(exc)[:200]})
+            continue
+        out.append({"candidate_id": str(candidate["id"]), "status": "promoted" if result.get("created") else "exists",
+                    "challenger_id": result.get("challenger_id")})
+        print(
+            "[paper-shadow] autonomous challenger "
+            f"candidate={candidate.get('lineage')} challenger={result.get('challenger_id')}",
+            flush=True,
+        )
+    return out
+
+
 async def run_paper_shadow_cycle() -> dict[str, Any]:
     settings = get_settings()
     if not settings.paper_shadow_enabled:
@@ -123,6 +154,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
     feature_repository = PostgresColonyRepository(
         database_url=settings.database_url
     )
+    autonomous_promotions = await promote_validated_candidates(settings)
     champion = await repository.ensure_incumbent_champion()
     if champion is None:
         return {
@@ -417,6 +449,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
             automatic_rollbacks_registered
         ),
         "pending_activations_created": pending_activations_created,
+        "autonomous_promotions": len(autonomous_promotions),
         "champion_health_status": champion_health_status,
     }
 

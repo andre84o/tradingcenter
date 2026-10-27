@@ -60,6 +60,20 @@ def active_full_validation(
     )
 
 
+def paper_compatibility_of(candidate: dict[str, Any]) -> tuple[bool, list[str]]:
+    """``paper_runtime_compatibility`` of the candidate's genome, as the
+    API computes it for the refusals (a strategy PAPER cannot run could
+    never be promoted)."""
+    from app.services.paper_activation import paper_runtime_compatibility
+
+    genome = candidate.get("genome") if isinstance(candidate.get("genome"), dict) else {}
+    if not genome:
+        return False, ["no_genome_snapshot"]
+    return paper_runtime_compatibility(
+        genome=genome, strategy_type=str(candidate.get("strategy_type") or "")
+    )
+
+
 def full_validation_refusals(
     *,
     candidate: dict[str, Any] | None,

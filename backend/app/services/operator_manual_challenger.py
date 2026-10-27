@@ -24,6 +24,15 @@ missing Evidence Policy evaluation it records a substitute that Promotion
 Gate honours only while no evaluation exists for the lineage: the Challenger
 must still pass PAPER Shadow and every other Promotion Gate check. It never
 sets ``promotion_evidence_override`` and grants no PAPER or LIVE authority.
+
+Autonomous chain (owner decision 2026-10-27, "the whole system is
+self-running"): ``promote_autonomously`` takes the same path with a
+``system_decision`` in place of the operator's. The refusals are identical
+(``manual_promotion_refusals``), the substitute is the same, and the
+decision carries the fingerprint of the validation it rests on. A candidate
+whose strategy failed in PAPER (``strategy_paper_verdicts``) is never
+promoted again. The paper-shadow worker runs it behind
+``AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED``.
 """
 
 from __future__ import annotations
@@ -86,6 +95,10 @@ def qualifying_symbols(eligibility: dict[str, Any]) -> dict[str, str]:
         if sharpe is not None and sharpe >= MIN_SYMBOL_SHARPE:
             found[str(symbol)] = str(sharpe)
     return found
+
+
+AUTONOMOUS_PROMOTION_VERSION = "autonomous-challenger-promotion-v1"
+SYSTEM_ACTOR = "system:autonomous-chain"
 
 
 def manual_promotion_refusals(candidate: dict[str, Any]) -> list[str]:
@@ -216,7 +229,90 @@ class PostgresOperatorManualChallengerService:
                 "A written motivation (at least 10 characters) is required"
             )
         decided_at = (now or datetime.now(timezone.utc)).isoformat()
+        return await self._promote(
+            candidate_id=candidate_id,
+            decision_key="operator_decision",
+            decision_base={
+                "policy_version": OPERATOR_MANUAL_PROMOTION_VERSION,
+                "operator_id": operator_id,
+                "decided_at": decided_at,
+                "motivation": motivation,
+                "operator_approved": True,
+            },
+            policy_version=OPERATOR_MANUAL_PROMOTION_VERSION,
+            actor=operator_id,
+        )
 
+    async def promote_autonomously(
+        self,
+        *,
+        candidate_id: UUID,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """The system's promotion of a validated candidate (no person).
+
+        Same refusals, same substitute; the decision records the actor and
+        a fingerprint of the validation summary it rests on.
+        """
+        decided_at = (now or datetime.now(timezone.utc)).isoformat()
+        return await self._promote(
+            candidate_id=candidate_id,
+            decision_key="system_decision",
+            decision_base={
+                "policy_version": AUTONOMOUS_PROMOTION_VERSION,
+                "actor": SYSTEM_ACTOR,
+                "decided_at": decided_at,
+                "basis": (
+                    "the candidate passed the unchanged challenger gate "
+                    "(full validation on BTC/USD and ETH/USD); PAPER Shadow "
+                    "and the Promotion Gate decide the rest"
+                ),
+                "system_approved": True,
+            },
+            policy_version=AUTONOMOUS_PROMOTION_VERSION,
+            actor=SYSTEM_ACTOR,
+        )
+
+    async def list_promotable_candidates(
+        self, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Validated candidates with no strategy version and no PAPER
+        failure verdict, newest first; each still has to pass
+        ``manual_promotion_refusals``."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select c.*
+                      from public.strategy_candidates c
+                     where c.status = 'validated'
+                       and c.origin_type = 'manual'
+                       and c.strategy_type = %s
+                       and not exists (
+                         select 1 from public.strategy_versions sv
+                          where sv.source_candidate_id = c.id
+                       )
+                       and not exists (
+                         select 1 from public.strategy_paper_verdicts v
+                          where v.candidate_id = c.id
+                       )
+                     order by c.updated_at desc, c.id
+                     limit %s
+                    """,
+                    (RESEARCH_RULE_SPEC_V1.strategy_type, limit),
+                )
+                rows = [dict(row) for row in await cur.fetchall()]
+        return [row for row in rows if not manual_promotion_refusals(row)]
+
+    async def _promote(
+        self,
+        *,
+        candidate_id: UUID,
+        decision_key: str,
+        decision_base: dict[str, Any],
+        policy_version: str,
+        actor: str,
+    ) -> dict[str, Any]:
         async with self._connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -231,6 +327,14 @@ class PostgresOperatorManualChallengerService:
                 if row is None:
                     raise OperatorManualChallengerError("Unknown candidate")
                 candidate = dict(row)
+                await cur.execute(
+                    "select 1 from public.strategy_paper_verdicts where candidate_id = %s limit 1",
+                    (candidate_id,),
+                )
+                if await cur.fetchone() is not None:
+                    raise OperatorManualChallengerError(
+                        "Candidate's strategy failed in PAPER and is never promoted again"
+                    )
 
                 await cur.execute(
                     """
@@ -273,13 +377,9 @@ class PostgresOperatorManualChallengerService:
                 lineage = str(candidate["lineage"]).strip()
                 genome = candidate["genome"]
                 strategy_type = str(candidate["strategy_type"])
-                operator_decision = {
-                    "policy_version": OPERATOR_MANUAL_PROMOTION_VERSION,
+                decision = {
+                    **decision_base,
                     "candidate_id": str(candidate_id),
-                    "operator_id": operator_id,
-                    "decided_at": decided_at,
-                    "motivation": motivation,
-                    "operator_approved": True,
                     "challenger_eligibility_version": (
                         REQUIRED_ELIGIBILITY_VERSION
                     ),
@@ -288,29 +388,33 @@ class PostgresOperatorManualChallengerService:
                     "min_symbol_window_sharpe": str(MIN_SYMBOL_SHARPE),
                     "evidence_policy_substitute": EVIDENCE_POLICY_SUBSTITUTE,
                 }
+                if decision_key == "system_decision":
+                    decision["validation_fingerprint_sha256"] = _fingerprint(
+                        {"genome": genome, "validation_summary": summary}
+                    )
                 fingerprint = _fingerprint(
                     {
-                        "operator_decision": operator_decision,
+                        decision_key: decision,
                         "genome": genome,
                         "validation_summary": summary,
                     }
                 )
+                decided_at = str(decision["decided_at"])
                 provenance = {
-                    "proposal_policy_version": (
-                        OPERATOR_MANUAL_PROMOTION_VERSION
-                    ),
+                    "proposal_policy_version": policy_version,
                     "source_kind": "manual",
                     "source_candidate_id": str(candidate_id),
                     "evidence_fingerprint_sha256": fingerprint,
                     "candidate_evidence": candidate.get("evidence") or {},
                     "candidate_validation_summary": summary,
-                    "operator_decision": operator_decision,
+                    decision_key: decision,
+                    "decision_actor": actor,
                     # Promotion Gate: in place of a missing Evidence Policy
                     # evaluation, PAPER Shadow and every other gate check
                     # decide. Never a promotion_evidence_override.
                     "evidence_policy_substitute": {
                         "kind": EVIDENCE_POLICY_SUBSTITUTE,
-                        "policy_version": OPERATOR_MANUAL_PROMOTION_VERSION,
+                        "policy_version": policy_version,
                         "applies_only_without_evaluation": True,
                     },
                     "evidence_policy_required_for_proposal": False,
@@ -377,11 +481,9 @@ class PostgresOperatorManualChallengerService:
                 challenger_id = (await cur.fetchone())["id"]
                 source_ref = {
                     "candidate_id": str(candidate_id),
-                    "proposal_policy_version": (
-                        OPERATOR_MANUAL_PROMOTION_VERSION
-                    ),
+                    "proposal_policy_version": policy_version,
                     "evidence_fingerprint_sha256": fingerprint,
-                    "operator_id": operator_id,
+                    "actor": actor,
                     "decided_at": decided_at,
                 }
                 await cur.executemany(
@@ -397,7 +499,7 @@ class PostgresOperatorManualChallengerService:
                             challenger_id,
                             "created",
                             Jsonb(source_ref),
-                            Jsonb({"operator_decision": operator_decision}),
+                            Jsonb({decision_key: decision}),
                         ),
                         (
                             challenger_id,
@@ -429,6 +531,6 @@ class PostgresOperatorManualChallengerService:
                     "parent_champion_version_id": (
                         str(parent) if parent else None
                     ),
-                    "operator_decision": operator_decision,
+                    decision_key: decision,
                     "evidence_fingerprint_sha256": fingerprint,
                 }

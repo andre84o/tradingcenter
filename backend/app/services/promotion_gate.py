@@ -1023,18 +1023,23 @@ def _evidence_policy_substitute(
     operator decision.
     """
     substitute = challenger_provenance.get("evidence_policy_substitute")
+    # The operator's decision, or (autonomous chain, owner decision
+    # 2026-10-27) the system's: same substitute, same gate checks.
     decision = challenger_provenance.get("operator_decision")
+    approved = isinstance(decision, dict) and decision.get("operator_approved") is True
+    if not approved:
+        decision = challenger_provenance.get("system_decision")
+        approved = isinstance(decision, dict) and decision.get("system_approved") is True
     if (
         source_kind != "manual"
         or not isinstance(substitute, dict)
         or substitute.get("kind") != "paper_shadow_and_promotion_gate"
-        or not isinstance(decision, dict)
-        or decision.get("operator_approved") is not True
+        or not approved
     ):
         return None
     return {
         **substitute,
-        "operator_id": decision.get("operator_id"),
+        "operator_id": decision.get("operator_id") or decision.get("actor"),
         "decided_at": decision.get("decided_at"),
         "motivation": decision.get("motivation"),
     }

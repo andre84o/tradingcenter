@@ -224,9 +224,14 @@ class FakeCandidateRepository:
             if row["evidence"]["manual_design_fingerprint"] == design_fingerprint:
                 return dict(row), False
         row = {"id": candidate_id, "title": title, "lineage": lineage, "genome": genome,
-               "evidence": evidence, "status": "draft", "full_name": "Ada Lind", "strategy_number": 41}
+               "evidence": evidence, "status": "draft", "full_name": "Ada Lind", "strategy_number": 41,
+               "origin_type": "manual", "strategy_type": strategy_type}
         self.rows[candidate_id] = row
         return dict(row), True
+
+    async def get_candidate(self, *, candidate_id):
+        row = self.rows.get(candidate_id) or self.rows.get(str(candidate_id))
+        return dict(row) if row else None
 
 
 # ---- knowledge-driven chain (migration 100) ------------------------------

@@ -2392,6 +2392,21 @@ Som `operator_decision` i Challengerns och Strategy Versionens provenance och
 i händelsernas `source_ref`/`reason_details`; alla tre tabeller är
 append-only/oföränderliga.
 
+**Systemvägen (autonom kedja, ägarbeslut 2026-10-27):** `promote_autonomously`
+går samma väg utan person: samma `manual_promotion_refusals`, samma
+substitut, samma rader, men beslutet heter `system_decision`
+(`policy_version = autonomous-challenger-promotion-v1`, `actor =
+system:autonomous-chain`, `system_approved = true`, `basis` och
+`validation_fingerprint_sha256` över genom + valideringssammanfattning) och
+provenance får `decision_actor`. Händelsernas `source_ref` bär `actor`
+(operatörens id eller systemaktören) i stället för `operator_id`. En kandidat
+vars strategi fått `failed_in_paper` i `strategy_paper_verdicts` avvisas i
+den befordrande transaktionen på båda vägarna. Promotion Gate godtar
+substitutet för `operator_decision.operator_approved` **eller**
+`system_decision.system_approved`, med samma övriga kontroller. Paper-shadow-
+arbetaren kör den bakom `AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED` (se
+"Research Hub to Challenger", "The chain without clicks").
+
 **Påverkar inte:** `weighted_signal_v1`-agenter, PAPER, Risk Guard, LIVE.
 Den automatiska vägen (`strategy_proposal`) och Evidence Policy för andra
 kandidater är oförändrade.
@@ -3128,6 +3143,48 @@ reusability or Challenger path (`docs/multi-venue-inventory.md`,
    or `manual_promotion_refusals` refuses). It calls the existing operator
    path unchanged (`promote(operator_approved=True)`), so PAPER Shadow and
    Promotion Gate follow as for any Challenger.
+
+**The chain without clicks (owner decision 2026-10-27, "the whole system is
+self-running: it creates new strategies, validates them and has them ready
+to replace").** Steps 1 and 3 above also run by themselves; the human
+buttons stay and do the same thing.
+
+- *Full validation:* the research-only autopilot's step 5
+  (`strategy_lab_autopilot.queue_full_validations`, `strategy-lab-autopilot-v2`)
+  queues the same `candidate_validation` entry for every built Strategy Lab
+  strategy whose newest generation passed on BTC/USD and ETH/USD, with the
+  same `full_validation_refusals` (PAPER compatibility through
+  `full_candidate_validation.paper_compatibility_of`), under the autopilot's
+  pending-test cap, `requested_by = strategy-lab-autopilot`, and records
+  `auto_full_validation_queued` on the proposal. A refusal is silent and is
+  retried the next night; the queue lock refuses a duplicate.
+- *Challenger:* the paper-shadow worker promotes validated candidates with
+  a **system decision** (`operator_manual_challenger.promote_autonomously`,
+  `autonomous-challenger-promotion-v1`, actor `system:autonomous-chain`)
+  behind `AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED` (default off), at most
+  `AUTONOMOUS_CHALLENGER_MAX_PER_CYCLE` (default 1) per cycle, before it
+  looks for the incumbent. `list_promotable_candidates` takes `validated`
+  manual `research_rule_spec_v1` candidates without a Strategy Version and
+  without a `strategy_paper_verdicts` row, newest first, and every one still
+  has to pass `manual_promotion_refusals`; a candidate whose strategy failed
+  in PAPER is refused in the promoting transaction too ("never promoted
+  again"). The rows written are the operator path's (Strategy Version,
+  Challenger with `source_kind = 'manual'`, the three events), with
+  `system_decision` (`system_approved`, `basis`, the
+  `validation_fingerprint_sha256` of genome + validation summary) in place of
+  `operator_decision` and `decision_actor` in the provenance. Promotion Gate's
+  `_evidence_policy_substitute` accepts either decision; everything else in
+  the gate (Shadow floors, historical checks, the first-Champion rule) is
+  unchanged, so PAPER Shadow and the gate still decide. A `validated`
+  candidate that the worker has not reached yet still shows
+  "Befordra till Challenger" for `CHALLENGER_APPROVER_EMAILS`.
+- *Still a person:* PENDING → ACTIVE activation
+  (`run_paper_champion_activation.py --operator-approved`; the first
+  Champion with `previous_champion_version_id = NULL` cannot pass
+  `paper_activation`'s rollback check at all today, a known gap),
+  `PAPER_CHAMPION_EXECUTION_ENABLED`, every `.env` flag and LIVE. The
+  automatic replacement of a paused agent (risk-class failure) by the next
+  validated strategy is the next step of the chain and not built yet.
 
 The Research Hub test popup offers the same "Kör full validering" on the
 newest generation (`fullValidationOffer`: that candidate's newest generation

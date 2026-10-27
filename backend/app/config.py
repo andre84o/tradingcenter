@@ -442,6 +442,12 @@ class Settings(BaseSettings):
     # replaces the genome's risk per trade and largest position, retires an
     # agent past its class drawdown and derives the colony caps.
     paper_risk_classes_enabled: bool = False
+    # Autonomous chain (owner decision 2026-10-27): the paper-shadow worker
+    # promotes validated candidates to Challenger with a system decision
+    # (operator_manual_challenger.promote_autonomously), at most this many
+    # per cycle. Same refusals and gates as the operator path.
+    autonomous_challenger_promotion_enabled: bool = False
+    autonomous_challenger_max_per_cycle: int = 1
     # Owner decision 2026-10-26: PAPER runs a rule-spec genome's validated
     # research_exit_policy.partial_exit (scale-out at +trigger_r R) next to
     # the ATR trail (paper_research_exits). Needs migration 115. Off = the
