@@ -1,7 +1,14 @@
 # Strategy Advisor: autonomous self-learning activation plan
 
 This document is the verified plan for turning on autonomous learning for the
-five PAPER agents. It changes no environment by itself. Every flag below
+five PAPER agents. It changes no environment by itself.
+
+**Current state (verified 2026-10-27, inventory #115,
+`docs/multi-venue-inventory.md`):** every flag in the table below is `true`
+on the VPS (`LEARNING_ENABLED`, `ADVISOR_FOLLOWUP_ENABLED`,
+`ADVISOR_VALIDATION_QUEUE_ENABLED`, `ADVISOR_AUTO_HYPOTHESIS_ENABLED`,
+`ADVISOR_AI_AUTO_SYNTHESIS_ENABLED`, `ADVISOR_ISSUE_SYNC_ENABLED` and the
+`LEARNING_AUTO_*` tracks). Every flag below
 defaults to `false`; enable them one step at a time on the VPS, in the order
 given, and check the listed signal before the next step.
 

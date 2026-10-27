@@ -23,10 +23,11 @@ Det som saknas är tre saker:
    riskparametrar. Champion-baslinjen seedas från "agenten med mest tur".
    Trösklar ligger i env-variabler.
 3. **Kedjan är aldrig sluten.** Inget automatiskt steg har någonsin ändrat en
-   handlande agent. `PAPER_CHAMPION_EXECUTION_ENABLED` är av, evolutionsspåren
-   är default-av eller evidensblockerade, och den positiva vägen
+   handlande agent. Evolutionsspåren är **på** i produktion (verifierat
+   2026-10-27, inventory #115), men `PAPER_CHAMPION_EXECUTION_ENABLED` är av,
+   Promotion Gate har bara fattat två `DEFERRED`-beslut och den positiva vägen
    (lärdom → kandidat → Challenger → Shadow → Champion) har aldrig observerats
-   i produktion (`docs/research-knowledge-strategy-evolution-plan.md`, fas H).
+   (`docs/research-knowledge-strategy-evolution-plan.md`, fas H).
 
 Planen nedan gör därför detta, i den ordningen: **mät oföränderligt → stäng
 sidodörrarna → gör validering omöjlig att spela → kräv framåtriktad tid i
@@ -47,10 +48,11 @@ Kort. Detaljer och radreferenser finns i avsnitt 8.
 | Strategirepresentation | Fem olika: `weighted_signal_v1` (seed-genom), `research_rule_spec_v1`, `trend_pullback_v1`, `autonomous_trader_v1` (Agent #1), operatörstilldelning | Alla handlande agenter kör i dag operatörstilldelade research-strategier (Ellen #4, Selma #1, Rut #3) |
 | Validering | Walk-forward 365/90 d, purge 1 d, embargo 7 d; block 1–4 (2020–2024) + holdout block 5 (2025-01 – 2026-06) | Aktiv i Test-Robot; holdouten visas men styr aldrig domen |
 | Challenger-gate | ≥ 4 fönster, ≥ 10 trades, positiv medelavkastning, slår buy&hold och SMA, max DD 20 %, eller Sharpe ≥ 0,5 | Trösklarna är env-variabler |
-| PAPER Shadow | 192 observationer / 24 signaler per sida (dagsprofil 60/10), mäter framåtavkastning på signaler, inte fills eller kostnader | Aktiv; en Challenger i Shadow sedan 2026-10-20 |
-| Promotion Gate v2 | Historik + Shadow + Evidence Policy; ger bara PENDING | Aktiv; aktivering kräver operatör; `PAPER_CHAMPION_EXECUTION_ENABLED=false` |
+| PAPER Shadow | 192 observationer / 24 signaler per sida (dagsprofil 60/10), mäter framåtavkastning på signaler, inte fills eller kostnader | Aktiv; tre Challengers i Shadow (alla `manual`): `trend-following-1d` sedan 2026-10-20, två `multi-factor-trend-a-4h` sedan 2026-10-26 (inventory #115) |
+| Promotion Gate v2 | Historik + Shadow + Evidence Policy; ger bara PENDING | Aktiv; två beslut, båda `DEFERRED` (för få handlingsbara signaler); inga aktiveringar; `PAPER_CHAMPION_EXECUTION_ENABLED=false` |
+| Champion-baslinje | `champion_history` | En rad: seedad 2026-10-04 från agenten i lineage `news-reactive-day`, som i dag är pausad (hål 2) |
 | Lifecycle | v1: PROBATION/RETIRED på expectancy; reproduktion vid 3× kapital med ±5 % mutation | Aktiv; mutationen rör `risk_per_trade_pct`, `max_position_pct`, `max_drawdown_pct` |
-| Learning | Loop B (PAPER-analys → en parameterhypotes → historiskt test → Challenger-brygga) | Implementerad, default-av; aldrig positiv i produktion |
+| Learning | Loop B (PAPER-analys → en parameterhypotes → historiskt test → Challenger-brygga) | **Alla flaggor på i produktion** (`LEARNING_AUTO_*`, `RESEARCH_AUTO_*`, `ADVISOR_*`, Strategy Lab-autopiloten; inventory #115); aldrig positiv i produktion |
 | Knowledge Bank | 13 itemtyper, normalisering, omprövning, dedup | Aktiv; saknar holdout-filter och venue/market_type-nyckel |
 | Futures | Motor med margin, funding, likvidation, SL/TP, Risk Guard, backtest LONG/SHORT | Driftsatt utan anropare; ingen agent har behörighet; inga futures-rader i `trades`/`agent_decisions` |
 | Mätning i drift | `agents.gross/net/peak` (nuvärde), `agent_ledger` (PnL-rader) | Ingen daglig equity-serie, ingen benchmark-serie, inget skrivskydd på spot-ledgern |
@@ -332,8 +334,9 @@ S3**, i tre PR:er med varsitt ägarbeslut om driftsättning:
 
 ### S0b. OKX-candlearkiv (starta vecka 1, före allt annat som kan vänta)
 
-**Status 2026-10-27: implementerat på branchen, inte mergat eller
-driftsatt.** Detaljer, drift och verifiering:
+**Status 2026-10-27: mergat (PR #501) och driftsatt; timern kör var 15:e
+minut sedan 13:17Z (första körningen 30 532 nya candlar), ägarens
+engångs-backfill på 400 dagar startad 13:22Z.** Detaljer, drift och verifiering:
 `docs/multi-venue-inventory.md`, "Löpande OKX-candlearkiv". Avvikelser från
 texten nedan: 30m är med (Strategy Lab), och ägarens engångs-backfill är
 `--backfill-days N --long-range-approved` i arkivläget i stället för en
@@ -407,12 +410,11 @@ När S2c-2 är i drift fortsätter kandidaten i Shadow på OKX utan omstart.
 
 ### S5. Slut kedjan en gång, på riktigt (M + 90 + 90 dagars väntan; klockan startar vecka 1, se avsnitt 7)
 
-- Aktivera Loop B end-to-end under befintliga flaggor och budgetar
-  (`LEARNING_AUTO_PAPER_ANALYSIS_ENABLED`,
-  `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED`,
-  `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED`,
-  `RESEARCH_AUTO_CHALLENGER_ENABLED`, Shadow, Gate, och efter ägarbeslut
-  `PAPER_CHAMPION_EXECUTION_ENABLED`) för **en** lineage på Kraken Spot.
+- Loop B:s flaggor är redan på i produktion (inventory #115), men inget har
+  gått hela vägen. Första uppgiften är därför diagnos: varför har spåren
+  inte gett en enda Challenger (alla tre är `manual`), med Advisor- och
+  learning-loggarna som underlag. Därefter, efter ägarbeslut,
+  `PAPER_CHAMPION_EXECUTION_ENABLED` för **en** lineage.
 - Följ en kandidat hela vägen: PAPER-fynd → en parameterhypotes → historiskt
   test med försöksräknare → Challenger → 90 dagar Shadow → PENDING → ägarens
   aktivering → 90 dagar probation → dom i S1-måttet.
@@ -543,7 +545,7 @@ i S1-tabellen, inte de gamla "signalkvalitets"-observationerna.
 
 | När | Händelse | Vad ägaren ser |
 | --- | --- | --- |
-| Vecka 1 | S0b OKX-candlearkiv + S1-lite + första kandidat i Shadow, dag 0 | OKX-historiken börjar växa; equity-kurva börjar; kontraktet fryst |
+| Vecka 1 | S0b OKX-candlearkiv (**i drift 2026-10-27**) + S1-lite + första kandidat i Shadow, dag 0 | OKX-historiken växer; equity-kurva börjar; kontraktet fryst |
 | Vecka 2–3 | S2 | Inga sidodörrar; strategiversion på alla agenter; OKX-avgifter |
 | Vecka 3–6 | S2c | Börsbyte till OKX i tre steg (Shadow-candlar → en agent → alla); Kraken bara candle-import |
 | Vecka 3–8 | S3, S4 | Grind och kontrakt på plats; räknas över dag 0 och framåt |
@@ -589,25 +591,24 @@ Champion-baslinje för senare kandidater förrän den klarat båda.
 
 ## 9. Verifiering av nuläget (2026-10-27)
 
-Källa: skrivskyddad `inventory`-körning i "Deploy VPS", run 40498462599
-(#114, 2026-10-27 11:45Z, på `main` `047dbf43`, `INVENTORY_OK`, inget
-skrivet). Den installerade rapporten listar bara en fast flagglista och
-inga Challenger-tabeller, så två av tre punkter kunde inte besvaras av den.
+Alla tre punkterna är nu verifierade på VPS:en med skrivskyddade
+`inventory`-körningar: run 40498462599 (#114, 11:45Z) och, efter att ägaren
+installerat om entrypointen, run 40508700638 (#115, 13:03Z, `main` `75337b2b`).
+Detaljer: `docs/multi-venue-inventory.md`, "Verifierad driftbild 2026-10-27
+13:03Z".
 
 | Punkt | Resultat |
 | --- | --- |
-| Agent #1:s flaggor efter ägarbeslutet 2026-10-25 | **Verifierat:** `AGENT1_AUTONOMOUS_TRADER_ENABLED`, `AGENT1_AUTONOMOUS_LEARNING_ENABLED`, `AGENT1_AUTONOMOUS_VALIDATION_ENABLED` är alla `false`. G0 aktiv, G1 `failed:1`. Inventeringsdokumentets tabellrad (som sade `true`) är rättad i samma ändring. |
-| Lärande-flaggor (`LEARNING_*`, `RESEARCH_AUTO_*`, `ADVISOR_*`, `STRATEGY_LAB_*`, operatörs- och delvinstflaggorna) | **Inte verifierbart i dag:** de står inte på den installerade rapportens allow-list. Denna ändring lägger till dem i `deploy/tradingcenter-deploy` (60 flaggor i stället för 34, alla utan hemlighetsmarkör). De syns först när ägaren installerat om entrypointen på VPS:en (`docs/manual-vps-deploy.md`, "Install or update the entrypoint", ett `sudo install`-kommando) och kört `inventory` igen. |
-| Promotion Gate-beslut om Challengern i Shadow sedan 2026-10-20 | **Inte verifierbart i dag:** rapporten läser inte `challengers`, `paper_shadow_runs`, `promotion_gate_decisions`, `champion_history` eller `paper_strategy_activations`. Denna ändring lägger till en skrivskyddad `promotion`-sektion som läser dem (begränsade frågor, inga evidens-snapshots). Verifierad mot en färsk databas med alla 106 migrationer, tom och med testrader. Samma ominstallation krävs. |
+| Agent #1:s flaggor efter ägarbeslutet 2026-10-25 | Alla tre `AGENT1_*` är `false`; G0 aktiv, G1 `failed:1`. |
+| Lärande-flaggor | Nästan alla är **på**: `LEARNING_AUTO_*` (fyra spår), `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED`, `RESEARCH_AUTO_CHALLENGER_ENABLED`, alla `ADVISOR_*`, `STRATEGY_LAB_DISCOVERY_ENABLED`, `STRATEGY_LAB_AUTOPILOT_ENABLED`, `PAPER_AUTOMATIC_ROLLBACK_ENABLED`, `PAPER_CHAMPION_HEALTH_HALT_ENABLED`, `PAPER_EXPERIMENT_RUNTIME_ENABLED`, `CAPABILITY_REPAIR_AGENT_ENABLED`. Av: `PAPER_CHAMPION_EXECUTION_ENABLED`. Kolonins tak = 0 (av). |
+| Promotion Gate-beslut om Challengerna i Shadow | Två beslut, båda `DEFERRED insufficient_actionable_signals`; inga `PROMOTED` eller `REJECTED`; inga aktiveringar. Tre Challengers i Shadow, alla skapade manuellt. |
 
-Övrigt som #114 visade och som inte stod i dokumenten: watchdogen kör
-`aed331d4` (avvikelsen stängd); `/opt/tradingcenter/app` står rent på
-`main` men på `7d7e459a`, bakom `047dbf43` (tjänsterna kör från låsta
-releaser, så det påverkar inget körande); `PAPER_CHAMPION_EXECUTION_ENABLED`
-är fortfarande `false`.
-
-**Nästa steg för ägaren:** installera om entrypointen och kör `inventory`
-en gång. Då besvaras de två återstående punkterna utan att något ändras.
+**Vad det betyder för planen:** självförbättringen är inte avstängd, den är
+påslagen och producerar ingenting som når handel. Det gör S5 till en
+diagnos av en körande kedja snarare än en aktivering, och det gör hål 1–3
+akuta: en påslagen evolution mot en tur-seedad baslinje, med kolonins tak
+avstängda och `PAPER_EXPERIMENT_RUNTIME_ENABLED` på (storleksöverlägg i
+PAPER, hål 8).
 
 ---
 
