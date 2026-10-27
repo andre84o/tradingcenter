@@ -279,9 +279,14 @@ def test_postgres_a_paused_agent_gets_the_next_strategy_and_waits_without_one():
         async def mine():
             return [p for p in await repo.paused_for_risk_class() if p["id"] == agent_id]
 
+        my_candidates = {failed_candidate}
+
+        async def my_pool():
+            return [c for c in await repo.candidate_pool() if c["id"] in my_candidates]
+
         only_mine = SimpleNamespace(
             paused_for_risk_class=mine, in_use_strategies=repo.in_use_strategies,
-            note_waiting=repo.note_waiting, replace=repo.replace, candidate_pool=repo.candidate_pool,
+            note_waiting=repo.note_waiting, replace=repo.replace, candidate_pool=my_pool,
         )
         # Nothing but the failed strategy: waiting, counted per cycle.
         with_pool_empty = SimpleNamespace(
@@ -307,6 +312,7 @@ def test_postgres_a_paused_agent_gets_the_next_strategy_and_waits_without_one():
                 assert (await cur.fetchone())[0] == "paused"
                 # Now a validated strategy appears.
                 next_candidate = await _candidate(cur, genome=next_genome)
+        my_candidates.add(next_candidate)
 
         out = await ar.run_autonomous_replacements(settings(), repository=only_mine, now=NOW + timedelta(minutes=2))
         mine = [o for o in out if o["agent_id"] == str(agent_id)]
