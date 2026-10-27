@@ -266,7 +266,12 @@ candles absent between the first and the last, never filled) and one
 `OKX_FUNDING` line per contract. Until the owner reinstalls the
 entrypoint ("Install or update the entrypoint" above), an inventory run
 still prints the old report: run 40498462599 (#114, 2026-10-27 11:45Z)
-did, and it is the last run before this change. The read-only contract is enforced by
+did, and it is the last run before this change. **Done 2026-10-27:** the
+owner reinstalled the entrypoint from the checkout on `75337b2b` (as root;
+`git rev-parse` must then run as `andre`, `sudo -u andre git -C
+/opt/tradingcenter/app rev-parse HEAD`, or git refuses the repository with
+"dubious ownership" and the entrypoint answers "Expected full lowercase
+SHA"); run 40508700638 (#115, 13:03Z) printed both new sections. The read-only contract is enforced by
 `backend/tests/test_deploy_inventory_mode.py`.
 
 **One-time owner steps (done by the owner, never by an agent).** After the

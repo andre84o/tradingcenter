@@ -202,6 +202,56 @@ under kontrollen); efter P6 hade ingen aktiv agent eller strategiversion
 efter P8a var colony-cykeln ren (`agents=3`) och paper-shadow
 `champion_ready=1`.
 
+## Verifierad driftbild 2026-10-27 13:03Z (inventory run 40508700638, #115)
+
+Skrivskyddad `inventory` i "Deploy VPS" på `main` `75337b2b` (`INVENTORY_OK`,
+inget skrivet). Första körningen med den utökade rapporten (PR #501): ägaren
+installerade om `/usr/local/sbin/tradingcenter-deploy` från appcheckouten på
+`75337b2b` 2026-10-27 strax före körningen. Före det, run 40498462599 (#114,
+11:45Z på `047dbf43`), med den gamla rapporten.
+
+- **Checkout och API:** `/opt/tradingcenter/app` ren på `main` `75337b2b`;
+  API kör `aed331d4` = `api-verified` (rollback `04fd76ed`). Ledgern 37
+  rader, alla applicerade, inga olösta, inga utanför manifestet. 2 öppna
+  SPOT-positioner.
+- **Lärande- och autonomiflaggor (första gången verifierade):** `true`:
+  `LEARNING_ENABLED`, `LEARNING_AUTO_PAPER_ANALYSIS_ENABLED`,
+  `LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED`,
+  `LEARNING_AUTO_LOSS_RESEARCH_ENABLED`,
+  `LEARNING_AUTO_HISTORICAL_RESEARCH_ENABLED`, `RESEARCH_LEARNING_ENABLED`,
+  `RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED`,
+  `RESEARCH_AUTO_CHALLENGER_ENABLED`, `RESEARCH_ROBUSTNESS_REPORTS_ENABLED`,
+  `ADVISOR_AUTO_HYPOTHESIS_ENABLED`, `ADVISOR_FOLLOWUP_ENABLED`,
+  `ADVISOR_VALIDATION_QUEUE_ENABLED`, `ADVISOR_AI_AUTO_SYNTHESIS_ENABLED`,
+  `ADVISOR_ISSUE_SYNC_ENABLED`, `STRATEGY_LAB_DISCOVERY_ENABLED`,
+  `STRATEGY_LAB_AUTOPILOT_ENABLED`, `PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED`,
+  `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED`, `PAPER_AUTOMATIC_ROLLBACK_ENABLED`,
+  `PAPER_CHAMPION_HEALTH_HALT_ENABLED`, `PAPER_EXPERIMENT_RUNTIME_ENABLED`,
+  `CAPABILITY_REPAIR_AGENT_ENABLED`, `PAPER_SHADOW_ENABLED`,
+  `PAPER_PROMOTION_GATE_ENABLED`, `PAPER_CHAMPION_ACTIVATION_ENABLED`.
+  `false`: `PAPER_CHAMPION_EXECUTION_ENABLED` och alla tre `AGENT1_*`.
+  `RESEARCH_AI_PROPOSAL_ENABLED` osatt (standard `true`).
+  `COLONY_MAX_DAILY_LOSS_PCT=0` och `COLONY_MAX_TOTAL_EXPOSURE_PCT=0`
+  (kolonins tak avstängda).
+- **Champion/Challenger/Shadow/Promotion Gate (första gången verifierade):**
+  `champion_history` har en rad: `seeded`, `paper_incumbent_seed`, från
+  agenten i lineage `news-reactive-day` (som i dag är pausad), 2026-10-04
+  17:16Z. Tre Challengers, alla `source=manual` och i Shadow:
+  `trend-following-1d` (Shadow sedan 2026-10-20 15:28Z),
+  `multi-factor-trend-a-4h` (2026-10-26 11:53Z) och
+  `multi-factor-trend-a-4h-stop` (2026-10-26 11:54Z). `paper_shadow_runs` 5,
+  `paper_shadow_results` 2. Promotion Gate: två beslut, inget `PROMOTED`
+  eller `REJECTED`; senaste `DEFERRED insufficient_actionable_signals`
+  (`paper-promotion-gate-v2`, 2026-10-26 11:53Z). Inga
+  `paper_strategy_activations`.
+- **OKX-historiken (P7) är större än vad som stod här:** utöver trade 60m
+  och 240m och mark 60m från 2026-04-01 finns trade och mark 15m från
+  2026-07-20, mark 240m från 2026-04-01 och trade 1440m från 2026-04-01,
+  för både BTC och ETH X-Perps; senaste candle 2026-10-24/25; `missing=0` i
+  alla 14 grupper. Funding 290 rader per kontrakt, 2026-07-20 08:00Z till
+  2026-10-24 16:00Z. Inga SPOT-candlar. Inga arkivrader än vid körningen
+  (arkivet driftsattes efter den, se "Löpande OKX-candlearkiv").
+
 ## Verifierad driftbild 2026-10-25 17:10Z (inventory run 40215130154, #109)
 
 Aktuellt. Skrivskyddat läge `inventory` i "Deploy VPS", run 40215130154
@@ -1060,6 +1110,10 @@ fingeravtryck räknade med koden före P7); varje annan historik lägger till
 `market.history_source` och kan aldrig matcha en Kraken-kontrollpunkt. Ingen
 research-väg skickar ännu något annat än standard: att läsa OKX-historiken i
 futures-validering gör bara P8c2:s skript (mergad, PR #451; manuellt skript, ingen driftsatt tjänst).
+
+Faktisk täckning 2026-10-27 (inventory #115): se "Verifierad driftbild
+2026-10-27 13:03Z"; mer än importen ovan beskriver (även 15m, mark 240m och
+trade 1440m).
 
 Data är bara research-evidens: inget här prissätter en PAPER-order, ger en
 behörighet eller ändrar PAPER, Risk Guard eller LIVE. Migration 111 körs med
