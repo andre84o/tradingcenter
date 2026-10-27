@@ -162,7 +162,7 @@ def test_flag_allow_list_is_explicit_and_never_secret() -> None:
         "PAPER_RESEARCH_PARTIAL_EXIT_ENABLED",
         "PAPER_AUTOMATIC_ROLLBACK_ENABLED", "PAPER_CHAMPION_HEALTH_HALT_ENABLED",
         "PAPER_CHAMPION_EXECUTION_ENABLED", "LIFECYCLE_GATED_REPRODUCTION_ENABLED",
-        "PAPER_STRATEGY_VERSION_REQUIRED", "FEE_MODEL",
+        "PAPER_STRATEGY_VERSION_REQUIRED", "FEE_MODEL", "PAPER_RISK_CLASSES_ENABLED",
     }
     assert required <= set(allow)
     assert len(allow) == len(set(allow))

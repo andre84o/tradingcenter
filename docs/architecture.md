@@ -2720,6 +2720,53 @@ decision.
 Status: deployed to the colony 2026-10-27 15:49Z (`c74501e3`), flag off;
 the first BUY decisions record `bound = true` for the operator agents.
 
+## Risk classes (S2, `PAPER_RISK_CLASSES_ENABLED`, migration 117)
+
+Owner decision 2026-10-27: the system, not a person and not the genome,
+chooses how much risk an agent may take, and an agent that does badly dies.
+`backend/app/services/risk_classes.py` (`risk-class-policy-v1`) holds the
+rules as code; no agent, evolution, advisor or AI can change them.
+
+| Class | Risk per trade | Largest position | Drawdown = death | Half of it = one class down |
+| --- | --- | --- | --- | --- |
+| LOW | 0.5 % | 25 % | 10 % | (LOW only dies) |
+| NORMAL | 1 % | 50 % | 20 % | 10 % |
+| HIGH | 2 % | 75 % | 30 % | 15 % |
+
+- **Start:** an agent without a class, or one whose strategy version changed,
+  starts in LOW with its current net equity as the baseline.
+- **Drawdown** is measured from the highest net equity since the class
+  started (`agent_risk_class_peaks`, raised by the colony every cycle, may
+  only rise), not from the agent's lifetime peak.
+- **Review:** after at least 30 days and 20 closed trades in the class, net
+  equity above the baseline (after fees) moves the agent one class up, below
+  it one class down. Every move starts a new baseline and peak.
+- **Death:** drawdown at the class limit closes the agent's positions through
+  the normal forced-exit path (`risk_class_death_exit`) and retires it:
+  `status = 'paused'`, `retired_at`, `lifecycle_state = 'RETIRED'` for
+  lifecycle-v1 agents, and a `lifecycle_decisions` row with policy
+  `risk-class-policy-v1`. Terminal, never reseeded. While a close is
+  pending the agent makes no new decisions.
+- **Sizing:** the colony puts the class in `RiskContext.risk_class`;
+  `evaluate_risk` then uses the class's risk per trade and largest position
+  instead of the genome's (the genome's stop, entry-cash share and ATR plan
+  are unchanged). Futures sizing reads the same largest position. Exits are
+  never sized by a class.
+- **Colony caps:** the colony's daily loss and total exposure caps are
+  derived from the agents' classes (equity-weighted mean of a quarter of the
+  drawdown limit, and of the largest position), never above 5 % and 60 %.
+  `COLONY_MAX_DAILY_LOSS_PCT` / `COLONY_MAX_TOTAL_EXPOSURE_PCT` may only
+  tighten them. The dashboard's colony risk figures still show the settings;
+  the colony log line `[colony] risk guard` shows the caps in force.
+- **Record:** every class an agent gets is an append-only
+  `agent_risk_class_events` row (UPDATE, DELETE and TRUNCATE refused).
+- **Exempt:** Agent #1's autonomous genome keeps its own fixed policy
+  (`autonomous_trader_risk_policy.py`).
+
+With the flag off (default) nothing changes. Turning it on changes PAPER
+sizing (today's operator agents start in LOW, half of today's 1 % / 50 %) and
+can retire agents, so it is the owner's decision; apply migration 117 first.
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.

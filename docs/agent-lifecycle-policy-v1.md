@@ -818,6 +818,13 @@ unchanged; enabling it is the owner's decision (`docs/architecture.md`,
 "Gated reproduction"). Status: on in production since 2026-10-27 15:30Z
 (owner's decision).
 
+**Death by risk class (S2, 2026-10-27).** With `PAPER_RISK_CLASSES_ENABLED`
+an agent whose drawdown since its risk class started reaches the class limit
+(LOW 10 %, NORMAL 20 %, HIGH 30 %) is closed and RETIRED by the colony with a
+`lifecycle_decisions` row of policy `risk-class-policy-v1`, also for a
+legacy-lifecycle agent (`status = 'paused'`, `retired_at`). It is terminal
+and never reseeded. See `docs/architecture.md`, "Risk classes".
+
 ---
 
 ### 19. Challenger separation

@@ -437,6 +437,11 @@ class Settings(BaseSettings):
     # agent's genome is exactly the strategy version it points at
     # (colony.strategy_version_binding_refusal). Exits are never held.
     paper_strategy_version_required: bool = False
+    # S2 (owner decision 2026-10-27; app.services.risk_classes, migration
+    # 117): the system gives every agent a risk class (LOW/NORMAL/HIGH) that
+    # replaces the genome's risk per trade and largest position, retires an
+    # agent past its class drawdown and derives the colony caps.
+    paper_risk_classes_enabled: bool = False
     # Owner decision 2026-10-26: PAPER runs a rule-spec genome's validated
     # research_exit_policy.partial_exit (scale-out at +trigger_r R) next to
     # the ATR trail (paper_research_exits). Needs migration 115. Off = the

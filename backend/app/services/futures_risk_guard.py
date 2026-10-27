@@ -59,6 +59,7 @@ from app.services.market_data.okx_futures import (
     assess_market_quality,
 )
 from app.services.paper_capital import underlying_asset
+from app.services.risk_classes import risk_class as risk_class_limits
 from app.services.risk import (
     RiskContext,
     autonomous_policy_applies,
@@ -305,7 +306,11 @@ def futures_agent_facts_from_row(
         net_equity_usd=net_equity,
         execution_halted=bool(agent.get("execution_halted")),
         entries_paused=bool(entries_paused),
-        max_position_pct=genome_max_position_pct(agent.get("genome")),
+        max_position_pct=(
+            risk_class_limits(agent.get("risk_class")).max_position_pct
+            if risk_class_limits(agent.get("risk_class")) is not None
+            else genome_max_position_pct(agent.get("genome"))
+        ),
         execution_mode=str(agent.get("execution_mode") or ""),
         lifecycle_state=str(agent.get("lifecycle_state") or "ACTIVE").upper(),
     )
