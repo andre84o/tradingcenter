@@ -1097,6 +1097,18 @@ worker-releasen `c5e6802f` (2026-10-24 23:43) och API/Test-Robot på
 och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (verifierade från kontot,
 ägarens godkännande); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` inte satt.
 
+**Ägarens beslut 2026-10-27 (inte implementerat än): bara OKX-avgifter i
+hela systemet.** Kraken används enbart som candle-källa, eftersom OKX inte
+har hela historiken 2019–2020. Ingen Kraken-avgift ska finnas kvar som
+kostnadskälla: PAPER på Kraken-priser, research på Kraken-historik, Shadow
+och framtida OKX Spot/Futures PAPER räknar alla med OKX:s verifierade
+kontovärden (SPOT → OKX Spot maker/taker, FUTURES → OKX Futures
+maker/taker; researchens `okx:FUTURES`-val från 2026-10-25 står kvar för
+strategier vars mål är futures). Ett saknat OKX-värde vägrar, aldrig en
+återgång till `PAPER_FEE_BPS`. Konsekvenser och ordning:
+`docs/self-improving-system-plan.md`, "Ägarbeslut 2026-10-27: avgifter".
+Fram till implementationen gäller koden nedan oförändrad.
+
 En enda ägare för backtestavgiften per sida:
 `backend/app/services/backtest_fees.py` (`backtest_fee`, `backtest_fee_bps`).
 Ägarens beslut 2026-10-24: Kraken behåller `PAPER_FEE_BPS` byte-identiskt,

@@ -132,6 +132,8 @@ Ordnade efter allvar. "Fuska" betyder här både en AI, en operatör och ren slu
 7. **Per venue, per marknadstyp, per sida.** Kraken Spot LONG, OKX Spot LONG,
    OKX Futures LONG, OKX Futures SHORT är fyra separata bevisbördor. Inget
    ärvs (masterplanen avsnitt 9).
+   **Ägarbeslut 2026-10-27:** kostnaden är alltid OKX:s. Kraken är bara en
+   candle-källa (OKX saknar historiken 2019–2020). Se avsnitt 6b.
 8. **Ingen förändring av Risk Guard, LIVE eller behörigheter av systemet
    självt.** Oförändrat från `AGENTS.md` och masterplanen.
 
@@ -196,13 +198,60 @@ veckor.
   `strategy_version_id`; colonyn vägrar handla en agent vars genome inte
   matchar versionen. Legacy-runtime-defaults (`legacy_genome.py`) fryses in i
   versionen så att "sparat genome = effektivt beteende".
-- **Trösklar till kod:** `RESEARCH_CHALLENGER_*`, `PAPER_FEE_BPS`,
+- **Avgiftsmodell = OKX (ägarbeslut 2026-10-27, avsnitt 6b):** `PAPER_FEE_BPS`
+  och Kraken-grenen i `backtest_fees.py` tas bort som kostnadskälla; PAPER,
+  research och Shadow hämtar avgiften från OKX:s verifierade kontovärden
+  per marknadstyp. Varje fill och varje checkpoint bär `fee_source`.
+- **Trösklar till kod:** `RESEARCH_CHALLENGER_*`,
   `PAPER_SLIPPAGE_BPS`, `RESEARCH_MAX_VOLUME_PARTICIPATION_PCT`,
   Shadow-golven och fönsterinställningarna flyttas till en versionerad
   `evidence_policy_v2` (kodkonstanter + migrationsrad). En env-override vägras
   i produktion.
 - **Klart när:** inget barn, ingen tilldelning, ingen aktivering kan ge en
   agent ett genome utan version, och ett env-värde inte kan sänka en tröskel.
+
+### 6b. Ägarbeslut 2026-10-27: bara OKX-avgifter i hela systemet
+
+Kraken används enbart för candlar, eftersom OKX inte har hela historiken
+2019–2020. Alla kostnader i systemet är OKX:s: PAPER på Kraken-priser,
+research på Kraken-historik, Shadow, och senare OKX Spot/Futures PAPER.
+
+Så tolkar jag beslutet (säg till om något är fel):
+
+| Del av systemet | I dag | Efter beslutet |
+| --- | --- | --- |
+| Kraken Spot PAPER (fills i `paper.py`) | `PAPER_FEE_BPS` (10 bps på VPS:en, standard 40) | OKX Spot taker-avgift, verifierad från kontot, som `PAPER_FUTURES_*_FEE_RATE` |
+| Research på Kraken-historik | `okx:FUTURES` (beslut 2026-10-25) för LONG och SHORT | Oförändrat för strategier med futures som mål; SPOT-strategier räknar OKX Spot taker |
+| OKX Spot research | `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` (inte satt, vägrar) | Satt och verifierad från kontot |
+| OKX Futures (PAPER och research) | `PAPER_FUTURES_MAKER/TAKER_FEE_RATE` (0,0002 / 0,0005, verifierade) | Oförändrat |
+| Shadow (S4, riktigt PAPER-konto) | Mäter utan kostnad | Samma OKX-avgift som PAPER |
+| Slippage | `PAPER_SLIPPAGE_BPS` = 5 | Kvar som en OKX-parameter per marknadstyp (S3: spread-modell) |
+
+Konkreta ändringar, i ordning:
+
+1. Ägaren verifierar OKX Spot maker/taker från kontot (som gjordes för
+   futures 2026-10-25) och sätter `RESEARCH_OKX_SPOT_TAKER_FEE_RATE`.
+2. `backtest_fees.py` får en enda regel: SPOT → OKX Spot taker, FUTURES →
+   OKX Futures taker, oavsett vilken börs candlarna kommer från; Kraken
+   finns bara som `history_source`. `PAPER_FEE_BPS` försvinner ur
+   avgiftsvägen (en kvarvarande env-variabel får inte kunna sänka avgiften).
+3. `paper.py` tar avgiften från samma ägare som research, så PAPER och
+   backtest räknar identiskt. Varje fill sparar `fee_source` och `fee_bps`.
+4. Checkpoint-fingerprintet ändras av bytet (det gör det redan i dag), så
+   gamla research-resultat med Kraken-avgift ligger kvar märkta, men ingen
+   ny grind läser dem utan ommätning.
+5. PAPER-historiken före bytet behåller sina avgifter (ingen omskrivning av
+   ledgern, masterplanen avsnitt 14); S1:s equity-snapshots bär
+   `fee_model_version`, så kurvan före och efter kan skiljas åt.
+6. Dokumenten som beskriver Kraken-avgiften (`AGENTS.md` P8b-raden,
+   `docs/multi-venue-inventory.md` P8b, `docs/okx-cutover-and-ai-trading-pnl.md`)
+   uppdateras i samma PR som koden.
+
+Det som inte ändras: priserna. Kraken-priset prissätter fortfarande bara
+Kraken Spot PAPER, aldrig en OKX-order (masterplanen avsnitt 2).
+
+Placering i planen: steg 1 kan ägaren göra direkt; steg 2–6 går in i S2
+(vecka 2–3) som en egen PR före trösklarna.
 
 ### S3. Validering som inte går att spela (L)
 
@@ -219,8 +268,9 @@ veckor.
   `vwap` från samma källa i research och PAPER (eller `vwap_20` bort ur
   genomet), orderboks-imbalance antingen i båda eller i ingen, candle-hash i
   checkpoint-fingerprintet, spread-modell per venue.
-- **Kostnader per venue i kod:** Kraken Spot, OKX Spot, OKX Futures
-  (maker/taker, slippage, funding-modell). Ingen fallback.
+- **Kostnader i kod, bara OKX:** OKX Spot och OKX Futures (maker/taker,
+  slippage, funding-modell), verifierade från kontot. Kraken-candlar är
+  data, aldrig en kostnadskälla. Ingen fallback.
 - **Rullande forward-block:** valideringsslutet (i dag fast 2026-07-01) flyttas
   fram ett kvartal i taget, bara via migration. Varje nytt kvartal blir ett
   forward-block som ingen AI, ingen discovery och inget lärande har sett.
@@ -409,6 +459,9 @@ Champion-baslinje för senare kandidater förrän den klarat båda.
 
 ## 8. Beslut som bara ägaren kan ta
 
+0. **Beslutat 2026-10-27:** bara OKX-avgifter i hela systemet; Kraken är
+   candle-källa (avsnitt 6b). Kvar att göra: verifiera OKX Spot-avgiften från
+   kontot.
 1. Flytta masterplanens fas 2 efter fas 5 (avsnitt 3, punkt 1).
 2. Riskklasser i kod i stället för riskparametrar i genomet (S2).
 3. Värden för kolonins dagliga förlust- och exponeringstak (S2).
