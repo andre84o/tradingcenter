@@ -1395,8 +1395,9 @@ async def validate_strategy_candidate(
         await progress_callback(payload)
 
     benchmark_interval = 240
-    # Research validation reads Kraken SPOT history only (historical_candles),
-    # so it charges the Kraken SPOT fee; the owner is app.services.backtest_fees.
+    # Research validation reads Kraken SPOT history only (historical_candles);
+    # the fee owner is app.services.backtest_fees (the OKX SPOT taker fee
+    # with FEE_MODEL=okx-fees-v1).
     fee_bps = backtest_fee_bps(settings)
     checkpoint_fingerprint = validation_checkpoint_fingerprint(
         candidate=candidate,

@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.backtest_fees import paper_spot_fee
 from app.ai.budget import AIBudgetGuard
 from app.config import Settings
 from app.services.knowledge_bank import (
@@ -119,7 +120,9 @@ def _settings_snapshot(settings: Settings) -> dict[str, Any]:
         flag: bool(getattr(settings, flag, False))
         for flag in SETTINGS_FLAGS
     }
-    snapshot["paper_fee_bps"] = str(settings.paper_fee_bps)
+    fee = paper_spot_fee(settings)
+    snapshot["paper_fee_bps"] = str(fee.fee_bps)
+    snapshot["paper_fee_source"] = fee.source
     snapshot["paper_slippage_bps"] = str(settings.paper_slippage_bps)
     snapshot["execution_mode"] = str(
         getattr(settings.execution_mode, "value", settings.execution_mode)

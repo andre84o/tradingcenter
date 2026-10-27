@@ -1453,8 +1453,8 @@ worker-releasen `c5e6802f` (2026-10-24 23:43) och API/Test-Robot på
 och `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` satta (verifierade från kontot,
 ägarens godkännande); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` inte satt.
 
-**Ägarens beslut 2026-10-27 (inte implementerat än): bara OKX-avgifter i
-hela systemet.** Kraken används enbart som candle-källa, eftersom OKX inte
+**Ägarens beslut 2026-10-27: bara OKX-avgifter i hela systemet
+(implementerat bakom `FEE_MODEL=okx-fees-v1`, se nedan).** Kraken används enbart som candle-källa, eftersom OKX inte
 har hela historiken 2019–2020. Ingen Kraken-avgift ska finnas kvar som
 kostnadskälla: PAPER på Kraken-priser, research på Kraken-historik, Shadow
 och framtida OKX Spot/Futures PAPER räknar alla med OKX:s verifierade
@@ -1463,7 +1463,27 @@ maker/taker; researchens `okx:FUTURES`-val från 2026-10-25 står kvar för
 strategier vars mål är futures). Ett saknat OKX-värde vägrar, aldrig en
 återgång till `PAPER_FEE_BPS`. Konsekvenser och ordning:
 `docs/self-improving-system-plan.md`, "Ägarbeslut 2026-10-27: avgifter".
-Fram till implementationen gäller koden nedan oförändrad.
+
+**`FEE_MODEL=okx-fees-v1` (S2):** `backtest_fees.py` får en enda regel. En
+SPOT-marknad kostar OKX SPOT taker-avgiften ur den verifierade
+spot-profilen (`OKX_SHADOW_TAKER_FEE_BPS`, i produktionen 10 bps,
+`okx-eea-spot-regular-2026-10-20-v1`, ägaren bekräftade 0,08 % / 0,10 %
+2026-10-27), oavsett om candlarna kommer från Kraken eller OKX; OKX FUTURES
+kostar `PAPER_FUTURES_TAKER_FEE_RATE` (5 bps). Kraken SPOT PAPER-fills tar
+samma SPOT-avgift (`paper_spot_fee`: kolonin, Risk Guard, skyddsorder,
+PAPER-utförandet, Agent #1:s lärande, advisorns ögonblicksbild,
+episod-replay), så PAPER och research räknar identiskt; `PAPER_FEE_BPS` och
+`RESEARCH_BACKTEST_FEE_MARKET` läses då inte. Ett annat
+`RESEARCH_OKX_SPOT_TAKER_FEE_RATE` än spot-profilen vägrar att ladda. Varje
+PAPER-fill sparar `fee_bps` och `fee_source` i `execution_order_events.details`
+(händelsen `submitted`), och checkpoint-identiteten får `fee_model`, så en
+lika stor OKX-avgift aldrig återanvänder en gammal Kraken-checkpoint.
+Standard är `legacy`: allt nedan gäller oförändrat tills flaggan sätts.
+Följder med flaggan på, i produktionen: PAPER 10 → 10 bps (oförändrat),
+research för SPOT-strategier 5 → 10 bps per sida (0,20 → 0,30 % tur och
+retur inklusive slippage; nya checkpoints, LONG-strategier behöver ny
+validering), futures och SHORT 5 bps (oförändrat). Futures-PAPER och
+OKX-shadow oförändrade.
 
 En enda ägare för backtestavgiften per sida:
 `backend/app/services/backtest_fees.py` (`backtest_fee`, `backtest_fee_bps`).

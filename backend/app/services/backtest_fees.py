@@ -18,6 +18,17 @@ owner for the fee a research backtest charges per side:
 An unverified (unset) OKX rate refuses the backtest; there is no fallback to
 the Kraken fee or to a guessed OKX schedule. Backtests fill as takers, the
 conservative side, so maker rates are not used here.
+
+``FEE_MODEL=okx-fees-v1`` (S2, owner decision 2026-10-27,
+docs/self-improving-system-plan.md section 6b: only OKX fees in the whole
+system, Kraken is a candle source only) replaces the rules above with one:
+a SPOT market, wherever its candles come from, costs the OKX SPOT taker fee
+of the verified OKX spot profile (``OKX_SHADOW_TAKER_FEE_BPS`` /
+``OKX_SHADOW_PROFILE_VERSION``), and OKX FUTURES costs
+``PAPER_FUTURES_TAKER_FEE_RATE``. Kraken SPOT PAPER fills charge the same
+SPOT fee (``paper_spot_fee``), so PAPER and research count identically;
+``PAPER_FEE_BPS`` and ``RESEARCH_BACKTEST_FEE_MARKET`` are then not read.
+The default ``legacy`` keeps everything above unchanged.
 """
 from __future__ import annotations
 
@@ -26,6 +37,9 @@ from decimal import Decimal
 from typing import Any
 
 BPS_PER_RATE = Decimal("10000")
+FEE_MODEL_LEGACY = "legacy"
+FEE_MODEL_OKX = "okx-fees-v1"
+FEE_MODELS = frozenset({FEE_MODEL_LEGACY, FEE_MODEL_OKX})
 
 
 class BacktestFeeUnavailable(ValueError):
@@ -53,6 +67,39 @@ def _market(venue: str | None, market_type: str | None) -> tuple[str, str]:
     )
 
 
+def fee_model(settings: Any) -> str:
+    return str(getattr(settings, "fee_model", FEE_MODEL_LEGACY) or FEE_MODEL_LEGACY)
+
+
+def okx_spot_taker_fee(settings: Any) -> BacktestFee:
+    """The verified OKX SPOT taker fee (okx-fees-v1)."""
+    profile = str(getattr(settings, "okx_shadow_profile_version", "") or "")
+    return BacktestFee(
+        fee_bps=Decimal(str(settings.okx_shadow_taker_fee_bps)),
+        market="okx:SPOT",
+        source=f"OKX SPOT taker ({profile})",
+    )
+
+
+def paper_spot_fee(settings: Any) -> BacktestFee:
+    """The fee per side a Kraken SPOT PAPER fill charges.
+
+    ``legacy``: ``PAPER_FEE_BPS``. ``okx-fees-v1``: the OKX SPOT taker fee,
+    the same one research charges a SPOT strategy.
+    """
+    if fee_model(settings) == FEE_MODEL_OKX:
+        return okx_spot_taker_fee(settings)
+    return BacktestFee(
+        fee_bps=Decimal(str(settings.paper_fee_bps)),
+        market="kraken:SPOT",
+        source="PAPER_FEE_BPS",
+    )
+
+
+def paper_spot_fee_bps(settings: Any) -> Decimal:
+    return paper_spot_fee(settings).fee_bps
+
+
 def backtest_fee(
     settings: Any,
     *,
@@ -61,6 +108,19 @@ def backtest_fee(
 ) -> BacktestFee:
     venue_name, market_name = _market(venue, market_type)
     market = f"{venue_name}:{market_name}"
+    if fee_model(settings) == FEE_MODEL_OKX:
+        if market_name == "SPOT" and venue_name in {"kraken", "okx"}:
+            return okx_spot_taker_fee(settings)
+        if market == "okx:FUTURES":
+            rate = settings.paper_futures_taker_fee_rate
+            if rate is None:
+                raise BacktestFeeUnavailable("backtest_fee_unverified", market)
+            return BacktestFee(
+                fee_bps=Decimal(str(rate)) * BPS_PER_RATE,
+                market=market,
+                source="PAPER_FUTURES_TAKER_FEE_RATE",
+            )
+        raise BacktestFeeUnavailable("backtest_market_unsupported", market)
     if market == "kraken:SPOT":
         if getattr(settings, "research_backtest_fee_market", "kraken:SPOT") != "okx:FUTURES":
             return BacktestFee(
@@ -116,7 +176,12 @@ def research_cost_text(settings: Any) -> str:
         fee = backtest_fee(settings)
     except BacktestFeeUnavailable:
         return f"avgift ej verifierad (OKX FUTURES); {_bps_text(slippage)} bps slippage per sida"
-    label = "OKX FUTURES taker" if fee.source != "PAPER_FEE_BPS" else "Kraken PAPER"
+    if fee.source == "PAPER_FEE_BPS":
+        label = "Kraken PAPER"
+    elif fee.market == "okx:SPOT":
+        label = "OKX SPOT taker"
+    else:
+        label = "OKX FUTURES taker"
     round_trip = ((fee.fee_bps + slippage) * 2 / Decimal(100)).quantize(Decimal("0.01"))
     return (
         f"{_bps_text(fee.fee_bps)} bps avgift ({label}) + {_bps_text(slippage)} bps slippage "

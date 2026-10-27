@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
 
+from app.services.backtest_fees import paper_spot_fee
 from app.domain.models import (
     ExecutionMode,
     PaperOrderRequest,
@@ -195,6 +196,7 @@ class PaperExecutionVenue:
         )
 
         cash_balance = _d(account["cash_balance_usd"])
+        fee = paper_spot_fee(settings)
         reserved_margin = _d(account.get("reserved_margin_usd"))
         deficit = _d(account.get("insolvency_deficit_usd"))
         if (
@@ -208,7 +210,7 @@ class PaperExecutionVenue:
             # reserved_margin_usd <= cash_balance_usd is the backstop.
             required_cash = approval.approved_notional_usd + (
                 approval.approved_notional_usd
-                * _d(settings.paper_fee_bps)
+                * fee.fee_bps
                 / Decimal("10000")
             )
             # An insolvency deficit is owed before cash backs a new buy
@@ -226,7 +228,8 @@ class PaperExecutionVenue:
                 cash_balance_usd=cash_balance,
                 position_quantity=quantity,
                 average_entry_price_usd=average_entry,
-                fee_bps=_d(settings.paper_fee_bps),
+                fee_bps=fee.fee_bps,
+                fee_source=fee.source,
                 slippage_bps=_d(settings.paper_slippage_bps),
                 trading_style=str(agent["trading_style"]),
             )

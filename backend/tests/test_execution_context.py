@@ -462,9 +462,11 @@ def test_kraken_colony_path_fills_exactly_as_before(
     assert executed is True
     assert len(repository.applied) == 1
     fill = repository.applied[0]["fill"]
+    # The amounts are exactly as before; since S2 the fill also records
+    # which fee it charged (legacy model: PAPER_FEE_BPS).
     assert fill == _pre_p1_fill(
         action=action, price=expected_price, position=position,
-    )
+    ).model_copy(update={"fee_source": "PAPER_FEE_BPS"})
     # The context recorded with the decision is this exact reference.
     stored = market_reference["execution_context"]
     assert stored["venue"] == "kraken"

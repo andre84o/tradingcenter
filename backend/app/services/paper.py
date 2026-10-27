@@ -28,6 +28,15 @@ def paper_fill_price(
 
 
 def execute_paper_order(order: PaperOrderRequest) -> PaperFill:
+    fill = _execute_paper_order(order)
+    if not fill.filled:
+        return fill
+    return fill.model_copy(
+        update={"fee_bps": order.fee_bps, "fee_source": order.fee_source}
+    )
+
+
+def _execute_paper_order(order: PaperOrderRequest) -> PaperFill:
     if order.action == TradeAction.HOLD:
         return PaperFill(
             agent_id=order.agent_id,

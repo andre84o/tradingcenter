@@ -15,7 +15,7 @@ from app.services.research_timeframe_synthesis import (
     is_synthetic_timeframe,
 )
 from app.services.backtest import REPLAY_SEMANTICS_LIVE_ALIGNED
-from app.services.backtest_fees import backtest_fee_bps
+from app.services.backtest_fees import FEE_MODEL_LEGACY, backtest_fee_bps, fee_model
 from app.services.backtest_analysis import (
     _PRIOR_HIGH_REFERENCES,
     PRIOR_HIGH_REFERENCE_VERSION,
@@ -125,8 +125,8 @@ def validation_checkpoint_fingerprint(
             ),
         },
         "execution": {
-            # Kraken SPOT: PAPER_FEE_BPS, unchanged; another market refuses
-            # without a verified fee (P8b).
+            # The fee owner is app.services.backtest_fees (P8b; with
+            # FEE_MODEL=okx-fees-v1 the OKX fee of the market type).
             "fee_bps": str(
                 backtest_fee_bps(
                     settings,
@@ -156,6 +156,11 @@ def validation_checkpoint_fingerprint(
     source = _history_source_key(history_source)
     if source is not None:
         payload["market"]["history_source"] = source
+    if fee_model(settings) != FEE_MODEL_LEGACY:
+        # okx-fees-v1: an OKX fee of the same size as an old Kraken
+        # PAPER_FEE_BPS never reuses that checkpoint (the legacy payload
+        # stays unchanged).
+        payload["execution"]["fee_model"] = fee_model(settings)
     anchor = getattr(settings, "research_walk_forward_anchor", "train")
     if anchor != "train":
         # Different window placement: checkpoints of the default placement

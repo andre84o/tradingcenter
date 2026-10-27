@@ -24,6 +24,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.services.backtest_fees import paper_spot_fee_bps
 from app.services.autonomous_trader import (
     build_children,
     diagnose,
@@ -186,7 +187,7 @@ async def run_autonomous_trader_learning_once(
             "memory_written": memory_written,
         }
 
-    fee = Decimal(str(settings.paper_fee_bps))
+    fee = paper_spot_fee_bps(settings)
     slippage = Decimal(str(settings.paper_slippage_bps))
     hypotheses = diagnose(
         genome=genome,

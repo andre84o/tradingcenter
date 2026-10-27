@@ -65,6 +65,8 @@ class PaperOrderRequest(BaseModel):
     position_quantity: Decimal = Field(default=Decimal("0"), ge=0)
     average_entry_price_usd: Decimal = Field(default=Decimal("0"), ge=0)
     fee_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000)
+    # Where fee_bps came from (app.services.backtest_fees), recorded per fill.
+    fee_source: str | None = None
     slippage_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000)
     trading_style: TradingStyle = TradingStyle.DAY
 
@@ -100,6 +102,8 @@ class PaperFill(BaseModel):
     position_quantity_after: Decimal
     average_entry_price_before_usd: Decimal
     average_entry_price_after_usd: Decimal
+    fee_bps: Decimal | None = None
+    fee_source: str | None = None
 
 
 class TimeExitRequest(BaseModel):

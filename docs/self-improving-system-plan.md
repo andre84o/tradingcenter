@@ -289,6 +289,15 @@ Kraken Spot PAPER, aldrig en OKX-order (masterplanen avsnitt 2).
 Placering i planen: steg 1 kan ägaren göra direkt; steg 2–6 går in i S2
 (vecka 2–3) som en egen PR före trösklarna.
 
+**Status 2026-10-27:** steg 1 klart (ägaren bekräftade OKX Spot 0,08 /
+0,10 % och Futures 0,02 / 0,05 %; spot-profilen i `.env` har 8 / 10 bps).
+Steg 2, 3, 4 och 6 är implementerade bakom `FEE_MODEL=okx-fees-v1`
+(standard `legacy`); spot-avgiften tas ur den verifierade spot-profilen
+(`OKX_SHADOW_TAKER_FEE_BPS`) i stället för en ny variabel, och `fee_source`
+sparas i fill-händelsens detaljer (ingen migration). Steg 5:
+equity-snapshots bär ingen modellversion; bytets tidpunkt dokumenteras i
+inventeringen. Flaggan sätts i `.env` efter ägarens ja.
+
 ### 6c. Ägarbeslut 2026-10-27: OKX blir börsen för PAPER och LIVE, Kraken bara candlar
 
 WebSocket- och API-flödena i PAPER och LIVE byter från Kraken till OKX.
