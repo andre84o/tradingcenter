@@ -815,7 +815,8 @@ reproduce at all (result `reproduction_gated_awaiting_validation`, in the
 legacy and the v1 path alike): a mutated child would trade at once without
 validation and with mutated risk parameters. Default `false`, behaviour
 unchanged; enabling it is the owner's decision (`docs/architecture.md`,
-"Gated reproduction").
+"Gated reproduction"). Status: on in production since 2026-10-27 15:30Z
+(owner's decision).
 
 ---
 

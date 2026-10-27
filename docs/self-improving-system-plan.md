@@ -197,7 +197,8 @@ per benchmarkstrategi.
 
 **Status 2026-10-27:** S2a (reproduktion utan validering) implementerad bakom
 `LIFECYCLE_GATED_REPRODUCTION_ENABLED` (av som standard; påslag är ägarens
-beslut eftersom det ändrar PAPER). Med flaggan på klonar ingen livscykelväg
+beslut eftersom det ändrar PAPER). **På i produktionen sedan 2026-10-27
+15:30Z** (ägarens ja; colony på `eb291ef0`). Med flaggan på klonar ingen livscykelväg
 ett muterat barn; evolution når PAPER bara via den validerade vägen, som
 redan är påslagen. S2b (trösklar i kod, `evidence-floors-v1`): forskningsgrindens
 trösklar (fönster, trades, Sharpe, golv per symbol, drawdown,

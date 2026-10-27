@@ -5429,6 +5429,9 @@ keeps trading, no child is created, no cash moves, and strategy evolution
 reaches PAPER only through the validated path (candidate → Challenger →
 Shadow → Promotion Gate). With the flag off the behaviour is unchanged.
 Turning it on changes PAPER behaviour and needs the owner's decision.
+Status: **on** in production since 2026-10-27 15:30Z (owner's decision;
+colony on `eb291ef0`; `docs/multi-venue-inventory.md`, "Stängda
+sidodörrar: S2a och S2b").
 
 ### PAPER-kostnadsantagande (avgift och slippage)
 
