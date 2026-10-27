@@ -92,6 +92,10 @@ expected_units=(
   # comes from deploy/setup-futures-paper-worker.sh, starting it is the
   # owner's decision.
   tradingcenter-futures-paper.service
+  # Installed and drift-checked, never enabled here (S0b): its release pin
+  # and timer come from deploy/setup-okx-candle-archive.sh.
+  tradingcenter-okx-candle-archive.service
+  tradingcenter-okx-candle-archive.timer
   tradingcenter-knowledge-daily.service
   tradingcenter-knowledge-daily.timer
   tradingcenter-knowledge-weekly.service

@@ -1072,6 +1072,60 @@ paginering bakåt, att klienten bara läser allow-listade publika sökvägar,
 dry-run, `--apply`, 31-dagarsgränsen, gyllene Kraken-fingeravtryck, att
 OKX-historik aldrig matchar Kraken, PostgreSQL: idempotent och CHECK).
 
+#### Löpande OKX-candlearkiv (S0b, ägarens beslut 2026-10-27)
+
+Status: **IMPLEMENTED på branchen `docs/self-improving-system-plan`, inte
+mergad, inte driftsatt.** OKX behåller bara några månader candlar (för 1m
+ungefär tre; P7-importen fick 60m från april), så historik som inte sparas
+medan den finns går förlorad. Arkivet håller P7-tabellerna växande.
+
+- **Samma skrivare och kontrakt som importen:** `import_okx_history.py
+  --archive` (logik i `backend/app/services/okx_candle_archive.py`). Publika
+  sökvägar, bara stängda candlar, insert-only (`on conflict do nothing`),
+  inget fylls eller växlas, en lucka förblir en lucka.
+  `historical_candles` (Kraken), research-kontrollpunkter, PAPER, Risk
+  Guard, behörigheter, Champion och LIVE berörs inte.
+- **Omfång:** SPOT `BTC/USDC` och `ETH/USDC` trade-candlar; för varje
+  kontrakt i `OKX_FUTURES_SYMBOLS` (standard `BTC/USD:XPERP`,
+  `ETH/USD:XPERP`) trade-, mark- och index-candlar samt funding. Intervall
+  1, 5, 15, 30, 60, 240 och 1440 minuter (30m för Strategy Lab:s 30m).
+  56 candle-mål och två funding-mål.
+- **Varje körning** fortsätter efter senaste lagrade rad per mål (funding
+  efter senaste `funding_time`) fram till den senast stängda candlen. Ett
+  mål utan rader börjar två dagar bakåt. En ikappkörning över 31 dagar
+  vägras utan `--long-range-approved` (som importen). Ett OKX-fel på ett mål
+  eller ett kontrakt stoppar inte de andra; utfallet står per mål i
+  JSON-rapporten och exit-koden blir 3 (enheten syns som `failed`). Ett
+  databasfel stoppar körningen.
+- **Ägarens engångs-backfill:** `--archive --apply --backfill-days N
+  --long-range-approved` läser de senaste N dagarna för alla mål (OKX
+  returnerar mindre när det har mindre; lagrade candlar hoppas över), så det
+  spelar ingen roll om timern redan har gått.
+- **Drift:** `tradingcenter-okx-candle-archive.timer` (`:02`, `:17`, `:32`,
+  `:47`) startar oneshot-tjänsten med `--archive --apply`. Installeras och
+  fästs vid en release med `sudo bash
+  /opt/tradingcenter/releases/<sha>/deploy/setup-okx-candle-archive.sh
+  <sha>` (enhetsfilerna tas från releasen, inte från appcheckouten; timern
+  aktiveras). Bootstrap installerar och driftkontrollerar enheterna men
+  aktiverar dem aldrig. Stopp: `systemctl disable --now
+  tradingcenter-okx-candle-archive.timer`. Ingen migration (111 finns), ingen
+  `.env`-ändring.
+- **Uppföljning:** `inventory` har sektionen `okx_archive`: per symbol, typ
+  och intervall antal rader, första och sista candle och `missing` (saknade
+  candlar mellan första och sista), plus funding per kontrakt. Kräver att
+  ägaren installerat om entrypointen.
+- **Verifierat 2026-10-27 (kodagenten, inte på VPS:en):** 73 tester gröna,
+  bland dem ett end-to-end-test med den riktiga OKX-klienten mot ett
+  simulerat OKX och den riktiga Postgres-repositoryn på en databas med alla
+  106 migrationer (första körningen 48 stängda 60m-candlar, nästa en, en
+  tredje noll; funding likadant), och `okx_archive`-sektionen mot samma
+  databas (en borttagen candle syns som `missing=1`). Ett riktigt OKX-anrop
+  gick inte att göra från kodagentens container (proxyn nekar `okx.com`):
+  att OKX serverar alla 56 mål (t.ex. 1m mark/index-historik) visas först av
+  första torrkörningen på VPS:en.
+
+Tester: `backend/tests/test_okx_candle_archive.py`.
+
 ### Börs och marknadstyp på strategier (P8a)
 
 P8 delas i tre PR:er efter ägarens beslut 2026-10-24: P8a (identitet och

@@ -469,3 +469,17 @@ def test_inventory_reports_promotion_state_read_only() -> None:
     promotion = python.split('section("promotion")', 1)[1].split('section("okx_fx")', 1)[0]
     assert promotion.count("limit ") >= 8
     assert "metrics_snapshot" not in promotion and "config_snapshot" not in promotion
+
+
+def test_inventory_reports_the_okx_candle_archive_read_only() -> None:
+    """S0b: how far the stored OKX history reaches and how many candles are
+    missing, per instrument, kind and interval; nothing is filled."""
+    python = _heredoc("inventory_python")
+    assert 'section("okx_archive")' in python
+    archive = python.split('section("okx_archive")', 1)[1].split('section("okx_fx")', 1)[0]
+    for table in ("venue_historical_candles", "venue_funding_history"):
+        assert f"to_regclass('public.{table}') is not null" in python, table
+        assert f"from public.{table}" in archive, table
+    for line in ("okx_archive.candle_groups=", "OKX_CANDLES symbol=", "missing=", "OKX_FUNDING symbol="):
+        assert line in archive, line
+    assert archive.count("limit ") >= 2

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the TradingCenter OKX candle archive every 15 minutes
+
+[Timer]
+# Two minutes after each 15-minute close, so the newest 1m, 5m and 15m
+# candles have closed and OKX has confirmed them.
+OnCalendar=*-*-* *:02/15:00
+Persistent=true
+Unit=tradingcenter-okx-candle-archive.service
+
+[Install]
+WantedBy=timers.target

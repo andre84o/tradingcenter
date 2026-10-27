@@ -11,6 +11,19 @@ Dry-run by default: it reads and counts, writes nothing. ``--apply`` writes
 ``--long-range-approved``, which the owner gives per run: no multi-year
 import without that decision.
 
+Archive mode (``--archive``, docs/self-improving-system-plan.md, S0b):
+reads every archived OKX target (SPOT BTC/USDC and ETH/USDC trade candles;
+FUTURES trade, mark and index candles and funding of each configured
+X-Perps contract; intervals in ``app.services.okx_candle_archive``) from the
+newest stored row up to now, so the history OKX only keeps for a few months
+is not lost. Started by ``tradingcenter-okx-candle-archive.timer`` with
+``--archive --apply``. A target with no rows starts two days back. The
+owner's one-time ``--backfill-days N`` reads the last N days of every target
+(what OKX still has; stored candles are skipped; over 31 days with
+``--long-range-approved``); a catch-up over 31 days also needs
+``--long-range-approved``. Exit code 3 when any target errored or
+needs that approval (the others still ran).
+
 Examples (from backend/):
 
     python scripts/import_okx_history.py --symbol BTC/USDC --kind trade \\
@@ -19,6 +32,10 @@ Examples (from backend/):
         --interval 60 --start 2026-09-01 --end 2026-10-01 --apply
     python scripts/import_okx_history.py --symbol BTC/USD:XPERP --kind funding \\
         --start 2026-09-01 --end 2026-10-01 --apply
+    python scripts/import_okx_history.py --archive            # dry-run
+    python scripts/import_okx_history.py --archive --apply
+    python scripts/import_okx_history.py --archive --apply \\
+        --backfill-days 400 --long-range-approved   # owner's one-time backfill
 """
 from __future__ import annotations
 
@@ -35,6 +52,7 @@ from app.services.market_data.okx_futures import (
     index_id_for,
 )
 from app.services.market_data.okx_history import HistoryTarget, OKXHistoryClient
+from app.services.okx_candle_archive import BOOTSTRAP_DAYS, run_archive
 
 MAX_DAYS_WITHOUT_APPROVAL = 31
 KINDS = ("trade", "mark", "index", "funding")
@@ -96,7 +114,41 @@ async def resolve_target(
     ), {"instrument_id": instrument_id, "contract_instrument_id": spec.instrument_id}
 
 
+async def archive(
+    args: argparse.Namespace,
+    *,
+    settings: Any,
+    client: Any,
+    repository: Any,
+    resolve_futures: Any,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """``--archive``: every archived target from its newest stored row."""
+    for name in ("symbol", "kind", "interval", "start", "end"):
+        if getattr(args, name, None) is not None:
+            raise SystemExit(f"--archive takes no --{name}")
+    backfill = getattr(args, "backfill_days", None)
+    if backfill is not None and backfill <= 0:
+        raise SystemExit("--backfill-days must be positive")
+    return await run_archive(
+        spot_instruments=OKX_SPOT_INSTRUMENTS,
+        futures_symbols=list(settings.okx_futures_symbol_list),
+        resolve_futures=resolve_futures,
+        client=client,
+        repository=repository,
+        now=now or datetime.now(timezone.utc),
+        apply=bool(args.apply),
+        long_range_approved=bool(args.long_range_approved),
+        backfill_days=backfill,
+    )
+
+
 async def run(args: argparse.Namespace, *, settings: Any, client: Any, repository: Any) -> dict[str, Any]:
+    for name in ("symbol", "kind", "start", "end"):
+        if getattr(args, name, None) is None:
+            raise SystemExit(f"--{name} is required (or use --archive)")
+    if getattr(args, "backfill_days", None) is not None:
+        raise SystemExit("--backfill-days is for --archive only")
     start, end = _utc(args.start), _utc(args.end)
     check_range(start, end, long_range_approved=args.long_range_approved)
     if args.kind != "funding" and args.interval is None:
@@ -142,11 +194,21 @@ async def run(args: argparse.Namespace, *, settings: Any, client: Any, repositor
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    result.add_argument("--symbol", required=True)
-    result.add_argument("--kind", required=True, choices=KINDS)
+    result.add_argument(
+        "--archive", action="store_true",
+        help="archive every OKX target from its newest stored row (S0b)",
+    )
+    result.add_argument(
+        "--backfill-days", type=int,
+        help="--archive only: read the last N days of every target once "
+             f"(default: resume; an empty target starts {BOOTSTRAP_DAYS} days back; "
+             f"over {MAX_DAYS_WITHOUT_APPROVAL} needs --long-range-approved)",
+    )
+    result.add_argument("--symbol")
+    result.add_argument("--kind", choices=KINDS)
     result.add_argument("--interval", type=int, help="candle minutes (not for funding)")
-    result.add_argument("--start", required=True, help="UTC date or datetime")
-    result.add_argument("--end", required=True, help="UTC date or datetime (exclusive)")
+    result.add_argument("--start", help="UTC date or datetime")
+    result.add_argument("--end", help="UTC date or datetime (exclusive)")
     result.add_argument("--apply", action="store_true", help="write (default: dry-run)")
     result.add_argument(
         "--long-range-approved", action="store_true",
@@ -162,15 +224,30 @@ async def main() -> None:
         raise SystemExit("OKX history import requires DATABASE_BACKEND=postgres")
     from app.services.postgres_repositories import PostgresVenueHistoryRepository
 
-    report = await run(
-        args,
-        settings=settings,
-        client=OKXHistoryClient(
+    client = OKXHistoryClient(
+        base_url=settings.okx_api_url,
+        user_agent=settings.okx_http_user_agent,
+    )
+    repository = PostgresVenueHistoryRepository(database_url=settings.database_url)
+    if args.archive:
+        futures = OKXFuturesPublicClient(
             base_url=settings.okx_api_url,
             user_agent=settings.okx_http_user_agent,
-        ),
-        repository=PostgresVenueHistoryRepository(database_url=settings.database_url),
-    )
+        )
+        pins = settings.okx_futures_instrument_pin_map
+
+        async def resolve_futures(symbol: str) -> Any:
+            return await futures.resolve(symbol, pinned_instrument_id=pins.get(symbol))
+
+        report = await archive(
+            args, settings=settings, client=client,
+            repository=repository, resolve_futures=resolve_futures,
+        )
+        print(json.dumps(report, sort_keys=True))
+        if not report["ok"]:
+            raise SystemExit(3)
+        return
+    report = await run(args, settings=settings, client=client, repository=repository)
     print(json.dumps(report, sort_keys=True))
 
 

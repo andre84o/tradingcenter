@@ -332,6 +332,13 @@ S3**, i tre PR:er med varsitt ägarbeslut om driftsättning:
 
 ### S0b. OKX-candlearkiv (starta vecka 1, före allt annat som kan vänta)
 
+**Status 2026-10-27: implementerat på branchen, inte mergat eller
+driftsatt.** Detaljer, drift och verifiering:
+`docs/multi-venue-inventory.md`, "Löpande OKX-candlearkiv". Avvikelser från
+texten nedan: 30m är med (Strategy Lab), och ägarens engångs-backfill är
+`--backfill-days N --long-range-approved` i arkivläget i stället för en
+separat import per mål.
+
 - En liten tjänst (`tradingcenter-okx-candle-archive.timer`, var 15:e minut)
   som läser **stängda** OKX-candlar bakåt i sidor med den befintliga
   läsaren i `market_data/okx_history.py` och skriver dem append-only till

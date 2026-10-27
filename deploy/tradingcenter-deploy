@@ -364,6 +364,8 @@ if db_ok:
         "champion_history": "to_regclass('public.champion_history') is not null",
         "paper_strategy_activations": "to_regclass('public.paper_strategy_activations') is not null",
         "paper_strategy_activation_events": "to_regclass('public.paper_strategy_activation_events') is not null",
+        "venue_historical_candles": "to_regclass('public.venue_historical_candles') is not null",
+        "venue_funding_history": "to_regclass('public.venue_funding_history') is not null",
     }
     names = list(checks)
     row, error = one("select " + ", ".join(f"({checks[n]})::text" for n in names))
@@ -569,6 +571,36 @@ if db_ok and facts:
             print(f"paper_strategy_activations.listed={len(rows)}")
             for aid, reason, version, status, created in rows:
                 print(f"ACTIVATION id={clean(aid)} reason={clean(reason)} version={clean(version)} status={clean(status)} created_at={created}")
+
+    # OKX candle archive (S0b, docs/self-improving-system-plan.md): how far
+    # the stored OKX history reaches per instrument, kind and interval, and
+    # how many candles are missing between the first and the last (a gap
+    # stays a gap; nothing is filled). One row per group, bounded.
+    section("okx_archive")
+    if not (facts.get("venue_historical_candles") and facts.get("venue_funding_history")):
+        print("okx_archive=TABLES_ABSENT")
+    else:
+        rows, error = psql(
+            "select internal_symbol, price_kind, interval_minutes, count(*), " +
+            ts.format("min(open_time)") + ", " + ts.format("max(open_time)") + ", "
+            "(floor(extract(epoch from max(open_time) - min(open_time)) / 60 / interval_minutes))::bigint + 1 - count(*) "
+            "from public.venue_historical_candles where venue = 'okx' "
+            "group by 1, 2, 3 order by 1, 2, 3 limit 200")
+        if error:
+            print(f"BLOCKED: venue_historical_candles unreadable ({error})")
+        else:
+            print(f"okx_archive.candle_groups={len(rows)}")
+            for symbol, kind, interval, count, first, last, missing in rows:
+                print(f"OKX_CANDLES symbol={clean(symbol)} kind={clean(kind)} interval={interval} rows={count} first={first} last={last} missing={missing}")
+        rows, error = psql(
+            "select internal_symbol, count(*), " + ts.format("min(funding_time)") + ", " +
+            ts.format("max(funding_time)") +
+            " from public.venue_funding_history where venue = 'okx' group by 1 order by 1 limit 20")
+        if error:
+            print(f"BLOCKED: venue_funding_history unreadable ({error})")
+        else:
+            for symbol, count, first, last in rows:
+                print(f"OKX_FUNDING symbol={clean(symbol)} rows={count} first={first} last={last}")
 
 # ------------------------------------------------------------- OKX public FX facts
 section("okx_fx")
