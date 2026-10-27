@@ -53,10 +53,15 @@ from app.services.research_queue import Queue, QueueError, now_iso
 from app.services.research_test_profiles import ResearchProfileError, get_profile, is_batch_entry, is_lab_profile
 from app.services.strategy_lab_spec import SPEC_VERSION
 
-AUTOPILOT_VERSION = "strategy-lab-autopilot-v1"
+AUTOPILOT_VERSION = "strategy-lab-autopilot-v2"
 ACTOR = "strategy-lab-autopilot"
 NEXT_STEP_ACTOR = ACTOR + "-next-step"
 QUEUED_EVENT = "auto_test_queued"
+FULL_VALIDATION_EVENT = "auto_full_validation_queued"
+# A proposal without a thesis is never auto-approved; left 'proposed' it
+# fills one of discovery's open slots for ever. The autopilot rejects it
+# after this many days (owner decision 2026-10-27: a self-running chain).
+STALE_PROPOSAL_DAYS = 7
 _ACTIVE = {"pending", "running"}
 _SEEN = {"pending", "running", "completed", "rejected"}
 
@@ -304,6 +309,117 @@ def retry_failed(queue: Queue, *, max_retries: int) -> list[str]:
     return queue.update(mutate)
 
 
+async def reject_stale_proposals(
+    *, repository: Any, rows: list[dict[str, Any]], now: datetime, max_age_days: int = STALE_PROPOSAL_DAYS,
+) -> list[dict[str, Any]]:
+    """Step 0: free discovery's slots of thesis-less proposals nobody decided."""
+    out = []
+    for row in rows:
+        if row.get("status") != "proposed":
+            continue
+        thesis = row.get("thesis")
+        if isinstance(thesis, dict) and isinstance(thesis.get("falsification"), dict):
+            continue
+        created = row.get("created_at")
+        if not isinstance(created, datetime):
+            continue
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if (now - created).days < max_age_days:
+            continue
+        done = await repository.transition(
+            proposal_id=row["id"], from_statuses=("proposed",), to_status="rejected",
+            event_type="rejected", actor=ACTOR,
+            detail={"autopilot_version": AUTOPILOT_VERSION, "reason": "no_thesis_after_%d_days" % max_age_days},
+            fields={"decided_at": now, "approval_mode": "autopilot",
+                    "decision_reason": "autopilot: no trading thesis, never auto-approvable"},
+        )
+        out.append({"proposal_id": str(row["id"]), "status": "rejected" if done else "already_decided"})
+    return out
+
+
+def _built_candidate_ids(rows: list[dict[str, Any]]) -> list[str]:
+    ids: list[str] = []
+    for row in rows:
+        if row.get("status") != "ready_for_test" or not isinstance(row.get("thesis"), dict):
+            continue
+        for built in (row.get("build") or {}).get("candidates") or []:
+            if built.get("candidate_id"):
+                ids.append(str(built["candidate_id"]))
+    return ids
+
+
+async def queue_full_validations(
+    *,
+    queue: Queue,
+    repository: Any,
+    candidate_repository: Any,
+    rows: list[dict[str, Any]],
+    settings: Any,
+    max_pending: int,
+) -> list[dict[str, Any]]:
+    """Step 5: the full candidate validation of every autopilot strategy
+    whose newest Research Hub generation passed on BTC/USD and ETH/USD,
+    exactly as "Kör full validering" would queue it (same refusals, same
+    entry, requested by the autopilot)."""
+    from uuid import UUID
+
+    from app.services.full_candidate_validation import (
+        candidate_batches,
+        full_validation_entry,
+        full_validation_refusals,
+        paper_compatibility_of,
+    )
+    from app.services.research_hub_queue import add_full_validation
+    from app.services.research_validation_batches import batch_entries, batch_summary
+
+    payload = queue.load()
+    entries = payload.get("entries") or []
+    summaries = [batch_summary(group, settings=settings) for group in batch_entries(payload).values()]
+    pending = active_tests(payload)
+    out = []
+    for candidate_id in _built_candidate_ids(rows):
+        row = await candidate_repository.get_candidate(candidate_id=UUID(candidate_id))
+        if row is None:
+            continue
+        batches = candidate_batches(summaries, candidate_id)
+        refusals = full_validation_refusals(
+            candidate=row, batches=batches, entries=entries,
+            paper_compatibility=paper_compatibility_of(row),
+        )
+        if refusals:
+            continue
+        if pending >= max_pending:
+            out.append({"candidate_id": candidate_id, "status": "deferred", "reason": "pending_test_cap"})
+            continue
+        entry = full_validation_entry(
+            candidate_id=candidate_id, batches=batches,
+            existing_ids={e["id"] for e in entries},
+            start=settings.research_validation_start_date, end=settings.research_validation_end_date,
+            requested_by=ACTOR, now=now_iso(),
+        )
+        try:
+            added = add_full_validation(queue, entry)
+        except HubQueueConflict:
+            continue
+        except (QueueError, OSError) as exc:
+            out.append({"candidate_id": candidate_id, "status": "error", "reason": str(exc)[:300]})
+            continue
+        pending += 1
+        entries = [*entries, added]
+        proposal_id = next(
+            (r["id"] for r in rows if candidate_id in _built_candidate_ids([r])), None
+        )
+        if proposal_id is not None:
+            await repository.record_event(
+                proposal_id=proposal_id, event_type=FULL_VALIDATION_EVENT, actor=ACTOR,
+                detail={"candidate_id": candidate_id, "entry_id": added["id"],
+                        "autopilot_version": AUTOPILOT_VERSION},
+            )
+        out.append({"candidate_id": candidate_id, "status": "queued", "entry_id": added["id"]})
+    return out
+
+
 async def run_autopilot(
     *,
     settings: Any,
@@ -314,7 +430,7 @@ async def run_autopilot(
     data_check: Any,
     build: bool = True,
 ) -> dict[str, Any]:
-    """One autopilot pass (steps 1-4). ``build=False`` after a single test
+    """One autopilot pass (steps 0-5). ``build=False`` after a single test
     (only the queue steps)."""
     if not settings.strategy_lab_autopilot_enabled:
         return {"status": "disabled", "reason": "STRATEGY_LAB_AUTOPILOT_ENABLED is false"}
@@ -322,6 +438,13 @@ async def run_autopilot(
     errors = []
     max_pending = int(settings.strategy_lab_autopilot_max_pending_tests)
     if build:
+        try:
+            outcome["stale_rejected"] = await reject_stale_proposals(
+                repository=repository, rows=await repository.list(limit=500),
+                now=datetime.now(timezone.utc),
+            )
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"stale: {type(exc).__name__}: {exc}"[:300])
         try:
             outcome["builds"] = await approve_and_build(
                 repository=repository, candidate_repository=candidate_repository,
@@ -342,6 +465,10 @@ async def run_autopilot(
         outcome["first_tests"] = await queue_first_tests(
             queue=queue, repository=repository, rows=rows, max_pending=max_pending,
         )
+        outcome["full_validations"] = await queue_full_validations(
+            queue=queue, repository=repository, candidate_repository=candidate_repository,
+            rows=rows, settings=settings, max_pending=max_pending,
+        )
     except Exception as exc:  # noqa: BLE001
         errors.append(f"queue: {type(exc).__name__}: {exc}"[:300])
     if errors:
@@ -358,7 +485,9 @@ __all__ = [
     "eligible",
     "is_autopilot_entry",
     "queue_first_tests",
+    "queue_full_validations",
     "queue_next_steps",
+    "reject_stale_proposals",
     "retry_failed",
     "run_autopilot",
 ]

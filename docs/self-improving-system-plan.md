@@ -492,6 +492,19 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   test med försöksräknare → Challenger → 90 dagar Shadow → PENDING → ägarens
   aktivering → 90 dagar probation → dom i S1-måttet.
 - Dokumentera varje steg med tidsstämpel, version och siffror i masterplanen.
+- **Ägarbeslut 2026-10-27, "bygg kedjan helt självgående":** systemet ska
+  självt skapa nya strategier, validera dem och ha dem förberedda att ersätta
+  en strategi som misslyckats i PAPER (riskklassernas `failed_in_paper`,
+  S2). Byggt i den PR:en: autopilotens steg 0 (avvisa teslösa förslag efter
+  7 dagar) och steg 5 (köa full validering när båda standardsymbolerna
+  passerat) samt paper-shadow-arbetarens systembeslut som befordrar en
+  validerad kandidat till Challenger
+  (`AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED`, `docs/architecture.md`,
+  "The chain without clicks"). Kvar att bygga: den automatiska ersättningen
+  (en pausad agent får nästa validerade strategi, start i LOW). Kvar hos en
+  person: PENDING → ACTIVE-aktiveringen (dagens kod kan inte aktivera en
+  första Champion utan rollback-mål, känd lucka), `PAPER_CHAMPION_EXECUTION_ENABLED`,
+  `.env` och LIVE.
 - **Klart när:** masterplanens fas 3-kriterium är uppfyllt med belägg: en hel
   cykel utan manuella mellansteg utöver ägarens aktivering, och
   `improvement_score_v1` visar skillnaden mot baslinjen över minst 90 dagar

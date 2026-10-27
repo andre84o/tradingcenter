@@ -411,29 +411,40 @@ once all its planned test windows finished. See `docs/architecture.md`,
 
 With `STRATEGY_LAB_AUTOPILOT_ENABLED=true` the nightly Test-Robot run
 (`strategy_lab_maintenance`, after discovery) does the ordinary research
-steps without clicks. Setting it back to false pauses all of them at once;
-everything else keeps working manually.
+steps without clicks (`strategy-lab-autopilot-v2` since the owner's decision
+of 2026-10-27 that the whole chain is self-running). Setting it back to false
+pauses all of them at once; everything else keeps working manually.
 
+0. **Free the slots.** A `proposed` proposal without a trading thesis can never be auto-approved and would hold one of discovery's `STRATEGY_LAB_MAX_OPEN_PROPOSALS` slots for ever. After `STALE_PROPOSAL_DAYS` (7) days without a decision the autopilot rejects it (`rejected` event, actor `strategy-lab-autopilot`, `approval_mode = 'autopilot'`, reason `no_thesis_after_7_days`). A proposal the operator decided meanwhile is left alone (`already_decided`).
 1. **Approve and build** up to `STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN` (default 2) `proposed` proposals with `autopilot_eligible` and a thesis: transition `proposed -> approved` with `approval_mode = 'autopilot'` and event `auto_approved` (actor `strategy-lab-autopilot`), then the unchanged `build_proposal`. A missing capability ends in `awaiting_code_approval` as before; code work stays the operator's decision and nothing writes code. A proposal the operator already decided is skipped.
 2. **Queue a validation batch** (Research Validation v2: every block in order, the holdout last, or no holdout when the idea's chain already has a holdout look; the holdout is decided once for all symbols of the first test, as "Starta test" does, so this profile's own still-pending first test does not count as a look) for every built timeframe and testable symbol of a thesis-bearing `ready_for_test` proposal (`add_profile_test`, `added_by = strategy-lab-autopilot`), at most `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` (default 4) autopilot tests (a batch counts as one) waiting or running. The queue lock refuses duplicates; an `auto_test_queued` event per profile and symbol means a test the operator removed ("Ta bort") is not queued again.
 3. **Next period** (legacy step entries only; a batch runs all its blocks by itself) only after a `promising` learning (`add_next_step`, `added_by = strategy-lab-autopilot-next-step`). Falsified or thin results stop. The holdout step is queued only when no test of the same idea (`research_evidence_status.lab_chains`) has touched the holdout, so it runs at most once per idea.
 4. **Recovery:** an autopilot test that `failed` (an interrupted run, a crashed step) goes back to pending at most `STRATEGY_LAB_AUTOPILOT_MAX_RETRIES` times (default 1); then it stays failed. Rejected and data-skipped tests are never retried.
+5. **Full validation** (`queue_full_validations`): for every built strategy of a thesis-bearing `ready_for_test` proposal whose newest Research Hub generation passed on BTC/USD and ETH/USD, the autopilot queues the same `candidate_validation` entry that "Kör full validering" queues (`docs/architecture.md`, "Research Hub to Challenger"): the same `full_validation_refusals` (a symbol untested or failed, PAPER cannot run it, already validated, already queued), the same period and the unchanged challenger gate; `requested_by = strategy-lab-autopilot`, an `auto_full_validation_queued` event on the proposal, counted against `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` (`deferred` with `pending_test_cap` otherwise). A refused candidate is simply tried again the next night. The Test-Robot runs the entry as before; it is still the one run that writes the candidate row.
 
 After every Strategy Lab test in a run the robot records the learning and
-runs steps 2–4 (never step 1), so a promising strategy continues the same
+runs steps 2–5 (never 0 or 1), so a promising strategy continues the same
 night within the caps. Every step is wrapped: a problem with one proposal or
 entry is recorded and the rest goes on; a failed step makes the outcome
 `partial` or `failed`, never `completed`. The autopilot never changes a
 frozen spec or a parameter, never writes, merges or deploys code, and never
-touches PAPER, Risk Guard, Champion, promotion, agent genomes or LIVE.
+touches PAPER, Risk Guard, Champion, agent genomes or LIVE. Promotion to
+Challenger is not the autopilot's either: a `validated` candidate is
+promoted by the paper-shadow worker's system decision
+(`AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED`, `docs/architecture.md`,
+"The chain without clicks"), and PAPER Shadow and the Promotion Gate judge it
+exactly as an operator-promoted Challenger.
 
 Buttons no longer needed for research when the autopilot is on:
 "Godkänn och bygg" for thesis-bearing proposals, "Kör test i Research Hub" /
-"Starta test", "Testa nästa period" after a promising step, and "Kör igen"
-for an interrupted autopilot test (once). Still needed: "Godkänn kodarbete"
+"Starta test", "Testa nästa period" after a promising step, "Kör igen"
+for an interrupted autopilot test (once), "Kör full validering" once both
+standard symbols passed, and (with the promotion flag) "Befordra till
+Challenger". Still needed: "Godkänn kodarbete"
 (and merging/deploying the code), the Knowledge Bank verdict
 (`apply_research_verdict.py --apply`), approving a Research Hub AI
-parameter proposal, and every PAPER/LIVE decision.
+parameter proposal, the PENDING → ACTIVE Champion activation and every
+`.env`/LIVE decision.
 
 ## Approval and build (`backend/app/services/strategy_lab_proposals.py`)
 
@@ -553,6 +564,8 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | `STRATEGY_LAB_AUTOPILOT_MAX_BUILDS_PER_RUN` | 2 | Proposals the autopilot approves and builds per run (1 to 10) |
 | `STRATEGY_LAB_AUTOPILOT_MAX_PENDING_TESTS` | 4 | Autopilot tests waiting or running at once (1 to 20) |
 | `STRATEGY_LAB_AUTOPILOT_MAX_RETRIES` | 1 | Automatic retries of a failed autopilot test (0 to 3) |
+| `AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED` | `false` | The paper-shadow worker promotes validated candidates to Challenger with a system decision (not a Strategy Lab setting; owner decision 2026-10-27) |
+| `AUTONOMOUS_CHALLENGER_MAX_PER_CYCLE` | 1 | Candidates promoted per paper-shadow cycle |
 
 ## Operator procedure for the knowledge-driven chain (done on the VPS; autopilot flag verified `true` 2026-10-27)
 
