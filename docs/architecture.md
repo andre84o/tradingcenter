@@ -5418,6 +5418,18 @@ A child is funded from the parent's available paper capital. Reproduction does n
 
 Child genomes inherit the parent strategy with bounded deterministic mutation.
 
+**Gated reproduction (S2, `LIFECYCLE_GATED_REPRODUCTION_ENABLED`, default
+`false`; `docs/self-improving-system-plan.md`, "S2. Stäng sidodörrarna").**
+The mutation above also moves risk parameters (`risk_per_trade_pct`,
+`max_position_pct`, `max_drawdown_pct` …) and the child trades at once,
+without validation, Shadow or Promotion Gate. With the flag on, both
+lifecycle paths (legacy and v1) return
+`reproduction_gated_awaiting_validation` instead of cloning: the parent
+keeps trading, no child is created, no cash moves, and strategy evolution
+reaches PAPER only through the validated path (candidate → Challenger →
+Shadow → Promotion Gate). With the flag off the behaviour is unchanged.
+Turning it on changes PAPER behaviour and needs the owner's decision.
+
 ### PAPER-kostnadsantagande (avgift och slippage)
 
 `PAPER_FEE_BPS` och `PAPER_SLIPPAGE_BPS` gäller per sida. Avgiften läses av

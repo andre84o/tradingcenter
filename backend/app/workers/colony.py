@@ -1345,6 +1345,8 @@ async def _process_legacy_lifecycle(
         return "dead"
 
     if state == "reproduce":
+        if _reproduction_gated(settings):
+            return REPRODUCTION_GATED
         account = await repository.get_account(refreshed["id"])
         birth_capital = _d(refreshed["birth_capital_usd"])
         if _free_cash_usd(account) < birth_capital:
@@ -1368,6 +1370,14 @@ async def _process_legacy_lifecycle(
             return f"reproduced:{child_id}"
 
     return "active"
+
+
+def _reproduction_gated(settings: Any) -> bool:
+    """S2: reproduction no longer creates an unvalidated trading child."""
+    return bool(getattr(settings, "lifecycle_gated_reproduction_enabled", False))
+
+
+REPRODUCTION_GATED = "reproduction_gated_awaiting_validation"
 
 
 async def _process_lifecycle_v1(
@@ -1456,6 +1466,8 @@ async def _process_lifecycle_v1(
 
     refreshed = await repository.get_agent(agent["id"])
     if reproduction_eligible_v1(agent=refreshed):
+        if _reproduction_gated(settings):
+            return REPRODUCTION_GATED
         account = await repository.get_account(refreshed["id"])
         birth_capital = _d(refreshed["birth_capital_usd"])
         if _free_cash_usd(account) < birth_capital:
