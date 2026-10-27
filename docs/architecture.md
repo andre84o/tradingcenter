@@ -2412,6 +2412,35 @@ Promotion Gate v2 is the only component allowed to convert the frozen promotion 
 
 Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes[]`, structured `reason_details`, and any `next_evaluation_condition`. Challenger current status remains derived from the latest append-only event. Lifecycle aggregates such as first/latest evaluation time and evaluation counts are derived from append-only decisions rather than duplicated as mutable Challenger columns.
 
+### Evidensgolv i kod (`evidence-floors-v1`, S2b)
+
+Forskningsgrindens trösklar är kod (`EVIDENCE_MINIMUMS` och
+`EVIDENCE_MAXIMUMS` i `backend/app/config.py`,
+`docs/self-improving-system-plan.md`, S2). En inställning (`.env` eller
+konstruktor) får bara skärpa dem; ett lösare värde gör att `Settings` vägrar
+ladda, så tjänsten startar inte i stället för att släppa igenom svagare
+evidens. Golven är lika med standardvärdena och VPS-värdena som verifierades
+2026-10-27, så inget befintligt beteende ändras. Samma golv gäller sparade
+D4-testplaners framgångskriterier (`_criteria_settings` i
+`historical_parent_child_comparison.py`): en plan med lösare krav vägras.
+
+| Inställning | Golv |
+| --- | --- |
+| `RESEARCH_CHALLENGER_MIN_WINDOWS` | ≥ 4 |
+| `RESEARCH_CHALLENGER_MIN_TRADES` | ≥ 10 |
+| `RESEARCH_CHALLENGER_MIN_SHARPE` | ≥ 0,5 |
+| `RESEARCH_CHALLENGER_SYMBOL_MIN_WINDOWS` | ≥ 20 |
+| `RESEARCH_CHALLENGER_SYMBOL_MIN_TRADES` | ≥ 50 |
+| `RESEARCH_CHALLENGER_MAX_DRAWDOWN_PCT` | ≤ 20 |
+| `RESEARCH_MAX_VOLUME_PARTICIPATION_PCT` | ≤ 0,10 |
+
+Inte golvade här, med avsikt: fönsterlängder, purge och embargo (1m-profilen
+sätter dem per körning), `PAPER_SLIPPAGE_BPS` och avgifterna (avgiftskällan
+byts till OKX i S2, avsnitt 6b). Ett test som behöver lägre värden för en
+liten syntetisk serie sätter dem med `Settings().model_copy(update=...)`,
+som går förbi validatorn; produktionskod gör aldrig det. Att sänka ett golv
+kräver en kodändring i en granskad PR och ett nytt `EVIDENCE_FLOORS_VERSION`.
+
 ### `promotion_gate_v2` – riskjusterad väg
 
 **Status:** Implementerad 2026-10-20 (`promotion_gate_version =

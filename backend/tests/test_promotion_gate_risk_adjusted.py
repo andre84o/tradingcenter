@@ -6,6 +6,7 @@ test_challenger_eligibility_v2).
 """
 
 from copy import deepcopy
+from decimal import Decimal
 
 from app.config import Settings
 from app.services.promotion_gate import (
@@ -175,10 +176,12 @@ def test_v1_summary_cannot_use_the_risk_adjusted_path():
 
 
 def test_gate_rechecks_sharpe_and_drawdown_against_its_own_constants():
-    # A research setting lower than 0.5 must not widen promotion.
+    # A research setting lower than 0.5 must not widen promotion. Settings
+    # refuses it since evidence-floors-v1, so it is forced in past the
+    # validator to keep the gate's own check covered.
     lenient = challenger_eligibility(
         per_symbol=_trend_v3(),
-        settings=Settings(research_challenger_min_sharpe="0.1"),
+        settings=Settings().model_copy(update={"research_challenger_min_sharpe": Decimal("0.1")}),
         version=CHALLENGER_ELIGIBILITY_V2,
     )
     sharpe = lenient["risk_adjusted_checks"]["minimum_window_sharpe"]
