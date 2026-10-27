@@ -202,6 +202,11 @@ def test_postgres_chain_rerun_append_only_and_tamper_detection():
     colony = PostgresColonyRepository(database_url=DATABASE_URL)
     venue = f"test{uuid4().hex[:8]}"
 
+    # Ten minutes into the current hour, so the rerun one minute later stays
+    # in the same hour, and the prices are observed relative to it, not to
+    # the wall clock, so the run an hour later always finds them stale.
+    now = snapshots.captured_hour(datetime.now(timezone.utc)) + timedelta(minutes=10)
+
     async def scenario():
         async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
             async with conn.cursor() as cur:
@@ -224,18 +229,15 @@ def test_postgres_chain_rerun_append_only_and_tamper_detection():
                 for symbol, price in (("BTC/USD", "70000"), ("ETH/USD", "2500")):
                     await cur.execute(
                         """insert into public.market_snapshots (exchange, symbol, last_price, bid_price,
-                               ask_price, vwap_24h, low_24h, high_24h, open_24h, source)
-                           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pytest')""",
-                        (venue, symbol, *([price] * 7)),
+                               ask_price, vwap_24h, low_24h, high_24h, open_24h, source, observed_at)
+                           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pytest', %s)""",
+                        (venue, symbol, *([price] * 7), now - timedelta(minutes=1)),
                     )
             await conn.commit()
 
         async def latest(symbol):
             return await colony.get_latest_market_reference(exchange=venue, symbol=symbol)
 
-        # Ten minutes into the current hour, so the rerun one minute later
-        # stays in the same hour whatever the wall clock says.
-        now = snapshots.captured_hour(datetime.now(timezone.utc)) + timedelta(minutes=10)
         runs = []
         for at in (now, now + timedelta(minutes=1)):
             runs.append(await snapshots.run_snapshot(

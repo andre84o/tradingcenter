@@ -195,6 +195,14 @@ per benchmarkstrategi.
 
 ### S2. Stäng sidodörrarna (M)
 
+**Status 2026-10-27:** S2a (reproduktion utan validering) implementerad bakom
+`LIFECYCLE_GATED_REPRODUCTION_ENABLED` (av som standard; påslag är ägarens
+beslut eftersom det ändrar PAPER). Med flaggan på klonar ingen livscykelväg
+ett muterat barn; evolution når PAPER bara via den validerade vägen, som
+redan är påslagen. Kvar: riskklasser i kod, kolonins tak (värden är ägarens
+beslut), validerad Champion-baslinje (ägarens val), strategiversion för alla
+agenter och trösklar i kod.
+
 - **Lifecycle-reproduktion:** barnet föds som Shadow-kandidat (ny
   strategiversion → S4-vägen), inte som handlande agent. Riskparametrarna
   (`risk_per_trade_pct`, `entry_cash_pct`, `max_position_pct`,

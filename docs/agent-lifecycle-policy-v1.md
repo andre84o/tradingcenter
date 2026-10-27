@@ -809,6 +809,14 @@ Lifecycle v2 changes the semantics:
 
 This prevents a high-capital but currently suspect `PROBATION` agent from spawning children merely because it remains above the 300% birth-capital threshold.
 
+**Gated reproduction (S2, 2026-10-27).** With
+`LIFECYCLE_GATED_REPRODUCTION_ENABLED=true` an eligible agent does not
+reproduce at all (result `reproduction_gated_awaiting_validation`, in the
+legacy and the v1 path alike): a mutated child would trade at once without
+validation and with mutated risk parameters. Default `false`, behaviour
+unchanged; enabling it is the owner's decision (`docs/architecture.md`,
+"Gated reproduction").
+
 ---
 
 ### 19. Challenger separation
