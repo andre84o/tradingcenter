@@ -154,6 +154,7 @@ FEATURE_VALUE_GUIDANCE = {
     "atr_contraction": "boolean",
     "atr_expansion": "boolean",
     "ema_200_warmup_complete": "boolean",
+    "sma_200_warmup_complete": "boolean",
     "bollinger_breakout_up": "boolean",
     "bollinger_breakout_down": "boolean",
     "rsi_divergence": "bullish|bearish|none|unknown",

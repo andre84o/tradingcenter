@@ -1174,7 +1174,7 @@ The authenticated dashboard exposes:
 - Deleting from the dashboard: research sources, Research Hub tests and Strategy Lab library strategies carry a `deletion` decision and can be deleted when nothing protected depends on them (`POST …/delete`, 409 with a reason otherwise, one `operator_deletions` audit row each); AI proposals are not deletable yet (see `docs/deletion.md`);
 - market intelligence snapshots;
 - Challenger/Champion history;
-- live/replay trading chart; the Portfolio market chart shows the strategies' indicators (EMA 20/50/200, RSI 14, ADX 14, ATR 14) computed by Quant's own code (`docs/architecture.md`, "Market chart indicators (dashboard)").
+- live/replay trading chart; the Portfolio market chart shows the strategies' indicators (EMA 20/50, SMA 200, RSI 14, ADX 14, ATR 14) computed by Quant's own code (`docs/architecture.md`, "Market chart indicators (dashboard)").
 
 Below the `md` breakpoint (768 px) every popup covers the full screen with square edges: the agent and Research Hub popup (`AgentModal`), the agent dialog in `overview-content.tsx`, the Portfolio calendar range picker and the two mobile menu drawers. From `md` up they keep their centered, rounded look. Tooltips and the Research Hub select list stay small by design.
 

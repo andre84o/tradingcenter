@@ -445,7 +445,7 @@ parameter proposal, and every PAPER/LIVE decision.
   - Candidate ids are deterministic (uuid5 of the frozen spec), and `create_manual_research_candidate` returns an existing row.
 - **Build.** For each timeframe, the proposal is compiled to a frozen `research_rule_spec_v1` candidate (`strategy_lab_spec.compile_candidates`):
   - Lineage `strategy-lab-<12 hex>`; design version `strategy-lab-candidates-v<n>-<tf>`; `evidence.origin = strategy_lab_ai` with provenance pointing to the proposal, the discovery run and the AI model.
-  - `research_history_candles` 240, and an EMA200 warm-up rule wherever EMA200 is read.
+  - `research_history_candles` 240, and an EMA200 or SMA200 warm-up rule wherever either is read (SMA200 is in the catalog since 2026-10-27: `sma_200`, `sma_200_distance_pct`, `sma_200_warmup_complete`).
   - On a 5m strategy the research cadence equals the timeframe.
   - Fixed research sizing (`RESEARCH_SIZING`), so strategies are compared on the same position model.
   - `check_genome` runs the hard blockers candidate validation would hit (contradictions, unverified adapters, entry risk, exit policy, history, max hold, timeframes). A blocker makes the build `build_failed`: a strategy the engine cannot express is never marked built.

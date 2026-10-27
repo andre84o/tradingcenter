@@ -14,7 +14,9 @@ of a fixed percent stop and target:
   closed 41 of 52 trades, and 30 days in v2 (research_max_hold_minutes).
   v3 replaces the percent trail with research-exit-policy-v2's ATR trail
   (chandelier semantics), adds a rule exit on a daily close below EMA200
-  and a 90-day hold.
+  and a 90-day hold. v4 (owner decision 2026-10-27) is v3 with SMA200 in
+  place of EMA200 in every rule, as its own lineage
+  (``trend-following-1d-sma200``); v1-v3 are unchanged.
 
 This is a new hypothesis, not a seed-profile gate: no research profile in
 agent_strategy_research describes it. Risk sizing comes from the macro-swing
@@ -107,6 +109,14 @@ SPEC_VERSIONS: dict[str, dict[str, Any]] = {
         },
     },
 }
+# v4: v3 with the daily SMA200 instead of EMA200 (owner decision
+# 2026-10-27). Specified after v3's holdout had been seen.
+SPEC_VERSIONS["trend-following-candidates-v4"] = {
+    **SPEC_VERSIONS["trend-following-candidates-v3"],
+    "exit_rules": "daily_close_below_sma200",
+    "trend_indicator": "sma_200",
+}
+TREND_LINEAGES = {"ema_200": "trend-following-1d", "sma_200": "trend-following-1d-sma200"}
 
 
 def structure_adapter() -> dict[str, Any]:
@@ -149,10 +159,12 @@ def _rule(
     }
 
 
-def entry_rules(variant: str = "daily_trend_and_4h_structure") -> list[dict[str, Any]]:
+def entry_rules(
+    variant: str = "daily_trend_and_4h_structure", indicator: str = "ema_200"
+) -> list[dict[str, Any]]:
     rules = [
-        _rule(TREND_INTERVAL, "ema_200_warmup_complete", "eq", True),
-        _rule(TREND_INTERVAL, "ema_200_distance_pct", "gt", 0),
+        _rule(TREND_INTERVAL, f"{indicator}_warmup_complete", "eq", True),
+        _rule(TREND_INTERVAL, f"{indicator}_distance_pct", "gt", 0),
     ]
     if variant == "daily_trend_and_4h_structure":
         rules.append(_rule(STRUCTURE_INTERVAL, STRUCTURE_FEATURE, "eq", True))
@@ -166,6 +178,8 @@ def exit_rules(variant: str | None) -> list[dict[str, Any]]:
         return []
     if variant == "daily_close_below_ema200":
         return [_rule(TREND_INTERVAL, "ema_200_distance_pct", "lt", 0)]
+    if variant == "daily_close_below_sma200":
+        return [_rule(TREND_INTERVAL, "sma_200_distance_pct", "lt", 0)]
     raise ValueError(f"unknown exit variant {variant}")
 
 
@@ -184,7 +198,9 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         or exit_variant
         or entry_variant != "daily_trend_and_4h_structure"
     )
-    lineage = "trend-following-1d"
+    indicator = spec.get("trend_indicator", "ema_200")
+    lineage = TREND_LINEAGES[indicator]
+    trend_label = indicator.replace("_", "").upper()
     genome = {
         "lineage": lineage,
         "strategy_type": "research_rule_spec_v1",
@@ -205,7 +221,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "trading_style": "swing",
             "entry_logic": "all",
             "exit_logic": "any",
-            "entry_rules": entry_rules(entry_variant),
+            "entry_rules": entry_rules(entry_variant, indicator),
             "exit_rules": exit_rules(exit_variant),
             "risk_rules": {},
             "required_features": [],
@@ -280,6 +296,17 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         },
         "risk_source": f"seed genome {RISK_LINEAGE} (sizing only)",
         **(
+            {
+                "derived_from": {
+                    "lineage": TREND_LINEAGES["ema_200"],
+                    "spec_version": "trend-following-candidates-v3",
+                    "change": "EMA200 -> SMA200 in every rule (owner decision 2026-10-27)",
+                }
+            }
+            if indicator != "ema_200"
+            else {}
+        ),
+        **(
             {"risk_overrides": dict(spec["risk_overrides"])}
             if "risk_overrides" in spec
             else {}
@@ -301,7 +328,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             ),
             "fingerprint": fingerprint,
             "title": (
-                "trend_following A: 1d close above EMA200 with bullish 4h "
+                f"trend_following A: 1d close above {trend_label} with bullish 4h "
                 "structure; 2 x ATR stop, 6 % trailing, no fixed target"
             ),
             "strategy_type": "research_rule_spec_v1",
@@ -309,7 +336,7 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "hypothesis": {
                 "statement": (
                     "BTC returns come from a few long daily trends; buying "
-                    "only while the daily close is above EMA200 and the 4h "
+                    f"only while the daily close is above {trend_label} and the 4h "
                     "structure is bullish, with an ATR stop and a trailing "
                     "exit, keeps the winners that fixed targets cut short "
                     "and makes the 0.30 % round trip small against the move"
