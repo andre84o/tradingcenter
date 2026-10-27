@@ -163,6 +163,7 @@ Any PAPER/LIVE/Risk Guard behavior change requires a separate explicit decision.
 - Verify current `main` before editing because this repository changes frequently.
 - Prefer the existing shared validation, feature-history, checkpoint, and walk-forward infrastructure over parallel implementations.
 - Preserve fail-closed behavior when required evidence, history, provenance, or execution context is missing.
+- The research gate thresholds are code floors (`EVIDENCE_MINIMUMS`/`EVIDENCE_MAXIMUMS` in `backend/app/config.py`, `evidence-floors-v1`; `docs/architecture.md`, "Evidensgolv i kod"): a setting may only tighten them and a looser value refuses to load. Never lower a floor to make a strategy pass, and never use `model_copy` past the validator outside tests.
 - `/opt/tradingcenter/app` on the VPS is the deploy checkout and must stay on `main` with a clean tree. Do not check out a feature branch there; the deploy entrypoint and the GitHub "Deploy VPS" workflow refuse to run otherwise, and it has already broken two deploys (2026-10-20). Work on branches in a separate clone or locally.
 - Production runs `DATABASE_BACKEND=postgres`. A repository method added to the Supabase repository class alone will 500 in production; add it to the Postgres class too (`backend/app/services/postgres_repositories.py`).
 

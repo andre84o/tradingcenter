@@ -13,6 +13,39 @@ from app.domain.models import ExecutionMode
 MARKET_DATA_CANDLE_INTERVALS = frozenset({1, 5, 15, 30, 60, 240, 1440, 10080, 21600})
 
 
+# S2b (docs/self-improving-system-plan.md, "Stäng sidodörrarna"): the
+# research gate thresholds are code. A setting (environment or constructor)
+# may only tighten them; a looser value refuses to load, so a single .env
+# line can no longer lower the bar a strategy has to clear. The floors equal
+# the defaults and the VPS values verified on 2026-10-27. Window lengths,
+# purge and embargo are not floored here: research profiles (the 1m
+# profile) set them per run on purpose.
+EVIDENCE_FLOORS_VERSION = "evidence-floors-v1"
+EVIDENCE_MINIMUMS: dict[str, Decimal] = {
+    "research_challenger_min_windows": Decimal("4"),
+    "research_challenger_min_trades": Decimal("10"),
+    "research_challenger_min_sharpe": Decimal("0.5"),
+    "research_challenger_symbol_min_windows": Decimal("20"),
+    "research_challenger_symbol_min_trades": Decimal("50"),
+}
+EVIDENCE_MAXIMUMS: dict[str, Decimal] = {
+    "research_challenger_max_drawdown_pct": Decimal("20"),
+    "research_max_volume_participation_pct": Decimal("0.10"),
+}
+
+
+def evidence_floor_violations(values: dict[str, object]) -> list[str]:
+    """Settings that loosen a research gate below its code floor."""
+    violations = []
+    for name, floor in EVIDENCE_MINIMUMS.items():
+        if name in values and Decimal(str(values[name])) < floor:
+            violations.append(f"{name.upper()}={values[name]} is below the floor {floor}")
+    for name, ceiling in EVIDENCE_MAXIMUMS.items():
+        if name in values and Decimal(str(values[name])) > ceiling:
+            violations.append(f"{name.upper()}={values[name]} is above the ceiling {ceiling}")
+    return violations
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -1520,6 +1553,15 @@ class Settings(BaseSettings):
         ) <= 0:
             raise ValueError(
                 "Research validation window/trade limits must be positive"
+            )
+        violations = evidence_floor_violations({
+            name: getattr(self, name)
+            for name in (*EVIDENCE_MINIMUMS, *EVIDENCE_MAXIMUMS)
+        })
+        if violations:
+            raise ValueError(
+                f"Research gates may only be tightened ({EVIDENCE_FLOORS_VERSION}): "
+                + "; ".join(violations)
             )
         if self.research_walk_forward_purge_minutes < 0:
             raise ValueError(

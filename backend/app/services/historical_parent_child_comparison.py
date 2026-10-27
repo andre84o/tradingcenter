@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from typing import Any
 
+from app.config import evidence_floor_violations
 from app.services.immutable_child_candidate import (
     IMMUTABLE_CHILD_VERSION,
 )
@@ -226,11 +227,19 @@ def _criteria_settings(
             "Unsupported D4 drawdown operator"
         )
 
-    return SimpleNamespace(
-        research_challenger_min_windows=min_windows,
-        research_challenger_min_trades=min_trades,
-        research_challenger_max_drawdown_pct=max_drawdown,
-    )
+    criteria = {
+        "research_challenger_min_windows": min_windows,
+        "research_challenger_min_trades": min_trades,
+        "research_challenger_max_drawdown_pct": max_drawdown,
+    }
+    # A stored plan cannot carry a gate looser than the code floors.
+    violations = evidence_floor_violations(criteria)
+    if violations:
+        raise HistoricalParentChildComparisonError(
+            "D4 success criteria are below the evidence floors: "
+            + "; ".join(violations)
+        )
+    return SimpleNamespace(**criteria)
 
 
 def _expected_symbols(

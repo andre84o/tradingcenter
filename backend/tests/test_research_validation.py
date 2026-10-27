@@ -806,8 +806,10 @@ def test_candidate_validation_resumes_completed_checkpoints(
         research_walk_forward_test_days=30,
         research_walk_forward_purge_minutes=0,
         research_walk_forward_embargo_days=0,
-        research_challenger_min_windows=1,
-        research_challenger_min_trades=1,
+    ).model_copy(
+        # Below the evidence floors, which Settings refuses; forced in so a
+        # tiny synthetic series can exercise the resume path.
+        update={"research_challenger_min_windows": 1, "research_challenger_min_trades": 1}
     )
     start = datetime(
         2025, 1, 1, tzinfo=timezone.utc
@@ -1073,8 +1075,10 @@ def test_candidate_validation_runs_three_native_windows_in_parallel(
         research_walk_forward_test_days=30,
         research_walk_forward_purge_minutes=0,
         research_walk_forward_embargo_days=0,
-        research_challenger_min_windows=1,
-        research_challenger_min_trades=1,
+    ).model_copy(
+        # Below the evidence floors, which Settings refuses; forced in so a
+        # tiny synthetic series can exercise the resume path.
+        update={"research_challenger_min_windows": 1, "research_challenger_min_trades": 1}
     )
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
     windows = []
