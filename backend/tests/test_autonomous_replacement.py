@@ -274,9 +274,18 @@ def test_postgres_a_paused_agent_gets_the_next_strategy_and_waits_without_one():
         pool = await repo.candidate_pool()
         assert next((c for c in pool if c["id"] == failed_candidate), None)["paper_verdict"] == "failed_in_paper"
 
+        # Other tests leave their own paused agents in the shared database:
+        # this scenario only looks at its agent (the real pass takes all).
+        async def mine():
+            return [p for p in await repo.paused_for_risk_class() if p["id"] == agent_id]
+
+        only_mine = SimpleNamespace(
+            paused_for_risk_class=mine, in_use_strategies=repo.in_use_strategies,
+            note_waiting=repo.note_waiting, replace=repo.replace, candidate_pool=repo.candidate_pool,
+        )
         # Nothing but the failed strategy: waiting, counted per cycle.
         with_pool_empty = SimpleNamespace(
-            paused_for_risk_class=repo.paused_for_risk_class, in_use_strategies=repo.in_use_strategies,
+            paused_for_risk_class=mine, in_use_strategies=repo.in_use_strategies,
             note_waiting=repo.note_waiting, replace=repo.replace,
             candidate_pool=lambda: _only(pool, failed_candidate),
         )
@@ -299,7 +308,7 @@ def test_postgres_a_paused_agent_gets_the_next_strategy_and_waits_without_one():
                 # Now a validated strategy appears.
                 next_candidate = await _candidate(cur, genome=next_genome)
 
-        out = await ar.run_autonomous_replacements(settings(), repository=repo, now=NOW + timedelta(minutes=2))
+        out = await ar.run_autonomous_replacements(settings(), repository=only_mine, now=NOW + timedelta(minutes=2))
         mine = [o for o in out if o["agent_id"] == str(agent_id)]
         assert mine and mine[0]["status"] == "replaced" and mine[0]["candidate_id"] == str(next_candidate)
         async with await AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:

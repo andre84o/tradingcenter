@@ -99,12 +99,12 @@ def rank_candidates(
         ):
             continue
         ranked.append({**row, "evidence_tier": tier})
+    def newest_first(row: dict[str, Any]) -> float:
+        updated = row.get("updated_at")
+        return -updated.timestamp() if isinstance(updated, datetime) else 0.0
+
     ranked.sort(
-        key=lambda row: (
-            EVIDENCE_TIERS.index(row["evidence_tier"]),
-            -(row.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc)).timestamp(),
-            str(row.get("id")),
-        )
+        key=lambda row: (EVIDENCE_TIERS.index(row["evidence_tier"]), newest_first(row), str(row.get("id")))
     )
     return ranked
 
