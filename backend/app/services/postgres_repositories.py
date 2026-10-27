@@ -4924,7 +4924,7 @@ class PostgresColonyRepository(_PostgresBase):
             (agent_id, class_event_id, net_equity_usd),
         )
 
-    async def retire_agent_for_risk_class(
+    async def pause_agent_for_risk_class(
         self,
         *,
         agent_id: UUID | str,
@@ -4933,7 +4933,12 @@ class PostgresColonyRepository(_PostgresBase):
         policy_version: str,
         transitioned_at: datetime,
     ) -> None:
-        """Death by class drawdown: RETIRED, terminal, never reseeded."""
+        """The class drawdown was reached: pause the agent (not terminal).
+
+        Records a lifecycle decision without a state transition and sets
+        ``status = 'paused'``; the lifecycle state is untouched so the agent
+        can trade again once it gets a new validated strategy.
+        """
         async with self._connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -4943,9 +4948,8 @@ class PostgresColonyRepository(_PostgresBase):
                       decision, reason, policy_version, metrics_snapshot,
                       evidence_quality, created_at
                     )
-                    select a.id, coalesce(a.lifecycle_state, 'ACTIVE'),
-                           'RETIRED', true, 'retire', %s, %s, %s,
-                           'NOT_APPLICABLE', %s
+                    select a.id, a.lifecycle_state, null, false,
+                           'pause', %s, %s, %s, 'NOT_APPLICABLE', %s
                       from public.agents a
                      where a.id = %s and a.status = 'active'
                     """,
@@ -4958,23 +4962,49 @@ class PostgresColonyRepository(_PostgresBase):
                     """
                     update public.agents
                        set status = 'paused',
-                           lifecycle_state = case
-                             when lifecycle_policy_version
-                                  <> 'legacy-lifecycle-v0'
-                             then 'RETIRED'
-                             else lifecycle_state
-                           end,
-                           retired_at = %s,
                            lifecycle_updated_at = %s,
                            updated_at = now()
                      where id = %s and status = 'active'
                     """,
-                    (transitioned_at, transitioned_at, agent_id),
+                    (transitioned_at, agent_id),
                 )
                 if cur.rowcount != 1:
                     raise ColonyRepositoryError(
-                        "Agent was not active when the risk class retired it"
+                        "Agent was not active when the risk class paused it"
                     )
+
+    async def record_strategy_paper_verdict(
+        self,
+        *,
+        strategy_version_id: UUID | str,
+        agent_id: UUID | str,
+        verdict: str,
+        policy_version: str,
+        evidence: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Append a PAPER verdict on a strategy version (migration 118)."""
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    insert into public.strategy_paper_verdicts (
+                      strategy_version_id, candidate_id, agent_id, verdict,
+                      policy_version, evidence
+                    )
+                    select sv.id, sv.source_candidate_id, %s, %s, %s, %s
+                      from public.strategy_versions sv
+                     where sv.id = %s
+                    returning *
+                    """,
+                    (agent_id, verdict, policy_version, _json(evidence),
+                     strategy_version_id),
+                )
+                row = await cur.fetchone()
+                if row is None:
+                    raise ColonyRepositoryError(
+                        "Strategy version not found for the PAPER verdict"
+                    )
+                return dict(row)
 
     async def apply_lifecycle_transition(
         self,

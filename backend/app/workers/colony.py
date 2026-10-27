@@ -1472,7 +1472,8 @@ async def _process_risk_classes(
     S2 (app.services.risk_classes). Returns the agents that trade this
     cycle, each with ``risk_class`` attached, and the classes by agent id.
     An agent whose class drawdown is breached has its positions closed
-    normally and is RETIRED; while a close is pending it does not trade.
+    normally, its strategy version marked failed in PAPER and is paused;
+    while a close is pending it does not trade.
     Agent #1's autonomous genome keeps its own fixed policy.
     """
     survivors: list[dict[str, Any]] = []
@@ -1497,19 +1498,29 @@ async def _process_risk_classes(
             closed_trades_since=closed_trades,
             now=now,
         )
-        if decision.action == "death":
+        if decision.action == "failed":
             closed = await _close_all_positions_for_lifecycle(
                 repository=repository,
                 agent=agent,
                 exchange=exchange,
                 settings=settings,
-                forced_exit_reason="risk_class_death_exit",
+                forced_exit_reason="risk_class_failure_exit",
             )
             if closed:
                 await repository.refresh_agent_equity(
                     agent=agent, exchange=exchange
                 )
-                await repository.retire_agent_for_risk_class(
+                # The strategy failed, not the agent: the verdict is on the
+                # version it traded, and the agent is paused for a new one.
+                if agent.get("strategy_version_id"):
+                    await repository.record_strategy_paper_verdict(
+                        strategy_version_id=agent["strategy_version_id"],
+                        agent_id=agent["id"],
+                        verdict="failed_in_paper",
+                        policy_version=RISK_CLASS_POLICY_VERSION,
+                        evidence={"reason": decision.reason, **decision.evidence},
+                    )
+                await repository.pause_agent_for_risk_class(
                     agent_id=agent["id"],
                     reason=decision.reason,
                     evidence=decision.evidence,
@@ -1517,10 +1528,10 @@ async def _process_risk_classes(
                     transitioned_at=now,
                 )
             print(
-                "[colony] risk class death "
+                "[colony] risk class failure "
                 f"agent={agent.get('lineage')} class={decision.risk_class} "
                 f"drawdown={decision.evidence.get('drawdown_pct')} "
-                f"{'retired' if closed else 'close_pending'}",
+                f"{'paused' if closed else 'close_pending'}",
                 flush=True,
             )
             continue

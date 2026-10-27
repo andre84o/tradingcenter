@@ -77,6 +77,7 @@ def assignment_refusals(
     market_type: str | None,
     include_agent1: bool = False,
     agent1_trader_enabled: bool = False,
+    paper_verdict: str | None = None,
 ) -> list[str]:
     """Why this assignment may not be made ([] when it may).
 
@@ -108,6 +109,10 @@ def assignment_refusals(
         return reasons
     if str(candidate.get("status") or "") not in ASSIGNABLE_CANDIDATE_STATUSES:
         reasons.append(f"strategy_not_validated:{candidate.get('status')}")
+    if paper_verdict:
+        # Risk classes v2 (migration 118): a strategy that failed in PAPER is
+        # never assigned again, by anyone.
+        reasons.append(f"strategy_{paper_verdict}")
     if str(candidate.get("strategy_type") or "") != STRATEGY_TYPE:
         reasons.append("only_research_rule_spec_v1")
     if market_type not in (None, "SPOT"):
@@ -196,10 +201,20 @@ class PostgresOperatorStrategyRepository:
                             (candidate["id"],),
                         )
                         version = await cur.fetchone()
+                        await cur.execute(
+                            "select verdict from public.strategy_paper_verdicts"
+                            " where candidate_id = %s or strategy_version_id in"
+                            " (select id from public.strategy_versions where source_candidate_id = %s)"
+                            " order by id desc limit 1",
+                            (candidate["id"], candidate["id"]),
+                        )
+                        verdict_row = await cur.fetchone()
+                        paper_verdict = verdict_row["verdict"] if verdict_row else None
         return {
             "agent": dict(agent) if agent else None,
             "open_positions": open_positions,
             "active_assignment": dict(active) if active else None,
+            "paper_verdict": paper_verdict if candidate is not None else None,
             "candidate": dict(candidate) if candidate else None,
             "strategy_version": dict(version) if version else None,
         }
