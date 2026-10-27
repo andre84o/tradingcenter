@@ -88,6 +88,13 @@ dokument-PR efter ägarens ok. Konsekvenser och ordning:
    bakåt): stängda candlar append-only till `venue_historical_candles` och
    funding till `venue_funding_history`, samma kontrakt som P7-importen.
    `docs/self-improving-system-plan.md`, S0b.
+6. **Stående: kodagenten mergar sina egna gröna PR:er och driftsätter dem
+   på VPS:en när det behövs**, enligt de dokumenterade procedurerna, och
+   dokumenterar det i en uppföljande docs-PR som den också mergar. Undantag
+   som fortfarande kräver ägarens beslut varje gång: LIVE, handelsflaggor
+   och vilande workers, behörigheter, riskgränser, `.env`,
+   `--long-range-approved` och ägarens egna steg. `AGENTS.md`, "Owner's
+   standing decision 2026-10-27".
 
 ## 1. Nuläge
 
@@ -1120,9 +1127,20 @@ medan den finns går förlorad. Arkivet håller P7-tabellerna växande.
   106 migrationer (första körningen 48 stängda 60m-candlar, nästa en, en
   tredje noll; funding likadant), och `okx_archive`-sektionen mot samma
   databas (en borttagen candle syns som `missing=1`). Ett riktigt OKX-anrop
-  gick inte att göra från kodagentens container (proxyn nekar `okx.com`):
-  att OKX serverar alla 56 mål (t.ex. 1m mark/index-historik) visas först av
-  första torrkörningen på VPS:en.
+  gick inte att göra från kodagentens container (proxyn nekar `okx.com`).
+- **Verifierat mot riktiga OKX 2026-10-27 12:34:45Z (VPS-sessionen
+  brave-phoenix, torrkörning):** branchens `2fb1351` i en separat klon med
+  releasens `aed331d4`-venv och produktionens `.env`, utan `--apply`, med
+  databassessionen dessutom tvingad till skrivskydd
+  (`default_transaction_read_only=on`). Exit 0, `ok` true, `blocked` tomt,
+  30 516 rader lästa, 0 skrivna. Alla 56 mål `fetch` (trade 28, mark 14,
+  index 14), inget fel och inget som krävde godkännande. De åtta 1m-målen
+  (SPOT BTC/ETH trade; BTC och ETH X-Perps trade, mark och index) läste 2 880
+  candlar var från 2026-10-25 12:34Z, alltså tvådagarsstarten: inga 1m-rader
+  finns lagrade. X-Perps trade och mark 60m fortsätter från den senaste
+  lagrade P7-timmen 2026-10-24 21:00Z (63 candlar var), SPOT 60m läste 48
+  från tvådagarsstarten, funding 8 per kontrakt från 2026-10-24 16:00:01Z.
+  `/opt/tradingcenter/app` orörd (ren, `main`); klonen raderad.
 
 Tester: `backend/tests/test_okx_candle_archive.py`.
 

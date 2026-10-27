@@ -50,6 +50,9 @@ planen följer dem (avsnitt 23).
    (venue-integritet) gäller oförändrat, LIVE förblir avstängt.
 3. Kontovalutan är USDC i hela systemet; ingen FX i order eller bokföring
    (stänger avsnitt 17:s öppna fråga).
+5. Stående: en kodagent mergar sin egen gröna PR och driftsätter den på
+   VPS:en när det behövs, och dokumenterar det (`AGENTS.md`, "Owner's
+   standing decision 2026-10-27").
 4. OKX-candlar arkiveras löpande till P7-tabellerna för att bygga egen
    OKX-historik.
 
@@ -982,7 +985,13 @@ Futures-validering P8c2), ägarmatrisen (avsnitt 5) och integrationsordningen
   exekveringskontrakt.
 - Agent F arbetar mot godkända API- och datakontrakt.
 - Varje agent använder separat branch.
-- Ingen agent mergar sina egna ändringar.
+- Ingen agent mergar sina egna ändringar. **Ändrat genom ägarens stående
+  beslut 2026-10-27** (`AGENTS.md`, "Owner's standing decision 2026-10-27"):
+  en kodagent mergar sin egen PR när de krävda kontrollerna är gröna, och
+  driftsätter den på VPS:en enligt de dokumenterade procedurerna när det
+  behövs. Undantagen (LIVE, handelsflaggor, behörigheter, riskgränser,
+  `.env`, `--long-range-approved`, ägarens egna steg) kräver fortfarande
+  ägarens beslut varje gång.
 - Samordnaren kontrollerar integrationskonflikter.
 - PR:er hålls avgränsade och begripliga, med tydliga beroenden.
 - Befintlig kod återanvänds före ny implementation.
@@ -1001,7 +1010,8 @@ Varje PR ska uppfylla:
 6. Inga kända regressioner i Kraken Spot.
 7. Migrationer är additiva och har en recovery-plan.
 8. PR-beroenden är identifierade.
-9. Ägaren har godkänt mergen.
+9. Ägaren har godkänt mergen (för kodagentens egna gröna PR:er givet som
+   stående beslut 2026-10-27, se `AGENTS.md`).
 
 Dokumentationen uppdateras i samma commit som ändringen (`AGENTS.md`).
 

@@ -17,6 +17,40 @@ When documents disagree on a fact, current verified code on `main` and verified 
 
 Before changing TradingCenter, read `README.md` and `docs/architecture.md` and inspect the current implementation on `main`. Do not create duplicate systems for behavior that already exists.
 
+## Owner's standing decision 2026-10-27: merge and deploy your own PRs
+
+The owner decided on 2026-10-27, in chat with a code agent, that this is the
+default for every code agent from now on, without being reminded:
+
+1. **A PR you open, you merge** once its required checks are green (the
+   `pytest` shards, the Claude Approvals check where it runs) and you have
+   re-read the diff. This is the owner's approval of the merge in the sense
+   of the masterplan's section 12 ("Före merge", point 9). Never merge a red
+   or conflicted PR, and never someone else's PR.
+2. **If the merged change needs the VPS, you make it happen** in the same
+   task, through the documented procedures only (`docs/staged-backend-release.md`,
+   `docs/api-release-operations.md`, `docs/worker-release-operations.md`,
+   the setup scripts, and `--apply-explicit … --acknowledge-legacy-ledger`
+   for a migration the PR adds): stage and lock the release, switch the
+   services that run changed code, install what the PR adds, and verify.
+   Use the "Deploy VPS" workflow or ask the VPS session (brave-phoenix,
+   Remote Control on the VPS) to run the steps; read its result before you
+   report.
+3. **Document it**: the release, switches, migrations and verification go
+   into `docs/multi-venue-inventory.md` (and the area document) in a
+   follow-up docs PR, which you also merge.
+
+What this standing decision does **not** cover, and still needs the owner's
+explicit decision each time: enabling LIVE; turning on a flag that changes
+PAPER trading behavior or starts a dormant worker (for example
+`PAPER_CHAMPION_EXECUTION_ENABLED`, the futures worker or execution flags);
+a futures or SHORT permission; raising a risk limit or the leverage ceiling;
+a `.env` change; an OKX import or validation that needs
+`--long-range-approved`; and the owner-only steps that the area documents
+reserve for the owner (for example reinstalling the root-owned deploy
+entrypoint, `docs/manual-vps-deploy.md`). Everything else in this file still
+applies.
+
 ## Research Learning isolation mode
 
 TradingCenter supports isolated heavy Research Learning validation.
@@ -164,7 +198,7 @@ documents that describe the affected area say what is now true. Concretely:
 | Agent lifecycle, PROBATION, RETIRED | `docs/agent-lifecycle-policy-v1.md`. v1 is live for selected agents; RETIRED is terminal, sets `status = 'paused'`, and a retired seed lineage is not reseeded. |
 | Strategy Advisor and autonomous learning flags | `docs/advisor-autonomous-activation.md`. |
 | Strategy Advisor issues (issue ledger, "Analyze with AI", "Generate Prompt", "Approve Fix", verified resolution) | `docs/architecture.md`, "Strategy Advisor issue lifecycle" (migration 101). An issue is `RESOLVED_VERIFIED` only from a per-problem probe's positive observations, never because a finding left a window, a source is down, an AI said so or a PR merged; do not loosen `probe` or the clean-observation rule. Approvals are backend-authorized (`ADVISOR_ISSUE_APPROVER_EMAILS`, empty = nobody) and bound to the action and evidence fingerprints. Routes reuse existing components (advisor queue → Research Runner, Learning Analyzer, Inactivity Learning, prompt + reviewed PR); never add an advisor path that edits PAPER/LIVE, Risk Guard, genomes or Champions, dispatches the capability repair workflow or widens its policy. |
-| Multi-venue work (Kraken + OKX, Spot, Futures, LONG/SHORT, coordinated code agents) | `docs/multi-venue-masterplan.md` first, in full, then `docs/multi-venue-inventory.md` (verified state, the owner's decisions of 2026-10-22, file ownership per agent and the integration order P1–P11; one PR at a time, each approved before the next). The P1–P11 numbers and their meaning are the inventory's (the actual PR order); the masterplan's section 23 follows them, and work items from the complemented masterplan without a number stay unnumbered until the owner decides. No implementation before inventory and an approved plan; a Kraken price never prices an OKX order and spot never prices futures (fail closed, no cross-venue fallback); no LIVE, no futures or SHORT permission, no raised risk limits, no merge without the owner's approval; one owner per shared capital/risk function. |
+| Multi-venue work (Kraken + OKX, Spot, Futures, LONG/SHORT, coordinated code agents) | `docs/multi-venue-masterplan.md` first, in full, then `docs/multi-venue-inventory.md` (verified state, the owner's decisions of 2026-10-22, file ownership per agent and the integration order P1–P11; one PR at a time, each approved before the next). The P1–P11 numbers and their meaning are the inventory's (the actual PR order); the masterplan's section 23 follows them, and work items from the complemented masterplan without a number stay unnumbered until the owner decides. No implementation before inventory and an approved plan; a Kraken price never prices an OKX order and spot never prices futures (fail closed, no cross-venue fallback); no LIVE, no futures or SHORT permission, no raised risk limits, no merge without the owner's approval (given standing for your own green PRs on 2026-10-27, see "Owner's standing decision 2026-10-27" above); one owner per shared capital/risk function. |
 | OKX market data, AI cost separation | `docs/okx-cutover-and-ai-trading-pnl.md`. `MARKET_DATA_PROVIDER=okx` fails closed in the current USD PAPER ledger by design. That is the old global OKX cutover (`OKX_PAPER_CUTOVER_ENABLED`): it switches the whole colony's price feed to OKX and folds Kraken's USDC/USD rate into the order price. It is implemented, not active, and must not be activated: it conflicts with the multi-venue rules (masterplan sections 2, 17 and 18), where each decision carries its own venue, a Kraken price never prices an OKX order, FX is used only for aggregation, and OKX Spot PAPER is a separate per-agent chain still to be built. |
 | Feature history for stateful Champions | `docs/paper-feature-history-runtime-contract-v1.md`. |
 | AI roles and models | `backend/app/ai/catalog.py`. Macro runs on DeepSeek Flash with thinking disabled; Critic and Advisor on Anthropic; the advisor's per-issue analysis (`advisor_issue`) on DeepSeek Flash. Changing a role's provider is a cost and behavior decision, compare with `backend/scripts/compare_macro_models.py` first. |
