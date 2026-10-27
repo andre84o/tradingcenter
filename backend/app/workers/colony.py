@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.services.backtest_fees import paper_spot_fee_bps
 from app.services.clock import utc_now
 from app.services.portfolio_heat import build_portfolio_heat
 from app.config import get_settings
@@ -1310,7 +1311,7 @@ async def _close_all_positions_for_lifecycle(
             action=TradeAction.CLOSE,
             confidence=Decimal("1"),
             context=context,
-            fee_bps=_d(settings.paper_fee_bps),
+            fee_bps=paper_spot_fee_bps(settings),
             forced_exit_reason=forced_exit_reason,
         )
         decision_id = await repository.save_decision(
@@ -2230,7 +2231,7 @@ async def run_once() -> None:
                     action=signal.action,
                     confidence=signal.confidence,
                     context=context,
-                    fee_bps=_d(settings.paper_fee_bps),
+                    fee_bps=paper_spot_fee_bps(settings),
                     slippage_bps=_d(
                         getattr(settings, "paper_slippage_bps", 0)
                     ),

@@ -212,7 +212,11 @@ from app.services.auth import (
 )
 from app.services.backtest import run_multitimeframe_backtest
 from app.services.backtest_repository import BacktestRepositoryError
-from app.services.backtest_fees import BacktestFeeUnavailable, backtest_fee_bps
+from app.services.backtest_fees import (
+    BacktestFeeUnavailable,
+    backtest_fee_bps,
+    paper_spot_fee_bps,
+)
 from app.services.challenger_repository import (
     ChallengerRepositoryError,
     PostgresChallengerRepository,
@@ -813,7 +817,7 @@ async def agent_replay_trade_detail(
         candles=candles,
         decisions=decisions,
         interval_minutes=interval_minutes,
-        fee_bps=settings.paper_fee_bps,
+        fee_bps=paper_spot_fee_bps(settings),
         slippage_bps=settings.paper_slippage_bps,
     )
 

@@ -73,6 +73,13 @@ is already satisfied. Nothing else changed: `MARKET_DATA_PROVIDER` is still
 `kraken` and `OKX_PAPER_CUTOVER_ENABLED` is still `false`. See
 "PAPER-kostnadsantagande" in `docs/architecture.md`.
 
+**Update 2026-10-27 (S2, `FEE_MODEL=okx-fees-v1`, default `legacy`):** the
+same OKX spot profile becomes the only SPOT fee source. Kraken SPOT PAPER and
+research on any SPOT history charge `OKX_SHADOW_TAKER_FEE_BPS`, and
+`PAPER_FEE_BPS` is no longer read. This is not the global cutover; the price
+feed stays Kraken. See "Avgifter per börs i backtest (P8b)" in
+`docs/multi-venue-inventory.md`.
+
 **Never switch these settings before the read-only preflight and a
 separately approved release.** The current VPS runs Kraken until changed.
 

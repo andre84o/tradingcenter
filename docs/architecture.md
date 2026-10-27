@@ -5508,6 +5508,17 @@ sidodörrar: S2a och S2b").
 
 ### PAPER-kostnadsantagande (avgift och slippage)
 
+**S2, `FEE_MODEL` (standard `legacy`):** med `FEE_MODEL=okx-fees-v1`
+(ägarbeslut 2026-10-27, bara OKX-avgifter) läser PAPER inte längre
+`PAPER_FEE_BPS`: kolonin, Risk Guard, skyddsorder, PAPER-utförandet, Agent
+#1:s lärande, advisorn och episod-replay tar avgiften genom
+`backtest_fees.paper_spot_fee`, OKX SPOT taker ur spot-profilen
+(`OKX_SHADOW_TAKER_FEE_BPS`), samma värde som research tar för en
+SPOT-strategi. Futures kostar `PAPER_FUTURES_TAKER_FEE_RATE`. Varje fill sparar
+`fee_bps` och `fee_source`. Detaljer: `docs/multi-venue-inventory.md`,
+"Avgifter per börs i backtest (P8b)". Resten av avsnittet beskriver
+`legacy`.
+
 `PAPER_FEE_BPS` och `PAPER_SLIPPAGE_BPS` gäller per sida. Avgiften läses av
 kolonin, realtidsexekveringen och skyddsorder, Learning/Advisor och
 PAPER-diagnostiken; slippage gäller också forskningen. Risk Guards

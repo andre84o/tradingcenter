@@ -397,6 +397,11 @@ class Settings(BaseSettings):
     # 2026-10-25 (Kraken prices, OKX costs, LONG and SHORT); refuses when
     # that rate is unset. Part of the checkpoint identity through the fee.
     research_backtest_fee_market: str = "kraken:SPOT"
+    # S2 (owner decision 2026-10-27, docs/self-improving-system-plan.md 6b):
+    # "okx-fees-v1" = only OKX fees, Kraken a candle source only
+    # (app.services.backtest_fees). "legacy" keeps PAPER_FEE_BPS and
+    # RESEARCH_BACKTEST_FEE_MARKET as before.
+    fee_model: str = "legacy"
     research_challenger_min_windows: int = 4
     research_challenger_min_trades: int = 10
     research_challenger_max_drawdown_pct: Decimal = Decimal("20")
@@ -1752,6 +1757,19 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "PAPER_FUTURES_TAKER_FEE_RATE must be between 0 and 0.01"
+            )
+        if self.fee_model not in {"legacy", "okx-fees-v1"}:
+            raise ValueError("FEE_MODEL must be legacy or okx-fees-v1")
+        if (
+            self.fee_model == "okx-fees-v1"
+            and self.research_okx_spot_taker_fee_rate is not None
+            and self.research_okx_spot_taker_fee_rate * Decimal("10000")
+            != self.okx_shadow_taker_fee_bps
+        ):
+            # One OKX SPOT fee: a second, different value refuses to load.
+            raise ValueError(
+                "FEE_MODEL=okx-fees-v1: RESEARCH_OKX_SPOT_TAKER_FEE_RATE must "
+                "equal OKX_SHADOW_TAKER_FEE_BPS / 10000"
             )
         if self.research_backtest_fee_market not in {"kraken:SPOT", "okx:FUTURES"}:
             raise ValueError(

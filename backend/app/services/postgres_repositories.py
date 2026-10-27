@@ -4290,7 +4290,19 @@ class PostgresColonyRepository(_PostgresBase):
                         (
                             execution_order_id,
                             f"{client_order_id}:submitted",
-                            _json({"simulated": True}),
+                            _json(
+                                {
+                                    "simulated": True,
+                                    **(
+                                        {
+                                            "fee_bps": str(fill.fee_bps),
+                                            "fee_source": fill.fee_source,
+                                        }
+                                        if getattr(fill, "fee_source", None)
+                                        else {}
+                                    ),
+                                }
+                            ),
                             now,
                         ),
                     )

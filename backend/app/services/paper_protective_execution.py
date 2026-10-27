@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.services.backtest_fees import paper_spot_fee_bps
 from app.services.clock import utc_now
 from app.domain.models import TradeAction
 from app.services.execution import create_execution_venue
@@ -238,7 +239,7 @@ async def execute_paper_protective_exit(
         action=TradeAction.SELL if partial else TradeAction.CLOSE,
         confidence=confidence,
         context=context,
-        fee_bps=_d(settings.paper_fee_bps),
+        fee_bps=paper_spot_fee_bps(settings),
         forced_exit_reason=reason,
         now=now,
         **(
