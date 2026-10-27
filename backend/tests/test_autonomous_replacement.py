@@ -214,14 +214,17 @@ async def _version(cur, candidate_id, genome):
 
 
 async def _pause(cur, agent_id, *, policy="risk-class-policy-v2"):
+    # Before the scenario's fixed clock (NOW), so the replacement's resume
+    # row (written at NOW + minutes) is the newest decision whatever the
+    # wall-clock time of the test run.
     await cur.execute(
         """
         insert into public.lifecycle_decisions (agent_id, from_state, to_state, transition_applied, decision,
-            reason, policy_version, metrics_snapshot, evidence_quality)
+            reason, policy_version, metrics_snapshot, evidence_quality, created_at)
         values (%s, 'ACTIVE', null, false, 'pause', 'class_max_drawdown_breached', %s, '{}'::jsonb,
-                'NOT_APPLICABLE')
+                'NOT_APPLICABLE', %s)
         """,
-        (agent_id, policy),
+        (agent_id, policy, NOW - timedelta(hours=1)),
     )
 
 
@@ -236,6 +239,10 @@ def test_postgres_a_paused_agent_gets_the_next_strategy_and_waits_without_one():
     async def scenario():
         async with await AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
             async with conn.cursor() as cur:
+                # agent_number is trigger-assigned: on a fresh database the
+                # scenario's agent would be #1, which the unchanged refusals
+                # reserve for the autonomous trader. Take #1 first.
+                await _agent(cur, status="active", role="evolution")
                 failed_candidate = await _candidate(cur, genome=failed_genome)
                 failed_version = await _version(cur, failed_candidate, failed_genome)
                 agent_id, agent_number = await _agent(cur, genome=failed_genome, version_id=failed_version)
