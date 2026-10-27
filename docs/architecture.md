@@ -5530,6 +5530,52 @@ worker sync interval and PR follow-up) and
 
 Periods are capped at 366 days, dates are UTC, and the endpoint is read-only with no Risk Guard, PAPER or LIVE effect. Both colony repositories (`SupabaseColonyRepository`, `PostgresColonyRepository`) implement the three reads; a test asserts the parity. The Day preset in the UI keeps the monitoring snapshot's live Risk Guard numbers, which is the same calculation for today.
 
+## Smart Money Concepts features (price-action-v2, owner decision 2026-10-27)
+
+The owner asked whether to switch from "traditional" trading to Smart Money
+Concepts. The decision: **add, never switch**. SMC is a vocabulary for
+price movement with no proven edge of its own; the validated strategies keep
+trading, and SMC enters the system as deterministic closed-candle features
+that the research chain tests like everything else (Strategy Lab proposal
+with a thesis → Research Hub → full validation → Challenger → Shadow). What
+has an edge on BTC/USD and ETH/USD shows in the same measures as every other
+idea; what has none gets the same `TESTED_NOT_SUPPORTED`.
+
+Several SMC concepts already existed in the catalog (`price_action.py`,
+`RULE_FEATURE_SCHEMA_VERSION = price-action-v2`): confirmed swing highs and
+lows (`swing_high`, `swing_low`, `higher_high`, …, from the one pivot
+detector `market_structure.extract_confirmed_pivots`, pivot radius 2, so a
+swing is known only two candles later), `equal_highs` / `equal_lows`
+(liquidity pools), `liquidity_sweep_reclaim` / `liquidity_sweep_rejection`
+(a sweep of the last swing and a close back), the latest three-candle
+`fair_value_gap`, `market_structure_shift_bullish` / `_bearish` and
+`breakout_retest_confirmation`. `price_action.compute_smart_money_features`
+adds, on the same pivots and candles (`SMC_FEATURE_KEYS`):
+
+| Feature | Meaning |
+| --- | --- |
+| `break_of_structure` (`bullish`/`bearish`/`none`), `change_of_character` (same), `structure_break_level` | The latest candle is the **first** close beyond the newest confirmed swing high (bullish) or swing low (bearish); each swing breaks at most once and a reader at candle *j* only knows swings confirmed by *j*. Broken in the direction of the previous swing pair (a higher high broken upward, a lower low broken downward) it is a BOS, against it (a lower high broken upward, a higher low broken downward) a CHoCH; two confirmed swings are needed, otherwise `none`. The level is the broken swing. |
+| `bullish_fvg_low` / `_high` / `_age_bars`, `price_in_bullish_fvg`, and the `bearish_` four | The newest three-candle gap (bullish: a low above the high two candles back) that no later candle has traded through (a bullish gap is filled by a low at or below its bottom, a bearish by a high at or above its top), at most `SMC_FVG_LOOKBACK` (50) candles old; the zone, its age and whether the close sits inside. `None`/`False` without one. |
+| `bullish_order_block_low` / `_high` / `_age_bars`, `price_in_bullish_order_block`, and the `bearish_` four | The last opposite candle (bearish before a bullish break, bullish before a bearish break) within `SMC_ORDER_BLOCK_SEARCH` (20) candles before a structure break at most `SMC_ORDER_BLOCK_LOOKBACK` (100) candles back, while no later close has left it on the far side (a close below a bullish block, above a bearish one). |
+| `dealing_range_low` / `_high`, `equilibrium`, `dealing_range_position_pct`, `in_discount`, `in_premium` | The newest confirmed swing low and swing high (ordered), their midpoint, and where the close is in them (0 = low, 100 = high; outside the range is below 0 or above 100). Below the midpoint is discount, above is premium. `None`/`False` without two swings or with a zero range. |
+
+Rules: the features are in `research_rules.SUPPORTED_FEATURES` and
+`FEATURE_VALUE_GUIDANCE`, in the Capability Center as `price_action`
+(`capability_registry.PRICE_ACTION_FEATURES`), in the Strategy Lab catalog
+(`strategy_lab_spec`: enums, booleans, the age/position numerics with
+bounds, and the zone edges as **levels** compared only with other levels,
+with their `WARMUP_BARS`) and in the knowledge family `price_action`. The
+backtest computes them per candle in the same price-action pass as before
+(nothing new is cached or re-priced), and the fast research path does not
+cover them (they are not rolling numerics). `price-action-v2` is unchanged
+because no existing feature's value changed, so research checkpoints keep
+their identity. Nothing here starts a test or changes PAPER, Risk Guard or
+a Champion: an SMC strategy earns its way like any other. Tests:
+`backend/tests/test_smart_money_concepts.py` (BOS/CHoCH, the mirrored
+bearish side, order block life cycle, fair value gap until filled, dealing
+range, candle-by-candle equals the full series, registration everywhere, the
+Quant snapshot).
+
 ## Market chart indicators (dashboard)
 
 The Portfolio tile "Marknad & utförda affärer" (`app/dashboard/executed-trades-chart.tsx`) draws real OHLC candles, the actual PAPER fills and the indicators the strategies read: EMA 20, EMA 50 and SMA 200 over the price (each can be hidden; SMA 200 replaced EMA 200 by the owner's decision of 2026-10-27, and Ellen #4's v3 still reads EMA 200 until its SMA version is validated), RSI 14 with 30 / 70 in its own pane, ADX 14 in its own pane, and ATR 14 (the distance the ATR stop and trail use) as a value. It requests `GET /v1/agent-replay/live?…&indicators=true`; the API then reads `CHART_INDICATOR_WARMUP_BARS` (260) extra candles before the window, computes the series with Quant's own code (`quant.chart_indicator_series`: the snapshot's `ewm(span, adjust=False)` EMA, `_sma_200_series`, `_rsi_14_series`, `_adx_14_series`, `_atr_14_series`) and returns them in `indicators` (`chart-indicators-v1`, `agent_replay.chart_indicators`) for the visible window only. The warm-up candles are not returned, and a value inside its warm-up (`CHART_INDICATOR_WARMUPS`, SMA 200 needs 200 bars) is left out rather than drawn from too little history. Without `indicators=true` the response is unchanged; when an older API sends no indicators the chart falls back to its browser RSI and says so. Display only: nothing here enters a decision, Risk Guard or PAPER.

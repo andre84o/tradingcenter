@@ -135,6 +135,34 @@ SUPPORTED_FEATURES = {
     "market_structure_shift_bearish",
     "market_structure_shift_lower_high",
     "market_structure_shift_bearish_break_level",
+    # Smart Money Concepts (owner decision 2026-10-27; price_action.py,
+    # compute_smart_money_features): structure breaks, fair value gap
+    # zones, order blocks and the dealing range.
+    "break_of_structure",
+    "change_of_character",
+    "structure_break_level",
+    "bullish_fvg_low",
+    "bullish_fvg_high",
+    "bullish_fvg_age_bars",
+    "price_in_bullish_fvg",
+    "bearish_fvg_low",
+    "bearish_fvg_high",
+    "bearish_fvg_age_bars",
+    "price_in_bearish_fvg",
+    "bullish_order_block_low",
+    "bullish_order_block_high",
+    "bullish_order_block_age_bars",
+    "price_in_bullish_order_block",
+    "bearish_order_block_low",
+    "bearish_order_block_high",
+    "bearish_order_block_age_bars",
+    "price_in_bearish_order_block",
+    "dealing_range_low",
+    "dealing_range_high",
+    "equilibrium",
+    "dealing_range_position_pct",
+    "in_discount",
+    "in_premium",
 }
 
 FEATURE_VALUE_GUIDANCE = {
@@ -164,6 +192,14 @@ FEATURE_VALUE_GUIDANCE = {
     "breakout_retest_confirmation": "boolean",
     "market_structure_shift_bullish": "boolean",
     "market_structure_shift_bearish": "boolean",
+    "break_of_structure": "bullish|bearish|none",
+    "change_of_character": "bullish|bearish|none",
+    "price_in_bullish_fvg": "boolean",
+    "price_in_bearish_fvg": "boolean",
+    "price_in_bullish_order_block": "boolean",
+    "price_in_bearish_order_block": "boolean",
+    "in_discount": "boolean",
+    "in_premium": "boolean",
 }
 # Legacy reference only: extraction now emits exactly one side per
 # candidate (see app.services.research_direction.normalize_direction).
