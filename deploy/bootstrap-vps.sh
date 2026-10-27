@@ -96,6 +96,10 @@ expected_units=(
   # and timer come from deploy/setup-okx-candle-archive.sh.
   tradingcenter-okx-candle-archive.service
   tradingcenter-okx-candle-archive.timer
+  # Installed and drift-checked, never enabled here (S1-lite): its release
+  # pin and timer come from deploy/setup-equity-snapshot.sh.
+  tradingcenter-equity-snapshot.service
+  tradingcenter-equity-snapshot.timer
   tradingcenter-knowledge-daily.service
   tradingcenter-knowledge-daily.timer
   tradingcenter-knowledge-weekly.service

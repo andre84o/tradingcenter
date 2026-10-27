@@ -67,6 +67,8 @@ def test_versioned_systemd_manifest_contains_core_and_optional_runtime() -> None
         "tradingcenter-futures-paper.service",
         "tradingcenter-okx-candle-archive.service",
         "tradingcenter-okx-candle-archive.timer",
+        "tradingcenter-equity-snapshot.service",
+        "tradingcenter-equity-snapshot.timer",
         "tradingcenter-knowledge-daily.service",
         "tradingcenter-knowledge-daily.timer",
         "tradingcenter-knowledge-weekly.service",

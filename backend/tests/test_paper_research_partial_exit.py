@@ -156,7 +156,9 @@ def test_the_realtime_precheck_reads_the_cached_trigger():
 
 def test_migration_115_is_registered_and_additive():
     manifest = (ROOT / "postgres/migrations/manifest.txt").read_text().split()
-    assert manifest[-1] == "115_paper_research_partial_exit.sql"
+    assert manifest.index("115_paper_research_partial_exit.sql") == (
+        manifest.index("114_operator_strategy_assignments.sql") + 1
+    )
     sql = (ROOT / "postgres/migrations/115_paper_research_partial_exit.sql").read_text().lower()
     assert "add column if not exists research_partial_exit_price_usd" in sql
     assert "add column if not exists research_partial_exit_at timestamptz" in sql

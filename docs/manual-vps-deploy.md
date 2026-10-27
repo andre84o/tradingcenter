@@ -263,7 +263,10 @@ bounded, without evidence snapshots. The `okx_archive` section (S0b)
 prints one `OKX_CANDLES` line per symbol, price kind and interval in
 `venue_historical_candles` (rows, first and last open time, and `missing`:
 candles absent between the first and the last, never filled) and one
-`OKX_FUNDING` line per contract. Until the owner reinstalls the
+`OKX_FUNDING` line per contract. The `equity_snapshots` section (S1-lite,
+migration 116) prints one `EQUITY_CHAIN` line per agent and benchmark chain
+(rows, newest capture, newest hash, broken links); the newest hash in the
+GitHub log anchors the chain outside the database. Until the owner reinstalls the
 entrypoint ("Install or update the entrypoint" above), an inventory run
 still prints the old report: run 40498462599 (#114, 2026-10-27 11:45Z)
 did, and it is the last run before this change. **Done 2026-10-27:** the
