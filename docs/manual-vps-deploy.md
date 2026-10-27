@@ -274,7 +274,13 @@ owner reinstalled the entrypoint from the checkout on `75337b2b` (as root;
 `git rev-parse` must then run as `andre`, `sudo -u andre git -C
 /opt/tradingcenter/app rev-parse HEAD`, or git refuses the repository with
 "dubious ownership" and the entrypoint answers "Expected full lowercase
-SHA"); run 40508700638 (#115, 13:03Z) printed both new sections. The read-only contract is enforced by
+SHA"); run 40508700638 (#115, 13:03Z) printed both new sections. The
+owner reinstalled it again from `3be6ad00` the same day for the
+`equity_snapshots` section (verify on `bdc1cdc4`; run 40524177903, #117).
+Note: `verify` compares with the current GitHub `main`, so it fails with
+"GitHub main SHA mismatch" when `main` moved during the step; pass the
+current SHA. GitHub masks any substring of the log equal to a workflow
+secret (`***`), also inside a printed hash. The read-only contract is enforced by
 `backend/tests/test_deploy_inventory_mode.py`.
 
 **One-time owner steps (done by the owner, never by an agent).** After the
