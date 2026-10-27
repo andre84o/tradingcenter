@@ -67,6 +67,11 @@ in this README is a historical checkpoint.
 - **OKX history (P7):** imported 2026-10-25 with the owner's approval: BTC and
   ETH X-Perps trade candles 60m and 240m and mark candles 60m from
   2026-04-01, funding from 2026-07-20 08:00Z (290 rows each); 0 gaps.
+  A continuous archive (S0b, owner's decision 2026-10-27) keeps these tables
+  growing every 15 minutes because OKX only keeps a few months of candles:
+  `import_okx_history.py --archive`, `tradingcenter-okx-candle-archive.timer`.
+  Implemented on a branch, not merged or deployed
+  (`docs/multi-venue-inventory.md`, "Löpande OKX-candlearkiv").
 - **Futures fees:** `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` and
   `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` set in `.env` (owner-approved,
   verified from the OKX account, Lv1); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` is

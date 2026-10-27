@@ -40,6 +40,27 @@ Tidigare ägarbeslut ändras aldrig utan ägarens godkännande. P-numren P1–P1
 och deras betydelse kommer från inventeringens integrationsordning, och den här
 planen följer dem (avsnitt 23).
 
+### Ägarens beslut 2026-10-27 (ännu inte inarbetade i texten nedan)
+
+1. Bara OKX-avgifter i hela systemet; Kraken är enbart candle-källa.
+2. WebSocket och API i PAPER och LIVE byter från Kraken till OKX. OKX blir
+   den enda exekveringsbörsen. Det ersätter "Befintlig Kraken Spot PAPER
+   ska fortsätta fungera" (avsnitt 1), "Ersätta Kraken med OKX" (avsnitt 14)
+   och den parallella OKX Spot-kedjan (avsnitt 18). Avsnitt 2
+   (venue-integritet) gäller oförändrat, LIVE förblir avstängt.
+3. Kontovalutan är USDC i hela systemet; ingen FX i order eller bokföring
+   (stänger avsnitt 17:s öppna fråga).
+5. Stående: en kodagent mergar sin egen gröna PR och driftsätter den på
+   VPS:en när det behövs, och dokumenterar det (`AGENTS.md`, "Owner's
+   standing decision 2026-10-27").
+4. OKX-candlar arkiveras löpande till P7-tabellerna för att bygga egen
+   OKX-historik.
+
+Texten nedan beskriver planen före dessa beslut tills en dokument-PR, godkänd
+av ägaren, arbetar in dem. Belägg och konsekvenser:
+`docs/multi-venue-inventory.md`, "Ägarens beslut 2026-10-27", och
+`docs/self-improving-system-plan.md`, avsnitt 6b–6c.
+
 ### Gammal global OKX-cutover och ny multi-venue-arkitektur
 
 - **Gammal global cutover** (`MARKET_DATA_PROVIDER=okx` /
@@ -964,7 +985,13 @@ Futures-validering P8c2), ägarmatrisen (avsnitt 5) och integrationsordningen
   exekveringskontrakt.
 - Agent F arbetar mot godkända API- och datakontrakt.
 - Varje agent använder separat branch.
-- Ingen agent mergar sina egna ändringar.
+- Ingen agent mergar sina egna ändringar. **Ändrat genom ägarens stående
+  beslut 2026-10-27** (`AGENTS.md`, "Owner's standing decision 2026-10-27"):
+  en kodagent mergar sin egen PR när de krävda kontrollerna är gröna, och
+  driftsätter den på VPS:en enligt de dokumenterade procedurerna när det
+  behövs. Undantagen (LIVE, handelsflaggor, behörigheter, riskgränser,
+  `.env`, `--long-range-approved`, ägarens egna steg) kräver fortfarande
+  ägarens beslut varje gång.
 - Samordnaren kontrollerar integrationskonflikter.
 - PR:er hålls avgränsade och begripliga, med tydliga beroenden.
 - Befintlig kod återanvänds före ny implementation.
@@ -983,7 +1010,8 @@ Varje PR ska uppfylla:
 6. Inga kända regressioner i Kraken Spot.
 7. Migrationer är additiva och har en recovery-plan.
 8. PR-beroenden är identifierade.
-9. Ägaren har godkänt mergen.
+9. Ägaren har godkänt mergen (för kodagentens egna gröna PR:er givet som
+   stående beslut 2026-10-27, se `AGENTS.md`).
 
 Dokumentationen uppdateras i samma commit som ändringen (`AGENTS.md`).
 

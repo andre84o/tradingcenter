@@ -151,6 +151,17 @@ def test_flag_allow_list_is_explicit_and_never_secret() -> None:
         "RESEARCH_ISOLATED_RUNNER_ENABLED", "PAPER_SHADOW_ENABLED",
         "PAPER_PROMOTION_GATE_ENABLED", "PAPER_CHAMPION_ACTIVATION_ENABLED",
         "PAPER_VENUE_SHADOW_ENABLED", "DATABASE_BACKEND",
+        # Learning, evolution, advisor, Strategy Lab and runtime flags
+        # (docs/self-improving-system-plan.md, S0).
+        "LEARNING_ENABLED", "LEARNING_AUTO_PAPER_ANALYSIS_ENABLED",
+        "LEARNING_AUTO_STRATEGY_EVOLUTION_ENABLED",
+        "RESEARCH_AUTO_PARAMETER_EVOLUTION_ENABLED",
+        "RESEARCH_AUTO_CHALLENGER_ENABLED", "ADVISOR_AUTO_HYPOTHESIS_ENABLED",
+        "STRATEGY_LAB_DISCOVERY_ENABLED", "STRATEGY_LAB_AUTOPILOT_ENABLED",
+        "PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED",
+        "PAPER_RESEARCH_PARTIAL_EXIT_ENABLED",
+        "PAPER_AUTOMATIC_ROLLBACK_ENABLED", "PAPER_CHAMPION_HEALTH_HALT_ENABLED",
+        "PAPER_CHAMPION_EXECUTION_ENABLED",
     }
     assert required <= set(allow)
     assert len(allow) == len(set(allow))
@@ -434,3 +445,41 @@ def test_kraken_assess_agrees_with_paper_usdc_fx_parser() -> None:
     assert str(facts["spread_bps"]) == "4.00"
     assert assess(_ticker("0.9998", "0.9999", "5000"), None)["passes_guards"] == "UNKNOWN"
     assert assess({"a": []}, _guards()) == {"error": "incomplete ticker"}
+
+
+def test_inventory_reports_promotion_state_read_only() -> None:
+    """The promotion section answers "has the Promotion Gate decided
+    anything, and what is activated" from the existing tables only."""
+    python = _heredoc("inventory_python")
+    assert 'section("promotion")' in python
+    for table in (
+        "challengers", "challenger_events", "paper_shadow_runs",
+        "paper_shadow_results", "promotion_gate_decisions", "champion_history",
+        "paper_strategy_activations", "paper_strategy_activation_events",
+    ):
+        assert f"to_regclass('public.{table}') is not null" in python, table
+        assert f"from public.{table}" in python, table
+    for line in (
+        "champion_history.rows=", "challengers.rows=", "CHALLENGER id=",
+        "paper_shadow.runs=", "promotion_gate.decisions=",
+        "promotion_gate.promoted=", "ACTIVATION id=",
+    ):
+        assert line in python, line
+    # Every query is bounded (no unbounded dumps of evidence tables).
+    promotion = python.split('section("promotion")', 1)[1].split('section("okx_fx")', 1)[0]
+    assert promotion.count("limit ") >= 8
+    assert "metrics_snapshot" not in promotion and "config_snapshot" not in promotion
+
+
+def test_inventory_reports_the_okx_candle_archive_read_only() -> None:
+    """S0b: how far the stored OKX history reaches and how many candles are
+    missing, per instrument, kind and interval; nothing is filled."""
+    python = _heredoc("inventory_python")
+    assert 'section("okx_archive")' in python
+    archive = python.split('section("okx_archive")', 1)[1].split('section("okx_fx")', 1)[0]
+    for table in ("venue_historical_candles", "venue_funding_history"):
+        assert f"to_regclass('public.{table}') is not null" in python, table
+        assert f"from public.{table}" in archive, table
+    for line in ("okx_archive.candle_groups=", "OKX_CANDLES symbol=", "missing=", "OKX_FUNDING symbol="):
+        assert line in archive, line
+    assert archive.count("limit ") >= 2

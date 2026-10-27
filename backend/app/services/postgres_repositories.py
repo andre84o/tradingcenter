@@ -711,6 +711,22 @@ class PostgresVenueHistoryRepository(_PostgresBase):
         )
         return dict(row or {})
 
+    async def funding_coverage(self, *, internal_symbol: str) -> dict[str, Any]:
+        """Stored funding rates of one contract (the archive resumes after
+        ``last_funding_time``, docs/self-improving-system-plan.md, S0b)."""
+        row = await self._fetchone(
+            """
+            select count(*)::bigint as rates,
+                   min(funding_time) as first_funding_time,
+                   max(funding_time) as last_funding_time
+              from public.venue_funding_history
+             where venue = 'okx'
+               and internal_symbol = %s
+            """,
+            (internal_symbol,),
+        )
+        return dict(row or {})
+
     async def get_candles_between(
         self,
         *,

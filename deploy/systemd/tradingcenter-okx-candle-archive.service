@@ -1,0 +1,20 @@
+[Unit]
+Description=TradingCenter OKX candle archive (closed public candles and funding for research)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=andre
+Group=andre
+WorkingDirectory=/opt/tradingcenter/app/backend
+EnvironmentFile=/etc/tradingcenter/.env
+Environment=PYTHONPATH=/opt/tradingcenter/app/backend
+# S0b (docs/self-improving-system-plan.md): stores the closed OKX candles and
+# published funding rates OKX only keeps for a few months, into the P7
+# research tables. Public endpoints only, insert-only, nothing filled.
+# Research data only: no PAPER, Risk Guard, Champion, permission or LIVE.
+# Exit 3 = a target errored or needs the owner's --long-range-approved.
+ExecStart=/opt/tradingcenter/app/backend/.venv/bin/python scripts/import_okx_history.py --archive --apply
+TimeoutStartSec=30min
+Nice=10

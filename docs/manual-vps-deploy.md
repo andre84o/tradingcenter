@@ -215,6 +215,13 @@ agent_trading_permissions.rows=0 agent_trading_permissions.futures_enabled=0
 reserved_margin_usd.sum=0 reserved_margin_usd.accounts_nonzero=0
 == SECTION agent1
 agent1.active_generation=0 agent1.last_activation_event=ACTIVATED …
+== SECTION promotion
+champion_history.rows=1 champion_history.latest=seeded_none_<lineage>@<version>_<utc>
+challengers.rows=1
+CHALLENGER id=<uuid> version=<lineage>@<version> source=strategy_candidate last_event=shadow_started_none_<utc> created_at=<utc>
+paper_shadow.runs=1 paper_shadow.results=12 paper_shadow.latest_run_challenger=<uuid>_<utc> paper_shadow.latest_result=<utc>_obs_end=<utc>
+promotion_gate.decisions=0 promotion_gate.promoted=0 promotion_gate.rejected=0 promotion_gate.latest=none
+paper_strategy_activations.listed=0
 == SECTION okx_fx
 okx.api_host=eea.okx.com okx.api_source=default okx.user_agent=TradingCenter-ConnectivityCheck/1.0
 OKX_INSTRUMENT instId=USDC-EUR base=USDC quote=EUR state=live
@@ -234,7 +241,32 @@ read-only: nothing pulled, staged, switched, restarted, migrated or written
 (The values above illustrate the format only; they are not observations.)
 `grep '^UNIT '`, `grep '^LEDGER '`, `grep '^UNRECORDED '`,
 `grep '^migration\.'`, `grep '^state\.'`, `grep '^kraken\.'` and
-`grep 'BLOCKED'` on the job log give the main answers. The read-only contract is enforced by
+`grep 'BLOCKED'` on the job log give the main answers.
+
+**Learning flags and the `promotion` section (2026-10-27,
+`docs/self-improving-system-plan.md`, S0).** The flag allow-list also
+prints the learning, evolution, advisor, Strategy Lab and runtime flags
+(`LEARNING_*`, `RESEARCH_AUTO_*`, `RESEARCH_AI_PROPOSAL_ENABLED`,
+`RESEARCH_ROBUSTNESS_REPORTS_ENABLED`, `ADVISOR_*_ENABLED`,
+`STRATEGY_LAB_DISCOVERY/AUTOPILOT_ENABLED`,
+`PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED`,
+`PAPER_RESEARCH_PARTIAL_EXIT_ENABLED`, `PAPER_AUTOMATIC_ROLLBACK_ENABLED`,
+`PAPER_CHAMPION_HEALTH_HALT_ENABLED`, `PAPER_EXPERIMENT_RUNTIME_ENABLED`,
+`CAPABILITY_REPAIR_AGENT_ENABLED`, `COLONY_MAX_DAILY_LOSS_PCT`,
+`COLONY_MAX_TOTAL_EXPOSURE_PCT`), so a documented learning status can be
+checked against the VPS instead of inferred. The `promotion` section reads
+`champion_history`, `challengers` + `challenger_events` (newest 10),
+`paper_shadow_runs`/`paper_shadow_results` (counts and the latest),
+`promotion_gate_decisions` (counts per decision and the latest) and
+`paper_strategy_activations` + their latest event status (newest 5), all
+bounded, without evidence snapshots. The `okx_archive` section (S0b)
+prints one `OKX_CANDLES` line per symbol, price kind and interval in
+`venue_historical_candles` (rows, first and last open time, and `missing`:
+candles absent between the first and the last, never filled) and one
+`OKX_FUNDING` line per contract. Until the owner reinstalls the
+entrypoint ("Install or update the entrypoint" above), an inventory run
+still prints the old report: run 40498462599 (#114, 2026-10-27 11:45Z)
+did, and it is the last run before this change. The read-only contract is enforced by
 `backend/tests/test_deploy_inventory_mode.py`.
 
 **One-time owner steps (done by the owner, never by an agent).** After the
