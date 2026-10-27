@@ -62,7 +62,7 @@ bekräftelse: run 40215130154 (#109), 2026-10-25 17:10Z, på `main` `c9ebc10c`
 
 ## Ägarens beslut 2026-10-27
 
-Givna i chatt till kodagenten 2026-10-27; inte implementerade. De ändrar
+Givna i chatt till kodagenten 2026-10-27. Punkt 1–4 är inte implementerade; punkt 5 (OKX-arkivet), 6 (stående beslut) och 7 (#364 i Shadow) är genomförda; punkt 8 väntar på ägaren. Punkt 1–2 ändrar
 masterplanens riktning på två punkter och ska föras in där i en egen
 dokument-PR efter ägarens ok. Konsekvenser och ordning:
 `docs/self-improving-system-plan.md`, avsnitt 6b och 6c.
@@ -95,6 +95,20 @@ dokument-PR efter ägarens ok. Konsekvenser och ordning:
    och vilande workers, behörigheter, riskgränser, `.env`,
    `--long-range-approved` och ägarens egna steg. `AGENTS.md`, "Owner's
    standing decision 2026-10-27".
+
+7. **"Kör på 364": strategi #364 Anna Lindqvist blir den första
+   Shadow-kandidaten i `docs/self-improving-system-plan.md`.** Utfört av
+   VPS-sessionen med operatörsvägen `operator-manual-challenger-v1`
+   2026-10-27 14:28:53Z: Challenger `20517f53-3c4f-4d31-8b09-82ed0870cee1`
+   (strategiversion `255c1fbf-4057-406f-9627-e9523790c403`, `source_kind =
+   manual`, evidensfingeravtryck `8f4efb10…`); PAPER Shadow-körning
+   `d56421dd-c926-4a61-a8e6-10b4d70a9ade` startad 14:29:40Z
+   (`paper-shadow-v1`, horisont 240 min, golv 192 observationer). Ingen
+   PAPER-, Risk Guard- eller LIVE-behörighet.
+8. **Ominstallation av deploy-entrypointen delegerad till VPS-sessionen**
+   (2026-10-27, den här gången). Inte utförd: VPS-sessionen har ingen sudo
+   för `install` till `/usr/local/sbin`, så ägaren kör de två raderna själv
+   (`docs/manual-vps-deploy.md`).
 
 ## 1. Nuläge
 
