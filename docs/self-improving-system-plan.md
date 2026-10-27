@@ -253,6 +253,74 @@ Kraken Spot PAPER, aldrig en OKX-order (masterplanen avsnitt 2).
 Placering i planen: steg 1 kan ägaren göra direkt; steg 2–6 går in i S2
 (vecka 2–3) som en egen PR före trösklarna.
 
+### 6c. Ägarbeslut 2026-10-27: OKX blir börsen för PAPER och LIVE, Kraken bara candlar
+
+WebSocket- och API-flödena i PAPER och LIVE byter från Kraken till OKX.
+Kraken används bara som historisk candle-källa för research (2019–2020 och
+framåt), eftersom OKX saknar den historiken. LIVE förblir avstängt och
+oimplementerat, men när det byggs är det mot OKX.
+
+**Vad beslutet ersätter i masterplanen** (`docs/multi-venue-masterplan.md`;
+noterat där med datum, texten ändras i en egen dokument-PR efter ditt ok):
+- Avsnitt 1 "Befintlig Kraken Spot PAPER ska fortsätta fungera" och
+  avsnitt 14 "Ersätta Kraken med OKX" (förbjudet). Nu: Kraken Spot PAPER
+  avvecklas kontrollerat när OKX Spot PAPER är verifierad.
+- Avsnitt 18 (OKX Spot PAPER som separat kedja vid sidan av Kraken). Nu: OKX
+  Spot PAPER är den enda spot-kedjan.
+- Avsnitt 2 (venue-integritet) gäller oförändrat: ett Kraken-pris får
+  aldrig prissätta en OKX-order. Det blir enklare, inte svårare, när Kraken
+  inte längre prissätter något.
+
+**Vad som redan finns i koden** (verifierat 2026-10-27):
+- OKX REST + WebSocket för Spot BTC/USDC och ETH/USDC: tickers, stängda
+  candlar 1m–1440m, orderbok, realtids-bid/ask
+  (`market_data/okx.py`, `okx_websocket.py`, `okx_ticker_websocket.py`).
+- OKX Futures REST: instrument, tiers, mark/index, funding, orderbok,
+  kontoavgifter (`okx_futures.py`); futures PAPER-motorn (fas C, P3–P5).
+- OKX-historikimport (P7) och OKX venue observer (BTC-USDT/ETH-USDT, bara
+  observation).
+- Den gamla globala omställningen (`MARKET_DATA_PROVIDER=okx`,
+  `OKX_PAPER_CUTOVER_ENABLED`): adaptern och en fail-closed-spärr, eftersom
+  PAPER-ledgern är i USD och OKX handlar i USDC (`okx.listed.USDC-USD=no`
+  i inventory #114). Den spärren är precis den fråga som måste avgöras.
+
+**Vad som saknas:**
+1. **Kontovaluta.** OKX Spot handlar BTC/USDC och ETH/USDC. PAPER-ledgern
+   är i USD. Två vägar: (a) ledger i USD med FX-värdering USDC/USD vid varje
+   fill (masterplanens avsnitt 17, öppet beslut), eller (b) ledger i USDC
+   och USD bara för visning. **Jag rekommenderar (b):** ingen FX i
+   orderpriset, ingen depeg-risk i bokföringen, samma valuta som futures
+   (USDC-settled). Kräver migration: ny kontovaluta-kolumn, befintliga
+   USD-konton fryses som historik.
+2. Colony på OKX Spot: `ExecutionContext` med `venue=okx`, Quant på OKX
+   candlar (adaptern finns), realtids-exits på OKX WS-ticker (observer-koden
+   finns, exekveringskopplingen saknas), market-data-workern på OKX.
+3. Avveckling av Kraken-positioner: de två öppna SPOT-positionerna stängs
+   eller löper ut på Kraken-priser innan bytet (ingen flytt av en position
+   mellan börser).
+4. Research-vs-PAPER: research på Kraken-candlar (USD), PAPER på OKX (USDC).
+   Skillnaden är liten men ska mätas: S1:s benchmark-rader skrivs från
+   OKX-priser, och en nattlig jämförelse Kraken-candle mot OKX-candle per
+   timeframe loggas (prisavvikelse i bps). Avviker den systematiskt är det
+   ett fynd, inte ett fel att dölja.
+5. LIVE: ingen orderendpoint finns. Byggs inte nu. När det byggs: OKX
+   privat API, egen fas, eget ägarbeslut, oförändrade regler.
+
+**Placering i planen: nytt steg S2c "Börsbyte till OKX" efter S2 och före
+S3**, i tre PR:er med varsitt ägarbeslut om driftsättning:
+- S2c-1: kontovaluta (migration) + Quant/market-data på OKX candlar i
+  Shadow-läge parallellt med Kraken (inget byte av exekvering).
+- S2c-2: colony och realtids-exits på OKX för en agent (Shadow-konto,
+  S4-reglerna), jämförelse mot samma agent på Kraken i 14 dagar.
+- S2c-3: alla agenter på OKX, Kraken-flödena stängs av, Kraken-workern
+  behålls bara för candle-import till research.
+
+**Konsekvens för första kandidaten (alternativ C):** klockan kan starta
+vecka 1 på Kraken-priser som planerat. Den tiden är Kraken-evidens. När
+S2c-2 är i drift fortsätter kandidaten i Shadow på OKX, och de 90
+OKX-dagarna räknas från bytesdagen. Vill du bara räkna OKX-dagar startar
+klockan i stället när S2c-2 är i drift (uppskattningsvis vecka 4–6). Ditt val.
+
 ### S3. Validering som inte går att spela (L)
 
 - **Försöksräknare:** tabell `research_trials` (datafamilj = symbol,
@@ -436,7 +504,8 @@ i S1-tabellen, inte de gamla "signalkvalitets"-observationerna.
 | När | Händelse | Vad ägaren ser |
 | --- | --- | --- |
 | Vecka 1 | S1-lite + första kandidat i Shadow, dag 0 | Equity-kurva börjar; kontraktet fryst |
-| Vecka 2–3 | S2 | Inga sidodörrar; strategiversion på alla agenter |
+| Vecka 2–3 | S2 | Inga sidodörrar; strategiversion på alla agenter; OKX-avgifter |
+| Vecka 3–6 | S2c | Börsbyte till OKX i tre steg (Shadow-candlar → en agent → alla); Kraken bara candle-import |
 | Vecka 3–8 | S3, S4 | Grind och kontrakt på plats; räknas över dag 0 och framåt |
 | Dag 90 (≈ månad 3) | Shadow-dom | PENDING eller avvisad, med bootstrap-test mot Champion och benchmark |
 | Månad 3 | Ägarens aktivering, probation startar | Kandidaten handlar; auto-rollback på |
@@ -462,6 +531,10 @@ Champion-baslinje för senare kandidater förrän den klarat båda.
 0. **Beslutat 2026-10-27:** bara OKX-avgifter i hela systemet; Kraken är
    candle-källa (avsnitt 6b). Kvar att göra: verifiera OKX Spot-avgiften från
    kontot.
+00. **Beslutat 2026-10-27:** WebSocket och API i PAPER och LIVE byter från
+   Kraken till OKX (avsnitt 6c). Kvar att besluta: kontovaluta USDC (min
+   rekommendation) eller USD med FX, och om första kandidatens klocka ska
+   räkna Kraken-dagar eller bara OKX-dagar.
 1. Flytta masterplanens fas 2 efter fas 5 (avsnitt 3, punkt 1).
 2. Riskklasser i kod i stället för riskparametrar i genomet (S2).
 3. Värden för kolonins dagliga förlust- och exponeringstak (S2).

@@ -60,6 +60,26 @@ bekräftelse: run 40215130154 (#109), 2026-10-25 17:10Z, på `main` `c9ebc10c`
    likvidation, funding, stop-loss och take-profit. Migration 108 kräver
    separat godkännande innan den körs på VPS:en.
 
+## Ägarens beslut 2026-10-27
+
+Givna i chatt till kodagenten 2026-10-27; inte implementerade. De ändrar
+masterplanens riktning på två punkter och ska föras in där i en egen
+dokument-PR efter ägarens ok. Konsekvenser och ordning:
+`docs/self-improving-system-plan.md`, avsnitt 6b och 6c.
+
+1. **Bara OKX-avgifter i hela systemet.** Kraken är enbart candle-källa
+   (OKX saknar historiken 2019–2020). Se "Avgifter per börs i backtest
+   (P8b)".
+2. **WebSocket och API i PAPER och LIVE byter från Kraken till OKX.** OKX
+   blir den enda exekveringsbörsen (Spot och Futures); Kraken Spot PAPER
+   avvecklas kontrollerat när OKX Spot PAPER är verifierad. Detta ersätter
+   masterplanens "Befintlig Kraken Spot PAPER ska fortsätta fungera"
+   (avsnitt 1), "Ersätta Kraken med OKX" i avsnitt 14 och den parallella
+   OKX Spot-kedjan i avsnitt 18. Venue-integriteten (avsnitt 2) gäller
+   oförändrat. LIVE förblir avstängt och oimplementerat. Öppet att besluta:
+   kontovaluta (USDC rekommenderas) och om den gamla globala omställningens
+   adapter återanvänds (ja, adaptern; nej, USD-värderingen via Kraken-FX).
+
 ## 1. Nuläge
 
 Aktuellt per 2026-10-25. Driftraderna är rapporterade av VPS-sessionen

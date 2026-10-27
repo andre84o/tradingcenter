@@ -40,6 +40,20 @@ Tidigare ägarbeslut ändras aldrig utan ägarens godkännande. P-numren P1–P1
 och deras betydelse kommer från inventeringens integrationsordning, och den här
 planen följer dem (avsnitt 23).
 
+### Ägarens beslut 2026-10-27 (ännu inte inarbetade i texten nedan)
+
+1. Bara OKX-avgifter i hela systemet; Kraken är enbart candle-källa.
+2. WebSocket och API i PAPER och LIVE byter från Kraken till OKX. OKX blir
+   den enda exekveringsbörsen. Det ersätter "Befintlig Kraken Spot PAPER
+   ska fortsätta fungera" (avsnitt 1), "Ersätta Kraken med OKX" (avsnitt 14)
+   och den parallella OKX Spot-kedjan (avsnitt 18). Avsnitt 2
+   (venue-integritet) gäller oförändrat, LIVE förblir avstängt.
+
+Texten nedan beskriver planen före dessa beslut tills en dokument-PR, godkänd
+av ägaren, arbetar in dem. Belägg och konsekvenser:
+`docs/multi-venue-inventory.md`, "Ägarens beslut 2026-10-27", och
+`docs/self-improving-system-plan.md`, avsnitt 6b–6c.
+
 ### Gammal global OKX-cutover och ny multi-venue-arkitektur
 
 - **Gammal global cutover** (`MARKET_DATA_PROVIDER=okx` /
