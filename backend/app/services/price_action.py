@@ -94,6 +94,261 @@ def _compare_pivots(
     }
 
 
+# Smart Money Concepts (owner decision 2026-10-27: SMC is added to the
+# catalog as deterministic closed-candle features, never a replacement of
+# the validated strategies; the chain decides what has an edge).
+# A fair value gap is reported while unfilled and at most this many candles
+# old; an order block while unbroken and born of a structure break at most
+# this many candles back; the order block candle is searched this far
+# before the break.
+SMC_FVG_LOOKBACK = 50
+SMC_ORDER_BLOCK_LOOKBACK = 100
+SMC_ORDER_BLOCK_SEARCH = 20
+SMC_FEATURE_KEYS = (
+    "break_of_structure",
+    "change_of_character",
+    "structure_break_level",
+    "bullish_fvg_low",
+    "bullish_fvg_high",
+    "bullish_fvg_age_bars",
+    "price_in_bullish_fvg",
+    "bearish_fvg_low",
+    "bearish_fvg_high",
+    "bearish_fvg_age_bars",
+    "price_in_bearish_fvg",
+    "bullish_order_block_low",
+    "bullish_order_block_high",
+    "bullish_order_block_age_bars",
+    "price_in_bullish_order_block",
+    "bearish_order_block_low",
+    "bearish_order_block_high",
+    "bearish_order_block_age_bars",
+    "price_in_bearish_order_block",
+    "dealing_range_low",
+    "dealing_range_high",
+    "equilibrium",
+    "dealing_range_position_pct",
+    "in_discount",
+    "in_premium",
+)
+
+
+def _latest_known_pivot(
+    pivots: list[dict[str, Any]], *, at: int, pivot_radius: int
+) -> dict[str, Any] | None:
+    """The newest pivot a reader at candle ``at`` already knows: a pivot at
+    index i is confirmed only once ``pivot_radius`` later candles exist."""
+    known = None
+    for item in pivots:
+        if int(item["index"]) + pivot_radius <= at:
+            known = item
+        else:
+            break
+    return known
+
+
+def _structure_breaks(
+    closes: np.ndarray,
+    pivots: list[dict[str, Any]],
+    *,
+    kind: str,
+    pivot_radius: int,
+) -> list[tuple[int, float]]:
+    """Every (candle index, level) where a close first crossed the newest
+    confirmed swing of ``kind`` ('high': close above, 'low': close below).
+    A swing is broken at most once; a reader at candle j only knows the
+    pivots confirmed by then (no look-ahead)."""
+    breaks: list[tuple[int, float]] = []
+    broken: set[int] = set()
+    for j in range(len(closes)):
+        pivot = _latest_known_pivot(pivots, at=j, pivot_radius=pivot_radius)
+        if pivot is None or int(pivot["index"]) in broken:
+            continue
+        level = float(pivot["price"])
+        crossed = closes[j] > level if kind == "high" else closes[j] < level
+        if crossed:
+            broken.add(int(pivot["index"]))
+            breaks.append((j, level))
+    return breaks
+
+
+def _unfilled_gaps(
+    highs: np.ndarray, lows: np.ndarray, *, bullish: bool, lookback: int
+) -> tuple[int, float, float] | None:
+    """The newest fair value gap (created index, zone low, zone high) no
+    later candle has traded through: a bullish gap is filled by a low at or
+    below its bottom, a bearish one by a high at or above its top."""
+    n = len(highs)
+    for i in range(n - 1, max(1, n - lookback - 1), -1):
+        if bullish:
+            if lows[i] > highs[i - 2]:
+                zone_low, zone_high = float(highs[i - 2]), float(lows[i])
+                if all(lows[j] > zone_low for j in range(i + 1, n)):
+                    return i, zone_low, zone_high
+        elif highs[i] < lows[i - 2]:
+            zone_low, zone_high = float(highs[i]), float(lows[i - 2])
+            if all(highs[j] < zone_high for j in range(i + 1, n)):
+                return i, zone_low, zone_high
+    return None
+
+
+def _order_block(
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    breaks: list[tuple[int, float]],
+    *,
+    bullish: bool,
+) -> tuple[int, float, float] | None:
+    """The newest order block still respected: the last opposite candle
+    before a structure break (a bearish candle before a close above the
+    swing high, a bullish one before a close below the swing low), as
+    (candle index, zone low, zone high); gone once a close leaves it on
+    the far side."""
+    n = len(closes)
+    for j, _level in reversed(breaks):
+        if j < n - SMC_ORDER_BLOCK_LOOKBACK:
+            break
+        for k in range(j - 1, max(-1, j - 1 - SMC_ORDER_BLOCK_SEARCH), -1):
+            opposite = closes[k] < opens[k] if bullish else closes[k] > opens[k]
+            if not opposite:
+                continue
+            zone_low, zone_high = float(lows[k]), float(highs[k])
+            invalidated = (
+                any(closes[m] < zone_low for m in range(k + 1, n))
+                if bullish
+                else any(closes[m] > zone_high for m in range(k + 1, n))
+            )
+            if invalidated:
+                break
+            return k, zone_low, zone_high
+    return None
+
+
+def compute_smart_money_features(
+    *,
+    work: pd.DataFrame,
+    pivots: list[dict[str, Any]],
+    tolerance: float,
+    pivot_radius: int = 2,
+) -> dict[str, Any]:
+    """Smart Money Concepts on closed candles and the confirmed pivots.
+
+    * ``break_of_structure`` / ``change_of_character``: the latest candle is
+      the first close beyond the newest confirmed swing high (bullish) or
+      swing low (bearish). A break in the direction of the previous swing
+      pair (a higher high broken upward, a lower low broken downward) is a
+      BOS; a break against it (a lower high broken upward, a higher low
+      broken downward) is a CHoCH. ``structure_break_level`` is the swing.
+    * Fair value gaps: the newest unfilled three-candle gap (zone, age,
+      and whether the close sits inside it).
+    * Order blocks: the last opposite candle before a structure break,
+      while no close has left it on the far side.
+    * Dealing range: newest confirmed swing low to swing high;
+      ``dealing_range_position_pct`` puts the close in it (0 = low, 100 =
+      high, outside is below 0 or above 100), ``equilibrium`` is the
+      midpoint, ``in_discount`` / ``in_premium`` which half the close is in.
+    Nothing here reads a candle after the one being evaluated.
+    """
+    opens = work["open"].to_numpy(dtype=float)
+    highs = work["high"].to_numpy(dtype=float)
+    lows = work["low"].to_numpy(dtype=float)
+    closes = work["close"].to_numpy(dtype=float)
+    n = len(closes)
+    last = n - 1
+    close_price = float(closes[last])
+    ordered = sorted(pivots, key=lambda item: int(item["index"]))
+    high_pivots = [p for p in ordered if p.get("kind") == "high"]
+    low_pivots = [p for p in ordered if p.get("kind") == "low"]
+
+    def _break_now(kind: str) -> tuple[str, float | None]:
+        pivots_of_kind = high_pivots if kind == "high" else low_pivots
+        breaks = _structure_breaks(
+            closes, pivots_of_kind, kind=kind, pivot_radius=pivot_radius
+        )
+        if not breaks or breaks[-1][0] != last:
+            return "none", None
+        level = breaks[-1][1]
+        known = [
+            p for p in pivots_of_kind
+            if int(p["index"]) + pivot_radius <= last
+        ]
+        if len(known) < 2:
+            return "none", None
+        latest, previous = float(known[-1]["price"]), float(known[-2]["price"])
+        if kind == "high":
+            # Broken upward: a lower high means the structure was bearish.
+            label = "choch" if latest < previous - tolerance else "bos"
+        else:
+            # Broken downward: a higher low means the structure was bullish.
+            label = "choch" if latest > previous + tolerance else "bos"
+        return label, level
+
+    bullish_label, bullish_level = _break_now("high")
+    bearish_label, bearish_level = _break_now("low")
+    break_of_structure = (
+        "bullish" if bullish_label == "bos"
+        else "bearish" if bearish_label == "bos"
+        else "none"
+    )
+    change_of_character = (
+        "bullish" if bullish_label == "choch"
+        else "bearish" if bearish_label == "choch"
+        else "none"
+    )
+    structure_break_level = (
+        bullish_level if bullish_label != "none"
+        else bearish_level if bearish_label != "none"
+        else None
+    )
+
+    out: dict[str, Any] = {
+        "break_of_structure": break_of_structure,
+        "change_of_character": change_of_character,
+        "structure_break_level": structure_break_level,
+    }
+    for side, bullish in (("bullish", True), ("bearish", False)):
+        gap = _unfilled_gaps(highs, lows, bullish=bullish, lookback=SMC_FVG_LOOKBACK)
+        out[f"{side}_fvg_low"] = gap[1] if gap else None
+        out[f"{side}_fvg_high"] = gap[2] if gap else None
+        out[f"{side}_fvg_age_bars"] = last - gap[0] if gap else None
+        out[f"price_in_{side}_fvg"] = bool(gap and gap[1] <= close_price <= gap[2])
+        breaks = _structure_breaks(
+            closes, high_pivots if bullish else low_pivots,
+            kind="high" if bullish else "low", pivot_radius=pivot_radius,
+        )
+        block = _order_block(opens, highs, lows, closes, breaks, bullish=bullish)
+        out[f"{side}_order_block_low"] = block[1] if block else None
+        out[f"{side}_order_block_high"] = block[2] if block else None
+        out[f"{side}_order_block_age_bars"] = last - block[0] if block else None
+        out[f"price_in_{side}_order_block"] = bool(
+            block and block[1] <= close_price <= block[2]
+        )
+
+    dealing_low = dealing_high = equilibrium = position = None
+    in_discount = in_premium = False
+    if high_pivots and low_pivots:
+        a, b = float(high_pivots[-1]["price"]), float(low_pivots[-1]["price"])
+        dealing_low, dealing_high = min(a, b), max(a, b)
+        if dealing_high > dealing_low:
+            equilibrium = (dealing_low + dealing_high) / 2.0
+            position = (close_price - dealing_low) / (dealing_high - dealing_low) * 100.0
+            in_discount = close_price < equilibrium
+            in_premium = close_price > equilibrium
+        else:
+            dealing_low = dealing_high = None
+    out.update({
+        "dealing_range_low": dealing_low,
+        "dealing_range_high": dealing_high,
+        "equilibrium": equilibrium,
+        "dealing_range_position_pct": position,
+        "in_discount": in_discount,
+        "in_premium": in_premium,
+    })
+    return out
+
+
 def compute_price_action_features(
     *,
     frame: pd.DataFrame,
@@ -108,6 +363,8 @@ def compute_price_action_features(
 
     Pivot relationships reuse the exact confirmed-pivot detector used by
     pivot-cluster-v1 market structure. No second swing algorithm exists here.
+    The Smart Money Concepts keys (``SMC_FEATURE_KEYS``) come from
+    ``compute_smart_money_features`` on the same pivots.
     """
 
     if frame.empty:
@@ -583,5 +840,11 @@ def compute_price_action_features(
         ),
         "market_structure_shift_bearish_break_level": (
             market_structure_shift_bearish_break_level
+        ),
+        **compute_smart_money_features(
+            work=work,
+            pivots=pivots,
+            tolerance=tolerance,
+            pivot_radius=pivot_radius,
         ),
     }

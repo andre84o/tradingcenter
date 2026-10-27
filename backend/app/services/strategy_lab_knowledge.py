@@ -88,6 +88,10 @@ FAMILY_FEATURES: dict[str, frozenset[str]] = {
         "liquidity_sweep_reclaim", "market_structure_shift_bullish",
         "market_structure_shift_bearish", "fair_value_gap", "lower_low", "lower_high",
         "candle_direction", "candle_body_pct", "candle_range_pct", "body_to_range_ratio",
+        # Smart Money Concepts (owner decision 2026-10-27)
+        "break_of_structure", "change_of_character", "price_in_bullish_fvg",
+        "price_in_bearish_fvg", "price_in_bullish_order_block", "price_in_bearish_order_block",
+        "in_discount", "in_premium", "dealing_range_position_pct",
     }),
 }
 FAMILIES = tuple(FAMILY_FEATURES)

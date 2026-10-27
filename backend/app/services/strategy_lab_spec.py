@@ -97,6 +97,12 @@ NUMERIC_FEATURES: dict[str, tuple[float, float, str]] = {
     "candle_range_pct": (0, 50, "ljusets spann i procent av öppningspriset"),
     "body_to_range_ratio": (0, 1, "kropp delat med spann, 0-1"),
     "consecutive_direction_count": (0, 50, "antal ljus i rad åt samma håll"),
+    # Smart Money Concepts (ägarbeslut 2026-10-27)
+    "dealing_range_position_pct": (-100, 200, "stängning i senaste swing-range (0 = swing-low, 100 = swing-high, under 50 = discount, över 50 = premium)"),
+    "bullish_fvg_age_bars": (0, 500, "ljus sedan senaste ofyllda bullish fair value gap"),
+    "bearish_fvg_age_bars": (0, 500, "ljus sedan senaste ofyllda bearish fair value gap"),
+    "bullish_order_block_age_bars": (0, 500, "ljus sedan senaste respekterade bullish order block"),
+    "bearish_order_block_age_bars": (0, 500, "ljus sedan senaste respekterade bearish order block"),
 }
 # MACD is in price units, so only its sign is comparable across symbols.
 SIGN_ONLY_FEATURES: dict[str, str] = {
@@ -118,12 +124,21 @@ BOOLEAN_FEATURES: dict[str, str] = {
     "breakout_retest_confirmation": "utbrott som testats om och höll",
     "market_structure_shift_bullish": "marknadsstrukturen vände uppåt",
     "market_structure_shift_bearish": "marknadsstrukturen vände nedåt",
+    # Smart Money Concepts
+    "price_in_bullish_fvg": "stängning inne i senaste ofyllda bullish fair value gap",
+    "price_in_bearish_fvg": "stängning inne i senaste ofyllda bearish fair value gap",
+    "price_in_bullish_order_block": "stängning inne i senaste respekterade bullish order block",
+    "price_in_bearish_order_block": "stängning inne i senaste respekterade bearish order block",
+    "in_discount": "stängning under equilibrium i senaste swing-range (discount)",
+    "in_premium": "stängning över equilibrium i senaste swing-range (premium)",
 }
 ENUM_FEATURES: dict[str, tuple[tuple[str, ...], str]] = {
     "trend_direction": (("uptrend", "downtrend", "range", "mixed"), "trendriktning från swingstruktur"),
     "candle_direction": (("bullish", "bearish", "neutral"), "senaste ljusets riktning"),
     "rsi_divergence": (("bullish", "bearish", "none"), "RSI-divergens"),
     "fair_value_gap": (("bullish", "bearish", "none"), "fair value gap"),
+    "break_of_structure": (("bullish", "bearish", "none"), "break of structure: första stängning förbi senaste swing i strukturens riktning (SMC)"),
+    "change_of_character": (("bullish", "bearish", "none"), "change of character: första stängning förbi senaste swing mot strukturens riktning (SMC)"),
 }
 # Price levels: only compared with each other (close above EMA200 ...),
 # never with a number, because a price level means nothing across symbols.
@@ -139,6 +154,19 @@ LEVEL_FEATURES: dict[str, str] = {
     "vwap_20": "VWAP över 20 ljus",
     "support_20": "lägsta low över 20 ljus",
     "resistance_20": "högsta high över 20 ljus",
+    # Smart Money Concepts
+    "structure_break_level": "swingen som bröts vid break of structure / change of character",
+    "bullish_fvg_low": "nedre kant på senaste ofyllda bullish fair value gap",
+    "bullish_fvg_high": "övre kant på senaste ofyllda bullish fair value gap",
+    "bearish_fvg_low": "nedre kant på senaste ofyllda bearish fair value gap",
+    "bearish_fvg_high": "övre kant på senaste ofyllda bearish fair value gap",
+    "bullish_order_block_low": "nedre kant på senaste respekterade bullish order block",
+    "bullish_order_block_high": "övre kant på senaste respekterade bullish order block",
+    "bearish_order_block_low": "nedre kant på senaste respekterade bearish order block",
+    "bearish_order_block_high": "övre kant på senaste respekterade bearish order block",
+    "dealing_range_low": "senaste bekräftade swing-low (dealing range)",
+    "dealing_range_high": "senaste bekräftade swing-high (dealing range)",
+    "equilibrium": "mitten av senaste swing-range (50 %)",
 }
 MACD_PAIR = ("macd", "macd_signal")
 COMPARISON_OPERATORS = ("gt", "gte", "lt", "lte")
@@ -156,6 +184,17 @@ WARMUP_BARS: dict[str, int] = {
     "volume_ratio_20": 21, "volatility_20_pct": 21,
     "rsi_14": 15, "rsi_7": 8, "rsi_9": 10,
     "rsi_10": 11, "rsi_12": 13, "momentum_10_pct": 11,
+    # Smart Money Concepts: two confirmed swings (pivot radius 2) for the
+    # structure and dealing-range features, three candles for a gap.
+    "break_of_structure": 12, "change_of_character": 12, "structure_break_level": 12,
+    "dealing_range_low": 12, "dealing_range_high": 12, "equilibrium": 12,
+    "dealing_range_position_pct": 12, "in_discount": 12, "in_premium": 12,
+    "bullish_fvg_low": 3, "bullish_fvg_high": 3, "bullish_fvg_age_bars": 3, "price_in_bullish_fvg": 3,
+    "bearish_fvg_low": 3, "bearish_fvg_high": 3, "bearish_fvg_age_bars": 3, "price_in_bearish_fvg": 3,
+    "bullish_order_block_low": 12, "bullish_order_block_high": 12,
+    "bullish_order_block_age_bars": 12, "price_in_bullish_order_block": 12,
+    "bearish_order_block_low": 12, "bearish_order_block_high": 12,
+    "bearish_order_block_age_bars": 12, "price_in_bearish_order_block": 12,
 }
 DEFAULT_WARMUP_BARS = 40
 
