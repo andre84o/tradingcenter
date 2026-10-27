@@ -2647,6 +2647,41 @@ trades on live prices. `backend/app/services/operator_strategy.py`,
   fail-closed colony read, feature history, refusals, script dry run,
   approval and revert, migration, a PostgreSQL round trip).
 
+## Strategy version binding (S2, `PAPER_STRATEGY_VERSION_REQUIRED`)
+
+`docs/self-improving-system-plan.md`, "S2. Stäng sidodörrarna". A trading
+agent's stored genome must be exactly the frozen
+`strategy_versions.config_snapshot` its `strategy_version_id` points at, so
+what was validated and recorded is what trades. The colony reads the
+version's snapshot with the active agents (`get_active_agents`, one left
+join) and `_apply_strategy_version_gate` (`colony.py`, policy
+`strategy-version-binding-v1`) compares canonical fingerprints:
+
+- `strategy_version_missing`: the agent has no version.
+- `strategy_version_snapshot_unavailable`: the snapshot could not be read
+  (also the Supabase backend, which does not join it).
+- `genome_differs_from_strategy_version`: the stored genome differs.
+
+Only a BUY is affected. With the flag on (default off) such a BUY becomes a
+HOLD (`strategy_version_gate=<reason>`, `paper_entry_allowed = false`);
+SELL, stops, protective exits and every other action are never held. With
+the flag off nothing changes, but every BUY records
+`strategy_version_binding` (`bound`, `reason`, `enforced`) in its decision
+snapshot, so the effect of turning it on can be read from stored decisions
+first. Agent #1's active genome is versioned by her own generations and is
+exempt.
+
+How agents get a version today: the Champion activation and the operator
+assignment (`scripts/assign_agent_strategy.py`) both copy the version's
+snapshot into `agents.genome` and set `strategy_version_id`. Verified
+2026-10-27 (read-only, VPS session): the three active agents (#1, #3, #4,
+all `operator`) have versions whose snapshot equals their genome; the two
+legacy `weighted_signal` agents (#2, #5) have none and are paused. With the
+flag on a paused legacy agent cannot enter again until it gets a version
+through one of those paths. No PAPER, Risk Guard, LIVE or permission
+change; turning the flag on changes PAPER behaviour and is the owner's
+decision.
+
 ## Shared AI Intelligence
 
 AI research is shared by the colony so agents do not pay to rediscover the same market state independently.

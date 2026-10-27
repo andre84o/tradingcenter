@@ -263,6 +263,66 @@ def _apply_champion_activation_gate(
     )
 
 
+STRATEGY_VERSION_BINDING_POLICY = "strategy-version-binding-v1"
+
+
+def strategy_version_binding_refusal(agent: dict[str, Any]) -> str | None:
+    """Why an agent's stored genome is not its strategy version (None = bound).
+
+    S2 (docs/self-improving-system-plan.md): a trading agent's genome must be
+    exactly the frozen ``strategy_versions.config_snapshot`` it points at, so
+    what is recorded and validated is what trades.
+    """
+    if not agent.get("strategy_version_id"):
+        return "strategy_version_missing"
+    version_genome = agent.get("strategy_version_config_snapshot")
+    if not isinstance(version_genome, dict):
+        return "strategy_version_snapshot_unavailable"
+    if canonical_fingerprint(agent.get("genome") or {}) != canonical_fingerprint(
+        version_genome
+    ):
+        return "genome_differs_from_strategy_version"
+    return None
+
+
+def _apply_strategy_version_gate(
+    *,
+    agent: dict[str, Any],
+    signal: AgentSignal,
+    enabled: bool,
+    autonomous_trader: bool,
+) -> AgentSignal:
+    """Hold a BUY of an agent not bound to its strategy version.
+
+    Only entries: exits, stops and every other action pass unchanged. Agent
+    #1's active genome is versioned by her own generations and is exempt.
+    Recorded on every BUY, also with the flag off, so turning it on can be
+    checked against what it would have held.
+    """
+    if signal.action != TradeAction.BUY or autonomous_trader:
+        return signal
+    reason = strategy_version_binding_refusal(agent)
+    blocked = enabled and reason is not None
+    snapshot = {
+        **signal.snapshot,
+        "strategy_version_binding": {
+            "policy_version": STRATEGY_VERSION_BINDING_POLICY,
+            "enforced": enabled,
+            "bound": reason is None,
+            "reason": reason,
+        },
+    }
+    if not blocked:
+        return replace(signal, snapshot=snapshot)
+    return AgentSignal(
+        action=TradeAction.HOLD,
+        confidence=signal.confidence,
+        score=signal.score,
+        rationale=f"{signal.rationale}; strategy_version_gate={reason}",
+        snapshot={**snapshot, "paper_entry_allowed": False},
+    )
+
+
 def _position_values(
     position: dict[str, Any] | None,
 ) -> tuple[Decimal, Decimal]:
@@ -2098,6 +2158,14 @@ async def run_once() -> None:
                 signal = _apply_champion_activation_gate(
                     agent=agent,
                     signal=signal,
+                )
+                signal = _apply_strategy_version_gate(
+                    agent=agent,
+                    signal=signal,
+                    enabled=bool(
+                        getattr(settings, "paper_strategy_version_required", False)
+                    ),
+                    autonomous_trader=autonomous is not None,
                 )
                 colony_risk = initial_colony_risk
                 if (

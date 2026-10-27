@@ -428,6 +428,10 @@ class Settings(BaseSettings):
     # assignment (scripts/assign_agent_strategy.py) runs that research
     # strategy in PAPER without the Champion path. Off = such an agent holds.
     paper_operator_strategy_execution_enabled: bool = False
+    # S2 (docs/self-improving-system-plan.md): a BUY is held unless the
+    # agent's genome is exactly the strategy version it points at
+    # (colony.strategy_version_binding_refusal). Exits are never held.
+    paper_strategy_version_required: bool = False
     # Owner decision 2026-10-26: PAPER runs a rule-spec genome's validated
     # research_exit_policy.partial_exit (scale-out at +trigger_r R) next to
     # the ATR trail (paper_research_exits). Needs migration 115. Off = the
