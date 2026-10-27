@@ -2477,6 +2477,8 @@ som de då måste slå. En `PROMOTED` ger som förut bara en `PENDING`-aktiverin
 inget handlar förrän `PAPER_CHAMPION_EXECUTION_ENABLED` slås på (ägarens
 beslut).
 
+Status: i produktionen sedan 2026-10-27 17:09Z (paper-shadow på `005123a5`).
+
 ### `promotion_gate_v2` – riskjusterad väg
 
 **Status:** Implementerad 2026-10-20 (`promotion_gate_version =
@@ -2718,7 +2720,8 @@ through one of those paths. No PAPER, Risk Guard, LIVE or permission
 change; turning the flag on changes PAPER behaviour and is the owner's
 decision.
 Status: deployed to the colony 2026-10-27 15:49Z (`c74501e3`), flag off;
-the first BUY decisions record `bound = true` for the operator agents.
+the first BUY decisions record `bound = true` for the operator agents. Flag
+on since 2026-10-27 16:33Z (owner's decision); no BUY held so far.
 
 ## Risk classes (S2, `PAPER_RISK_CLASSES_ENABLED`, migration 117)
 
@@ -2762,6 +2765,9 @@ rules as code; no agent, evolution, advisor or AI can change them.
   `agent_risk_class_events` row (UPDATE, DELETE and TRUNCATE refused).
 - **Exempt:** Agent #1's autonomous genome keeps its own fixed policy
   (`autonomous_trader_risk_policy.py`).
+
+Status: deployed 2026-10-27 (migration 117 applied 17:19Z, colony on
+`bd2131cd`), flag off.
 
 With the flag off (default) nothing changes. Turning it on changes PAPER
 sizing (today's operator agents start in LOW, half of today's 1 % / 50 %) and
