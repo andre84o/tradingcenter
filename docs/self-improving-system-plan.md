@@ -199,9 +199,13 @@ per benchmarkstrategi.
 `LIFECYCLE_GATED_REPRODUCTION_ENABLED` (av som standard; påslag är ägarens
 beslut eftersom det ändrar PAPER). Med flaggan på klonar ingen livscykelväg
 ett muterat barn; evolution når PAPER bara via den validerade vägen, som
-redan är påslagen. Kvar: riskklasser i kod, kolonins tak (värden är ägarens
-beslut), validerad Champion-baslinje (ägarens val), strategiversion för alla
-agenter och trösklar i kod.
+redan är påslagen. S2b (trösklar i kod, `evidence-floors-v1`): forskningsgrindens
+trösklar (fönster, trades, Sharpe, golv per symbol, drawdown,
+volymandel) är kodgolv i `backend/app/config.py`; ett env-värde får bara
+skärpa dem och ett lösare värde vägrar ladda (`docs/architecture.md`,
+"Evidensgolv i kod"). Kvar: riskklasser i kod, kolonins tak (värden är
+ägarens beslut), validerad Champion-baslinje (ägarens val), strategiversion
+för alla agenter, Shadow-golven och slippage i kod (med OKX-avgifterna).
 
 - **Lifecycle-reproduktion:** barnet föds som Shadow-kandidat (ny
   strategiversion → S4-vägen), inte som handlande agent. Riskparametrarna
