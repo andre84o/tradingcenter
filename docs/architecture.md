@@ -2681,6 +2681,8 @@ flag on a paused legacy agent cannot enter again until it gets a version
 through one of those paths. No PAPER, Risk Guard, LIVE or permission
 change; turning the flag on changes PAPER behaviour and is the owner's
 decision.
+Status: deployed to the colony 2026-10-27 15:49Z (`c74501e3`), flag off;
+the first BUY decisions record `bound = true` for the operator agents.
 
 ## Shared AI Intelligence
 
