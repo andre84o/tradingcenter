@@ -146,7 +146,8 @@ started every 15 minutes by its timer; S0b) gets its unit files and release
 drop-in from `sudo bash /opt/tradingcenter/releases/<sha>/deploy/setup-okx-candle-archive.sh <sha>`
 (the units come from the release, not the app checkout; refuses an unstaged
 release or a run in progress; enables the timer). Rerun it with the new SHA
-to move it. Not yet installed on the VPS.
+to move it. Installed 2026-10-27 on `75337b2b` (timer enabled; API and
+workers stayed on `aed331d4`).
 The Strategy Lab discovery timer (`tradingcenter-strategy-lab-discovery`,
 00/06/12/18; the test timer runs at 03/09/15/21) is installed and pinned by
 the same setup script, so rerunning it with the new SHA moves all three

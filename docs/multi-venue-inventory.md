@@ -1135,8 +1135,31 @@ OKX-historik aldrig matchar Kraken, PostgreSQL: idempotent och CHECK).
 
 #### Löpande OKX-candlearkiv (S0b, ägarens beslut 2026-10-27)
 
-Status: **IMPLEMENTED på branchen `docs/self-improving-system-plan`, inte
-mergad, inte driftsatt.** OKX behåller bara några månader candlar (för 1m
+Status: **mergad (PR #501, `75337b2b`) och driftsatt 2026-10-27; timern
+kör.** Historiskt: implementerad på branchen `docs/self-improving-system-plan`.
+
+**Driftsättning 2026-10-27 (VPS-sessionen brave-phoenix, enligt ägarens
+stående beslut och ägarens godkännande i den sessionen):**
+- Release `75337b2b` stagad enligt `docs/worker-release-operations.md`
+  avsnitt 1 (appcheckouten `git pull --ff-only` till `75337b2b`, ren, på
+  `main`); hela backend-sviten på en kopia 19 806 passerade, 251 överhoppade,
+  0 fel; låst med `tc-release-lock`. Diffen mot `aed331d4` innehöll ingen
+  migration, konfiguration eller beroendeändring.
+- **Ingen tjänst bytt:** API, workers, Test-Robot och watchdog kvar på
+  `aed331d4` (PR #501 ändrar ingen kod de kör). `.env` orörd.
+- `setup-okx-candle-archive.sh 75337b2b…` ca 13:04Z:
+  `OKX_CANDLE_ARCHIVE_INSTALLED 75337b2b… (timer enabled)`; tjänsten kör som
+  `andre` med `WorkingDirectory` = releasens `backend`.
+- **Första timerkörningen** 13:17:01–13:20:26Z: `Result=success`, exit 0,
+  `ok` true, `blocked` tomt, 30 532 lästa och 30 532 nya rader, alla 56 mål
+  `fetch`.
+- **Ägarens engångs-backfill** (beslut 2026-10-27, "ja" i kodagentens chatt
+  och godkänt i VPS-sessionen): `--archive --apply --backfill-days 400
+  --long-range-approved`, startad ca 13:22Z som `andre` från releasen med
+  nice 10; utdata i `/home/andre/okx-backfill-20261027.json`. Resultatet
+  (hur långt bakåt OKX gav varje mål, luckor) förs in här när den är klar.
+- `/usr/local/sbin/tradingcenter-deploy` installerades om av ägaren samma
+  dag (se "Verifierad driftbild 2026-10-27 13:03Z"). OKX behåller bara några månader candlar (för 1m
 ungefär tre; P7-importen fick 60m från april), så historik som inte sparas
 medan den finns går förlorad. Arkivet håller P7-tabellerna växande.
 

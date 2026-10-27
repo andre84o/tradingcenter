@@ -334,8 +334,9 @@ S3**, i tre PR:er med varsitt ägarbeslut om driftsättning:
 
 ### S0b. OKX-candlearkiv (starta vecka 1, före allt annat som kan vänta)
 
-**Status 2026-10-27: implementerat på branchen, inte mergat eller
-driftsatt.** Detaljer, drift och verifiering:
+**Status 2026-10-27: mergat (PR #501) och driftsatt; timern kör var 15:e
+minut sedan 13:17Z (första körningen 30 532 nya candlar), ägarens
+engångs-backfill på 400 dagar startad 13:22Z.** Detaljer, drift och verifiering:
 `docs/multi-venue-inventory.md`, "Löpande OKX-candlearkiv". Avvikelser från
 texten nedan: 30m är med (Strategy Lab), och ägarens engångs-backfill är
 `--backfill-days N --long-range-approved` i arkivläget i stället för en
@@ -544,7 +545,7 @@ i S1-tabellen, inte de gamla "signalkvalitets"-observationerna.
 
 | När | Händelse | Vad ägaren ser |
 | --- | --- | --- |
-| Vecka 1 | S0b OKX-candlearkiv + S1-lite + första kandidat i Shadow, dag 0 | OKX-historiken börjar växa; equity-kurva börjar; kontraktet fryst |
+| Vecka 1 | S0b OKX-candlearkiv (**i drift 2026-10-27**) + S1-lite + första kandidat i Shadow, dag 0 | OKX-historiken växer; equity-kurva börjar; kontraktet fryst |
 | Vecka 2–3 | S2 | Inga sidodörrar; strategiversion på alla agenter; OKX-avgifter |
 | Vecka 3–6 | S2c | Börsbyte till OKX i tre steg (Shadow-candlar → en agent → alla); Kraken bara candle-import |
 | Vecka 3–8 | S3, S4 | Grind och kontrakt på plats; räknas över dag 0 och framåt |

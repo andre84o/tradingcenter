@@ -70,8 +70,10 @@ in this README is a historical checkpoint.
   A continuous archive (S0b, owner's decision 2026-10-27) keeps these tables
   growing every 15 minutes because OKX only keeps a few months of candles:
   `import_okx_history.py --archive`, `tradingcenter-okx-candle-archive.timer`.
-  Implemented on a branch, not merged or deployed
-  (`docs/multi-venue-inventory.md`, "Löpande OKX-candlearkiv").
+  Merged (PR #501) and deployed 2026-10-27: the timer runs on release
+  `75337b2b` (first run 30 532 new candles), the owner's one-time 400-day
+  backfill started the same day (`docs/multi-venue-inventory.md`,
+  "Löpande OKX-candlearkiv").
 - **Futures fees:** `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` and
   `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` set in `.env` (owner-approved,
   verified from the OKX account, Lv1); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` is
