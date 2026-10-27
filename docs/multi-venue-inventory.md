@@ -1223,8 +1223,28 @@ Tester: `backend/tests/test_okx_candle_archive.py`.
 
 #### Equity-snapshots med hash-kedja (S1-lite, migration 116)
 
-Status: **IMPLEMENTED, inte mergad, inte driftsatt** (2026-10-27).
-`docs/self-improving-system-plan.md`, "S1. Oföränderlig mätning".
+Status: **mergad (PR #503, `f2e0e2cd`) och driftsatt 2026-10-27; timern kör
+varje timme.** `docs/self-improving-system-plan.md`, "S1. Oföränderlig mätning".
+
+**Driftsättning 2026-10-27 (ägarens stående beslut; timern godkänd av ägaren
+i VPS-sessionen):**
+- Migration 116 via Deploy VPS `migrate` (körning #116, 14:17Z):
+  `MIGRATE_OK f2e0e2cd… 116_equity_snapshots.sql`, ledgern 38 rader;
+  läsande kontroll av VPS-sessionen: raden `applied`, tabellen och de tre
+  triggrarna finns.
+- Release `f2e0e2cd` stagad (sviten på en kopia 19 817 passerade, 252
+  överhoppade, 0 fel) och låst. **Ingen tjänst bytt:** API, workers,
+  Test-Robot och watchdog på `aed331d4`, OKX-arkivet på `75337b2b`. `.env`
+  orörd.
+- `setup-equity-snapshot.sh f2e0e2cd…`: `EQUITY_SNAPSHOT_INSTALLED`, timern
+  aktiverad (`:05` varje timme).
+- **Första körningen** (startad för hand 14:22:34Z): `Result=success`, exit 0,
+  `ok` true, 5 agenter (alla, även de två som inte är aktiva) och 2
+  baslinjepriser (`kraken:BTC/USD`, `kraken:ETH/USD`), 7 rader,
+  `captured_at` 2026-10-27 14:00Z. `--verify`: 7 kedjor, 7 rader, 0 brutna.
+- Den utökade inventory-rapporten (sektionen `equity_snapshots`) syns först
+  när ägaren installerat om `/usr/local/sbin/tradingcenter-deploy` från
+  `f2e0e2cd`.
 
 - **Vad:** tabellen `equity_snapshots` (migration 116). En rad per agent
   (alla statusar, även pausade och pensionerade, så kurvan kan inte läsas

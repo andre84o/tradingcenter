@@ -165,9 +165,9 @@ veckor.
 
 ### S1. Oföränderlig mätning (fundamentet) (M)
 
-**Status 2026-10-27: S1-lite implementerad (migration 116, timvisa
-hash-kedjade equity-snapshots för alla agenter och två baslinjepriser),
-inte driftsatt än.** Detaljer: `docs/multi-venue-inventory.md`,
+**Status 2026-10-27: S1-lite i drift (PR #503, migration 116; första
+mätningen 14:00Z med alla 5 agenter och 2 baslinjepriser, kedjan
+verifierad utan brutna länkar).** Detaljer: `docs/multi-venue-inventory.md`,
 "Equity-snapshots med hash-kedja". Kvar av S1: skrivskydd på handelstabellerna,
 en rad per fill, `improvement_score_v1` och dashboardkurvan. Avvikelse från
 texten nedan: timvis i stället för daglig rad (bättre drawdown-upplösning),
@@ -554,7 +554,7 @@ i S1-tabellen, inte de gamla "signalkvalitets"-observationerna.
 
 | När | Händelse | Vad ägaren ser |
 | --- | --- | --- |
-| Vecka 1 | S0b OKX-candlearkiv (**i drift 2026-10-27**) + S1-lite + första kandidat i Shadow, dag 0 | OKX-historiken växer; equity-kurva börjar; kontraktet fryst |
+| Vecka 1 | S0b OKX-candlearkiv (**i drift 2026-10-27**) + S1-lite (**i drift 2026-10-27**) + första kandidat i Shadow, dag 0 | OKX-historiken växer; equity-kurva börjar; kontraktet fryst |
 | Vecka 2–3 | S2 | Inga sidodörrar; strategiversion på alla agenter; OKX-avgifter |
 | Vecka 3–6 | S2c | Börsbyte till OKX i tre steg (Shadow-candlar → en agent → alla); Kraken bara candle-import |
 | Vecka 3–8 | S3, S4 | Grind och kontrakt på plats; räknas över dag 0 och framåt |

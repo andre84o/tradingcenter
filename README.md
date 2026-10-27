@@ -78,8 +78,9 @@ in this README is a historical checkpoint.
   hash-chained record of every agent's equity and of BTC/USD and ETH/USD
   benchmark prices (`scripts/snapshot_equity.py`,
   `tradingcenter-equity-snapshot.timer`); the newest hash per chain is
-  printed by `inventory`. Implemented, not yet deployed
-  (`docs/multi-venue-inventory.md`, "Equity-snapshots med hash-kedja").
+  printed by `inventory`. Deployed 2026-10-27 (PR #503, migration 116;
+  first snapshot 14:00Z, chain verified with 0 broken links;
+  `docs/multi-venue-inventory.md`, "Equity-snapshots med hash-kedja").
 - **Futures fees:** `PAPER_FUTURES_MAKER_FEE_RATE=0.0002` and
   `PAPER_FUTURES_TAKER_FEE_RATE=0.0005` set in `.env` (owner-approved,
   verified from the OKX account, Lv1); `RESEARCH_OKX_SPOT_TAKER_FEE_RATE` is
