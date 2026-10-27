@@ -500,8 +500,13 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   passerat) samt paper-shadow-arbetarens systembeslut som befordrar en
   validerad kandidat till Challenger
   (`AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED`, `docs/architecture.md`,
-  "The chain without clicks"). Kvar att bygga: den automatiska ersättningen
-  (en pausad agent får nästa validerade strategi, start i LOW). Kvar hos en
+  "The chain without clicks") och, i nästa PR, den automatiska ersättningen:
+  en agent som riskklasserna pausat får nästa validerade strategi genom
+  operatörstilldelningens väg och oförändrade avvisningar, rangordnad efter
+  bevis (PROMOTED > avslutad Shadow > Challenger > validerad), återupptas och
+  startar i LOW; finns ingen väntar den (`agent_strategy_replacements`,
+  `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED`, migration 119,
+  `docs/architecture.md`, "Autonomous replacement"). Kvar hos en
   person: PENDING → ACTIVE-aktiveringen (dagens kod kan inte aktivera en
   första Champion utan rollback-mål, känd lucka), `PAPER_CHAMPION_EXECUTION_ENABLED`,
   `.env` och LIVE.

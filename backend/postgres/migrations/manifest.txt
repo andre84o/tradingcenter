@@ -110,3 +110,4 @@
 116_equity_snapshots.sql
 117_agent_risk_classes.sql
 118_strategy_paper_verdicts.sql
+119_autonomous_replacement.sql

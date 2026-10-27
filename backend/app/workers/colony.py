@@ -55,6 +55,7 @@ from app.services.learning_analysis_repository import (
     PostgresLearningAnalysisRepository,
 )
 from app.services.paper_activation import paper_action_authorized
+from app.services.autonomous_replacement import run_autonomous_replacements
 from app.services.operator_strategy import (
     PostgresOperatorStrategyRepository,
     attach_operator_assignments,
@@ -1754,6 +1755,21 @@ async def run_once() -> None:
         )
         else None
     )
+
+    # Autonomous replacement (migration 119, owner decision 2026-10-27): an
+    # agent the risk classes paused gets the next validated strategy and is
+    # resumed before this cycle's agents are read; unavailable = nothing.
+    try:
+        for item in await run_autonomous_replacements(settings):
+            print(
+                "[colony] autonomous replacement "
+                f"agent={item.get('agent_id')} status={item.get('status')} "
+                f"strategy={item.get('candidate_id') or item.get('reason')} "
+                f"tier={item.get('evidence_tier')}",
+                flush=True,
+            )
+    except Exception as exc:  # noqa: BLE001 - never stop the colony
+        print(f"[colony] autonomous replacement unavailable error={type(exc).__name__}: {exc}", flush=True)
 
     agents = await colony.ensure_seed_agents(
         seed_genomes=SEED_AGENT_GENOMES,

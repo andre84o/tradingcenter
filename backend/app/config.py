@@ -448,6 +448,12 @@ class Settings(BaseSettings):
     # per cycle. Same refusals and gates as the operator path.
     autonomous_challenger_promotion_enabled: bool = False
     autonomous_challenger_max_per_cycle: int = 1
+    # Autonomous replacement (owner decision 2026-10-27, migration 119): the
+    # colony gives an agent the risk classes paused the next validated
+    # strategy through the operator assignment path, starting in LOW
+    # (app.services.autonomous_replacement). Trades only with
+    # PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED, like every operator agent.
+    paper_autonomous_replacement_enabled: bool = False
     # Owner decision 2026-10-26: PAPER runs a rule-spec genome's validated
     # research_exit_policy.partial_exit (scale-out at +trigger_r R) next to
     # the ATR trail (paper_research_exits). Needs migration 115. Off = the
