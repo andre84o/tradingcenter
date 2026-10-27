@@ -48,7 +48,7 @@ Kort. Detaljer och radreferenser finns i avsnitt 8.
 | Strategirepresentation | Fem olika: `weighted_signal_v1` (seed-genom), `research_rule_spec_v1`, `trend_pullback_v1`, `autonomous_trader_v1` (Agent #1), operatörstilldelning | Alla handlande agenter kör i dag operatörstilldelade research-strategier (Ellen #4, Selma #1, Rut #3) |
 | Validering | Walk-forward 365/90 d, purge 1 d, embargo 7 d; block 1–4 (2020–2024) + holdout block 5 (2025-01 – 2026-06) | Aktiv i Test-Robot; holdouten visas men styr aldrig domen |
 | Challenger-gate | ≥ 4 fönster, ≥ 10 trades, positiv medelavkastning, slår buy&hold och SMA, max DD 20 %, eller Sharpe ≥ 0,5 | Trösklarna är env-variabler |
-| PAPER Shadow | 192 observationer / 24 signaler per sida (dagsprofil 60/10), mäter framåtavkastning på signaler, inte fills eller kostnader | Aktiv; tre Challengers i Shadow (alla `manual`): `trend-following-1d` sedan 2026-10-20, två `multi-factor-trend-a-4h` sedan 2026-10-26 (inventory #115) |
+| PAPER Shadow | 192 observationer / 24 signaler per sida (dagsprofil 60/10), mäter framåtavkastning på signaler, inte fills eller kostnader | Aktiv; fyra Challengers i Shadow (alla `manual`): `trend-following-1d` sedan 2026-10-20, två `multi-factor-trend-a-4h` sedan 2026-10-26 (inventory #115) och #364 `multi-factor-trend-a-4h-partial` sedan 2026-10-27 (första kandidaten i planen) |
 | Promotion Gate v2 | Historik + Shadow + Evidence Policy; ger bara PENDING | Aktiv; två beslut, båda `DEFERRED` (för få handlingsbara signaler); inga aktiveringar; `PAPER_CHAMPION_EXECUTION_ENABLED=false` |
 | Champion-baslinje | `champion_history` | En rad: seedad 2026-10-04 från agenten i lineage `news-reactive-day`, som i dag är pausad (hål 2) |
 | Lifecycle | v1: PROBATION/RETIRED på expectancy; reproduktion vid 3× kapital med ±5 % mutation | Aktiv; mutationen rör `risk_per_trade_pct`, `max_position_pct`, `max_drawdown_pct` |
@@ -373,6 +373,24 @@ separat import per mål.
 på Kraken-priser. Kraken-dagarna räknas (beslut 2 ovan), märkta per venue.
 När S2c-2 är i drift fortsätter kandidaten i Shadow på OKX utan omstart.
 
+**Första kandidaten, dag 0 = 2026-10-27 14:29:40Z (ägarens val "Kör på
+364"):** strategi #364 Anna Lindqvist (`multi-factor-trend-a-4h-partial`,
+candidate `7151277c-532e-5482-aa93-c066795ca4c4`) befordrad till Challenger
+via operatörsvägen `operator-manual-challenger-v1`
+(`promote_manual_candidate_to_challenger.py`, torrkörning `allowed = true`,
+fönster-Sharpe BTC/USD 0,657, ETH/USD 0,619) 14:28:53Z; Challenger
+`20517f53-3c4f-4d31-8b09-82ed0870cee1`, strategiversion
+`255c1fbf-4057-406f-9627-e9523790c403`, evidensfingeravtryck `8f4efb10…`.
+PAPER Shadow-körning `d56421dd-c926-4a61-a8e6-10b4d70a9ade` startade
+14:29:40Z (`paper-shadow-v1`, BTC/USD och ETH/USD, horisont 240 min,
+golv 192 observationer) mot den seedade Champion-versionen `f82e7a66…`
+(hål 2). Kända begränsningar som följer med: valideringsperioden innehåller
+holdout-åren; strategin slår varken buy-and-hold eller SMA i valideringen
+(godkänd på den riskjusterade vägen); samma familj som två andra
+Challengers i Shadow; dagens Shadow mäter signalkvalitet utan kostnader
+(S4 är inte byggt), och kontraktsraden är inte frusen än (S4). Varje
+Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
+
 ### S3. Validering som inte går att spela (L)
 
 - **Försöksräknare:** tabell `research_trials` (datafamilj = symbol,
@@ -554,7 +572,7 @@ i S1-tabellen, inte de gamla "signalkvalitets"-observationerna.
 
 | När | Händelse | Vad ägaren ser |
 | --- | --- | --- |
-| Vecka 1 | S0b OKX-candlearkiv (**i drift 2026-10-27**) + S1-lite (**i drift 2026-10-27**) + första kandidat i Shadow, dag 0 | OKX-historiken växer; equity-kurva börjar; kontraktet fryst |
+| Vecka 1 | S0b OKX-candlearkiv (**i drift 2026-10-27**) + S1-lite (**i drift 2026-10-27**) + första kandidat i Shadow (**#364, dag 0 = 2026-10-27**) | OKX-historiken växer; equity-kurva börjar; kontraktet fryst |
 | Vecka 2–3 | S2 | Inga sidodörrar; strategiversion på alla agenter; OKX-avgifter |
 | Vecka 3–6 | S2c | Börsbyte till OKX i tre steg (Shadow-candlar → en agent → alla); Kraken bara candle-import |
 | Vecka 3–8 | S3, S4 | Grind och kontrakt på plats; räknas över dag 0 och framåt |
