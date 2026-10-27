@@ -2700,6 +2700,78 @@ trades on live prices. `backend/app/services/operator_strategy.py`,
   fail-closed colony read, feature history, refusals, script dry run,
   approval and revert, migration, a PostgreSQL round trip).
 
+## Autonomous replacement (migration 119)
+
+**Owner decision 2026-10-27** ("the whole system is self-running: it
+creates new strategies, validates them and has them ready to replace"). When
+the risk classes (v2) pause an agent because its strategy failed in PAPER,
+the colony gives that agent the next validated strategy through the
+operator assignment path above, with the system as the writer.
+`backend/app/services/autonomous_replacement.py`, behind
+`PAPER_AUTONOMOUS_REPLACEMENT_ENABLED` (default off).
+
+- **Who is replaced.** Only an agent whose latest `lifecycle_decisions`
+  row is the risk class `pause` (`policy_version` `risk-class-policy-*`):
+  `status = 'paused'`, PAPER, not RETIRED. An agent the operator paused, or
+  that the lifecycle retired, is never touched. The step runs at the start
+  of every colony cycle, before the cycle's agents are read
+  (`run_autonomous_replacements`; off, not PostgreSQL or an error = nothing,
+  logged `[colony] autonomous replacement …`).
+- **The pool and its order** (`candidate_pool`, `rank_candidates`): every
+  manual `validated` / `challenger` / `promoted` `research_rule_spec_v1`
+  candidate without a `failed_in_paper` verdict (on the candidate or its
+  version) that no active agent trades or holds an assignment for (two
+  agents never run the same strategy), ranked by the evidence it already
+  earned: a Promotion Gate `PROMOTED` first, then a completed PAPER Shadow
+  (`paper_shadow_results`), then a Challenger, then a plain validated
+  candidate; newest `updated_at` first within a tier. The first one the
+  **unchanged** `assignment_refusals` allow is taken (`allow_paused` lets
+  the paused agent through; everything else — Agent #1, the Champion, open
+  positions, non-SPOT, non-long, PAPER blockers — refuses as for the
+  operator). Nothing is lowered to find a strategy.
+- **What the replacement writes** (`replace`, one transaction under the
+  agent's row lock; the agent must still be paused and flat): the failed
+  strategy's assignment becomes `replaced` (`reverted_at`, `reverted_by =
+  system:autonomous-chain`); a new `operator_strategy_assignments` row with
+  `operator = system:autonomous-chain`, the fixed motivation and a
+  `system_decision` in its provenance (`autonomous-replacement-v1`, the
+  evidence tier, the failed version, the skipped candidates); the version is
+  frozen as the operator path does (`operator-candidate-<id>`); the agent's
+  genome, `strategy_version_id`, `execution_role = 'operator'`, trading
+  style and hold limit are swapped in place and `status` goes back to
+  `active` with a `lifecycle_decisions` row `decision = resume` (no
+  transition). On its first cycle the risk classes see the changed version
+  and give it **LOW** with the current net equity as the new baseline and
+  peak (`strategy_version_changed`), so the failed strategy's drawdown never
+  counts against the new one.
+- **No strategy available.** The agent stays paused and gets one `waiting`
+  row in `agent_strategy_replacements` (unique per agent while waiting) with
+  `checks` (cycles that looked), `last_checked_at`, `last_reason`
+  (`no_validated_strategy_available`, or an agent-side refusal such as
+  `agent_has_open_positions:1`) and the skipped candidates in `evidence`;
+  the row becomes `replaced` with the assignment id when a strategy
+  arrives. That row is the dashboard's signal (the API and UI reading are a
+  later step); until then
+  `select agent_id, status, checks, last_reason from agent_strategy_replacements where status = 'waiting'`.
+- **What stays as before.** The agent trades the new strategy only while
+  `PAPER_OPERATOR_STRATEGY_EXECUTION_ENABLED` is true and its version equals
+  the active assignment (`operator_paper_authorized`); Risk Guard, exits,
+  hold limits, the risk class limits and the strategy version binding are
+  unchanged; `assign_agent_strategy.py --revert` can still take the system's
+  assignment back. No Champion, futures, SHORT or LIVE.
+- **Migration 119** (`119_autonomous_replacement.sql`, additive): widens
+  `operator_strategy_assignments.status` with `replaced` (closed rows carry
+  `reverted_at`) and adds `agent_strategy_replacements`. Apply it before
+  switching the colony to a release with the flag, and before enabling it:
+  `--apply-explicit 119_autonomous_replacement.sql --acknowledge-legacy-ledger`.
+- Tests: `backend/tests/test_autonomous_replacement.py` (tiers and ranking,
+  shared-strategy exclusion, the unchanged refusals, agent-side refusals
+  that stop the search, the colony pass with one strategy and two agents, a
+  refused write, the flag default, the migration, and the PostgreSQL round
+  trip: pause by the risk class only, waiting counted per cycle, the
+  replacement's rows, the resume decision, no verdict on the new strategy,
+  no second replacement of an active agent).
+
 ## Strategy version binding (S2, `PAPER_STRATEGY_VERSION_REQUIRED`)
 
 `docs/self-improving-system-plan.md`, "S2. Stäng sidodörrarna". A trading
@@ -3184,7 +3256,7 @@ buttons stay and do the same thing.
   `paper_activation`'s rollback check at all today, a known gap),
   `PAPER_CHAMPION_EXECUTION_ENABLED`, every `.env` flag and LIVE. The
   automatic replacement of a paused agent (risk-class failure) by the next
-  validated strategy is the next step of the chain and not built yet.
+  validated strategy is "Autonomous replacement (migration 119)" below.
 
 The Research Hub test popup offers the same "Kör full validering" on the
 newest generation (`fullValidationOffer`: that candidate's newest generation

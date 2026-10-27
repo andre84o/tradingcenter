@@ -826,7 +826,12 @@ and paused by the colony (`status = 'paused'`, lifecycle state untouched, a
 `risk-class-policy-v2`), and the strategy version it traded is marked
 `failed_in_paper` for good (migration 118). The agent is not RETIRED: it can
 trade again with a new validated strategy. See `docs/architecture.md`,
-"Risk classes".
+"Risk classes". With `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED` (migration 119,
+owner decision 2026-10-27) the colony gives it that strategy itself on a
+later cycle (`status` back to `active`, a `lifecycle_decisions` row
+`decision = resume`, no transition, start in LOW) or records that it waits
+(`agent_strategy_replacements`); see "Autonomous replacement" there. A
+RETIRED agent and an agent paused by the operator are never resumed by it.
 
 ---
 

@@ -78,19 +78,26 @@ def assignment_refusals(
     include_agent1: bool = False,
     agent1_trader_enabled: bool = False,
     paper_verdict: str | None = None,
+    allow_paused: bool = False,
 ) -> list[str]:
     """Why this assignment may not be made ([] when it may).
 
     Agent #1 is reserved for the autonomous trader. The owner may still give
     her an operator strategy (``include_agent1``, decision 2026-10-25) while
     the autonomous trader is off; with it on she is always refused, so the
-    two never run her at once (revert the assignment before enabling it)."""
+    two never run her at once (revert the assignment before enabling it).
+    ``allow_paused`` is the autonomous replacement's (migration 119): the
+    agent the risk classes paused gets its next strategy while paused."""
     from app.services.strategy_lab_paper_capabilities import genome_blockers
 
     reasons: list[str] = []
     if agent is None:
         return ["agent_not_found"]
-    if str(agent.get("status") or "") != "active" or str(agent.get("execution_mode") or "") != "paper":
+    allowed_statuses = ("active", "paused") if allow_paused else ("active",)
+    if (
+        str(agent.get("status") or "") not in allowed_statuses
+        or str(agent.get("execution_mode") or "") != "paper"
+    ):
         reasons.append("agent_not_active_paper")
     is_agent1 = int(agent.get("agent_number") or 0) == 1 or bool(
         agent1_id and str(agent.get("id")).lower() == str(agent1_id).lower()
