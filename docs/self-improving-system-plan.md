@@ -565,6 +565,16 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   positivt netto per sida (som i dag).
 - Kraken-proxyn för SHORT (`funding_model = not_modelled`) får bara ge
   idéer, aldrig evidens (som i dag), och märks så i Knowledge Bank.
+- **Läget 2026-10-28:** OKX:s historik räcker inte till en flerårig kedja.
+  Perparnas trade- och mark-candles finns från 2026-04-01, och funding
+  lämnas bara ut cirka 3 månader bakåt (äldre funding kan inte hämtas i
+  efterhand); bara indexpriset går tillbaka till 2018. Ägaren valde
+  alternativ A: testa SHORT på perparnas cirka 7 månader, där fönstren före
+  den första fundingraden körs utan funding och märks så
+  (`--funding-gaps not-modelled`, utforskande, lagras aldrig; se
+  `docs/multi-venue-inventory.md`, "Futures-validering (P8c2)"). Ger det
+  inget bra resultat blir det alternativ C: vänta tills den löpande
+  insamlingen ger lång nog fundinghistorik.
 - Resultat i `futures_research_validations` får samma försöksräknare och
   samma holdout-regel som spot.
 - **Klart när:** en SHORT-kandidat kan gå från Strategy Lab → Test-Robot →
