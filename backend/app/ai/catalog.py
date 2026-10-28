@@ -158,18 +158,21 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         "medium",
         thinking="adaptive",
     ),
+    # The reviewers think before they answer and read the lead's whole
+    # prompt plus its draft; 8000 output tokens left the first production
+    # DeepSeek review unreadable three times (2026-10-28), so they get 16000.
     "strategy_panel_deepseek": ModelSpec(
         "strategy_panel_deepseek",
         "deepseek",
         "deepseek-flash",
-        8000,
+        16000,
         "low",
     ),
     "strategy_panel_kimi": ModelSpec(
         "strategy_panel_kimi",
         "kimi",
         "kimi-k3.1-pro",
-        8000,
+        16000,
         None,
     ),
     # Agent Strategy Advisor: explains and prioritises the deterministic

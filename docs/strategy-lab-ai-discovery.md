@@ -187,9 +187,9 @@ replaces its single `strategy_discovery` call with five steps, in this order:
 | Step | Role | Model | Task |
 | --- | --- | --- | --- |
 | `lead_draft` | `strategy_panel_lead` | Claude Opus 5.5 (adaptive thinking, effort medium) | Answers the same prompt, evidence pack and schema as the single call |
-| `deepseek_review` | `strategy_panel_deepseek` | DeepSeek Flash (thinking, low) | Reviews the draft against the same evidence; may suggest improved proposals |
+| `deepseek_review` | `strategy_panel_deepseek` | DeepSeek Flash (thinking, low, 16 000 output tokens) | Reviews the draft against the same evidence; may suggest improved proposals |
 | `lead_revision` | `strategy_panel_lead` | Claude Opus 5.5 | Weighs the review against the evidence and answers again |
-| `kimi_review` | `strategy_panel_kimi` | Kimi `kimi-k3.1-pro` (Moonshot, JSON mode) | Reviews the revision |
+| `kimi_review` | `strategy_panel_kimi` | Kimi `kimi-k3.1-pro` (Moonshot, JSON mode, 16 000 output tokens) | Reviews the revision |
 | `lead_final` | `strategy_panel_lead` | Claude Opus 5.5 | Weighs that review; its answer is the run's answer |
 
 - Only the final answer becomes proposals, through the unchanged
@@ -203,7 +203,7 @@ replaces its single `strategy_discovery` call with five steps, in this order:
   cap"), retries at most `STRATEGY_LAB_MAX_AI_CALLS_PER_RUN` times per step,
   and is booked in `ai_usage` as `strategy_lab:panel:<step>`. With a full
   evidence pack the worst-case reservations are about 0.53 USD (draft),
-  0.03 (DeepSeek), 0.62 (each revision), 0.23 (Kimi): about 2.03 USD per run
+  0.04 (DeepSeek), 0.62 (each revision), 0.31 (Kimi): about 2.12 USD per run
   in the worst case. The real cost is lower (thinking and answers rarely use
   the whole output budget), but `STRATEGY_LAB_DAILY_COST_LIMIT_USD` must
   leave room for the last Opus reservation, or the run stops at that step.
@@ -211,7 +211,17 @@ replaces its single `strategy_discovery` call with five steps, in this order:
   the run with `panel step <step> gave no readable answer`; nothing is
   stored. A budget stop before the first call is a skip, as for a single call.
 - `strategy_lab_discovery_runs.panel` (migration 122) keeps the transcript of
-  the steps that ran: step, role, provider, model, calls, cost and answer.
+  the steps that ran: step, role, provider, model, calls, cost and answer,
+  and for every unreadable attempt its `finish_reason`, output tokens, length
+  and first 200 characters (`unreadable_attempts`), never the whole answer.
+- **In production since 2026-10-28** (`8b654929`, migration 122 21:49:22Z,
+  `STRATEGY_LAB_DAILY_COST_LIMIT_USD=3.00` and `STRATEGY_LAB_PANEL_ENABLED=true`
+  21:52:42–44Z, the owner's yes). The first run (21:53–21:56Z, 0.198 USD)
+  failed at `deepseek_review`: Claude's draft was read, but none of DeepSeek's
+  three answers was (the reviewers then had 8 000 output tokens, which their
+  thinking and the long review prompt used up). The reviewers now have
+  16 000, review answers are asked to stay short with at most one improved
+  proposal, and unreadable attempts are recorded.
 - Kimi is a new provider (`AIProviderClient._call_kimi`): the
   OpenAI-compatible `POST {KIMI_API_BASE_URL}/chat/completions` with
   `response_format = json_object`, key `KIMI_API_KEY`, priced from

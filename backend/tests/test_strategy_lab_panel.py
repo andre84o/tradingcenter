@@ -168,7 +168,12 @@ def test_a_step_without_a_readable_answer_fails_the_run_and_stores_nothing():
     run = repo.runs[0]
     assert run["error"] == "panel step kimi_review gave no readable answer"
     assert [s["step"] for s in run["panel"]["steps"]] == STEPS[:4]
-    assert run["panel"]["steps"][-1]["calls"] == 2  # one retry, like a single discovery call
+    failed = run["panel"]["steps"][-1]
+    assert failed["calls"] == 2  # one retry, like a single discovery call
+    # Why each attempt was unreadable is kept (finish reason, size, the
+    # first 200 characters), never the whole answer.
+    assert [a["head"] for a in failed["unreadable_attempts"]] == ["{not json", "{still not json"]
+    assert {a["finish_reason"] for a in failed["unreadable_attempts"]} == {"stop"}
 
 
 def test_a_reviewer_cannot_slip_an_unchecked_proposal_through():
