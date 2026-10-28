@@ -81,3 +81,30 @@ def test_every_smc_profile_resolves_to_one_runner_and_queues_development_blocks(
     assert added["skipped"] == []
     entries = queue.load()["entries"]
     assert len(entries) == 8 and {e["symbols"][0] for e in entries} == {"BTC/USD", "ETH/USD"}
+
+
+@pytest.mark.parametrize("script", [
+    "run_multi_factor_trend_candidates",
+    "run_trend_following_candidates",
+])
+def test_every_runner_accepts_each_of_its_frozen_specs_on_the_command_line(script, monkeypatch):
+    """The Test-Robot calls the runner with --spec <short>; a spec missing
+    from argparse failed the 4h SMC blocks on 2026-10-28."""
+    import sys
+
+    module = _module(script)
+    shorts = sorted({name.rsplit("-", 1)[-1] for name in module.SPEC_VERSIONS})
+    for short in shorts:
+        monkeypatch.setattr(sys, "argv", [script, "plan", "--spec", short])
+        parsed = {}
+
+        async def fake_command(args, candidates, parsed=parsed):
+            parsed["spec"] = args.spec
+            return {}
+
+        monkeypatch.setitem(module.COMMANDS, "plan", fake_command)
+        try:
+            module.main()
+        except SystemExit as exc:  # argparse refusal
+            raise AssertionError(f"{script} refuses --spec {short}") from exc
+        assert parsed.get("spec") == short
