@@ -753,7 +753,7 @@ class PostgresVenueHistoryRepository(_PostgresBase):
             """,
             (internal_symbol, price_kind, interval_minutes, start, end),
         )
-        return [dict(row) for row in rows]
+        return [{**row, "open_time": _venue_utc(row["open_time"])} for row in rows]
 
     async def get_funding_between(
         self,
@@ -775,7 +775,16 @@ class PostgresVenueHistoryRepository(_PostgresBase):
             """,
             (internal_symbol, start, end),
         )
-        return [dict(row) for row in rows]
+        return [{**row, "funding_time": _venue_utc(row["funding_time"])} for row in rows]
+
+
+def _venue_utc(value: datetime) -> datetime:
+    """A stored time in UTC. The session's time zone may be local: aware
+    times sharing one zone subtract and step by wall clock, so a funding
+    spacing across a DST change read 7 or 9 hours (2026-10-25)."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class PostgresEquitySnapshotRepository(_PostgresBase):

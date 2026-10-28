@@ -1803,6 +1803,14 @@ beslut 2026-10-24:
   kommer bara ur fönster med publicerad funding. Utan flaggan är beteendet
   som förut. Når resultatet inte upp till något bra, är nästa steg att
   vänta tills den löpande fundinginsamlingen räcker (ägarens alternativ C).
+- **Två fel som första körningen av alternativ A hittade (2026-10-28):**
+  `PostgresVenueHistoryRepository` läser nu `open_time` och `funding_time` i
+  UTC (`_venue_utc`). Databassessionens tidszon kan vara lokal, och aware
+  tider i samma zon subtraheras och stegas efter väggklockan, så funding med
+  8 timmars mellanrum över sommartidsbytet 2026-10-25 lästes som 7 timmar
+  (`funding_interval_inconsistent`). Den löpande insamlingen räknade redan i
+  UTC och påverkades inte. Skriptet rapporterar en tvåsidig kandidat
+  (`direction = both`) i stället för att krascha på `plan["side"] = None`.
 
 Motorn fick i P8c2 maximal hålltid (`max_hold_minutes`, stängning vid
 första candle-stängningen på eller efter gränsen) och `require_stop_loss`,
