@@ -767,54 +767,6 @@ def _build_v1_2_4h_candidate() -> dict[str, Any]:
     return candidate
 
 
-COMMANDS = {
-    name: step5b.COMMANDS[name]
-    for name in ("plan", "create", "validate", "persist", "diagnose", "report")
-}
-
-
-def spec_choices() -> list[str]:
-    """Every frozen spec's short name (``v1`` ...), so a new spec version is
-    accepted by ``--spec`` without a second list to keep in step."""
-    return sorted(
-        (name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS),
-        key=lambda short: int(short.lstrip("v")),
-    )
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h), A (4h), isolated 4h tests, v1.1 and v1.2 (4h); no PAPER/LIVE rights")
-    parser.add_argument("command", choices=sorted(COMMANDS))
-    parser.add_argument("--only", help="Candidate label A, B or C")
-    parser.add_argument("--candidate", help="Diagnostic candidate label")
-    parser.add_argument("--symbol", help="Diagnostic symbol")
-    parser.add_argument("--previous-candidate-id")
-    parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--force", action="store_true")
-    parser.add_argument("--output-dir", default="/var/lib/tradingcenter/multi-factor-trend")
-    parser.add_argument("--output")
-    parser.add_argument("--diagnosis-file")
-    parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--spec", choices=spec_choices(), default="v1")
-    args = parser.parse_args()
-
-    spec_version = f"multi-factor-trend-candidates-{args.spec}"
-    step5b.SPEC_VERSION = spec_version
-    step5b.RUN_SUMMARY_KEY = f"multi_factor_trend_run_{args.spec}"
-    candidates = step5b._selected(build_candidates(spec_version), args.candidate or args.only)
-    payload = asyncio.run(COMMANDS[args.command](args, candidates))
-    serialized = json.dumps(payload, indent=2, sort_keys=True, default=str)
-    if args.output:
-        Path(args.output).write_text(serialized + "\n", encoding="utf-8")
-        print(f"output={args.output}")
-    if args.command in {"plan", "report"}:
-        print(serialized)
-
-
-if __name__ == "__main__":
-    main()
-
-
 # Owner decision 2026-10-28: Smart Money Concepts only as a filter or a
 # confirmation on top of the indicators we already use, never the engine.
 # Each candidate is the unchanged 4h A trail (Challenger #371's strategy)
@@ -888,3 +840,51 @@ def _build_a_4h_trail_smc_candidates() -> list[dict[str, Any]]:
         candidate["evidence"]["design_version"] = SMC_FILTER_SPEC_VERSION
         result.append(candidate)
     return result
+
+
+COMMANDS = {
+    name: step5b.COMMANDS[name]
+    for name in ("plan", "create", "validate", "persist", "diagnose", "report")
+}
+
+
+def spec_choices() -> list[str]:
+    """Every frozen spec's short name (``v1`` ...), so a new spec version is
+    accepted by ``--spec`` without a second list to keep in step."""
+    return sorted(
+        (name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS),
+        key=lambda short: int(short.lstrip("v")),
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h), A (4h), isolated 4h tests, v1.1 and v1.2 (4h); no PAPER/LIVE rights")
+    parser.add_argument("command", choices=sorted(COMMANDS))
+    parser.add_argument("--only", help="Candidate label A, B or C")
+    parser.add_argument("--candidate", help="Diagnostic candidate label")
+    parser.add_argument("--symbol", help="Diagnostic symbol")
+    parser.add_argument("--previous-candidate-id")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--output-dir", default="/var/lib/tradingcenter/multi-factor-trend")
+    parser.add_argument("--output")
+    parser.add_argument("--diagnosis-file")
+    parser.add_argument("--days", type=int, default=30)
+    parser.add_argument("--spec", choices=spec_choices(), default="v1")
+    args = parser.parse_args()
+
+    spec_version = f"multi-factor-trend-candidates-{args.spec}"
+    step5b.SPEC_VERSION = spec_version
+    step5b.RUN_SUMMARY_KEY = f"multi_factor_trend_run_{args.spec}"
+    candidates = step5b._selected(build_candidates(spec_version), args.candidate or args.only)
+    payload = asyncio.run(COMMANDS[args.command](args, candidates))
+    serialized = json.dumps(payload, indent=2, sort_keys=True, default=str)
+    if args.output:
+        Path(args.output).write_text(serialized + "\n", encoding="utf-8")
+        print(f"output={args.output}")
+    if args.command in {"plan", "report"}:
+        print(serialized)
+
+
+if __name__ == "__main__":
+    main()

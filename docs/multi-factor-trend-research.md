@@ -369,4 +369,8 @@ The runner's `--spec` choices come from `SPEC_VERSIONS` (`spec_choices`),
 so a new frozen spec is accepted on the command line without a second list
 (the hard-coded `v1`–`v5` list refused `--spec v6` and failed the first four
 4h SMC blocks on 2026-10-28; `tests/test_smc_filter_variants.py` now runs
-every runner's `--spec` for each of its frozen specs).
+every runner's `--spec` for each of its frozen specs). The v6 candidates' builder then
+sat after the script's `if __name__ == "__main__"` block, so a run as a
+script (the Test-Robot's) failed with `NameError` although every import
+saw it; it now stands above the block, and the same test file checks that
+every script in `backend/scripts/` ends with its main block.
