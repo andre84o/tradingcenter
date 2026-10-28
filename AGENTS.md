@@ -155,6 +155,8 @@ Completed validation work is persisted in PostgreSQL in `research_validation_che
 
 Do not delete or reset checkpoints merely to make a job run again unless the incompatibility has been verified.
 
+The prepared quant cache (`backend/app/services/backtest_cache.py`) is keyed by the candles, the settings and the snapshot's key set (`quant_snapshot_schema`, derived from the code). A new Quant or price-action feature therefore never reuses an old cache file; when a genome can read the new feature, add it to `LATE_QUANT_FEATURES` in `research_validation_checkpoint.py` (or bump `QUANT_FEATURE_SET_VERSION`) so its stale checkpoints are recomputed (`docs/architecture.md`, "Prepared quant cache and the snapshot schema").
+
 ## Restart and lease recovery
 
 The isolated runner uses a stable host worker id such as:

@@ -1503,8 +1503,13 @@ efter en cykel; Test-Robot bara när den var ledig.
   b2 Sharpe −2,64 (−3,94 %, 14 trades), b3 0,93 (+4,38 %, 8 trades, 1 av 4
   fönster positivt), b4 0,70 (+3,31 %, 18 trades, 2 av 4 fönster positiva;
   köp och behåll +24,1 % per fönster); `not_positive`. ETH 0 trades i alla
-  fyra block, trots att v3 (EMA200) handlade ETH; orsaken utreds innan
-  resultatet tolkas som en egenskap hos SMA200. Alla block
+  fyra block, trots att v3 (EMA200) handlade ETH i alla fem block. Orsak
+  (VPS-sessionen, läsfrågor, 2026-10-28): ETH b1–b4 och BTC b1 återanvände
+  förberäknade quant-cachefiler från 2026-10-20/-24 utan `sma_200`; SMA200
+  räknas rätt för båda symbolerna (b4: 0 dagar utan värde, ETH över SMA200
+  323 av 458 dagar). Resultaten för de fem blocken är ogiltiga; rättat i
+  koden ("Prepared quant cache and the snapshot schema" i
+  `docs/architecture.md`) och omkörning efter driftsättningen. Alla block
   `holdout_skipped=chain_already_saw_holdout`.
 - **OKX-backfillen** (400 dagar 1m, ägarens beslut tidigare samma dag)
   klar 23:16:59Z efter 8 h 56 min, `ok=False`: 4 489 433 rader lästa,
