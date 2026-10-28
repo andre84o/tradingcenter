@@ -2423,6 +2423,19 @@ Shadow v1 evaluates forward signal quality after a frozen horizon (default 240 m
 
 **Daily Shadow (`paper-shadow-daily-v1`, operator decision 2026-10-20).** The default Shadow observes every 15-minute Intelligence run on a 4-hour horizon, so a daily strategy (whose 1d decision changes once a day) completes in about 28 hours on roughly two independent daily decisions per symbol pair. A challenger whose every required timeframe is daily or longer (`paper_shadow.daily_shadow_profile`) therefore gets a daily run, frozen into its `config_snapshot` at start: one observation per symbol per UTC day (the first Intelligence run at or after 01:00 UTC, once the closed daily candle is stored; `observation_bucket`, enforced per run and symbol under an advisory lock in `append_observation_if_new`), scored on the 24-hour forward return (`forward_horizon_minutes = 1440`), with floors of 60 matured observations (about 30 days with two symbols) and 10 actionable signals per side. A DEFERRED retry adds 60 observations, as the default adds 192. Promotion Gate reads the floors from the run's frozen config (`promotion_gate.shadow_floors`) and records them in `checks.shadow_floors`; the policy snapshot carries both sets (`daily_shadow_floors`). Every other challenger keeps the default run and the 192 / 24 floors.
 
+**Follow-up runs reach the gate (fix 2026-10-28).** Every completed run
+appends its own `shadow_completed` challenger event (`complete_run`, once
+per run: `source_ref.paper_shadow_run_id`). Before the fix the event was
+written only for a challenger's first completion, so a follow-up run after
+DEFERRED completed without it, the challenger's latest event stayed
+`shadow_started` and the Promotion Gate never decided it: #280 and #368's
+second runs completed on 2026-10-28 14:52Z with no decision and no new run.
+Each paper-shadow cycle now also runs `reconcile_missing_completions`, which
+appends the missing event for a challenger whose newest run is completed
+with a result while its latest event is still `shadow_started`
+(`reconciled_missing_completion: true`; idempotent, append-only), so such
+runs are decided on the next cycle by the unchanged gate.
+
 ### PAPER Shadow ledger (S4 steg A, migration 120)
 
 `docs/self-improving-system-plan.md`, S4: Shadow ska mäta pengar, inte bara

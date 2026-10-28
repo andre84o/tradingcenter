@@ -1243,6 +1243,7 @@ class PostgresPaperShadowRepository:
                           from public.challenger_events
                           where challenger_id = %s
                             and event_type = 'shadow_completed'
+                            and source_ref ->> 'paper_shadow_run_id' = %s
                         )
                         """,
                         (
@@ -1252,8 +1253,9 @@ class PostgresPaperShadowRepository:
                                     "paper_shadow_run_id": str(
                                         paper_shadow_run_id
                                     ),
-                                    "evaluator_version": (
-                                        SHADOW_EVALUATOR_VERSION
+                                    "evaluator_version": result.get(
+                                        "evaluator_version",
+                                        SHADOW_EVALUATOR_VERSION,
                                     ),
                                 }
                             ),
@@ -1264,6 +1266,10 @@ class PostgresPaperShadowRepository:
                                 }
                             ),
                             run["challenger_id"],
+                            # Once per run, not once per challenger: a
+                            # follow-up run (after DEFERRED) must reach the
+                            # Promotion Gate too.
+                            str(paper_shadow_run_id),
                         ),
                     )
                     return inserted
@@ -1494,3 +1500,75 @@ class PostgresPaperShadowRepository:
             challenger_steps=[row for row in rows if row["side"] == "challenger"],
             contract=contract,
         )
+
+
+    async def reconcile_missing_completions(self) -> int:
+        """Append the ``shadow_completed`` event a completed follow-up run
+        never got (before the per-run fix, 2026-10-28, only a challenger's
+        first completion was recorded, so the Promotion Gate never saw its
+        later runs). Only for a challenger whose newest run is completed
+        with a result and whose latest event is still ``shadow_started``;
+        idempotent, append-only. Returns how many were appended."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.challenger_events (
+                          challenger_id, event_type, source, source_ref,
+                          reason_details
+                        )
+                        select psr.challenger_id, 'shadow_completed',
+                               'paper_shadow',
+                               jsonb_build_object(
+                                 'paper_shadow_run_id', psr.id::text,
+                                 'evaluator_version', result.evaluator_version
+                               ),
+                               jsonb_build_object(
+                                 'descriptive_only', true,
+                                 'automatic_promotion', false,
+                                 'reconciled_missing_completion', true
+                               )
+                          from public.paper_shadow_runs psr
+                          join lateral (
+                            select newest.id
+                              from public.paper_shadow_runs newest
+                             where newest.challenger_id = psr.challenger_id
+                             order by newest.created_at desc, newest.id desc
+                             limit 1
+                          ) latest_run on latest_run.id = psr.id
+                          join lateral (
+                            select pe.event_type
+                              from public.paper_shadow_events pe
+                             where pe.paper_shadow_run_id = psr.id
+                             order by pe.created_at desc, pe.id desc
+                             limit 1
+                          ) run_event on run_event.event_type = 'completed'
+                          join lateral (
+                            select r.evaluator_version
+                              from public.paper_shadow_results r
+                             where r.paper_shadow_run_id = psr.id
+                             order by r.created_at desc, r.id desc
+                             limit 1
+                          ) result on true
+                          join lateral (
+                            select ce.event_type
+                              from public.challenger_events ce
+                             where ce.challenger_id = psr.challenger_id
+                             order by ce.created_at desc, ce.id desc
+                             limit 1
+                          ) latest_event on latest_event.event_type = 'shadow_started'
+                         where not exists (
+                           select 1
+                             from public.challenger_events done
+                            where done.challenger_id = psr.challenger_id
+                              and done.event_type = 'shadow_completed'
+                              and done.source_ref ->> 'paper_shadow_run_id' = psr.id::text
+                         )
+                        """
+                    )
+                    return int(cur.rowcount or 0)
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow completion reconciliation failed: {exc}"
+            ) from exc
