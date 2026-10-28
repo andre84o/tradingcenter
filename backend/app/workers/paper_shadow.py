@@ -498,6 +498,13 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
         )
         completed += 1
 
+    reconciled = await repository.reconcile_missing_completions()
+    if reconciled:
+        print(
+            f"[paper-shadow] reconciled_missing_completions={reconciled}",
+            flush=True,
+        )
+
     promotion_decisions = 0
     if settings.paper_promotion_gate_enabled:
         gate = PostgresPromotionGateRepository(
