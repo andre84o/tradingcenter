@@ -50,7 +50,7 @@ REVIEW_SCHEMA = {
         "issues": ["konkret svaghet, med evidens-id"],
         "suggestions": ["konkret ändring av regler, stopp, mål, tidsram eller symbol"],
     }],
-    "improved_proposals": ["noll eller fler förslag i exakt samma form som [SCHEMA]"],
+    "improved_proposals": ["högst ett förslag, i exakt samma form som [SCHEMA], bara om det är tydligt bättre"],
 }
 
 REVIEW_SYSTEM = (
@@ -61,7 +61,8 @@ REVIEW_SYSTEM = (
     "få affärer eller kostnader som äter fördelen? Föreslå konkreta "
     "förbättringar eller ett bättre förslag om du ser ett. Använd bara "
     "evidensen och katalogen du får; hitta aldrig på siffror, och hänvisa "
-    "till evidens-id. Svara endast med ett JSON-objekt enligt [GRANSKNING]."
+    "till evidens-id. Håll granskningen kort och konkret. Svara endast med ett "
+    "JSON-objekt enligt [GRANSKNING]."
 )
 
 Ask = Callable[..., Awaitable[dict[str, Any] | None]]
@@ -118,6 +119,7 @@ def _step(name: str, role: str, outcome: dict[str, Any] | None) -> dict[str, Any
         "model": outcome.get("model"),
         "calls": outcome.get("calls", 0),
         "cost_usd": str(outcome.get("cost", "0")),
+        "unreadable_attempts": outcome.get("attempts") or [],
         "answer": outcome.get("payload"),
     }
 

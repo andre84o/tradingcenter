@@ -1059,7 +1059,7 @@ async def run_discovery(
             attempt gave readable JSON."""
             max_cost = call_max_cost_usd(prompt, role=role, system=system)
             step = {"payload": None, "provider": None, "model": None, "calls": 0, "cost": Decimal("0"),
-                    "refused": None}
+                    "refused": None, "attempts": []}
             while step["calls"] < int(settings.strategy_lab_max_ai_calls_per_run):
                 # Reserve the call's conservative maximum cost before it
                 # starts; refuse the call when it does not fit in today's budget.
@@ -1099,6 +1099,14 @@ async def run_discovery(
                 step["payload"] = None if truncated else answer_json(answer.text)
                 if step["payload"] is not None:
                     break
+                # Why the answer was unreadable, without storing it whole.
+                text = str(answer.text or "")
+                step["attempts"].append({
+                    "finish_reason": getattr(answer, "finish_reason", None),
+                    "output_tokens": int(answer.output_tokens),
+                    "chars": len(text),
+                    "head": text[:200],
+                })
             return step
 
         common_base = {"evidence_fingerprint": fingerprint, "evidence_summary": summary, "universe": universe}
