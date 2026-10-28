@@ -146,7 +146,8 @@ async def run(
         report["detail"] = str(exc)
         return report
     report.update({
-        "direction": plan["side"].value,
+        # A two-sided plan takes each position's side from its signal.
+        "direction": "both" if plan.get("two_sided") else plan["side"].value,
         "timeframes": plan["timeframes"],
         "fee_bps": str(fee.fee_bps),
         "contract": contract_snapshot(spec, tiers),
