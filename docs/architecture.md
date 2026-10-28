@@ -2423,6 +2423,51 @@ Shadow v1 evaluates forward signal quality after a frozen horizon (default 240 m
 
 **Daily Shadow (`paper-shadow-daily-v1`, operator decision 2026-10-20).** The default Shadow observes every 15-minute Intelligence run on a 4-hour horizon, so a daily strategy (whose 1d decision changes once a day) completes in about 28 hours on roughly two independent daily decisions per symbol pair. A challenger whose every required timeframe is daily or longer (`paper_shadow.daily_shadow_profile`) therefore gets a daily run, frozen into its `config_snapshot` at start: one observation per symbol per UTC day (the first Intelligence run at or after 01:00 UTC, once the closed daily candle is stored; `observation_bucket`, enforced per run and symbol under an advisory lock in `append_observation_if_new`), scored on the 24-hour forward return (`forward_horizon_minutes = 1440`), with floors of 60 matured observations (about 30 days with two symbols) and 10 actionable signals per side. A DEFERRED retry adds 60 observations, as the default adds 192. Promotion Gate reads the floors from the run's frozen config (`promotion_gate.shadow_floors`) and records them in `checks.shadow_floors`; the policy snapshot carries both sets (`daily_shadow_floors`). Every other challenger keeps the default run and the 192 / 24 floors.
 
+### PAPER Shadow ledger (S4 steg A, migration 120)
+
+`docs/self-improving-system-plan.md`, S4: Shadow ska mäta pengar, inte bara
+signalkvalitet. Bakom `PAPER_SHADOW_LEDGER_ENABLED` (av som standard) håller
+paper-shadow-arbetaren två virtuella PAPER-konton per aktiv Shadow-körning,
+en per sida (Championens och Challengerns frysta strategiversion), och
+handlar varje sidas Shadow-beslut på varje Intelligence-körning med PAPER:s
+egna delar (`backend/app/services/paper_shadow_ledger.py`, ren):
+
+- **Storlek, stop och take-profit** från Risk Guard (`evaluate_risk`) med
+  sidans eget konto (`agent_birth_capital_usd`, i dag 1 000 USD), samma
+  riskpolicy som en lifecycle-v1-agent (`risk-guard-recovery-v1`), en
+  forskningsgenoms ATR-ingångsplan och, medan `PAPER_RISK_CLASSES_ENABLED`,
+  riskklasserna (`evaluate_risk_class`): sidan börjar i LOW, och ett
+  klassbrott betyder att strategin misslyckats: dess positioner stängs och
+  sidan handlar inte mer (`failed`).
+- **Fyllning** med `execute_paper_order`, PAPER:s avgift (`paper_spot_fee`,
+  under `FEE_MODEL=okx-fees-v1` OKX SPOT taker) och `PAPER_SLIPPAGE_BPS`.
+- **Utgångar** som colonyns reservväg: stop (eller ATR-trailen, som höjs ur
+  de stängda bascandlarnas högsta high sedan öppningen, precis som
+  `raise_research_atr_trailing_stop`), take-profit, maximal hålltid
+  (`champion_max_holding_minutes`), sedan den validerade delvinsten när
+  `PAPER_RESEARCH_PARTIAL_EXIT_ENABLED`.
+
+Varje steg (`paper_shadow_ledger_steps`, ett per körning, sida och
+Intelligence-körning, unikt) sparar sidans hela tillstånd efter steget
+(kassa, positioner, net equity till stegets priser, toppen, realiserat
+resultat, avgifter, slippage, stängda affärer, riskklass); dess fyllningar,
+stopflyttar och klasshändelser ligger i `paper_shadow_ledger_events`. Båda
+tabellerna vägrar UPDATE, DELETE och TRUNCATE, och `execution_authority` är
+alltid `false`. Ett upprepat varv handlar aldrig två gånger, och ett fel i
+ledgern stoppar inte Shadow-varvet (`ledger_error` i loggen).
+
+Kända skillnader mot en PAPER-agent, med avsikt: sidan fyller på beslutets
+referenspris (Intelligence-körningens quant-pris) ± slippage, inte på live
+bid/ask; dess utgångar kontrolleras en gång per Intelligence-körning, inte
+på realtidstick; kolonins tak gäller inte. Ledgern skrivs till inga
+agenttabeller, och **ingen grind läser den än**: Promotion Gate bedömer som
+förut signalkvaliteten. Steg B (90-dagarsgolv, minsta antal affärer och
+bootstraptest på ledgerns equity, ägarens siffror, plan avsnitt 8 punkt 5)
+och steg C (kontrakt och provtid med automatisk rollback) bygger på den.
+
+Status: byggt 2026-10-28; migration 120 och flaggan inte i produktionen än
+(flaggan är en `.env`-ändring och kräver ägarens ja).
+
 Promotion Gate v2 is the only component allowed to convert the frozen promotion evidence package into a Champion-registry decision. Each immutable `PromotionEvidenceSnapshot v1` identifies the exact Shadow run, Shadow evidence fingerprint, frozen Champion baseline/config/metrics, historical economic and window-consistency evidence, retrospective regime evidence and Evidence Policy snapshot. Decisions are append-only and lifecycle-linked with `evaluation_sequence_number` and `previous_evaluation_id`; identical policy/evidence fingerprints are idempotent. `PROMOTED` means the complete evidence package passed. `REJECTED` means sufficient evidence exists and the Challenger failed. `DEFERRED` means more evidence is required and records an explicit `next_evaluation_condition`. `INVALIDATED` means the comparison itself is no longer valid, for example because the Champion changed. A stale baseline is therefore never treated as Challenger failure. PROMOTED appends a new `champion_history` row with `previous_champion_version_id` preserved for rollback provenance. Promotion changes no PAPER agent, Risk Guard, order flow or LIVE authority; `execution_authority=false` remains explicit. Since P8a (migration 112) every strategy version has a venue and market type (NULL = a pre-existing Kraken SPOT version), the gate rejects a futures Challenger (`futures_champion_requires_owner_decision`) and a Challenger of another venue or market type (`champion_market_mismatch`) before weighing evidence, and a trigger on `champion_history` refuses the same for every writer (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)").
 
 Promotion evaluations preserve `primary_reason_code`, the complete `reason_codes[]`, structured `reason_details`, and any `next_evaluation_condition`. Challenger current status remains derived from the latest append-only event. Lifecycle aggregates such as first/latest evaluation time and evaluation counts are derived from append-only decisions rather than duplicated as mutable Challenger columns.

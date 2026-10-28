@@ -424,6 +424,10 @@ class Settings(BaseSettings):
     paper_shadow_poll_seconds: int = 60
     paper_shadow_forward_horizon_minutes: int = 240
     paper_shadow_min_observations: int = 192
+    # S4 step A (migration 120, docs/architecture.md, "PAPER Shadow
+    # ledger"): each Shadow run also keeps a virtual paper account per side
+    # (Risk Guard, fills, fees, equity). Measurement only; no gate reads it.
+    paper_shadow_ledger_enabled: bool = False
     paper_promotion_gate_enabled: bool = False
     paper_champion_activation_enabled: bool = False
     paper_automatic_rollback_enabled: bool = False
