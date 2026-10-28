@@ -61,7 +61,8 @@ REVIEW_SYSTEM = (
     "få affärer eller kostnader som äter fördelen? Föreslå konkreta "
     "förbättringar eller ett bättre förslag om du ser ett. Använd bara "
     "evidensen och katalogen du får; hitta aldrig på siffror, och hänvisa "
-    "till evidens-id. Håll granskningen kort och konkret. Svara endast med ett "
+    "till evidens-id. Finns en [INRIKTNING] i underlaget är den ägarens bindande "
+    "riktning: granska också att förslaget följer den. Håll granskningen kort och konkret. Svara endast med ett "
     "JSON-objekt enligt [GRANSKNING]."
 )
 

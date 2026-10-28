@@ -752,6 +752,10 @@ def evidence_fingerprint(pack: dict[str, Any]) -> str:
     if pack.get("_paper_fingerprint"):
         basis["paper_capabilities"] = pack["_paper_fingerprint"]
         basis["focus_policy"] = FOCUS_POLICY_VERSION
+    # The owner's research brief: a new brief is a new analysis (absent
+    # without one, so earlier fingerprints are unchanged).
+    if pack.get("brief"):
+        basis["research_brief"] = pack["brief"]["version"]
     return sha256(canonical_json(basis).encode("utf-8")).hexdigest()
 
 
@@ -815,7 +819,12 @@ def build_prompt(pack: dict[str, Any], *, max_proposals: int) -> str:
         "ett eget bevis, ett tillstånd med status insufficient säger ingenting, "
         "och ett samband med ett volatilitetstillstånd är en hypotes att testa, "
         "inte en verifierad fördel.\n"
-        f"[KATALOG]{canonical_json(catalog())}\n"
+        + (
+            f"[INRIKTNING]{pack['brief']['text']} Ett förslag som inte följer "
+            "inriktningen är fel svar; avstå hellre (abstain).\n"
+            if pack.get("brief") else ""
+        )
+        + f"[KATALOG]{canonical_json(catalog())}\n"
         f"[UNIVERSUM]{canonical_json(pack['universe'])}\n"
         f"[FOKUS]{canonical_json(pack.get('focus') or [])}\n"
         f"[MOTSTRID]{canonical_json(pack.get('contradictions') or {})}\n"
@@ -965,7 +974,27 @@ async def run_discovery(
         if spent >= limit:
             return await skip(f"{BUDGET_SKIP_PREFIX}: used today {spent} USD >= limit {limit} USD")
 
-        universe = await universe_loader(candidate_symbols(settings), lab_timeframes(settings))
+        from app.services.strategy_lab_brief import (
+            UnknownResearchBrief,
+            brief_timeframes,
+            research_brief,
+        )
+
+        try:
+            brief = research_brief(settings)
+        except UnknownResearchBrief as exc:
+            return await skip(f"unknown research brief: {exc}")
+        # The owner's brief narrows the signal timeframes the AI is offered.
+        timeframes = brief_timeframes(lab_timeframes(settings), brief)
+        if not timeframes:
+            return await skip("the research brief allows none of STRATEGY_LAB_TIMEFRAMES")
+        universe = await universe_loader(candidate_symbols(settings), timeframes)
+        if brief is not None:
+            # Enforced here as well: a proposal is only valid on a symbol
+            # and timeframe of this universe (normalize_proposal).
+            allowed = set(timeframes)
+            narrowed = {s: [tf for tf in tfs if tf in allowed] for s, tfs in universe["symbols"].items()}
+            universe = {**universe, "symbols": {s: tfs for s, tfs in narrowed.items() if tfs}}
         if not universe["symbols"]:
             return await skip("no symbol and timeframe has candles for the test periods", universe=universe)
 
@@ -1012,8 +1041,11 @@ async def run_discovery(
             max_items=int(getattr(settings, "strategy_lab_knowledge_max_items", 30)),
             paper_capabilities=capabilities,
         )
+        if brief is not None:
+            pack["brief"] = {"version": brief["version"], "text": brief["text"]}
         fingerprint = evidence_fingerprint(pack)
         summary = {
+            "research_brief": brief["version"] if brief is not None else None,
             "items": {p: sum(1 for k in pack["evidence"] if k.startswith(p)) for p in "RKHPMLSBTV"},
             # Which volatility profiles were read, excluded (with reasons),
             # attached to which kind of item and kept after ranking.
