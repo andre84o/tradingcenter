@@ -37,6 +37,8 @@ from hashlib import sha256
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from app.services.price_action import SMC_FEATURE_KEYS
+
 SPEC_VERSION = "strategy-lab-spec-v1"
 LINEAGE_PREFIX = "strategy-lab-"
 DESIGN_VERSION_PREFIX = "strategy-lab-candidates"
@@ -168,6 +170,12 @@ LEVEL_FEATURES: dict[str, str] = {
     "dealing_range_high": "senaste bekräftade swing-high (dealing range)",
     "equilibrium": "mitten av senaste swing-range (50 %)",
 }
+# Owner decision 2026-10-28: Smart Money Concepts are a filter or a
+# confirmation on top of the indicators we already use, never the engine.
+# A proposal needs at least one non-SMC entry condition, has no more SMC
+# entry conditions than non-SMC ones, and its exits are never SMC alone.
+SMC_FEATURES = frozenset(SMC_FEATURE_KEYS)
+SMC_ROLE = "filter_only"
 MACD_PAIR = ("macd", "macd_signal")
 COMPARISON_OPERATORS = ("gt", "gte", "lt", "lte")
 NUMERIC_OPERATORS = ("gt", "gte", "lt", "lte", "between")
@@ -231,6 +239,15 @@ def catalog() -> dict[str, Any]:
         "enum_features": {k: {"values": list(v), "beskrivning": d} for k, (v, d) in ENUM_FEATURES.items()},
         "level_features_compare_only": dict(LEVEL_FEATURES),
         "comparison_pairs": "level vs level, or macd vs macd_signal",
+        "smc_features": {
+            "features": sorted(SMC_FEATURES),
+            "role": SMC_ROLE,
+            "regel": (
+                "SMC är bara filter/bekräftelse: minst ett vanligt "
+                "indikatorvillkor i entry_rules, aldrig fler SMC-villkor än "
+                "vanliga, och exit_rules aldrig bara SMC"
+            ),
+        },
         "operators": {
             "numeric": list(NUMERIC_OPERATORS),
             "sign_only": ["gt", "lt"],
@@ -588,6 +605,9 @@ def normalize_proposal(
             )
     if len({canonical_json(r) for r in entry}) != len(entry):
         raise StrategySpecError("invalid_rules", "duplicate entry condition")
+    smc_role_error = smc_filter_violation(entry, exits)
+    if smc_role_error:
+        raise StrategySpecError("smc_not_a_filter", smc_role_error)
     used = {r["feature"] for r in entry + exits} | {r["compare_to"] for r in entry + exits if r.get("compare_to")}
     unused = declared - used
     if unused:
@@ -660,6 +680,26 @@ def normalize_proposal(
 
         out.update(normalize_thesis(raw, normalized=out, context=thesis_context))
     return out
+
+
+def is_smc_rule(rule: dict[str, Any]) -> bool:
+    return rule.get("feature") in SMC_FEATURES or rule.get("compare_to") in SMC_FEATURES
+
+
+def smc_filter_violation(
+    entry: list[dict[str, Any]], exits: list[dict[str, Any]]
+) -> str | None:
+    """Why SMC is used as more than a filter (owner decision 2026-10-28),
+    or None."""
+    smc_entry = sum(1 for rule in entry if is_smc_rule(rule))
+    base_entry = len(entry) - smc_entry
+    if smc_entry and base_entry == 0:
+        return "entry_rules need at least one non-SMC indicator condition; SMC only filters it"
+    if smc_entry > base_entry:
+        return f"{smc_entry} SMC entry conditions but only {base_entry} non-SMC ones"
+    if exits and all(is_smc_rule(rule) for rule in exits):
+        return "exit_rules may not consist of SMC conditions alone"
+    return None
 
 
 def indicators_of(spec: dict[str, Any]) -> list[str]:

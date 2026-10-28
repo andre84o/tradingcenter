@@ -33,12 +33,14 @@ FOUR_HOUR_SPEC_VERSION = "multi-factor-trend-candidates-v2"
 ISOLATED_SPEC_VERSION = "multi-factor-trend-candidates-v3"
 V1_1_SPEC_VERSION = "multi-factor-trend-candidates-v4"
 V1_2_SPEC_VERSION = "multi-factor-trend-candidates-v5"
+SMC_FILTER_SPEC_VERSION = "multi-factor-trend-candidates-v6"
 SPEC_VERSIONS = {
     SPEC_VERSION: {"frozen": True},
     FOUR_HOUR_SPEC_VERSION: {"frozen": True},
     ISOLATED_SPEC_VERSION: {"frozen": True},
     V1_1_SPEC_VERSION: {"frozen": True},
     V1_2_SPEC_VERSION: {"frozen": True},
+    SMC_FILTER_SPEC_VERSION: {"frozen": True},
 }
 RISK_LINEAGE = "macro-swing"
 SIGNAL_INTERVAL = 60
@@ -153,6 +155,8 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         return [_build_v1_1_4h_candidate()]
     if spec_version == V1_2_SPEC_VERSION:
         return [_build_v1_2_4h_candidate()]
+    if spec_version == SMC_FILTER_SPEC_VERSION:
+        return _build_a_4h_trail_smc_candidates()
     seed = step5b._seed_genome(RISK_LINEAGE)
     risk = {key: seed[key] for key in step5b.SEED_RISK_KEYS if key in seed}
     risk.update(RISK_OVERRIDES)
@@ -800,3 +804,78 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# Owner decision 2026-10-28: Smart Money Concepts only as a filter or a
+# confirmation on top of the indicators we already use, never the engine.
+# Each candidate is the unchanged 4h A trail (Challenger #371's strategy)
+# with exactly one SMC entry filter added; development blocks only.
+SMC_FILTERS = {
+    "TRAIL-DISC": (
+        "not in premium of the 4h dealing range (buy the trend in discount "
+        "or at equilibrium)",
+        "trail-smc-discount",
+        lambda: _rule(REGIME_INTERVAL, "in_premium", "eq", False),
+    ),
+    "TRAIL-OB": (
+        "a respected bullish 4h order block at most 30 closed bars old "
+        "(recent demand)",
+        "trail-smc-orderblock",
+        lambda: _rule(REGIME_INTERVAL, "bullish_order_block_age_bars", "lte", 30),
+    ),
+}
+
+
+def _build_a_4h_trail_smc_candidates() -> list[dict[str, Any]]:
+    """The 4h A trail with one SMC filter each (owner decision 2026-10-28)."""
+    base = next(
+        candidate
+        for candidate in _build_a_4h_isolated_candidates()
+        if candidate["label"] == "TRAIL"
+    )
+    result = []
+    for label, (description, change, rule) in SMC_FILTERS.items():
+        candidate = deepcopy(base)
+        genome = candidate["genome"]
+        candidate["label"] = label
+        candidate["lineage"] = f"multi-factor-trend-a-4h-{change}"
+        candidate["title"] = f"Multi-factor A 4h trail + SMC filter: {description}"
+        genome["lineage"] = candidate["lineage"]
+        genome["rule_spec"]["entry_rules"].append(rule())
+
+        provenance = candidate["evidence"]["provenance"]
+        provenance["spec_version"] = SMC_FILTER_SPEC_VERSION
+        provenance["hypothesis_id"] = "mft-a-4h-trail-smc-filter-2026-10-28"
+        provenance["hypothesis_source"] = (
+            "Owner decision 2026-10-28: SMC only as a filter on the existing "
+            "indicators; one SMC entry filter on the unchanged 4h A trail"
+        )
+        provenance["variant"] = label
+        provenance["smc_role"] = "filter_only"
+        provenance["derived_from"] = {
+            "lineage": "multi-factor-trend-a-4h-trail",
+            "spec_version": ISOLATED_SPEC_VERSION,
+            "change": f"added SMC entry filter: {description}",
+        }
+        provenance["known_simplifications"]["smc_filter"] = description
+        candidate["hypothesis"]["statement"] = (
+            f"Adding only the SMC filter '{description}' to the unchanged "
+            "Multi-factor A 4h trail may remove weak entries without losing "
+            "the trend edge"
+        )
+        candidate["hypothesis"]["uncertainties"].append(
+            "Specified after the 4h A holdout had been seen; development blocks only"
+        )
+        fingerprint = canonical_fingerprint({
+            "spec_version": SMC_FILTER_SPEC_VERSION,
+            "genome": genome,
+            "provenance": provenance,
+        })
+        candidate["fingerprint"] = fingerprint
+        candidate["id"] = uuid5(
+            NAMESPACE_URL, "tradingcenter:multi-factor-trend:" + fingerprint
+        )
+        candidate["evidence"]["manual_design_fingerprint"] = fingerprint
+        candidate["evidence"]["design_version"] = SMC_FILTER_SPEC_VERSION
+        result.append(candidate)
+    return result

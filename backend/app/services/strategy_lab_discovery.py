@@ -153,6 +153,10 @@ SYSTEM_PROMPT = (
     "andra tidsramar; skriv i tesen att stödet är överfört och att "
     "tidsramen är otestad, och föreslå hellre ett utforskningsfokus än att "
     "avstå när de andra fokusen bara har motbevisad evidens. "
+    "(13) Smart Money Concepts ([KATALOG].smc_features) är bara filter eller "
+    "bekräftelse till de vanliga indikatorerna, aldrig motorn: minst ett "
+    "vanligt indikatorvillkor i entry_rules, aldrig fler SMC-villkor än "
+    "vanliga, och exit_rules aldrig bara SMC. "
     "Svara endast med ett JSON-objekt enligt [SCHEMA]."
 )
 
