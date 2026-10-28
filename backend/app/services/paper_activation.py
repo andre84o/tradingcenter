@@ -963,10 +963,13 @@ class PostgresPaperActivationRepository:
                                         raw_seed_agent_id
                                     )
 
+                            first_champion_target = False
                             if target_agent_id is None:
                                 await cur.execute(
                                     """
-                                    select previous_champion_version_id
+                                    select
+                                      previous_champion_version_id,
+                                      reason_details
                                     from public.champion_history
                                     where id = %s
                                     limit 1
@@ -981,6 +984,29 @@ class PostgresPaperActivationRepository:
                                     if champion_history is not None
                                     else None
                                 )
+                                if previous_version_id is None:
+                                    # The first Champion (owner decision
+                                    # 2026-10-27, option A) has no previous
+                                    # Champion; it takes over the agent of the
+                                    # unvalidated seed it replaced, never
+                                    # fresh capital. The seed stays no
+                                    # rollback target.
+                                    details = (
+                                        champion_history.get("reason_details")
+                                        if champion_history is not None
+                                        and isinstance(
+                                            champion_history.get(
+                                                "reason_details"
+                                            ),
+                                            dict,
+                                        )
+                                        else {}
+                                    )
+                                    if details.get("first_champion") is True:
+                                        previous_version_id = details.get(
+                                            "replaced_unvalidated_seed_version_id"
+                                        )
+                                        first_champion_target = True
                                 if previous_version_id is None:
                                     raise PaperActivationError(
                                         "Champion upgrade is missing "
@@ -1093,6 +1119,15 @@ class PostgresPaperActivationRepository:
                                 raise PaperActivationError(
                                     "Champion upgrade target must be "
                                     "active or paused"
+                                )
+                            if first_champion_target and str(
+                                agent.get("lifecycle_state") or ""
+                            ).upper() == "RETIRED":
+                                # RETIRED is terminal: the first Champion never
+                                # revives a retired seed agent.
+                                raise PaperActivationError(
+                                    "First Champion target (the seed's agent) "
+                                    "is RETIRED"
                                 )
                             if bool(agent.get("execution_halted")):
                                 raise PaperActivationError(

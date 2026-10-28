@@ -234,7 +234,9 @@ för alla agenter, Shadow-golven och slippage i kod (med OKX-avgifterna).
   den automatiska seeden som "ingen validerad Champion": den första Champion
   bedöms bara på de absoluta kraven och kan aldrig rullas tillbaka till
   seeden (`docs/architecture.md`, "Första Champion utan validerad
-  baslinje").
+  baslinje"). Rättelse 2026-10-28: dess `PENDING → ACTIVE` tar över
+  seedens agent (aldrig nytt kapital, aldrig en RETIRED agent); tidigare
+  vägrade aktiveringen för att det saknades en föregående Champion.
 - **Strategiversion för alla:** varje handlande agent, även legacy, får en
   `strategy_version_id`; colonyn vägrar handla en agent vars genome inte
   matchar versionen. Legacy-runtime-defaults (`legacy_genome.py`) fryses in i
@@ -510,8 +512,9 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   2026-10-27 21:07:59Z** (båda flaggorna, ägarens beslut); första
   Challengern som systemet befordrat själv är #371 (Multi-factor A 4h,
   1.9 x 4h ATR trail) 21:08:00Z, i PAPER Shadow sedan 21:08:01Z. Kvar hos en
-  person: PENDING → ACTIVE-aktiveringen (dagens kod kan inte aktivera en
-  första Champion utan rollback-mål, känd lucka), `PAPER_CHAMPION_EXECUTION_ENABLED`,
+  person: PENDING → ACTIVE-aktiveringen (rättad 2026-10-28: en första
+  Champion tar över seedens agent, `docs/architecture.md`, "Första Champion
+  utan validerad baslinje"), `PAPER_CHAMPION_EXECUTION_ENABLED`,
   `.env` och LIVE.
 - **Klart när:** masterplanens fas 3-kriterium är uppfyllt med belägg: en hel
   cykel utan manuella mellansteg utöver ägarens aktivering, och
