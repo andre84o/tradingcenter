@@ -907,14 +907,14 @@ def lab_families(proposals: list[dict[str, Any]]) -> dict[str, list[str]]:
     return out
 
 
-def call_max_cost_usd(prompt: str) -> Decimal:
+def call_max_cost_usd(prompt: str, *, role: str = DISCOVERY_ROLE, system: str = SYSTEM_PROMPT) -> Decimal:
     """The conservative maximum cost of one discovery call (catalog list
     prices, every input byte a token, the role's full output budget)."""
     from app.ai.catalog import get_model_spec, max_cost_usd, max_input_tokens_for
 
     return max_cost_usd(
-        spec=get_model_spec(DISCOVERY_ROLE),
-        input_tokens=max_input_tokens_for(SYSTEM_PROMPT, prompt),
+        spec=get_model_spec(role),
+        input_tokens=max_input_tokens_for(system, prompt),
     )
 
 
@@ -1048,64 +1048,101 @@ async def run_discovery(
 
         max_proposals = int(settings.strategy_lab_max_proposals_per_run)
         prompt = build_prompt(pack, max_proposals=max_proposals)
-        answer = None
-        payload = None
-        calls = 0
-        usage = {"input_tokens": 0, "output_tokens": 0, "cost": Decimal("0"), "provider": None, "model": None}
-        max_cost = call_max_cost_usd(prompt)
-        while calls < int(settings.strategy_lab_max_ai_calls_per_run):
-            # Reserve the call's conservative maximum cost before it starts;
-            # refuse the call when it does not fit in today's budget.
-            hold = await repository.reserve_ai_budget(
-                run_id=run_id, amount=max_cost, limit=limit, purpose_prefix=AI_USAGE_PREFIX,
-            )
-            if not hold["reserved"]:
-                if calls == 0:
-                    return await skip(
-                        f"{BUDGET_SKIP_PREFIX}: the call may cost up to {max_cost} USD, "
-                        f"{max(hold['remaining'], Decimal('0'))} USD left of {limit} USD today",
-                        evidence_fingerprint=fingerprint, evidence_summary=summary, universe=universe,
-                    )
-                break
-            calls += 1
-            try:
-                answer = await providers.call(role=DISCOVERY_ROLE, system=SYSTEM_PROMPT, prompt=prompt)
-            except AIBudgetBlockedError:
-                # Refused before any request: nothing can have been charged.
+        usage = {"input_tokens": 0, "output_tokens": 0, "cost": Decimal("0"), "provider": None, "model": None,
+                 "calls": 0}
+
+        async def ask(*, role: str, system: str, prompt: str, purpose: str) -> dict[str, Any] | None:
+            """One readable JSON answer from ``role``, at most
+            STRATEGY_LAB_MAX_AI_CALLS_PER_RUN attempts. Every attempt first
+            reserves its conservative maximum cost; returns None when no
+            reservation fits before the first attempt (``refused``) or no
+            attempt gave readable JSON."""
+            max_cost = call_max_cost_usd(prompt, role=role, system=system)
+            step = {"payload": None, "provider": None, "model": None, "calls": 0, "cost": Decimal("0"),
+                    "refused": None}
+            while step["calls"] < int(settings.strategy_lab_max_ai_calls_per_run):
+                # Reserve the call's conservative maximum cost before it
+                # starts; refuse the call when it does not fit in today's budget.
+                hold = await repository.reserve_ai_budget(
+                    run_id=run_id, amount=max_cost, limit=limit, purpose_prefix=AI_USAGE_PREFIX,
+                )
+                if not hold["reserved"]:
+                    if step["calls"] == 0:
+                        step["refused"] = (
+                            f"{BUDGET_SKIP_PREFIX}: the call may cost up to {max_cost} USD, "
+                            f"{max(hold['remaining'], Decimal('0'))} USD left of {limit} USD today"
+                        )
+                    break
+                step["calls"] += 1
+                usage["calls"] += 1
+                try:
+                    answer = await providers.call(role=role, system=system, prompt=prompt)
+                except AIBudgetBlockedError:
+                    # Refused before any request: nothing can have been charged.
+                    await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=False)
+                    raise
+                except BaseException:
+                    # Timeout, provider error or cancellation: a charge cannot be
+                    # ruled out, so the reservation stays counted as spent.
+                    await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=True)
+                    raise
+                if record_usage is not None:
+                    await record_usage(answer, purpose)
+                # The real cost is in ai_usage now; release the hold.
                 await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=False)
-                raise
-            except BaseException:
-                # Timeout, provider error or cancellation: a charge cannot be
-                # ruled out, so the reservation stays counted as spent.
-                await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=True)
-                raise
-            if record_usage is not None:
-                await record_usage(answer, AI_USAGE_PURPOSE)
-            # The real cost is in ai_usage now; release the hold.
-            await repository.settle_ai_reservation(run_id=run_id, amount=max_cost, unsettled=False)
-            usage["input_tokens"] += int(answer.input_tokens)
-            usage["output_tokens"] += int(answer.output_tokens)
-            usage["cost"] += Decimal(str(answer.estimated_cost_usd))
-            usage["provider"], usage["model"] = answer.provider, answer.model
-            truncated = getattr(answer, "finish_reason", None) in {"length", "max_tokens"}
-            payload = None if truncated else answer_json(answer.text)
-            if payload is not None:
-                break
+                usage["input_tokens"] += int(answer.input_tokens)
+                usage["output_tokens"] += int(answer.output_tokens)
+                usage["cost"] += Decimal(str(answer.estimated_cost_usd))
+                step["cost"] += Decimal(str(answer.estimated_cost_usd))
+                step["provider"], step["model"] = answer.provider, answer.model
+                truncated = getattr(answer, "finish_reason", None) in {"length", "max_tokens"}
+                step["payload"] = None if truncated else answer_json(answer.text)
+                if step["payload"] is not None:
+                    break
+            return step
+
+        common_base = {"evidence_fingerprint": fingerprint, "evidence_summary": summary, "universe": universe}
+        panel = None
+        if settings.strategy_lab_panel_enabled:
+            from app.services.strategy_lab_panel import LEAD_ROLE, run_panel
+
+            refused: list[str] = []
+
+            async def panel_ask(**kwargs: Any) -> dict[str, Any] | None:
+                step = await ask(**kwargs)
+                if step["refused"] and not refused:
+                    refused.append(step["refused"])
+                return step
+
+            panel = await run_panel(ask=panel_ask, system=SYSTEM_PROMPT, base_prompt=prompt)
+            payload = panel["final"]
+            lead = next((s for s in reversed(panel["steps"]) if s["role"] == LEAD_ROLE and s["provider"]), None)
+            usage["provider"], usage["model"] = (lead["provider"], lead["model"]) if lead else (None, None)
+            if payload is None and refused and usage["calls"] == 0:
+                return await skip(refused[0], panel=panel, **common_base)
+        else:
+            step = await ask(role=DISCOVERY_ROLE, system=SYSTEM_PROMPT, prompt=prompt, purpose=AI_USAGE_PURPOSE)
+            if step["refused"] and step["calls"] == 0:
+                return await skip(step["refused"], **common_base)
+            payload = step["payload"]
+            usage["provider"], usage["model"] = step["provider"], step["model"]
         common = {
-            "ai_calls": calls,
+            "ai_calls": usage["calls"],
             "provider": usage["provider"],
             "model": usage["model"],
             "input_tokens": usage["input_tokens"],
             "output_tokens": usage["output_tokens"],
             "estimated_cost_usd": usage["cost"],
-            "evidence_fingerprint": fingerprint,
-            "evidence_summary": summary,
-            "universe": universe,
+            **common_base,
+            **({"panel": panel} if panel is not None else {}),
         }
         if payload is None:
-            await repository.finish_run(run_id=run_id, status="failed",
-                                        error="the AI answer was not a readable JSON object", **common)
-            return {"status": "failed", "run_id": str(run_id), "reason": "unreadable_ai_answer"}
+            error = "the AI answer was not a readable JSON object"
+            if panel is not None:
+                error = f"panel step {panel['failed_step']} gave no readable answer"
+            await repository.finish_run(run_id=run_id, status="failed", error=error, **common)
+            return {"status": "failed", "run_id": str(run_id), "reason": "unreadable_ai_answer",
+                    **({"failed_step": panel["failed_step"]} if panel is not None else {})}
 
         numbers = evidence_numbers(pack)
         refs = set(pack["evidence"])

@@ -145,6 +145,33 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         None,
         deepseek_thinking="disabled",
     ),
+    # Strategy Lab AI panel (owner's decision 2026-10-28, behind
+    # STRATEGY_LAB_PANEL_ENABLED): Claude Opus designs, DeepSeek and then
+    # Kimi review, Claude revises after each review and writes the final
+    # proposals, which go through the same strict checks as a single
+    # discovery answer. Each call reserves its maximum cost first.
+    "strategy_panel_lead": ModelSpec(
+        "strategy_panel_lead",
+        "anthropic",
+        "claude-opus-5-5",
+        16000,
+        "medium",
+        thinking="adaptive",
+    ),
+    "strategy_panel_deepseek": ModelSpec(
+        "strategy_panel_deepseek",
+        "deepseek",
+        "deepseek-flash",
+        8000,
+        "low",
+    ),
+    "strategy_panel_kimi": ModelSpec(
+        "strategy_panel_kimi",
+        "kimi",
+        "kimi-k3.1-pro",
+        8000,
+        None,
+    ),
     # Agent Strategy Advisor: explains and prioritises the deterministic
     # advisor report. Called only on operator demand, cached per report.
     # Output tokens include adaptive thinking. The bilingual answer for five
@@ -166,6 +193,13 @@ MODEL_SPECS: dict[str, ModelSpec] = {
 # from the Sonnet-tier default below.
 ANTHROPIC_MODEL_RATES: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
+}
+
+
+# Moonshot Kimi list prices (USD per million tokens: input, output, cached
+# input). A model without a row has no price and refuses to be costed.
+KIMI_MODEL_RATES: dict[str, tuple[Decimal, Decimal, Decimal]] = {
+    "kimi-k3.1-pro": (Decimal("2.00"), Decimal("10.00"), Decimal("0.20")),
 }
 
 
@@ -241,6 +275,11 @@ def estimate_cost_usd(
             (Decimal("2.00"), Decimal("10.00")),
         )
         cached_rate = input_rate
+        search_cost = Decimal("0")
+    elif spec.provider == "kimi":
+        if spec.model not in KIMI_MODEL_RATES:
+            raise ValueError(f"Unsupported provider pricing: kimi {spec.model}")
+        input_rate, output_rate, cached_rate = KIMI_MODEL_RATES[spec.model]
         search_cost = Decimal("0")
     elif spec.provider == "openai":
         input_rate = Decimal("2.00")

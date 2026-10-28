@@ -208,12 +208,12 @@ class PostgresStrategyLabRepository:
             "skip_reason", "evidence_fingerprint", "evidence_summary", "universe",
             "ai_calls", "provider", "model", "input_tokens", "output_tokens",
             "estimated_cost_usd", "proposals_created", "duplicates", "invalid",
-            "rejected_items", "lessons", "error", "abstain_reason",
+            "rejected_items", "lessons", "error", "abstain_reason", "panel",
         }
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"unknown run fields: {sorted(unknown)}")
-        json_fields = {"evidence_summary", "universe", "rejected_items", "lessons"}
+        json_fields = {"evidence_summary", "universe", "rejected_items", "lessons", "panel"}
         # A reservation still open when the run ends belongs to a call whose
         # outcome is unknown: it keeps counting as spent today.
         sets = [

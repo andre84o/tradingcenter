@@ -382,6 +382,19 @@ def deepseek_vision_request_body(
     return body
 
 
+def kimi_request_body(spec: ModelSpec, system: str, prompt: str) -> dict[str, Any]:
+    """The chat completions body for one Kimi role (JSON mode)."""
+    return {
+        "model": spec.model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+        "max_tokens": spec.max_output_tokens,
+        "response_format": {"type": "json_object"},
+    }
+
+
 def _require_key(value: str, provider: str) -> str:
     if not value:
         raise ProviderCallError(f"{provider} API key is missing")
@@ -393,6 +406,7 @@ PROVIDER_API_KEY_ATTRIBUTES: dict[str, str] = {
     "deepseek": "deepseek_api_key",
     "anthropic": "anthropic_api_key",
     "openai": "openai_api_key",
+    "kimi": "kimi_api_key",
 }
 
 
@@ -565,6 +579,8 @@ class AIProviderClient:
             return await self._call_anthropic(spec, system, prompt)
         if spec.provider == "openai":
             return await self._call_openai(spec, system, prompt)
+        if spec.provider == "kimi":
+            return await self._call_kimi(spec, system, prompt)
 
         raise ProviderCallError(f"Unsupported AI provider: {spec.provider}")
 
@@ -961,6 +977,38 @@ class AIProviderClient:
             output_tokens=int(usage.get("output_tokens") or 0),
             cached_tokens=int(usage.get("cache_read_input_tokens") or 0),
             finish_reason=str(payload.get("stop_reason") or "") or None,
+        )
+
+    async def _call_kimi(
+        self,
+        spec: ModelSpec,
+        system: str,
+        prompt: str,
+    ) -> ProviderResult:
+        """Moonshot Kimi through its OpenAI-compatible chat completions API
+        (``KIMI_API_BASE_URL``), JSON mode."""
+        key = _require_key(self.settings.kimi_api_key, "Kimi")
+        base = str(self.settings.kimi_api_base_url or "").rstrip("/")
+        payload = await _post_json(
+            url=f"{base}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json_body=kimi_request_body(spec, system, prompt),
+            timeout_seconds=300.0,
+        )
+        choices = payload.get("choices") or []
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        message = choice.get("message") or {}
+        usage = payload.get("usage") or {}
+        return self._result(
+            spec=spec,
+            text=str(message.get("content") or "").strip(),
+            input_tokens=int(usage.get("prompt_tokens") or 0),
+            output_tokens=int(usage.get("completion_tokens") or 0),
+            cached_tokens=int(usage.get("cached_tokens") or 0),
+            finish_reason=str(choice.get("finish_reason") or "") or None,
         )
 
     async def _call_openai(
