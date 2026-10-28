@@ -2492,7 +2492,22 @@ som de då måste slå. En `PROMOTED` ger som förut bara en `PENDING`-aktiverin
 inget handlar förrän `PAPER_CHAMPION_EXECUTION_ENABLED` slås på (ägarens
 beslut).
 
-Status: i produktionen sedan 2026-10-27 17:09Z (paper-shadow på `005123a5`).
+**Aktiveringen av den första Champion** (`PENDING → ACTIVE`,
+`PostgresPaperActivationRepository.transition`): en uppgradering tar över
+agenten som körde den föregående Championens version och skapar aldrig nytt
+kapital. Den första Champion har ingen föregående version, så den tar i
+stället över agenten bakom seeden den ersatte (`reason_details.first_champion
+= true` och `replaced_unvalidated_seed_version_id` → seedens
+`champion_history.reason_details.source_agent_id`), med samma krav som annars
+(PAPER-agent, `active` eller `paused`, inte stoppad, inga öppna positioner,
+aldrig Agent #1). En RETIRED seedagent vägras (RETIRED är terminalt). Seeden
+blir fortfarande inget rollbackmål: `previous_champion_version_id` förblir
+`NULL`. Före rättelsen 2026-10-28 vägrade övergången med "Champion upgrade is
+missing previous Champion provenance", så en första Champion kunde aldrig
+aktiveras (`tests/test_first_champion_baseline.py`).
+
+Status: i produktionen sedan 2026-10-27 17:09Z (paper-shadow på `005123a5`);
+aktiveringsrättelsen är inte driftsatt ännu.
 
 ### `promotion_gate_v2` – riskjusterad väg
 
