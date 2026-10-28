@@ -178,6 +178,52 @@ is repaired:
 - Same `logic_fingerprint` as a stored proposal, meaning the same idea on other symbols or timeframes: stored as `duplicate`, unless the earlier one was rejected or failed and the AI gives `revisit.what_changed` (new evidence).
 - Feature/operator overlap of at least 0.6 with a proposal or candidate: stored in `similar_to`, shown to the operator.
 
+## AI panel (`backend/app/services/strategy_lab_panel.py`, migration 122)
+
+Owner's decision 2026-10-28: a strategy is designed by three models in turn,
+not by one. Behind `STRATEGY_LAB_PANEL_ENABLED` (default off) a discovery run
+replaces its single `strategy_discovery` call with five steps, in this order:
+
+| Step | Role | Model | Task |
+| --- | --- | --- | --- |
+| `lead_draft` | `strategy_panel_lead` | Claude Opus 5.5 (adaptive thinking, effort medium) | Answers the same prompt, evidence pack and schema as the single call |
+| `deepseek_review` | `strategy_panel_deepseek` | DeepSeek Flash (thinking, low) | Reviews the draft against the same evidence; may suggest improved proposals |
+| `lead_revision` | `strategy_panel_lead` | Claude Opus 5.5 | Weighs the review against the evidence and answers again |
+| `kimi_review` | `strategy_panel_kimi` | Kimi `kimi-k3.1-pro` (Moonshot, JSON mode) | Reviews the revision |
+| `lead_final` | `strategy_panel_lead` | Claude Opus 5.5 | Weighs that review; its answer is the run's answer |
+
+- Only the final answer becomes proposals, through the unchanged
+  `normalize_proposal`, thesis, reference and duplicate checks. A reviewer's
+  suggestion is never stored by itself, and an invented figure or uncited
+  claim in the final answer is refused as in a single answer. The stored
+  proposal's `provider`/`model` is the lead's.
+- Every reviewer gets the lead's whole prompt, so the holdout stays out of
+  all three models.
+- Each call reserves its own conservative maximum cost first ("AI cost
+  cap"), retries at most `STRATEGY_LAB_MAX_AI_CALLS_PER_RUN` times per step,
+  and is booked in `ai_usage` as `strategy_lab:panel:<step>`. With a full
+  evidence pack the worst-case reservations are about 0.53 USD (draft),
+  0.03 (DeepSeek), 0.62 (each revision), 0.23 (Kimi): about 2.03 USD per run
+  in the worst case. The real cost is lower (thinking and answers rarely use
+  the whole output budget), but `STRATEGY_LAB_DAILY_COST_LIMIT_USD` must
+  leave room for the last Opus reservation, or the run stops at that step.
+- A step without a readable answer, or whose reservation does not fit, fails
+  the run with `panel step <step> gave no readable answer`; nothing is
+  stored. A budget stop before the first call is a skip, as for a single call.
+- `strategy_lab_discovery_runs.panel` (migration 122) keeps the transcript of
+  the steps that ran: step, role, provider, model, calls, cost and answer.
+- Kimi is a new provider (`AIProviderClient._call_kimi`): the
+  OpenAI-compatible `POST {KIMI_API_BASE_URL}/chat/completions` with
+  `response_format = json_object`, key `KIMI_API_KEY`, priced from
+  `KIMI_MODEL_RATES` in `app/ai/catalog.py` (2.00/10.00 USD per million input/
+  output tokens, 0.20 cached, from public listings 2026-10; a model without a
+  row refuses to be costed). Verify the model id and prices against
+  Moonshot's own API (`GET /v1/models`) before enabling.
+- The panel's roles follow `STRATEGY_LAB_DISCOVERY_ENABLED` and
+  `STRATEGY_LAB_PANEL_ENABLED` together (`Settings.ai_role_enabled`).
+  Enabling it is the owner's `.env` change: `KIMI_API_KEY`,
+  `STRATEGY_LAB_PANEL_ENABLED=true` and a daily cost limit that fits.
+
 ## PAPER capabilities and tempo (`backend/app/services/strategy_lab_paper_capabilities.py`, prompt v5)
 
 Operator decision 2026-10-25: discovery knows which rules PAPER runs today,
@@ -550,6 +596,9 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `STRATEGY_LAB_DISCOVERY_ENABLED` | `false` | Discovery on or off (kill switch of the `strategy_discovery` role); approval and tests work either way |
+| `STRATEGY_LAB_PANEL_ENABLED` | `false` | Discovery as the AI panel (Claude Opus → DeepSeek → Claude → Kimi → Claude, "AI panel"); off = the single `strategy_discovery` call |
+| `KIMI_API_KEY` | empty | Moonshot Kimi key for the panel's `kimi_review` step |
+| `KIMI_API_BASE_URL` | `https://api.moonshot.ai/v1` | Kimi's OpenAI-compatible API base |
 | `STRATEGY_LAB_DISCOVERY_INTERVAL_HOURS` | 24 | Minimum time between completed runs (1 to 720) |
 | `STRATEGY_LAB_MAX_PROPOSALS_PER_RUN` | 2 | Proposals considered per run (1 to 5) |
 | `STRATEGY_LAB_MAX_AI_CALLS_PER_RUN` | 2 | Calls per run, including the one retry (1 to 3) |

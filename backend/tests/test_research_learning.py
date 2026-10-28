@@ -164,7 +164,12 @@ def test_research_rule_critic_uses_catalog_provider_key() -> None:
         settings,
         "research_rules_critic",
     ) is True
-    assert not hasattr(settings, "kimi_api_key")
+    # The critic never falls back to a Kimi key; KIMI_API_KEY exists again
+    # only for the Strategy Lab AI panel (owner's decision 2026-10-28).
+    assert ai_role_provider_configured(
+        Settings(kimi_api_key="test-kimi-key"),
+        "research_rules_critic",
+    ) is False
 
 
 def test_research_workers_do_not_reference_removed_kimi_setting() -> None:

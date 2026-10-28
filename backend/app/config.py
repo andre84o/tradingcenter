@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     deepseek_api_key: str = ""
+    # Moonshot Kimi (OpenAI-compatible chat completions); only the Strategy
+    # Lab AI panel's review step uses it.
+    kimi_api_key: str = ""
+    kimi_api_base_url: str = "https://api.moonshot.ai/v1"
 
     ai_hourly_spend_limit_usd: Decimal = Decimal("0")
     ai_daily_spend_limit_usd: Decimal = Decimal("0")
@@ -157,6 +161,11 @@ class Settings(BaseSettings):
     # turning it off stops discovery only. Building and testing always need
     # the operator (STRATEGY_LAB_APPROVER_EMAILS; empty = nobody may approve).
     strategy_lab_discovery_enabled: bool = False
+    # Owner's decision 2026-10-28: discovery as an AI panel (Claude Opus
+    # designs, DeepSeek and Kimi review, Claude revises and decides); off =
+    # the single strategy_discovery call. Needs KIMI_API_KEY and a daily
+    # cost limit that fits the panel's reservations.
+    strategy_lab_panel_enabled: bool = False
     strategy_lab_discovery_interval_hours: int = 24
     strategy_lab_max_proposals_per_run: int = 2
     strategy_lab_max_ai_calls_per_run: int = 2
@@ -603,6 +612,8 @@ class Settings(BaseSettings):
             return self.research_ai_proposal_enabled
         if normalized == "strategy_discovery":
             return self.strategy_lab_discovery_enabled
+        if normalized.startswith("strategy_panel_"):
+            return self.strategy_lab_discovery_enabled and self.strategy_lab_panel_enabled
         if normalized == "capability_diagnosis":
             return self.capability_diagnosis_ai_enabled
         return True

@@ -113,3 +113,4 @@
 119_autonomous_replacement.sql
 120_paper_shadow_ledger.sql
 121_strategy_contracts.sql
+122_strategy_lab_panel.sql
