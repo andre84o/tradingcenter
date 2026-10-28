@@ -360,6 +360,22 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
+    # The same frozen v4 tested again (owner's request 2026-10-28). The first
+    # test's ETH blocks and BTC block 1 reused prepared cache files without
+    # sma_200 and never traded (fixed in #523, docs/architecture.md,
+    # "Prepared quant cache and the snapshot schema"); its rejected entries
+    # stay as the record, so the rerun is its own profile.
+    "trend-following-sma200-r2": {
+        "label": "Trend following v4 (1d, SMA200), omkörning efter cachefelet",
+        "added_at": "2026-10-28T12:10:00+00:00",
+        "strategy_family": "trend-following-1d-sma200",
+        "spec_version": "v4",
+        "timeframe_minutes": 1440,
+        "intelligence_poll_seconds": 900,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+        "rerun_of": "trend-following-sma200",
+    },
     "mean-reversion": {
         "label": "Mean reversion v6 (1h)",
         "added_at": "2026-10-21T11:35:03+00:00",

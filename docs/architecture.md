@@ -4614,6 +4614,12 @@ värde före 200), i snapshoten och i researchens snabbväg med samma kod;
 EMA200 finns kvar för alla befintliga strategier. Ellen #4 handlar v3 tills
 v4 klarat Research Hub, full validering, Challenger och PAPER Shadow och
 ägaren godkänt en ny operatörstilldelning.
+Första testet (2026-10-28 10:56–10:58Z) är ogiltigt för ETH b1–b4 och BTC b1:
+de återanvände förberäknade cachefiler utan `sma_200` och tog inga trades
+("Prepared quant cache and the snapshot schema", #523). Dess avvisade poster
+står kvar som historik; omkörningen är profilen
+`trend-following-sma200-r2` (samma familj, spec v4, utvecklingsblocken,
+`rerun_of = trend-following-sma200`), köad på ägarens begäran 2026-10-28.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 
