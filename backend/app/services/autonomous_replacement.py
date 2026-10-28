@@ -9,7 +9,8 @@ writer, behind ``PAPER_AUTONOMOUS_REPLACEMENT_ENABLED`` (default off).
 docs/architecture.md, "Autonomous replacement" (migration 119).
 
 - Only an agent the risk classes paused (its latest lifecycle decision is
-  the risk class ``pause``; RETIRED is terminal and never resumed), flat,
+  the risk class ``pause``, or since S4 step C the probation's pause after
+  a contract breach; RETIRED is terminal and never resumed), flat,
   never Agent #1 and never the Champion.
 - The pool is every ``validated``/``challenger``/``promoted`` manual
   ``research_rule_spec_v1`` candidate without a ``failed_in_paper`` verdict
@@ -61,6 +62,9 @@ MOTIVATION = (
     "(owner decision 2026-10-27, the chain is self-running)"
 )
 RISK_CLASS_POLICY_PREFIX = "risk-class-policy-"
+# S4 step C: a contract breach pauses the same way (strategy_probation).
+PROBATION_POLICY_PREFIX = "strategy-probation-"
+PAUSE_POLICY_PREFIXES = (RISK_CLASS_POLICY_PREFIX, PROBATION_POLICY_PREFIX)
 EVIDENCE_TIERS = ("promoted", "shadow_completed", "challenger", "validated")
 NO_STRATEGY = "no_validated_strategy_available"
 
@@ -189,10 +193,10 @@ class PostgresAutonomousReplacementRepository:
                        and a.execution_mode = 'paper'
                        and a.lifecycle_state is distinct from 'RETIRED'
                        and d.decision = 'pause'
-                       and d.policy_version like %s
+                       and d.policy_version like any(%s)
                      order by d.created_at, a.agent_number
                     """,
-                    (RISK_CLASS_POLICY_PREFIX + "%",),
+                    ([prefix + "%" for prefix in PAUSE_POLICY_PREFIXES],),
                 )
                 return [dict(row) for row in await cur.fetchall()]
 

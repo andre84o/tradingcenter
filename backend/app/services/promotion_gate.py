@@ -12,6 +12,12 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.services.shadow_ledger_gate import (
+    LEDGER_GATE_VERSION,
+    ledger_gate_checks,
+    ledger_gate_policy,
+)
+
 
 PROMOTION_POLICY_VERSION = "paper-promotion-gate-v2"
 PROMOTION_EVIDENCE_SNAPSHOT_VERSION = "promotion-evidence-v1"
@@ -124,7 +130,21 @@ def is_unvalidated_incumbent_seed(champion: dict[str, Any] | None) -> bool:
     )
 
 
-def promotion_policy_snapshot() -> dict[str, Any]:
+def promotion_policy_snapshot(*, ledger_gate: bool = False) -> dict[str, Any]:
+    snapshot = _promotion_policy_snapshot()
+    if ledger_gate:
+        # S4 step B (owner decision 2026-10-28): the Shadow paper account
+        # decides; the actionable-signal floor and the signal-quality checks
+        # are recorded and applied only with enough signals.
+        snapshot["shadow_ledger_gate"] = ledger_gate_policy()
+        snapshot["signal_quality_under_ledger_gate"] = (
+            "actionable_floor_recorded_not_deferring; quality_checks_applied_"
+            "only_with_enough_actionable_signals"
+        )
+    return snapshot
+
+
+def _promotion_policy_snapshot() -> dict[str, Any]:
     return {
         "policy_version": PROMOTION_POLICY_VERSION,
         "promotion_gate_version": PROMOTION_GATE_VERSION,
@@ -601,6 +621,8 @@ def evaluate_promotion_policy(
     challenger_market: str | None = None,
     champion_market: str | None = None,
     champion_baseline_validated: bool = True,
+    ledger_gate: bool = False,
+    ledger_evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Decide one Shadow result.
 
@@ -608,6 +630,11 @@ def evaluate_promotion_policy(
     unvalidated incumbent seed) the Champion-relative checks (its actionable
     floor and both deltas) are not applied: a first Champion is judged on
     the absolute checks alone.
+
+    With ``ledger_gate`` (S4 step B, ``shadow_ledger_gate``) the Shadow
+    paper account decides (``ledger_gate_checks``): the actionable-signal
+    floor no longer defers, and the signal-quality checks apply only when
+    the Challenger has enough actionable signals.
     """
     floors = shadow_floors(shadow_config)
     min_observations = floors["min_observations"]
@@ -920,17 +947,31 @@ def evaluate_promotion_policy(
             "required": min_observations,
         }
 
-    if challenger_actionable < min_actionable or (
+    signals_short = challenger_actionable < min_actionable or (
         champion_baseline_validated and champion_actionable < min_actionable
-    ):
-        deferred.append("insufficient_actionable_signals")
+    )
+    apply_signal_quality = not (ledger_gate and signals_short)
+    if signals_short:
         reason_details["insufficient_actionable_signals"] = {
             "champion_actual": champion_actionable,
             "challenger_actual": challenger_actionable,
             "required_per_side": min_actionable,
+            "deferring": not ledger_gate,
         }
+        if not ledger_gate:
+            deferred.append("insufficient_actionable_signals")
 
-    if (
+    if ledger_gate:
+        checks["shadow_ledger_gate"] = LEDGER_GATE_VERSION
+        ledger_deferred, ledger_rejected, ledger_details = ledger_gate_checks(
+            ledger_evidence,
+            champion_baseline_validated=champion_baseline_validated,
+        )
+        deferred.extend(ledger_deferred)
+        rejected.extend(ledger_rejected)
+        reason_details.update(ledger_details)
+
+    if apply_signal_quality and (
         challenger_quality is None
         or challenger_positive_rate is None
         or (
@@ -940,7 +981,7 @@ def evaluate_promotion_policy(
     ):
         deferred.append("incomplete_shadow_metrics")
 
-    if not deferred or rejected:
+    if (not deferred or rejected) and apply_signal_quality:
         if (
             challenger_quality is not None
             and challenger_quality <= Decimal("0")
@@ -1097,7 +1138,11 @@ class PostgresPromotionGateRepository:
         self,
         *,
         challenger_id: UUID | None = None,
+        ledger_gate: bool = False,
     ) -> dict[str, Any] | None:
+        """Decide the next completed Shadow run. ``ledger_gate``
+        (``PAPER_SHADOW_LEDGER_GATE_ENABLED``) applies the S4 step B rule to
+        the ledger evidence frozen in the Shadow result."""
         try:
             async with self._connection() as conn:
                 async with conn.cursor() as cur:
@@ -1219,7 +1264,9 @@ class PostgresPromotionGateRepository:
                     if not candidates:
                         return None
 
-                    policy_snapshot = promotion_policy_snapshot()
+                    policy_snapshot = promotion_policy_snapshot(
+                        ledger_gate=ledger_gate
+                    )
                     policy_fingerprint = _fingerprint(policy_snapshot)
 
                     for candidate in candidates:
@@ -1601,6 +1648,15 @@ class PostgresPromotionGateRepository:
                             ),
                             champion_baseline_validated=(
                                 champion_baseline_validated
+                            ),
+                            ledger_gate=ledger_gate,
+                            ledger_evidence=(
+                                comparison_metrics.get("shadow_ledger")
+                                if isinstance(
+                                    comparison_metrics.get("shadow_ledger"),
+                                    dict,
+                                )
+                                else None
                             ),
                         )
                         if not champion_is_current:

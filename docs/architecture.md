@@ -2460,14 +2460,114 @@ Kända skillnader mot en PAPER-agent, med avsikt: sidan fyller på beslutets
 referenspris (Intelligence-körningens quant-pris) ± slippage, inte på live
 bid/ask; dess utgångar kontrolleras en gång per Intelligence-körning, inte
 på realtidstick; kolonins tak gäller inte. Ledgern skrivs till inga
-agenttabeller, och **ingen grind läser den än**: Promotion Gate bedömer som
-förut signalkvaliteten. Steg B (90-dagarsgolv, minsta antal affärer och
-bootstraptest på ledgerns equity, ägarens siffror, plan avsnitt 8 punkt 5)
-och steg C (kontrakt och provtid med automatisk rollback) bygger på den.
+agenttabeller. Promotion Gate läser den bara bakom
+`PAPER_SHADOW_LEDGER_GATE_ENABLED` (steg B, nästa avsnitt); steg C (kontrakt
+och provtid i PAPER) bygger på samma kontrakt.
 
 Status: i produktionen sedan 2026-10-28 14:54Z (alla tjänster på `a36d8ce8`,
-migration 120 applicerad 14:51:46Z); flaggan är inte satt (en `.env`-ändring
-som kräver ägarens ja), så ingen ledger förs än.
+migration 120 applicerad 14:51:46Z); `PAPER_SHADOW_LEDGER_ENABLED=true` sedan
+2026-10-28 15:55:20Z (ägarens ja; backup `.env.bak-20261028-165520`, bara
+paper-shadow omstartad). Första cykeln skrev ett steg per sida i de fyra
+aktiva körningarna; #75:s Challenger-sida köpte direkt (`strategy_signal`).
+
+### Strategy contract and the Shadow ledger gate (S4 steg B, migration 121)
+
+Ägarbeslut 2026-10-28 ("bygg steg B och C, 90 dagar"; siffrorna i plan
+avsnitt 8, punkt 5). Bakom `PAPER_SHADOW_LEDGER_GATE_ENABLED` (av som
+standard; kräver `PAPER_SHADOW_LEDGER_ENABLED` och
+`PAPER_PROMOTION_GATE_ENABLED`) bedöms en Challenger på vad dess
+Shadow-konto tjänade, inte på signalkvalitet.
+
+**Kontraktet** (`backend/app/services/strategy_contract.py`,
+`strategy_contracts`, migration 121, append-only): vad valideringen lovade,
+räknat ur strategiversionens oföränderliga
+`provenance.candidate_validation_summary`, fönster för fönster
+(`test_start`/`test_end`): förväntade affärer per dag (summan över
+symbolerna), genomsnittlig och sämsta fönsteravkastning och djupaste
+fönsternedgång. Raden skrivs första gången den behövs och ändras aldrig.
+Utan daterade fönster finns inget kontrakt, och grinden väntar
+(`missing_strategy_contract`); inget kontrakt gissas.
+
+**När en Shadow-körning avslutas:** först när ledgern är redo
+(`shadow_ledger_gate.ledger_evidence`): minst 90 dagar mellan första och
+senaste steget och minst `max(10, ⌈0,70 × förväntade affärer under
+perioden⌉)` stängda affärer på Challenger-sidan. En sida som fallerat i sin
+riskklass avslutar körningen direkt, och efter 180 dagar avslutas den även
+om affärerna inte räckte. Signalobservationerna och deras resultat är
+oförändrade; ledgerns bevis fryses i resultatet
+(`comparison_metrics.shadow_ledger`, `evaluator_version =
+paper-shadow-ledger-gate-v1`). Eftersom körningen väntar startas de 90
+dagarna aldrig om; en körning som avslutades utan ledger
+(`missing_shadow_ledger`) får en ny körning.
+
+**Grinden** (`ledger_gate_checks`, i policyögonblicksbilden som
+`shadow_ledger_gate`, så policyfingeravtrycket ändras):
+
+| Kontroll | Utfall |
+| --- | --- |
+| Ledger saknas | DEFERRED `missing_shadow_ledger` |
+| Kontrakt saknas | DEFERRED `missing_strategy_contract` |
+| Under 90 dagar | DEFERRED `insufficient_shadow_ledger_days` |
+| Riskklassen fallerade | REJECTED `shadow_ledger_risk_class_failed` |
+| För få affärer efter 90 dagar / efter 180 dagar | DEFERRED `insufficient_shadow_ledger_trades` / REJECTED `shadow_ledger_insufficient_trades` |
+| Nettoavkastning ≤ 0 efter avgifter och slippage | REJECTED `shadow_ledger_non_positive_net_return` |
+| 95 %-gränsen för daglig överavkastning mot köp-och-behåll (samma symboler, lika vikt) ≤ 0 | REJECTED `shadow_ledger_not_superior_to_buy_and_hold` |
+| 95 %-gränsen mot Championsidans konto ≤ 0, bara när Championen är validerad | REJECTED `shadow_ledger_not_superior_to_champion` |
+
+Testet är en moving-block-bootstrap (10 000 omdragningar av 5-dagarsblock,
+fast frö, minst 30 dagliga avkastningar) av medelvärdet av den dagliga
+överavkastningen; den nedre ensidiga 95 %-gränsen måste vara över noll. Mot
+den ovaliderade seeden gäller bara de absoluta kontrollerna (ägarens
+alternativ A). Under grinden fäller golvet för `actionable` signaler inte
+längre (det registreras med `deferring: false`), och signalkvalitetens
+kontroller tillämpas bara när Challengern har tillräckligt många signaler;
+de historiska kontrollerna, Evidence Policy eller substitutet, marknadsidentiteten
+och allt annat är oförändrat. Grinden ger aldrig exekveringsrätt;
+PENDING → ACTIVE är fortfarande ägarens.
+
+Status: byggt 2026-10-28; migration 121 och flaggan inte i produktionen än.
+
+### PAPER probation against the strategy contract (S4 steg C)
+
+Ägarbeslut 2026-10-28 ("bygg steg B och C"). Bakom
+`PAPER_STRATEGY_PROBATION_ENABLED` (av som standard; kräver
+`PAPER_RISK_CLASSES_ENABLED`) håller colonyn varje PAPER-agent som handlar
+en validerad strategiversion mot versionens kontrakt (föregående avsnitt,
+`backend/app/services/strategy_probation.py`, steget
+`_process_strategy_probation` direkt efter riskklasserna).
+
+- **Provtid:** de första 90 dagarna på versionen (räknat från agentens
+  första riskklasshändelse på den) bedöms ingenting. Därefter prövas varje
+  löpande 90-dagarsfönster.
+- **Brutet kontrakt:** `contract_breach_loss` när agenten under de senaste
+  90 dagarna förlorat pengar (nettoequity efter avgifter, från S1:s
+  equity-snapshots) och mer än det sämsta 90-dagarsfönster valideringen
+  någonsin hade (`worst_window_return_pct`, aldrig över 0), eller
+  `contract_breach_inactive` när den stängt färre än 70 % av de affärer
+  kontraktet väntar sig på 90 dagar och kontraktet väntar sig minst 5 (en
+  strategi som handlar sällan med avsikt bedöms aldrig på en handfull
+  affärer). Valideringens avkastning är genomets storlek och agenten
+  handlar sin riskklass, oftast mindre, så förlustgränsen är generös med
+  avsikt: den fångar en strategi som fallerar, inte ett lugnt kvartal.
+- **Följd:** som ett riskklassbrott. Positionerna stängs normalt
+  (`strategy_contract_breach_exit`), versionen får en append-only
+  `failed_in_paper`-dom (`strategy_paper_verdicts`, `policy_version =
+  strategy-probation-v1`, med kontrollens siffror som evidens) som varje
+  senare tilldelning vägrar, och agenten pausas (`lifecycle_decisions` med
+  samma policyversion). Den automatiska ersättningen ger den sedan nästa
+  validerade strategi.
+- **Kontrakt för tilldelade versioner:** en version från operatörs- eller
+  systemtilldelningen (migration 114) bär ingen valideringssammanfattning
+  själv; kontraktet läses då ur dess validerade kandidats
+  `validation_summary` och fryses i `strategy_contracts` vid första
+  användningen.
+- **Utanför:** Agent #1:s autonoma genom (egen fast policy), Championen
+  (egen hälsospärr och automatisk rollback) och agenter vars version saknar
+  kontrakt (legacy). Utan kontrakt, start eller equity 90 dagar bakåt
+  döms ingenting (fail closed, ingen dom utan bevis). Inget här ändrar Risk
+  Guard, en riskklassgräns eller LIVE.
+
+Status: byggt 2026-10-28; flaggan inte i produktionen än.
 
 Promotion Gate v2 is the only component allowed to convert the frozen promotion evidence package into a Champion-registry decision. Each immutable `PromotionEvidenceSnapshot v1` identifies the exact Shadow run, Shadow evidence fingerprint, frozen Champion baseline/config/metrics, historical economic and window-consistency evidence, retrospective regime evidence and Evidence Policy snapshot. Decisions are append-only and lifecycle-linked with `evaluation_sequence_number` and `previous_evaluation_id`; identical policy/evidence fingerprints are idempotent. `PROMOTED` means the complete evidence package passed. `REJECTED` means sufficient evidence exists and the Challenger failed. `DEFERRED` means more evidence is required and records an explicit `next_evaluation_condition`. `INVALIDATED` means the comparison itself is no longer valid, for example because the Champion changed. A stale baseline is therefore never treated as Challenger failure. PROMOTED appends a new `champion_history` row with `previous_champion_version_id` preserved for rollback provenance. Promotion changes no PAPER agent, Risk Guard, order flow or LIVE authority; `execution_authority=false` remains explicit. Since P8a (migration 112) every strategy version has a venue and market type (NULL = a pre-existing Kraken SPOT version), the gate rejects a futures Challenger (`futures_champion_requires_owner_decision`) and a Challenger of another venue or market type (`champion_market_mismatch`) before weighing evidence, and a trigger on `champion_history` refuses the same for every writer (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)").
 
@@ -2773,7 +2873,10 @@ operator assignment path above, with the system as the writer.
 `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED` (default off).
 
 - **Who is replaced.** Only an agent whose latest `lifecycle_decisions`
-  row is the risk class `pause` (`policy_version` `risk-class-policy-*`):
+  row is the risk class `pause` (`policy_version` `risk-class-policy-*`)
+  or, since S4 step C, the probation's `pause` after a contract breach
+  (`strategy-probation-*`, "PAPER probation against the strategy
+  contract"):
   `status = 'paused'`, PAPER, not RETIRED. An agent the operator paused, or
   that the lifecycle retired, is never touched. The step runs at the start
   of every colony cycle, before the cycle's agents are read

@@ -25,6 +25,9 @@ ZERO = Decimal("0")
 HUNDRED = Decimal("100")
 SHADOW_POLICY_VERSION = "paper-shadow-v1"
 SHADOW_EVALUATOR_VERSION = "paper-shadow-signal-quality-v1"
+# S4 step B: a result that also carries the run's ledger evidence
+# (comparison_metrics.shadow_ledger) for the ledger gate.
+SHADOW_LEDGER_EVALUATOR_VERSION = "paper-shadow-ledger-gate-v1"
 
 # Decision 2026-10-20: a daily strategy is shadowed on daily decisions.
 # A challenger whose every required timeframe is daily or longer gets one
@@ -653,7 +656,8 @@ class PostgresPaperShadowRepository:
                               ?| array[
                                 'insufficient_observations',
                                 'insufficient_actionable_signals',
-                                'incomplete_shadow_metrics'
+                                'incomplete_shadow_metrics',
+                                'missing_shadow_ledger'
                               ]
                             )
                             and not exists (
@@ -1181,7 +1185,9 @@ class PostgresPaperShadowRepository:
                         """,
                         (
                             paper_shadow_run_id,
-                            SHADOW_EVALUATOR_VERSION,
+                            result.get(
+                                "evaluator_version", SHADOW_EVALUATOR_VERSION
+                            ),
                             result["observation_start"],
                             result["observation_end"],
                             Jsonb(result["champion_metrics"]),
@@ -1211,8 +1217,9 @@ class PostgresPaperShadowRepository:
                             paper_shadow_run_id,
                             Jsonb(
                                 {
-                                    "evaluator_version": (
-                                        SHADOW_EVALUATOR_VERSION
+                                    "evaluator_version": result.get(
+                                        "evaluator_version",
+                                        SHADOW_EVALUATOR_VERSION,
                                     ),
                                     "descriptive_only": True,
                                     "automatic_promotion": False,
@@ -1448,3 +1455,42 @@ class PostgresPaperShadowRepository:
             raise PaperShadowError(
                 f"PAPER Shadow ledger persistence failed: {exc}"
             ) from exc
+
+    async def shadow_ledger_evidence(
+        self,
+        *,
+        paper_shadow_run_id: UUID,
+        challenger_strategy_version_id: UUID,
+    ) -> dict[str, Any]:
+        """The run's ledger evidence for the S4 step B gate
+        (``shadow_ledger_gate.ledger_evidence``) with the Challenger's
+        frozen contract (migration 121, written on first use)."""
+        from app.services.shadow_ledger_gate import ledger_evidence
+        from app.services.strategy_contract import ensure_strategy_contract
+
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    contract = await ensure_strategy_contract(
+                        cur, challenger_strategy_version_id
+                    )
+                    await cur.execute(
+                        """
+                        select id, side, stepped_at, net_equity_usd,
+                               birth_capital_usd, closed_trades, failed, prices
+                        from public.paper_shadow_ledger_steps
+                        where paper_shadow_run_id = %s
+                        order by id asc
+                        """,
+                        (paper_shadow_run_id,),
+                    )
+                    rows = [dict(row) for row in await cur.fetchall()]
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow ledger evidence read failed: {exc}"
+            ) from exc
+        return ledger_evidence(
+            champion_steps=[row for row in rows if row["side"] == "champion"],
+            challenger_steps=[row for row in rows if row["side"] == "challenger"],
+            contract=contract,
+        )

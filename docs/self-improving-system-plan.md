@@ -474,7 +474,16 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   append-only-steg och fyllningar (migration 120,
   `PAPER_SHADOW_LEDGER_ENABLED`, `docs/architecture.md`, "PAPER Shadow
   ledger"). I produktionen sedan 2026-10-28 14:54Z (migration 120
-  applicerad); flaggan väntar på ägarens ja. Ingen grind läser den än. Kvar: raderna i S1-tabellens
+  applicerad), flaggan på sedan 15:55:20Z.
+  **Steg B byggt 2026-10-28** (ägarens siffror, avsnitt 8 punkt 5):
+  kontraktet (migration 121) och grinden bakom
+  `PAPER_SHADOW_LEDGER_GATE_ENABLED` (`docs/architecture.md`, "Strategy
+  contract and the Shadow ledger gate"). **Steg C byggt 2026-10-28:**
+  provtiden i PAPER mot samma kontrakt bakom
+  `PAPER_STRATEGY_PROBATION_ENABLED` ("PAPER probation against the strategy
+  contract"): efter 90 dagar på en version fälls en strategi vars löpande
+  90 dagar förlorat mer än valideringens sämsta fönster eller handlat under
+  70 % av kontraktet, och agenten får nästa validerade strategi. Kvar: raderna i S1-tabellens
   hashkedja, funding (först för futures), steg B (grinden nedan, ägarens
   siffror) och steg C (kontraktet).
 - **Minimikrav i tid och antal, i kod:** minst 90 kalenderdagar, minst N trades
@@ -688,7 +697,13 @@ Champion-baslinje för senare kandidater förrän den klarat båda.
 2. Riskklasser i kod i stället för riskparametrar i genomet (S2).
 3. Värden för kolonins dagliga förlust- och exponeringstak (S2).
 4. Vilken validerad strategiversion som är Champion-baslinje (S2).
-5. Minimidagar och minsta antal trades i Shadow och probation (S4; förslag 90/30).
+5. Minimidagar och minsta antal trades i Shadow och probation (S4).
+   **Beslutat 2026-10-28:** 90 dagar; affärerna mäts mot strategins eget
+   kontrakt (minst 70 % av den förväntade takten, aldrig färre än 10), och
+   bootstraptestet (95 %) görs på dagliga resultat mot köp-och-behåll och
+   en validerad Champion. Ursprungsförslaget "30 per symbol" var inte
+   nåbart för långsamma trendstrategier (cirka 4 affärer per kvartal och
+   symbol) och ersattes före bygget.
 6. Första lineage för S5 och aktivering av `PAPER_CHAMPION_EXECUTION_ENABLED`.
 7. Flerårig OKX-import och futures-blockkedja (S7).
 8. Start av futures-workern som Shadow och första behörighet (S8).

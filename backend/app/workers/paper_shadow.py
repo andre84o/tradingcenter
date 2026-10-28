@@ -36,6 +36,7 @@ from app.services.paper_shadow_ledger import (
     step_side,
 )
 from app.services.paper_shadow import (
+    SHADOW_LEDGER_EVALUATOR_VERSION,
     PaperShadowError,
     PostgresPaperShadowRepository,
     evaluate_shadow_signal,
@@ -452,8 +453,24 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
 
     completed = 0
     active_runs = await repository.list_active_runs()
+    ledger_gate = bool(
+        getattr(settings, "paper_shadow_ledger_gate_enabled", False)
+    )
     for run in active_runs:
         config: dict[str, Any] = run.get("config_snapshot") or {}
+        ledger: dict[str, Any] | None = None
+        if ledger_gate:
+            # S4 step B: the run completes only once its ledger is ready
+            # (90 days and the contract's trades, a failed side at once,
+            # or the 180-day cap), so the 90 days are never restarted.
+            ledger = await repository.shadow_ledger_evidence(
+                paper_shadow_run_id=run["id"],
+                challenger_strategy_version_id=run[
+                    "challenger_strategy_version_id"
+                ],
+            )
+            if not ledger.get("ready"):
+                continue
         result = await repository.build_result_if_ready(
             paper_shadow_run_id=run["id"],
             forward_horizon_minutes=int(
@@ -471,6 +488,10 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
         )
         if result is None:
             continue
+        if ledger is not None:
+            result["comparison_metrics"]["shadow_ledger"] = ledger
+            result["provenance"]["shadow_ledger_gate"] = ledger["version"]
+            result["evaluator_version"] = SHADOW_LEDGER_EVALUATOR_VERSION
         await repository.complete_run(
             paper_shadow_run_id=run["id"],
             result=result,
@@ -483,7 +504,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
             database_url=settings.database_url
         )
         while promotion_decisions < 100:
-            decision = await gate.evaluate_next()
+            decision = await gate.evaluate_next(ledger_gate=ledger_gate)
             if decision is None:
                 break
             promotion_decisions += 1
