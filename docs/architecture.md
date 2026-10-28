@@ -2465,8 +2465,9 @@ förut signalkvaliteten. Steg B (90-dagarsgolv, minsta antal affärer och
 bootstraptest på ledgerns equity, ägarens siffror, plan avsnitt 8 punkt 5)
 och steg C (kontrakt och provtid med automatisk rollback) bygger på den.
 
-Status: byggt 2026-10-28; migration 120 och flaggan inte i produktionen än
-(flaggan är en `.env`-ändring och kräver ägarens ja).
+Status: i produktionen sedan 2026-10-28 14:54Z (alla tjänster på `a36d8ce8`,
+migration 120 applicerad 14:51:46Z); flaggan är inte satt (en `.env`-ändring
+som kräver ägarens ja), så ingen ledger förs än.
 
 Promotion Gate v2 is the only component allowed to convert the frozen promotion evidence package into a Champion-registry decision. Each immutable `PromotionEvidenceSnapshot v1` identifies the exact Shadow run, Shadow evidence fingerprint, frozen Champion baseline/config/metrics, historical economic and window-consistency evidence, retrospective regime evidence and Evidence Policy snapshot. Decisions are append-only and lifecycle-linked with `evaluation_sequence_number` and `previous_evaluation_id`; identical policy/evidence fingerprints are idempotent. `PROMOTED` means the complete evidence package passed. `REJECTED` means sufficient evidence exists and the Challenger failed. `DEFERRED` means more evidence is required and records an explicit `next_evaluation_condition`. `INVALIDATED` means the comparison itself is no longer valid, for example because the Champion changed. A stale baseline is therefore never treated as Challenger failure. PROMOTED appends a new `champion_history` row with `previous_champion_version_id` preserved for rollback provenance. Promotion changes no PAPER agent, Risk Guard, order flow or LIVE authority; `execution_authority=false` remains explicit. Since P8a (migration 112) every strategy version has a venue and market type (NULL = a pre-existing Kraken SPOT version), the gate rejects a futures Challenger (`futures_champion_requires_owner_decision`) and a Challenger of another venue or market type (`champion_market_mismatch`) before weighing evidence, and a trigger on `champion_history` refuses the same for every writer (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)").
 
@@ -2552,7 +2553,8 @@ missing previous Champion provenance", så en första Champion kunde aldrig
 aktiveras (`tests/test_first_champion_baseline.py`).
 
 Status: i produktionen sedan 2026-10-27 17:09Z (paper-shadow på `005123a5`);
-aktiveringsrättelsen är inte driftsatt ännu.
+aktiveringsrättelsen i produktionen sedan 2026-10-28 14:41Z (`3a153ef5`, nu
+`a36d8ce8`).
 
 ### `promotion_gate_v2` – riskjusterad väg
 

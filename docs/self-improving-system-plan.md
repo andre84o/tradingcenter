@@ -473,7 +473,8 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   trail, `execute_paper_order`, PAPER:s avgift och slippage) med egna
   append-only-steg och fyllningar (migration 120,
   `PAPER_SHADOW_LEDGER_ENABLED`, `docs/architecture.md`, "PAPER Shadow
-  ledger"). Ingen grind läser den än. Kvar: raderna i S1-tabellens
+  ledger"). I produktionen sedan 2026-10-28 14:54Z (migration 120
+  applicerad); flaggan väntar på ägarens ja. Ingen grind läser den än. Kvar: raderna i S1-tabellens
   hashkedja, funding (först för futures), steg B (grinden nedan, ägarens
   siffror) och steg C (kontraktet).
 - **Minimikrav i tid och antal, i kod:** minst 90 kalenderdagar, minst N trades
