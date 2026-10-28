@@ -4619,7 +4619,10 @@ de återanvände förberäknade cachefiler utan `sma_200` och tog inga trades
 ("Prepared quant cache and the snapshot schema", #523). Dess avvisade poster
 står kvar som historik; omkörningen är profilen
 `trend-following-sma200-r2` (samma familj, spec v4, utvecklingsblocken,
-`rerun_of = trend-following-sma200`), köad på ägarens begäran 2026-10-28.
+`rerun_of = trend-following-sma200`), köad på ägarens begäran 2026-10-28 och
+körd 14:12–14:14Z utan cacheträffar: alla 8 block avvisade (bäst ETH b1
+Sharpe 2,70 och BTC b1 1,03; övriga block −2,64 till 1,16, låg drawdown men
+långt under köp och behåll). v4 ersätter alltså inte v3.
 
 #### `TREND_FOLLOWING_NO_EDGE`
 
