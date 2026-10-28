@@ -5827,6 +5827,17 @@ whose entries stay the record): `multi-factor-trend-a-4h-trail-okx-fees`
 (family `trend-following-1d`, v3). A variant is compared only with these
 reruns, block by block.
 
+**Outcome (2026-10-28, same blocks and fees, BTC/USD and ETH/USD, summed
+over the four development blocks): no SMC filter improved a strategy.**
+`trend-following-smc-discount` +9.8 % (BTC) and +12.8 % (ETH) against the
+base's +14.9 % and +18.5 %, about 40 % fewer trades on BTC and a quarter
+fewer on ETH; `multi-factor-trend-a-4h-trail-smc-discount` +1.4 % and +3.0 %
+against +16.7 % and +7.1 % (it removed the strong block 1); and
+`-smc-orderblock` traded exactly as the base in every block (the order
+block condition already held whenever the trail entered). No variant
+passed the gate. The profiles stay as the record; SMC stays available to
+Strategy Lab only as a filter.
+
 ## Market chart indicators (dashboard)
 
 The Portfolio tile "Marknad & utförda affärer" (`app/dashboard/executed-trades-chart.tsx`) draws real OHLC candles, the actual PAPER fills and the indicators the strategies read: EMA 20, EMA 50 and SMA 200 over the price (each can be hidden; SMA 200 replaced EMA 200 by the owner's decision of 2026-10-27, and Ellen #4's v3 still reads EMA 200 until its SMA version is validated), RSI 14 with 30 / 70 in its own pane, ADX 14 in its own pane, and ATR 14 (the distance the ATR stop and trail use) as a value. It requests `GET /v1/agent-replay/live?…&indicators=true`; the API then reads `CHART_INDICATOR_WARMUP_BARS` (260) extra candles before the window, computes the series with Quant's own code (`quant.chart_indicator_series`: the snapshot's `ewm(span, adjust=False)` EMA, `_sma_200_series`, `_rsi_14_series`, `_adx_14_series`, `_atr_14_series`) and returns them in `indicators` (`chart-indicators-v1`, `agent_replay.chart_indicators`) for the visible window only. The warm-up candles are not returned, and a value inside its warm-up (`CHART_INDICATOR_WARMUPS`, SMA 200 needs 200 bars) is left out rather than drawn from too little history. Without `indicators=true` the response is unchanged; when an older API sends no indicators the chart falls back to its browser RSI and says so. Display only: nothing here enters a decision, Risk Guard or PAPER.
