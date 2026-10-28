@@ -2759,6 +2759,12 @@ operator assignment path above, with the system as the writer.
   hold limits, the risk class limits and the strategy version binding are
   unchanged; `assign_agent_strategy.py --revert` can still take the system's
   assignment back. No Champion, futures, SHORT or LIVE.
+- **In production:** migration 119 applied 2026-10-27 21:03:15Z and
+  `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED` on since 21:07:59Z (owner's
+  decision); no agent has been paused by its risk class yet, so nothing has
+  been replaced. Agent #1 is never replaced (the unchanged refusals reserve
+  her for the autonomous trader): a failure leaves her waiting with
+  `agent1_is_reserved_for_the_autonomous_trader`.
 - **Migration 119** (`119_autonomous_replacement.sql`, additive): widens
   `operator_strategy_assignments.status` with `replaced` (closed rows carry
   `reverted_at`) and adds `agent_strategy_replacements`. Apply it before
@@ -3250,6 +3256,13 @@ buttons stay and do the same thing.
   unchanged, so PAPER Shadow and the gate still decide. A `validated`
   candidate that the worker has not reached yet still shows
   "Befordra till Challenger" for `CHALLENGER_APPROVER_EMAILS`.
+- *In production:* autopilot v2 runs in the Test-Robot since `227cbfad`
+  (2026-10-27 19:26Z); `AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED` is on since
+  21:07:59Z (owner's decision). The first system promotion followed at
+  21:08:00Z: #371 "Multi-factor A 4h: 1.9 x 4h ATR trail" became
+  Challenger `363994c1-…` and PAPER Shadow started run `2f7f2cc0`
+  (`docs/multi-venue-inventory.md`, "S2 tredje omgången och den
+  självgående kedjan").
 - *Still a person:* PENDING → ACTIVE activation
   (`run_paper_champion_activation.py --operator-approved`; the first
   Champion with `previous_champion_version_id = NULL` cannot pass

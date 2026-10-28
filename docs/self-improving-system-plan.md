@@ -506,7 +506,10 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   bevis (PROMOTED > avslutad Shadow > Challenger > validerad), återupptas och
   startar i LOW; finns ingen väntar den (`agent_strategy_replacements`,
   `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED`, migration 119,
-  `docs/architecture.md`, "Autonomous replacement"). Kvar hos en
+  `docs/architecture.md`, "Autonomous replacement"). **I drift sedan
+  2026-10-27 21:07:59Z** (båda flaggorna, ägarens beslut); första
+  Challengern som systemet befordrat själv är #371 (Multi-factor A 4h,
+  1.9 x 4h ATR trail) 21:08:00Z, i PAPER Shadow sedan 21:08:01Z. Kvar hos en
   person: PENDING → ACTIVE-aktiveringen (dagens kod kan inte aktivera en
   första Champion utan rollback-mål, känd lucka), `PAPER_CHAMPION_EXECUTION_ENABLED`,
   `.env` och LIVE.
