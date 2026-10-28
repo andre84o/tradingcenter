@@ -182,3 +182,25 @@ def test_v4_is_v3_with_sma_200_only_and_v3_is_unchanged():
     assert swapped == v3["genome"]
     assert v4["evidence"]["provenance"]["derived_from"]["spec_version"] == V3
     assert "SMA200" in v4["title"] and "EMA200" not in v4["title"]
+
+
+def test_the_sma200_rerun_profile_is_the_same_frozen_v4_beside_the_first_test(tmp_path):
+    """Owner's request 2026-10-28: the v4 test again after the prepared
+    cache fix (#523). The first test's rejected entries stay as the record;
+    the rerun is its own profile with the same family, spec and blocks."""
+    from app.services.research_hub_queue import add_profile_tests
+    from app.services.research_queue import Queue
+    from app.services.research_test_profiles import get_profile
+
+    first = get_profile("trend-following-sma200")
+    rerun = get_profile("trend-following-sma200-r2")
+    for key in ("strategy_family", "spec_version", "timeframe_minutes", "symbols", "development_only"):
+        assert rerun[key] == first[key], key
+    assert rerun["rerun_of"] == "trend-following-sma200"
+    queue = Queue(tmp_path / "queue.json")
+    add_profile_tests(queue, profile="trend-following-sma200", added_by="test")
+    added = add_profile_tests(queue, profile="trend-following-sma200-r2", added_by="test")
+    assert added["skipped"] == []
+    rerun_entries = [e for e in queue.load()["entries"] if e["profile"] == "trend-following-sma200-r2"]
+    assert len(rerun_entries) == 8 and {e["symbols"][0] for e in rerun_entries} == {"BTC/USD", "ETH/USD"}
+    assert all(e["spec_version"] == "v4" for e in rerun_entries)
