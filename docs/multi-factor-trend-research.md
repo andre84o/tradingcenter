@@ -370,3 +370,9 @@ so a new frozen spec is accepted on the command line without a second list
 (the hard-coded `v1`–`v5` list refused `--spec v6` and failed the first four
 4h SMC blocks on 2026-10-28; `tests/test_smc_filter_variants.py` now runs
 every runner's `--spec` for each of its frozen specs).
+
+Its base for the comparison is the profile
+`multi-factor-trend-a-4h-trail-okx-fees`: the same frozen trail (v3) on the
+same development blocks and symbols under the current `FEE_MODEL`
+(`okx-fees-v1`), because the trail's own test of 2026-10-24 ran under the
+legacy fees (`docs/architecture.md`, "SMC only as a filter").

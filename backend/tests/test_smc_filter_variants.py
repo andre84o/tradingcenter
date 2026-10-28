@@ -83,6 +83,39 @@ def test_every_smc_profile_resolves_to_one_runner_and_queues_development_blocks(
     assert len(entries) == 8 and {e["symbols"][0] for e in entries} == {"BTC/USD", "ETH/USD"}
 
 
+@pytest.mark.parametrize(("rerun", "smc"), [
+    ("multi-factor-trend-a-4h-trail-okx-fees", "multi-factor-trend-a-4h-trail-smc-discount"),
+    ("trend-following-okx-fees", "trend-following-smc-discount"),
+])
+def test_each_smc_base_reruns_on_the_same_blocks_and_symbols(tmp_path, rerun, smc):
+    """Owner's request 2026-10-28: the bases again under the current fee
+    model and on BTC too, so each SMC variant has its base on the same
+    development blocks."""
+    from app.services.research_hub_queue import add_profile_tests
+    from app.services.research_queue import Queue
+    from app.services.research_test_profiles import get_profile
+
+    meta, variant = get_profile(rerun), get_profile(smc)
+    base = get_profile(meta["rerun_of"])
+    assert (meta["strategy_family"], meta["spec_version"]) == (base["strategy_family"], base["spec_version"])
+    for key in ("timeframe_minutes", "symbols", "development_only"):
+        assert meta[key] == variant[key], key
+    queue = Queue(tmp_path / "queue.json")
+    add_profile_tests(queue, profile=smc, added_by="test")
+    added = add_profile_tests(queue, profile=rerun, added_by="test")
+    assert added["skipped"] == []
+    entries = [e for e in queue.load()["entries"] if e["profile"] == rerun]
+
+    def blocks(profile):
+        return {
+            (e["symbols"][0], e["block"], e["test_period"]["start"], e["test_period"]["end"])
+            for e in queue.load()["entries"] if e["profile"] == profile
+        }
+
+    assert len(entries) == 8 and blocks(rerun) == blocks(smc)
+    assert all(e["spec_version"] == meta["spec_version"] for e in entries)
+
+
 @pytest.mark.parametrize("script", [
     "run_multi_factor_trend_candidates",
     "run_trend_following_candidates",
