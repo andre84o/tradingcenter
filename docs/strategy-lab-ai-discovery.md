@@ -241,6 +241,35 @@ replaces its single `strategy_discovery` call with five steps, in this order:
   Enabling it is the owner's `.env` change: `KIMI_API_KEY`,
   `STRATEGY_LAB_PANEL_ENABLED=true` and a daily cost limit that fits.
 
+## Research brief (`backend/app/services/strategy_lab_brief.py`)
+
+Owner's decision 2026-10-28 ("Ja, bygg punkt 1"): discovery follows a written
+research direction instead of searching freely. `STRATEGY_LAB_RESEARCH_BRIEF`
+names it (default `slow-trend-v1`; empty = none; an unknown name skips the
+run). The brief:
+
+- goes into the prompt as `[INRIKTNING]`, binding for the proposer ("a
+  proposal that does not follow it is a wrong answer; abstain instead"),
+  and the AI panel's reviewers are told to check every proposal against it;
+- narrows the signal timeframes in code: discovery asks the universe loader
+  only for the brief's timeframes and narrows the loaded universe again, so
+  a proposal on another timeframe is refused by `normalize_proposal`'s
+  universe check (rules may still read higher timeframes, e.g. a 1d regime
+  on a 4h strategy);
+- is part of the evidence fingerprint (`research_brief`), so a new brief is
+  a new analysis, and is recorded per run (`evidence_summary.research_brief`).
+
+`slow-trend-v1`, written from the 2026-10-28 results (frequent trading lost
+to fees and false signals; the slow 4h/1d trend strategies made money with
+low drawdown but lagged buy-and-hold in strong bull markets): slow trend
+following with a 4h or 1d signal, nothing on 1h or shorter, about 20 trades
+per test period at most, in the market while the trend is up and out on a
+clear trend break, aiming to capture most of the rises and avoid the large
+falls so it can beat buy-and-hold over a whole cycle with lower drawdown.
+The brief only narrows what is proposed; it never changes a gate, a test,
+the autopilot or PAPER. A new brief is a new entry in `BRIEFS`, never an
+edit of an old one.
+
 ## PAPER capabilities and tempo (`backend/app/services/strategy_lab_paper_capabilities.py`, prompt v5)
 
 Operator decision 2026-10-25: discovery knows which rules PAPER runs today,
@@ -613,6 +642,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `STRATEGY_LAB_DISCOVERY_ENABLED` | `false` | Discovery on or off (kill switch of the `strategy_discovery` role); approval and tests work either way |
+| `STRATEGY_LAB_RESEARCH_BRIEF` | `slow-trend-v1` | The owner's research brief ("Research brief"); empty = none |
 | `STRATEGY_LAB_PANEL_ENABLED` | `false` | Discovery as the AI panel (Claude Opus → DeepSeek → Claude → Kimi → Claude, "AI panel"); off = the single `strategy_discovery` call |
 | `KIMI_API_KEY` | empty | Moonshot Kimi key for the panel's `kimi_review` step |
 | `KIMI_API_BASE_URL` | `https://api.moonshot.ai/v1` | Kimi's OpenAI-compatible API base |

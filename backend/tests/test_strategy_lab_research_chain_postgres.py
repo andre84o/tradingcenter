@@ -210,6 +210,7 @@ def test_the_whole_research_chain_runs_without_clicks_and_learns(tmp_path):
     title = f"Volume Breakouts {uuid4().hex[:6]}"
     secret = f"Private Strategies {uuid4().hex[:6]}"
     cfg = Settings(_env_file=None, strategy_lab_discovery_enabled=True, strategy_lab_autopilot_enabled=True,
+                   strategy_lab_research_brief="",
                    strategy_lab_knowledge_owner_ids=owner, strategy_lab_focus_count=4,
                    strategy_lab_knowledge_max_items=12, strategy_lab_max_open_proposals=50,
                    strategy_lab_daily_cost_limit_usd=Decimal("50"))

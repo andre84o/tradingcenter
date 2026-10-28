@@ -28,7 +28,9 @@ from tests.strategy_lab_fakes import UNIVERSE, FakeLabRepository, raw_proposal, 
 
 
 def settings(**changes):
-    values = dict(strategy_lab_discovery_enabled=True)
+    # These tests cover discovery itself on short timeframes; the owner's
+    # research brief has its own tests (test_strategy_lab_brief.py).
+    values = dict(strategy_lab_discovery_enabled=True, strategy_lab_research_brief="")
     values.update(changes)
     return Settings(_env_file=None, **values)
 

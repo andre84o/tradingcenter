@@ -166,6 +166,9 @@ class Settings(BaseSettings):
     # the single strategy_discovery call. Needs KIMI_API_KEY and a daily
     # cost limit that fits the panel's reservations.
     strategy_lab_panel_enabled: bool = False
+    # Owner's decision 2026-10-28: discovery follows a written research
+    # brief (app.services.strategy_lab_brief); empty = none.
+    strategy_lab_research_brief: str = "slow-trend-v1"
     strategy_lab_discovery_interval_hours: int = 24
     strategy_lab_max_proposals_per_run: int = 2
     strategy_lab_max_ai_calls_per_run: int = 2

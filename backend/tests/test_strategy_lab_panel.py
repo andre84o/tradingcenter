@@ -26,6 +26,7 @@ STEPS = ["lead_draft", "deepseek_review", "lead_revision", "kimi_review", "lead_
 
 def settings(**changes):
     values = dict(strategy_lab_discovery_enabled=True, strategy_lab_panel_enabled=True,
+                  strategy_lab_research_brief="",
                   strategy_lab_daily_cost_limit_usd=Decimal("10"))
     values.update(changes)
     return Settings(_env_file=None, **values)
