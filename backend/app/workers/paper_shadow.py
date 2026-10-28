@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from app.config import get_settings
@@ -23,6 +25,15 @@ from app.services.paper_activation import (
 )
 from app.services.paper_feature_history import (
     build_point_in_time_feature_history,
+)
+from app.services.backtest_fees import paper_spot_fee
+from app.services.paper_activation import champion_max_holding_minutes
+from app.services.paper_research_exits import paper_atr_trail
+from app.services.paper_shadow_ledger import (
+    SIDES,
+    LedgerParams,
+    side_account_id,
+    step_side,
 )
 from app.services.paper_shadow import (
     PaperShadowError,
@@ -96,6 +107,99 @@ async def _research_history_run(
         "quant_context": quant_context,
         "research_history": {symbol: audit},
     }
+
+
+async def step_shadow_ledger(
+    *,
+    repository: Any,
+    run: dict[str, Any],
+    intelligence_run: dict[str, Any],
+    inputs: dict[str, dict[str, Any]],
+    settings: Any,
+) -> int:
+    """One ledger step per side for this Intelligence run (S4 step A).
+
+    Both sides step on the same decisions the observation recorded; a side
+    whose step for this run exists is skipped, so a repeated cycle never
+    trades twice."""
+    now = intelligence_run["completed_at"]
+    exchange = str(
+        intelligence_run.get("exchange") or settings.market_data_provider
+    ).lower()
+    fee = paper_spot_fee(settings)
+    steps = 0
+    for side in SIDES:
+        decisions = inputs[side]["decisions"]
+        if not decisions:
+            continue
+        genome = run[f"{side}_config"] or {}
+        latest = await repository.latest_ledger_step(
+            paper_shadow_run_id=run["id"], side=side
+        )
+        if latest is not None and str(latest["intelligence_run_id"]) == str(
+            intelligence_run["id"]
+        ):
+            continue
+        if latest is not None and latest["stepped_at"] >= now:
+            continue
+        state = latest["state"] if latest is not None else None
+        params = LedgerParams(
+            birth_capital_usd=Decimal(str(settings.agent_birth_capital_usd)),
+            fee_bps=fee.fee_bps,
+            fee_source=fee.source,
+            slippage_bps=Decimal(str(getattr(settings, "paper_slippage_bps", 0))),
+            max_holding_minutes=champion_max_holding_minutes(
+                genome=genome,
+                trading_style=str(genome.get("trading_style") or "day").lower(),
+                day_max_hold_minutes=settings.day_max_hold_minutes,
+                swing_max_hold_minutes=settings.swing_max_hold_minutes,
+            ),
+            risk_classes_enabled=bool(
+                getattr(settings, "paper_risk_classes_enabled", False)
+            ),
+            partial_exit_enabled=bool(
+                getattr(settings, "paper_research_partial_exit_enabled", False)
+            ),
+        )
+        high_water: dict[str, Decimal | None] = {}
+        try:
+            trail = paper_atr_trail(
+                genome, partial_exit_enabled=params.partial_exit_enabled
+            )
+        except ValueError:
+            trail = None
+        if trail is not None and state:
+            for symbol, position in (state.get("positions") or {}).items():
+                high_water[symbol] = await repository.ledger_candle_high_water(
+                    exchange=exchange,
+                    symbol=symbol,
+                    base_interval_minutes=trail["base_interval_minutes"],
+                    opened_at=datetime.fromisoformat(position["opened_at"]),
+                    now=now,
+                )
+        new_state, events = step_side(
+            state=state,
+            params=params,
+            genome=genome,
+            strategy_version_id=run[f"{side}_strategy_version_id"],
+            account_id=side_account_id(run["id"], side),
+            now=now,
+            decisions=decisions,
+            snapshots=inputs[side]["snapshots"],
+            candle_high_water=high_water,
+        )
+        steps += int(
+            await repository.record_ledger_step(
+                paper_shadow_run_id=run["id"],
+                side=side,
+                strategy_version_id=run[f"{side}_strategy_version_id"],
+                intelligence_run_id=intelligence_run["id"],
+                stepped_at=now,
+                state=new_state,
+                events=events,
+            )
+        )
+    return steps
 
 
 async def promote_validated_candidates(settings: Any) -> list[dict[str, Any]]:
@@ -175,6 +279,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
     )
 
     observations = 0
+    ledger_steps = 0
     history_sources: dict[str, Any] = {}
     history_cache: dict[tuple[Any, ...], Any] = {}
     active_runs = await repository.list_active_runs()
@@ -194,6 +299,10 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                 continue
 
             config = run.get("config_snapshot") or {}
+            ledger_inputs: dict[str, dict[str, Any]] = {
+                "champion": {"decisions": {}, "snapshots": {}},
+                "challenger": {"decisions": {}, "snapshots": {}},
+            }
             configured_symbols = [
                 str(symbol).upper()
                 for symbol in (
@@ -243,40 +352,51 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                         },
                     )
                 )
+                champion_run = await _research_history_run(
+                    genome=run["champion_config"],
+                    symbol=symbol,
+                    exchange=exchange,
+                    intelligence_run=intelligence_run,
+                    settings=settings,
+                    sources=history_sources,
+                    cache=history_cache,
+                )
                 champion_decision = evaluate_shadow_signal(
                     genome=run["champion_config"],
                     symbol=symbol,
-                    intelligence_run=await _research_history_run(
-                        genome=run["champion_config"],
-                        symbol=symbol,
-                        exchange=exchange,
-                        intelligence_run=intelligence_run,
-                        settings=settings,
-                        sources=history_sources,
-                        cache=history_cache,
-                    ),
+                    intelligence_run=champion_run,
                     feature_history_result=champion_history,
                     runtime_score_normalization=(
                         settings.paper_score_normalization_policy
                     ),
                 )
+                challenger_run = await _research_history_run(
+                    genome=run["challenger_config"],
+                    symbol=symbol,
+                    exchange=exchange,
+                    intelligence_run=intelligence_run,
+                    settings=settings,
+                    sources=history_sources,
+                    cache=history_cache,
+                )
                 challenger_decision = evaluate_shadow_signal(
                     genome=run["challenger_config"],
                     symbol=symbol,
-                    intelligence_run=await _research_history_run(
-                        genome=run["challenger_config"],
-                        symbol=symbol,
-                        exchange=exchange,
-                        intelligence_run=intelligence_run,
-                        settings=settings,
-                        sources=history_sources,
-                        cache=history_cache,
-                    ),
+                    intelligence_run=challenger_run,
                     feature_history_result=challenger_history,
                     runtime_score_normalization=(
                         settings.paper_score_normalization_policy
                     ),
                 )
+                for side, decision, side_run in (
+                    ("champion", champion_decision, champion_run),
+                    ("challenger", challenger_decision, challenger_run),
+                ):
+                    ledger_inputs[side]["decisions"][symbol] = decision
+                    ledger_inputs[side]["snapshots"][symbol] = (
+                        (side_run.get("quant_context") or {}).get(symbol)
+                        or {}
+                    )
                 market_regime = classify_point_in_time_regime(
                     snapshots
                 )
@@ -314,6 +434,21 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
                     },
                 )
                 observations += int(inserted)
+            if settings.paper_shadow_ledger_enabled:
+                try:
+                    ledger_steps += await step_shadow_ledger(
+                        repository=repository,
+                        run=run,
+                        intelligence_run=intelligence_run,
+                        inputs=ledger_inputs,
+                        settings=settings,
+                    )
+                except Exception as exc:  # noqa: BLE001 - never blocks Shadow
+                    print(
+                        "[paper-shadow] ledger_error "
+                        f"run={run['id']} {type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
 
     completed = 0
     active_runs = await repository.list_active_runs()
@@ -440,6 +575,7 @@ async def run_paper_shadow_cycle() -> dict[str, Any]:
         "champion_ready": int(champion is not None),
         "runs_started": int(started is not None),
         "observations": observations,
+        "ledger_steps": ledger_steps,
         "runs_completed": completed,
         "promotion_decisions": promotion_decisions,
         "champion_health_halts_registered": (
@@ -483,6 +619,7 @@ async def run_forever() -> None:
                     f"champion_ready={result['champion_ready']} "
                     f"started={result['runs_started']} "
                     f"observations={result['observations']} "
+                    f"ledger_steps={result.get('ledger_steps', 0)} "
                     f"completed={result['runs_completed']} "
                     f"promotion_decisions="
                     f"{result['promotion_decisions']} "

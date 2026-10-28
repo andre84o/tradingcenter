@@ -111,3 +111,4 @@
 117_agent_risk_classes.sql
 118_strategy_paper_verdicts.sql
 119_autonomous_replacement.sql
+120_paper_shadow_ledger.sql

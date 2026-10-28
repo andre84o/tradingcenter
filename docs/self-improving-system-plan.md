@@ -468,6 +468,14 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
 - **Shadow blir ett riktigt PAPER-konto:** egna fills via samma
   `execute_paper_order`, samma Risk Guard, kostnader, funding, egen
   equity-serie i S1-tabellen. Inte "signalkvalitet".
+  **Status 2026-10-28, steg A byggt:** varje Shadow-körning håller ett
+  virtuellt PAPER-konto per sida (Risk Guard med riskklasser, ATR-plan och
+  trail, `execute_paper_order`, PAPER:s avgift och slippage) med egna
+  append-only-steg och fyllningar (migration 120,
+  `PAPER_SHADOW_LEDGER_ENABLED`, `docs/architecture.md`, "PAPER Shadow
+  ledger"). Ingen grind läser den än. Kvar: raderna i S1-tabellens
+  hashkedja, funding (först för futures), steg B (grinden nedan, ägarens
+  siffror) och steg C (kontraktet).
 - **Minimikrav i tid och antal, i kod:** minst 90 kalenderdagar, minst N trades
   per symbol (förslag 30), minst två regimer, och ett bootstrap-test (95 %)
   som visar att Challenger slår både Champion och benchmark netto. Inte

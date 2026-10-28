@@ -1266,3 +1266,185 @@ class PostgresPaperShadowRepository:
             raise PaperShadowError(
                 f"PAPER Shadow completion failed: {exc}"
             ) from exc
+
+    # PAPER Shadow ledger (S4 step A, migration 120): the two virtual paper
+    # accounts of a run, one step per side per Intelligence run.
+
+    async def latest_ledger_step(
+        self,
+        *,
+        paper_shadow_run_id: UUID,
+        side: str,
+    ) -> dict[str, Any] | None:
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select *
+                        from public.paper_shadow_ledger_steps
+                        where paper_shadow_run_id = %s and side = %s
+                        order by id desc
+                        limit 1
+                        """,
+                        (paper_shadow_run_id, side),
+                    )
+                    row = await cur.fetchone()
+                    return dict(row) if row is not None else None
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow ledger read failed: {exc}"
+            ) from exc
+
+    async def ledger_candle_high_water(
+        self,
+        *,
+        exchange: str,
+        symbol: str,
+        base_interval_minutes: int,
+        opened_at: datetime,
+        now: datetime,
+    ) -> Decimal | None:
+        """The highest high of base candles closed after ``opened_at`` and
+        by ``now`` (the input of PAPER's ATR trail)."""
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        select max(c.high) as high_water
+                        from public.market_candles c
+                        where c.exchange = %s
+                          and c.symbol = %s
+                          and c.interval_minutes = %s
+                          and c.open_time + make_interval(mins => %s) > %s
+                          and c.open_time + make_interval(mins => %s) <= %s
+                        """,
+                        (
+                            exchange,
+                            symbol,
+                            base_interval_minutes,
+                            base_interval_minutes,
+                            opened_at,
+                            base_interval_minutes,
+                            now,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    value = row["high_water"] if row is not None else None
+                    return Decimal(str(value)) if value is not None else None
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow ledger candle read failed: {exc}"
+            ) from exc
+
+    async def record_ledger_step(
+        self,
+        *,
+        paper_shadow_run_id: UUID,
+        side: str,
+        strategy_version_id: UUID,
+        intelligence_run_id: UUID,
+        stepped_at: datetime,
+        state: dict[str, Any],
+        events: list[dict[str, Any]],
+    ) -> bool:
+        """Append one step and its events; False when the step exists."""
+        from app.services.paper_shadow_ledger import net_equity
+
+        net, positions_value = net_equity(state)
+        risk_class = state.get("risk_class") or {}
+        try:
+            async with self._connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """
+                        insert into public.paper_shadow_ledger_steps (
+                          paper_shadow_run_id, side, strategy_version_id,
+                          intelligence_run_id, stepped_at, ledger_version,
+                          birth_capital_usd, cash_balance_usd,
+                          positions_value_usd, net_equity_usd,
+                          peak_net_equity_usd, realized_pnl_usd,
+                          cumulative_exchange_fee_usd,
+                          cumulative_slippage_cost_usd, open_positions,
+                          closed_trades, risk_class, failed, prices, state
+                        )
+                        values (
+                          %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                          %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        )
+                        on conflict (
+                          paper_shadow_run_id, side, intelligence_run_id
+                        ) do nothing
+                        returning id
+                        """,
+                        (
+                            paper_shadow_run_id,
+                            side,
+                            strategy_version_id,
+                            intelligence_run_id,
+                            stepped_at,
+                            state["ledger_version"],
+                            state["birth_capital_usd"],
+                            state["cash_balance_usd"],
+                            positions_value,
+                            net,
+                            state["peak_net_equity_usd"],
+                            state["realized_pnl_usd"],
+                            state["cumulative_exchange_fee_usd"],
+                            state["cumulative_slippage_cost_usd"],
+                            len(state.get("positions") or {}),
+                            int(state["closed_trades"]),
+                            risk_class.get("risk_class"),
+                            bool(state.get("failed")),
+                            Jsonb(state.get("prices") or {}),
+                            Jsonb(state),
+                        ),
+                    )
+                    step = await cur.fetchone()
+                    if step is None:
+                        return False
+                    for event in events:
+                        await cur.execute(
+                            """
+                            insert into public.paper_shadow_ledger_events (
+                              step_id, paper_shadow_run_id, side,
+                              event_kind, symbol, action, reason, quantity,
+                              market_price_usd, fill_price_usd,
+                              gross_notional_usd, exchange_fee_usd, fee_bps,
+                              fee_source, slippage_cost_usd,
+                              realized_pnl_usd, cash_balance_after_usd,
+                              details, occurred_at
+                            )
+                            values (
+                              %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                              %s, %s, %s, %s, %s, %s, %s, %s, %s
+                            )
+                            """,
+                            (
+                                step["id"],
+                                paper_shadow_run_id,
+                                side,
+                                event["event_kind"],
+                                event.get("symbol"),
+                                event.get("action"),
+                                event.get("reason"),
+                                event.get("quantity"),
+                                event.get("market_price_usd"),
+                                event.get("fill_price_usd"),
+                                event.get("gross_notional_usd"),
+                                event.get("exchange_fee_usd"),
+                                event.get("fee_bps"),
+                                event.get("fee_source"),
+                                event.get("slippage_cost_usd"),
+                                event.get("realized_pnl_usd"),
+                                event.get("cash_balance_after_usd"),
+                                Jsonb(event.get("details") or {}),
+                                event["occurred_at"],
+                            ),
+                        )
+                    return True
+        except Exception as exc:
+            raise PaperShadowError(
+                f"PAPER Shadow ledger persistence failed: {exc}"
+            ) from exc
