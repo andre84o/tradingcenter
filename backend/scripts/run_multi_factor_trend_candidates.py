@@ -773,6 +773,15 @@ COMMANDS = {
 }
 
 
+def spec_choices() -> list[str]:
+    """Every frozen spec's short name (``v1`` ...), so a new spec version is
+    accepted by ``--spec`` without a second list to keep in step."""
+    return sorted(
+        (name.rsplit("-", 1)[-1] for name in SPEC_VERSIONS),
+        key=lambda short: int(short.lstrip("v")),
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Multi-factor A/B/C (1h), A (4h), isolated 4h tests, v1.1 and v1.2 (4h); no PAPER/LIVE rights")
     parser.add_argument("command", choices=sorted(COMMANDS))
@@ -786,7 +795,7 @@ def main() -> None:
     parser.add_argument("--output")
     parser.add_argument("--diagnosis-file")
     parser.add_argument("--days", type=int, default=30)
-    parser.add_argument("--spec", choices=("v1", "v2", "v3", "v4", "v5"), default="v1")
+    parser.add_argument("--spec", choices=spec_choices(), default="v1")
     args = parser.parse_args()
 
     spec_version = f"multi-factor-trend-candidates-{args.spec}"

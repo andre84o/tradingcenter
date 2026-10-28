@@ -364,3 +364,9 @@ had been seen).
 | --- | --- |
 | `multi-factor-trend-a-4h-trail-smc-discount` | `in_premium = false` on 4h: the close is not above the equilibrium of the latest 4h swing range |
 | `multi-factor-trend-a-4h-trail-smc-orderblock` | `bullish_order_block_age_bars ≤ 30` on 4h: a respected bullish order block at most 30 closed 4h bars old |
+
+The runner's `--spec` choices come from `SPEC_VERSIONS` (`spec_choices`),
+so a new frozen spec is accepted on the command line without a second list
+(the hard-coded `v1`–`v5` list refused `--spec v6` and failed the first four
+4h SMC blocks on 2026-10-28; `tests/test_smc_filter_variants.py` now runs
+every runner's `--spec` for each of its frozen specs).
