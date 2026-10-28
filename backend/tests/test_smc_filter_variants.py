@@ -141,3 +141,21 @@ def test_every_runner_accepts_each_of_its_frozen_specs_on_the_command_line(scrip
         except SystemExit as exc:  # argparse refusal
             raise AssertionError(f"{script} refuses --spec {short}") from exc
         assert parsed.get("spec") == short
+
+
+def test_every_script_ends_with_its_main_block():
+    """Code after ``if __name__ == "__main__": main()`` is not defined when
+    the script runs as a script, though an import sees it: the 4h SMC filters
+    sat there and every v6 block failed with NameError on 2026-10-28."""
+    import ast
+
+    late = {}
+    for path in sorted(SCRIPTS.glob("*.py")):
+        body = ast.parse(path.read_text(encoding="utf-8")).body
+        mains = [
+            index for index, node in enumerate(body)
+            if isinstance(node, ast.If) and "__main__" in ast.unparse(node.test)
+        ]
+        if mains and mains[-1] != len(body) - 1:
+            late[path.name] = [type(node).__name__ for node in body[mains[-1] + 1:]]
+    assert late == {}
