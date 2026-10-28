@@ -483,7 +483,8 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   `PAPER_STRATEGY_PROBATION_ENABLED` ("PAPER probation against the strategy
   contract"): efter 90 dagar på en version fälls en strategi vars löpande
   90 dagar förlorat mer än valideringens sämsta fönster eller handlat under
-  70 % av kontraktet, och agenten får nästa validerade strategi. Kvar: raderna i S1-tabellens
+  70 % av kontraktet, och agenten får nästa validerade strategi.
+  **I drift sedan 2026-10-28 17:18Z** (båda flaggorna, ägarens ja). Kvar: raderna i S1-tabellens
   hashkedja, funding (först för futures), steg B (grinden nedan, ägarens
   siffror) och steg C (kontraktet).
 - **Minimikrav i tid och antal, i kod:** minst 90 kalenderdagar, minst N trades

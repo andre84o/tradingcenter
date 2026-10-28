@@ -2434,7 +2434,10 @@ Each paper-shadow cycle now also runs `reconcile_missing_completions`, which
 appends the missing event for a challenger whose newest run is completed
 with a result while its latest event is still `shadow_started`
 (`reconciled_missing_completion: true`; idempotent, append-only), so such
-runs are decided on the next cycle by the unchanged gate.
+runs are decided on the next cycle by the unchanged gate. In production
+since 2026-10-28 17:15Z: it reconciled #280 and #368 once, the gate deferred
+both (decisions 3 and 4) and their new runs `bdb420ae` and `61bde3f4` keep a
+ledger.
 
 ### PAPER Shadow ledger (S4 steg A, migration 120)
 
@@ -2538,7 +2541,9 @@ de historiska kontrollerna, Evidence Policy eller substitutet, marknadsidentitet
 och allt annat är oförändrat. Grinden ger aldrig exekveringsrätt;
 PENDING → ACTIVE är fortfarande ägarens.
 
-Status: byggt 2026-10-28; migration 121 och flaggan inte i produktionen än.
+Status: i produktionen sedan 2026-10-28 (migration 121 16:41:14Z);
+`PAPER_SHADOW_LEDGER_GATE_ENABLED=true` sedan 17:18:44Z (ägarens ja). Pågående
+körningar avslutas först när deras ledger är redo, tidigast i slutet av januari 2027.
 
 ### PAPER probation against the strategy contract (S4 steg C)
 
@@ -2580,7 +2585,10 @@ en validerad strategiversion mot versionens kontrakt (föregående avsnitt,
   döms ingenting (fail closed, ingen dom utan bevis). Inget här ändrar Risk
   Guard, en riskklassgräns eller LIVE.
 
-Status: byggt 2026-10-28; flaggan inte i produktionen än.
+Status: `PAPER_STRATEGY_PROBATION_ENABLED=true` sedan 2026-10-28 17:18:46Z
+(ägarens ja); kontrakten för de fem strategier agenterna och Shadow handlar
+skrevs 17:18:45Z. Ingen agent har 90 dagar på sin version än, så inget
+bedöms förrän tidigast i slutet av januari 2027.
 
 Promotion Gate v2 is the only component allowed to convert the frozen promotion evidence package into a Champion-registry decision. Each immutable `PromotionEvidenceSnapshot v1` identifies the exact Shadow run, Shadow evidence fingerprint, frozen Champion baseline/config/metrics, historical economic and window-consistency evidence, retrospective regime evidence and Evidence Policy snapshot. Decisions are append-only and lifecycle-linked with `evaluation_sequence_number` and `previous_evaluation_id`; identical policy/evidence fingerprints are idempotent. `PROMOTED` means the complete evidence package passed. `REJECTED` means sufficient evidence exists and the Challenger failed. `DEFERRED` means more evidence is required and records an explicit `next_evaluation_condition`. `INVALIDATED` means the comparison itself is no longer valid, for example because the Champion changed. A stale baseline is therefore never treated as Challenger failure. PROMOTED appends a new `champion_history` row with `previous_champion_version_id` preserved for rollback provenance. Promotion changes no PAPER agent, Risk Guard, order flow or LIVE authority; `execution_authority=false` remains explicit. Since P8a (migration 112) every strategy version has a venue and market type (NULL = a pre-existing Kraken SPOT version), the gate rejects a futures Challenger (`futures_champion_requires_owner_decision`) and a Challenger of another venue or market type (`champion_market_mismatch`) before weighing evidence, and a trigger on `champion_history` refuses the same for every writer (`docs/multi-venue-inventory.md`, "Börs och marknadstyp på strategier (P8a)").
 
@@ -5804,6 +5812,9 @@ top of the ordinary indicators, never a strategy's engine:
   (`backend/tests/test_smc_filter_variants.py`); a genome reading SMC gets
   the conditional `quant_feature_set_version` checkpoint key, so nothing
   stale is reused. A variant earns its way like any other strategy.
+
+Status: in production since 2026-10-28 17:14–17:17Z (`5477d32e`); the three
+profiles are queued for the nightly Test-Robot (8 development entries each).
 
 ## Market chart indicators (dashboard)
 
