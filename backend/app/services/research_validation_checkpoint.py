@@ -15,6 +15,7 @@ from app.services.research_timeframe_synthesis import (
     is_synthetic_timeframe,
 )
 from app.services.backtest import REPLAY_SEMANTICS_LIVE_ALIGNED
+from app.services.price_action import SMC_FEATURE_KEYS
 from app.services.backtest_fees import FEE_MODEL_LEGACY, backtest_fee_bps, fee_model
 from app.services.backtest_analysis import (
     _PRIOR_HIGH_REFERENCES,
@@ -29,6 +30,42 @@ from app.services.strategy_registry import (
 )
 
 CHECKPOINT_VERSION = "research-validation-checkpoint-v2"
+
+# Quant snapshot features added after prepared caches existed (SMA200,
+# #517; Smart Money Concepts, #521). Until the cache fingerprint carried the
+# snapshot schema (backtest_cache.quant_snapshot_schema), a window could
+# reuse a cache file without them and a rule reading them never fired
+# (2026-10-28: SMA200 v4 took 0 trades on ETH). A genome that reads one of
+# them gets this conditional key, so those checkpoints are recomputed and
+# every other checkpoint stays byte-identical.
+QUANT_FEATURE_SET_VERSION = "quant-feature-set-2026-10-28"
+LATE_QUANT_FEATURES = frozenset({
+    "sma_200",
+    "sma_200_distance_pct",
+    "sma_200_warmup_complete",
+    *SMC_FEATURE_KEYS,
+})
+
+
+def _genome_reads_any(genome: Any, names: frozenset[str]) -> bool:
+    """Whether a genome's rules or adapters read one of ``names`` (a
+    compiled Strategy Lab comparison ``lab_<a>_<op>_<b>`` included)."""
+    if isinstance(genome, dict):
+        for key, value in genome.items():
+            if key in {"feature", "field", "compare_to"} and isinstance(value, str):
+                text = value.strip().lower()
+                if text in names or (
+                    text.startswith("lab_") and any(name in text for name in names)
+                ):
+                    return True
+            elif key == "primitive_features" and isinstance(value, list):
+                if any(str(item).strip().lower() in names for item in value):
+                    return True
+            elif _genome_reads_any(value, names):
+                return True
+    elif isinstance(genome, list):
+        return any(_genome_reads_any(item, names) for item in genome)
+    return False
 
 _NON_EXECUTION_RULE_SPEC_KEYS = {
     "feature_builder_version",
@@ -188,6 +225,12 @@ def validation_checkpoint_fingerprint(
         payload["execution"][
             "replay_decision_semantics"
         ] = REPLAY_SEMANTICS_LIVE_ALIGNED
+    if isinstance(genome, dict) and _genome_reads_any(
+        genome.get("rule_spec"), LATE_QUANT_FEATURES
+    ):
+        payload["execution"][
+            "quant_feature_set_version"
+        ] = QUANT_FEATURE_SET_VERSION
     if (
         isinstance(genome, dict)
         and genome_uses_history_engine(genome)

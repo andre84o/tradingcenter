@@ -7,9 +7,50 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from functools import lru_cache
+
 from app.services.backtest import PreparedMultitimeframeBacktest
 
 CACHE_VERSION = "prepared-quant-v1"
+
+
+@lru_cache(maxsize=1)
+def quant_snapshot_schema() -> str:
+    """The set of keys a Quant snapshot carries today, as a short hash.
+
+    A prepared cache stores whole snapshots, so a file built before a
+    feature existed lacks it, and a rule reading that feature never fires
+    (2026-10-28: SMA200 v4 took 0 trades on every block that reused a
+    pre-#517 file). The schema is part of the fingerprint and of the stored
+    version, so a file whose snapshots have another key set is never
+    reused. Derived from the code itself, so a new feature invalidates the
+    cache without anyone remembering to bump a version.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.quant import compute_quant_snapshot
+
+    start = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    candles = []
+    for index in range(60):
+        close = 100.0 + (index % 7) - (index % 3) * 0.5 + index * 0.1
+        candles.append({
+            "open_time": start + timedelta(hours=index),
+            "open": close - 0.2, "high": close + 1.0, "low": close - 1.0,
+            "close": close, "vwap": close, "volume_base": 10.0, "trade_count": 1,
+        })
+    snapshot = compute_quant_snapshot(
+        exchange="schema", symbol="SCHEMA/USD", interval_minutes=60,
+        candles=candles, order_book_imbalance=0.0, min_candles=40,
+        as_of=candles[-1]["open_time"] + timedelta(hours=2),
+    )
+    return hashlib.sha256(
+        ",".join(sorted(snapshot)).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+def _stored_version() -> str:
+    return f"{CACHE_VERSION}:{quant_snapshot_schema()}"
 
 
 def prepared_backtest_fingerprint(
@@ -27,6 +68,7 @@ def prepared_backtest_fingerprint(
     digest = hashlib.sha256()
     header = {
         "version": CACHE_VERSION,
+        "quant_snapshot_schema": quant_snapshot_schema(),
         "symbol": symbol,
         "base_interval_minutes": base_interval_minutes,
         "evaluation_interval_minutes": evaluation_interval_minutes,
@@ -96,7 +138,7 @@ def save_prepared_backtest_cache(
         mode=0o700,
     )
     payload = {
-        "version": CACHE_VERSION,
+        "version": _stored_version(),
         "fingerprint": fingerprint,
         "symbol": prepared.symbol,
         "base_interval_minutes": (
@@ -154,7 +196,7 @@ def load_prepared_backtest_cache(
 
     if not isinstance(payload, dict):
         return None
-    if payload.get("version") != CACHE_VERSION:
+    if payload.get("version") != _stored_version():
         return None
     if payload.get("fingerprint") != fingerprint:
         return None
