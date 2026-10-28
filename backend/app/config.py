@@ -428,6 +428,15 @@ class Settings(BaseSettings):
     # ledger"): each Shadow run also keeps a virtual paper account per side
     # (Risk Guard, fills, fees, equity). Measurement only; no gate reads it.
     paper_shadow_ledger_enabled: bool = False
+    # S4 step B (owner decision 2026-10-28, migration 121, docs/architecture.md,
+    # "Strategy contract and the Shadow ledger gate"): a Shadow run completes
+    # only on a ready ledger and the Promotion Gate judges the ledger.
+    paper_shadow_ledger_gate_enabled: bool = False
+    # S4 step C (owner decision 2026-10-28, docs/architecture.md, "PAPER
+    # probation against the strategy contract"): a validated strategy that
+    # breaks its contract over 90 days fails in PAPER like a risk class
+    # breach. Requires PAPER_RISK_CLASSES_ENABLED.
+    paper_strategy_probation_enabled: bool = False
     paper_promotion_gate_enabled: bool = False
     paper_champion_activation_enabled: bool = False
     paper_automatic_rollback_enabled: bool = False
@@ -891,6 +900,23 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PAPER_PROMOTION_GATE_ENABLED requires "
                 "PAPER_SHADOW_ENABLED=true"
+            )
+        if (
+            self.paper_strategy_probation_enabled
+            and not self.paper_risk_classes_enabled
+        ):
+            raise ValueError(
+                "PAPER_STRATEGY_PROBATION_ENABLED requires "
+                "PAPER_RISK_CLASSES_ENABLED=true"
+            )
+        if self.paper_shadow_ledger_gate_enabled and not (
+            self.paper_shadow_ledger_enabled
+            and self.paper_promotion_gate_enabled
+        ):
+            raise ValueError(
+                "PAPER_SHADOW_LEDGER_GATE_ENABLED requires "
+                "PAPER_SHADOW_LEDGER_ENABLED=true and "
+                "PAPER_PROMOTION_GATE_ENABLED=true"
             )
         if (
             self.paper_champion_activation_enabled

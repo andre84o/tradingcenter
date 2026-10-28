@@ -4850,6 +4850,65 @@ class PostgresColonyRepository(_PostgresBase):
         )
         return int((row or {}).get("closed") or 0)
 
+    async def get_strategy_probation_inputs(
+        self,
+        *,
+        agent_id: UUID | str,
+        strategy_version_id: UUID | str,
+        window_start: datetime,
+    ) -> dict[str, Any]:
+        """What the S4 step C probation reads (strategy_probation): the
+        version's frozen contract (migration 121, written on first use),
+        when the agent started trading it (its first risk class event on
+        that version), its net equity at ``window_start`` from the S1
+        equity snapshots and the trades it closed since then."""
+        from app.services.strategy_contract import ensure_strategy_contract
+
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                contract = await ensure_strategy_contract(cur, strategy_version_id)
+                await cur.execute(
+                    """
+                    select min(created_at) as started_at
+                      from public.agent_risk_class_events
+                     where agent_id = %s and strategy_version_id = %s
+                    """,
+                    (agent_id, strategy_version_id),
+                )
+                started = await cur.fetchone()
+                await cur.execute(
+                    """
+                    select net_equity_usd, captured_at
+                      from public.equity_snapshots
+                     where subject_kind = 'agent'
+                       and agent_id = %s
+                       and captured_at <= %s
+                     order by captured_at desc
+                     limit 1
+                    """,
+                    (agent_id, window_start),
+                )
+                snapshot = await cur.fetchone()
+                await cur.execute(
+                    """
+                    select count(*) as closed
+                      from public.trades
+                     where agent_id = %s
+                       and market_type = 'SPOT'
+                       and side = 'sell'
+                       and created_at >= %s
+                    """,
+                    (agent_id, window_start),
+                )
+                closed = await cur.fetchone()
+        return {
+            "contract": contract,
+            "version_started_at": (started or {}).get("started_at"),
+            "net_equity_window_start_usd": (snapshot or {}).get("net_equity_usd"),
+            "window_start_snapshot_at": (snapshot or {}).get("captured_at"),
+            "closed_trades_in_window": int((closed or {}).get("closed") or 0),
+        }
+
     async def record_risk_class_event(
         self,
         *,

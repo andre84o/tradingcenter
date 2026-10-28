@@ -1,13 +1,18 @@
 import asyncio
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from app.services.backtest_fees import paper_spot_fee_bps
 from app.services.clock import utc_now
+from app.services.strategy_probation import (
+    PROBATION_DAYS,
+    PROBATION_POLICY_VERSION,
+    evaluate_probation,
+)
 from app.services.risk_classes import (
     RISK_CLASS_POLICY_VERSION,
     derived_colony_caps,
@@ -1572,6 +1577,92 @@ async def _process_risk_classes(
     return survivors, classes
 
 
+async def _process_strategy_probation(
+    *,
+    repository: Any,
+    agents: list[dict[str, Any]],
+    exchange: str,
+    settings,
+) -> list[dict[str, Any]]:
+    """S4 step C: hold every validated strategy to its contract.
+
+    Behind ``PAPER_STRATEGY_PROBATION_ENABLED`` (app.services.strategy_probation).
+    An agent whose version breaks its contract over the trailing 90 days
+    (after 90 days on it) is handled exactly like a risk class failure: its
+    positions are closed normally, the version gets a ``failed_in_paper``
+    verdict and the agent is paused, so the autonomous replacement gives it
+    the next validated strategy. Agent #1's autonomous genome, the Champion
+    (its own health halt and rollback) and agents without a contract are
+    left alone.
+    """
+    if not bool(getattr(settings, "paper_strategy_probation_enabled", False)):
+        return agents
+    survivors: list[dict[str, Any]] = []
+    now = utc_now()
+    window_start = now - timedelta(days=PROBATION_DAYS)
+    for agent in agents:
+        genome = agent.get("genome") or {}
+        if (
+            str(genome.get("strategy_type") or "") == "autonomous_trader_v1"
+            or str(agent.get("execution_role") or "") == "champion"
+            or not agent.get("strategy_version_id")
+        ):
+            survivors.append(agent)
+            continue
+        inputs = await repository.get_strategy_probation_inputs(
+            agent_id=agent["id"],
+            strategy_version_id=agent["strategy_version_id"],
+            window_start=window_start,
+        )
+        verdict = evaluate_probation(
+            contract=inputs["contract"],
+            version_started_at=inputs["version_started_at"],
+            now=now,
+            net_equity_usd=agent.get("net_equity_usd"),
+            net_equity_window_start_usd=inputs["net_equity_window_start_usd"],
+            closed_trades_in_window=inputs["closed_trades_in_window"],
+        )
+        if verdict["status"] != "breached":
+            survivors.append(agent)
+            continue
+        closed = await _close_all_positions_for_lifecycle(
+            repository=repository,
+            agent=agent,
+            exchange=exchange,
+            settings=settings,
+            forced_exit_reason="strategy_contract_breach_exit",
+        )
+        if closed:
+            await repository.refresh_agent_equity(agent=agent, exchange=exchange)
+            evidence = {
+                **verdict,
+                "window_start_snapshot_at": inputs.get("window_start_snapshot_at"),
+            }
+            await repository.record_strategy_paper_verdict(
+                strategy_version_id=agent["strategy_version_id"],
+                agent_id=agent["id"],
+                verdict="failed_in_paper",
+                policy_version=PROBATION_POLICY_VERSION,
+                evidence=evidence,
+            )
+            await repository.pause_agent_for_risk_class(
+                agent_id=agent["id"],
+                reason=verdict["reasons"][0],
+                evidence=evidence,
+                policy_version=PROBATION_POLICY_VERSION,
+                transitioned_at=now,
+            )
+        print(
+            "[colony] strategy contract breach "
+            f"agent={agent.get('lineage')} reasons={','.join(verdict['reasons'])} "
+            f"return_pct={verdict.get('window_return_pct')} "
+            f"trades={verdict.get('closed_trades_in_window')} "
+            f"{'paused' if closed else 'close_pending'}",
+            flush=True,
+        )
+    return survivors
+
+
 async def _process_lifecycle_v1(
     *,
     repository: Any,
@@ -1811,6 +1902,12 @@ async def run_once() -> None:
     derived_caps: tuple[Decimal, Decimal] | None = None
     if risk_classes_enabled:
         agents, risk_class_by_agent = await _process_risk_classes(
+            repository=colony,
+            agents=agents,
+            exchange=exchange,
+            settings=settings,
+        )
+        agents = await _process_strategy_probation(
             repository=colony,
             agents=agents,
             exchange=exchange,
