@@ -1491,13 +1491,21 @@ efter en cykel; Test-Robot bara när den var ledig.
   räknar en forskningsstrategis snapshot i minnet
   (`research_history_runtime`), så en SMC-regel läser dem där.
 - **Research Hub sedan 18:00Z (läst ur kön):** `trend-following-sma200`
-  har inte körts (ingen post). Strategy Lab `strategy-lab-468aef518bb2`
+  (v4) kördes inte förrän 2026-10-28 10:56–10:58Z (punkten nedan). Strategy Lab `strategy-lab-468aef518bb2`
   v1-30m: 15 block på XRP, BTC och ETH avvisade (`not_positive`; fönster-
   Sharpe −3,84 till −0,19). `multi-factor-trend-v1-1-4h` v4 V11 på ETH:
   fyra block avvisade (bästa b1 Sharpe 0,89 med 3 trades,
   `positive_only_in_regime_on_every_symbol`). Autopiloten: 1 godkänd, 1
   byggd, 3 tester köade, ingen full validering köad; ingen
   `candidate_validation` väntar.
+- **SMA200, v4 (`trend-following-sma200`, generation 0, startad i Research
+  Hub; 2026-10-28 10:56–10:58Z):** alla 8 block avvisade. BTC b1 0 trades,
+  b2 Sharpe −2,64 (−3,94 %, 14 trades), b3 0,93 (+4,38 %, 8 trades, 1 av 4
+  fönster positivt), b4 0,70 (+3,31 %, 18 trades, 2 av 4 fönster positiva;
+  köp och behåll +24,1 % per fönster); `not_positive`. ETH 0 trades i alla
+  fyra block, trots att v3 (EMA200) handlade ETH; orsaken utreds innan
+  resultatet tolkas som en egenskap hos SMA200. Alla block
+  `holdout_skipped=chain_already_saw_holdout`.
 - **OKX-backfillen** (400 dagar 1m, ägarens beslut tidigare samma dag)
   klar 23:16:59Z efter 8 h 56 min, `ok=False`: 4 489 433 rader lästa,
   4 395 641 inlagda. Spot BTC/USDC och ETH/USDC samt båda perparnas index
