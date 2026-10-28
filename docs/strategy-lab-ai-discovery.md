@@ -221,7 +221,14 @@ replaces its single `strategy_discovery` call with five steps, in this order:
   three answers was (the reviewers then had 8 000 output tokens, which their
   thinking and the long review prompt used up). The reviewers now have
   16 000, review answers are asked to stay short with at most one improved
-  proposal, and unreadable attempts are recorded.
+  proposal, and unreadable attempts are recorded. **First complete run**
+  (`ddd21393`, run `138f2f8c`, 2026-10-28 22:11–22:18Z): all five steps in one
+  call each, 0.706 USD; DeepSeek found the draft too complex for a first test
+  (six entry and two exit conditions) and Claude simplified it; Kimi found an
+  RSI filter not supported by the cited source and Claude removed it. The
+  final proposal (XRP/USD 1h above VWAP in a closed 4h uptrend over EMA200,
+  2.5 ATR stop, 3 ATR trail from 1R, at most 120 h) passed every check and is
+  `autopilot_eligible`.
 - Kimi is a new provider (`AIProviderClient._call_kimi`): the
   OpenAI-compatible `POST {KIMI_API_BASE_URL}/chat/completions` with
   `response_format = json_object`, key `KIMI_API_KEY`, priced from
