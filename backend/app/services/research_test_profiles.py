@@ -376,6 +376,40 @@ PROFILES: dict[str, dict[str, Any]] = {
         "development_only": True,
         "rerun_of": "trend-following-sma200",
     },
+    # Owner decision 2026-10-28: Smart Money Concepts only as a filter or a
+    # confirmation on the indicators we already use, never the engine. Each
+    # profile is an existing strategy with exactly one SMC entry filter;
+    # specified after their holdouts had been seen, so development blocks only.
+    "multi-factor-trend-a-4h-trail-smc-discount": {
+        "label": "Multi-factor A 4h trail + SMC-filter: inte i premium (4h)",
+        "added_at": "2026-10-28T17:00:00+00:00",
+        "strategy_family": "multi-factor-trend-a-4h-trail-smc-discount",
+        "spec_version": "v6",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+    },
+    "multi-factor-trend-a-4h-trail-smc-orderblock": {
+        "label": "Multi-factor A 4h trail + SMC-filter: färskt bullish order block (4h)",
+        "added_at": "2026-10-28T17:00:00+00:00",
+        "strategy_family": "multi-factor-trend-a-4h-trail-smc-orderblock",
+        "spec_version": "v6",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+    },
+    "trend-following-smc-discount": {
+        "label": "Trend following v3 + SMC-filter: inte i premium (1d)",
+        "added_at": "2026-10-28T17:00:00+00:00",
+        "strategy_family": "trend-following-1d-smc-discount",
+        "spec_version": "v5",
+        "timeframe_minutes": 1440,
+        "intelligence_poll_seconds": 900,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+    },
     "mean-reversion": {
         "label": "Mean reversion v6 (1h)",
         "added_at": "2026-10-21T11:35:03+00:00",

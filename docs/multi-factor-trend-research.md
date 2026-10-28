@@ -348,3 +348,19 @@ Start: after an approved, verified research-service deployment, select
 the same profile, queued separately). Preview without `--apply`:
 `python scripts/run_multi_factor_trend_candidates.py plan --spec v5`.
 `--spec v1` through `v4` stay supported. Installing the code queues nothing.
+
+## Multi-factor A 4h trail with one SMC filter (v6, BTC/USD and ETH/USD)
+
+Owner decision 2026-10-28: Smart Money Concepts only as a filter or a
+confirmation on the indicators we use, never the engine
+(`docs/architecture.md`, "SMC only as a filter"). Spec
+`multi-factor-trend-candidates-v6` copies the unchanged 4h A `trail` (v3,
+the strategy of Challenger #371) and appends exactly one SMC entry filter;
+everything else (entry rules, 1.9 × 4h ATR trail, stop, sizing, max hold)
+is the trail's. Development blocks only (specified after the 4h A holdout
+had been seen).
+
+| Hub profile | SMC filter added to the trail |
+| --- | --- |
+| `multi-factor-trend-a-4h-trail-smc-discount` | `in_premium = false` on 4h: the close is not above the equilibrium of the latest 4h swing range |
+| `multi-factor-trend-a-4h-trail-smc-orderblock` | `bullish_order_block_age_bars ≤ 30` on 4h: a respected bullish order block at most 30 closed 4h bars old |

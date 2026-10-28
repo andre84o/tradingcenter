@@ -304,3 +304,40 @@ def test_a_rule_on_the_strategys_own_timeframe_number_means_signal():
         normalize(raw_proposal(timeframes=[15, 60], symbols=["BTC/USD"], entry_rules=[
             {"feature": "rsi_14", "operator": "gt", "value": 50, "timeframe": 60}]))
     assert exc.value.code == "invalid_timeframe"
+
+
+# SMC as filter only (owner decision 2026-10-28) --------------------------------
+
+SMC_DISCOUNT = {"feature": "in_premium", "operator": "eq", "value": False}
+SMC_OB = {"feature": "bullish_order_block_age_bars", "operator": "lte", "value": 30}
+
+
+def test_smc_may_filter_the_indicator_engine():
+    raw = raw_proposal(entry_rules=raw_proposal()["entry_rules"] + [SMC_DISCOUNT])
+    assert normalize(raw)["spec"]["entry_rules"][-1]["feature"] == "in_premium"
+
+
+@pytest.mark.parametrize("entry, exits", [
+    ([SMC_DISCOUNT], None),
+    ([SMC_DISCOUNT, SMC_OB, {"feature": "rsi_14", "operator": "gt", "value": 50}], None),
+    (None, [{"feature": "change_of_character", "operator": "eq", "value": "bearish"}]),
+    ([{"feature": "close_price", "operator": "gt", "compare_to": "bullish_fvg_high"}], None),
+])
+def test_smc_is_never_the_engine(entry, exits):
+    changes = {}
+    if entry is not None:
+        changes["entry_rules"] = entry
+    if exits is not None:
+        changes["exit_rules"] = exits
+    with pytest.raises(StrategySpecError) as error:
+        normalize(raw_proposal(**changes))
+    assert error.value.code == "smc_not_a_filter"
+
+
+def test_catalog_tells_the_ai_the_smc_role():
+    from app.services.strategy_lab_discovery import SYSTEM_PROMPT
+    from app.services.strategy_lab_spec import catalog
+
+    smc = catalog()["smc_features"]
+    assert smc["role"] == "filter_only" and "in_premium" in smc["features"]
+    assert "smc_features" in SYSTEM_PROMPT and "aldrig motorn" in SYSTEM_PROMPT

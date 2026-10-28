@@ -116,7 +116,15 @@ SPEC_VERSIONS["trend-following-candidates-v4"] = {
     "exit_rules": "daily_close_below_sma200",
     "trend_indicator": "sma_200",
 }
+# v5: v3 with one SMC entry filter (owner decision 2026-10-28: SMC only as
+# a filter on the indicators we use): the daily close is not in the premium
+# half of the latest daily dealing range. Specified after v3's holdout.
+SPEC_VERSIONS["trend-following-candidates-v5"] = {
+    **SPEC_VERSIONS["trend-following-candidates-v3"],
+    "smc_filter": "daily_not_in_premium",
+}
 TREND_LINEAGES = {"ema_200": "trend-following-1d", "sma_200": "trend-following-1d-sma200"}
+SMC_LINEAGES = {"daily_not_in_premium": "trend-following-1d-smc-discount"}
 
 
 def structure_adapter() -> dict[str, Any]:
@@ -199,7 +207,8 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
         or entry_variant != "daily_trend_and_4h_structure"
     )
     indicator = spec.get("trend_indicator", "ema_200")
-    lineage = TREND_LINEAGES[indicator]
+    smc_filter = spec.get("smc_filter")
+    lineage = SMC_LINEAGES[smc_filter] if smc_filter else TREND_LINEAGES[indicator]
     trend_label = indicator.replace("_", "").upper()
     genome = {
         "lineage": lineage,
@@ -221,7 +230,11 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
             "trading_style": "swing",
             "entry_logic": "all",
             "exit_logic": "any",
-            "entry_rules": entry_rules(entry_variant, indicator),
+            "entry_rules": entry_rules(entry_variant, indicator) + (
+                [_rule(TREND_INTERVAL, "in_premium", "eq", False)]
+                if smc_filter == "daily_not_in_premium"
+                else []
+            ),
             "exit_rules": exit_rules(exit_variant),
             "risk_rules": {},
             "required_features": [],
@@ -304,6 +317,21 @@ def build_candidates(spec_version: str | None = None) -> list[dict[str, Any]]:
                 }
             }
             if indicator != "ema_200"
+            else {}
+        ),
+        **(
+            {
+                "derived_from": {
+                    "lineage": TREND_LINEAGES["ema_200"],
+                    "spec_version": "trend-following-candidates-v3",
+                    "change": (
+                        "added SMC entry filter: daily close not in premium "
+                        "(owner decision 2026-10-28, SMC only as a filter)"
+                    ),
+                },
+                "smc_role": "filter_only",
+            }
+            if smc_filter
             else {}
         ),
         **(
