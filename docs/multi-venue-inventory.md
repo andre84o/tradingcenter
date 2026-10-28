@@ -1811,6 +1811,17 @@ beslut 2026-10-24:
   (`funding_interval_inconsistent`). Den löpande insamlingen räknade redan i
   UTC och påverkades inte. Skriptet rapporterar en tvåsidig kandidat
   (`direction = both`) i stället för att krascha på `plan["side"] = None`.
+- **Utfall av alternativ A (2026-10-28):** ingen SHORT- eller tvåsidig
+  strategi ser lovande ut. De flesta gjorde 0–7 affärer på 5,5 månader
+  (grinden kräver minst 10). Bara `bearish-trend v5-4h` (#381) på BTC
+  klarade grinden (22 affärer, +1,29 % per fönster, profit factor 1,93), men
+  i de två fönstren med publicerad funding gav den −1,45 % och +0,22 %, och
+  på ETH förlorade den. De tvåsidiga #382 och #384 gjorde 2–7 affärer och
+  klarade varken grinden eller sidkontrollen (LONG-sidan förlorade).
+  Sälja och behålla gav i snitt −4,3 % (BTC) och −6,7 % per fönster (ETH).
+  Enligt ägarens beslut gäller alternativ C: SHORT-spåret vilar tills den
+  löpande fundinginsamlingen (`tradingcenter-okx-candle-archive.timer`)
+  räcker till ett test med publicerad funding i varje fönster.
 
 Motorn fick i P8c2 maximal hålltid (`max_hold_minutes`, stängning vid
 första candle-stängningen på eller efter gränsen) och `require_stop_loss`,
@@ -2635,7 +2646,7 @@ releasen (Test-Robot-enheterna ibland senare, när de var inaktiva; colony och
 realtime-execution direkt efter en cykel, rapporterat för P7 och P8a);
 watchdog flyttades för hand vid de tidigare bytena och till `c5e6802f` med
 `worker_release_switch.py`. Aktuella releaser:
-API, alla workers, watchdogen, knowledge-tjänsterna, futures-enheten (inaktiverad) och Test-Robot på `5477d32e` (2026-10-28 17:14–17:17Z, PR #531 och #532; via `361f2bcf`, PR #530, 16:41–16:43Z; watchdogen flyttad med ägarens sudo, första körningen 17:41:41Z `Result=success`). OKX-arkivet på `75337b2b`. `FEE_MODEL=okx-fees-v1`, `PAPER_STRATEGY_VERSION_REQUIRED=true`, `LIFECYCLE_GATED_REPRODUCTION_ENABLED=true`, `PAPER_RISK_CLASSES_ENABLED=true`, `AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED=true`, `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED=true`, `PAPER_SHADOW_LEDGER_ENABLED=true` (15:55:20Z), `PAPER_SHADOW_LEDGER_GATE_ENABLED=true` (17:18:44Z) och `PAPER_STRATEGY_PROBATION_ENABLED=true` (17:18:46Z) i produktionen. Migrationsledgern senast 121.
+API, alla workers, knowledge-tjänsterna, futures-enheten (inaktiverad) och Test-Robot på `14e4b0cc` (2026-10-28 19:45–19:48Z, PR #538; före det `d10d942b` 19:09–19:11Z, PR #536 och #537, `ba66b78a` 18:20–18:22Z, PR #535, och `c952da23`, PR #534; se "2026-10-28 kväll" nedan). Watchdogen kvar på `5477d32e` (root-ägd drop-in, flyttas med ägarens sudo). Tidigare: `5477d32e` (2026-10-28 17:14–17:17Z, PR #531 och #532; via `361f2bcf`, PR #530, 16:41–16:43Z; watchdogen flyttad med ägarens sudo, första körningen 17:41:41Z `Result=success`). OKX-arkivet på `75337b2b`. `FEE_MODEL=okx-fees-v1`, `PAPER_STRATEGY_VERSION_REQUIRED=true`, `LIFECYCLE_GATED_REPRODUCTION_ENABLED=true`, `PAPER_RISK_CLASSES_ENABLED=true`, `AUTONOMOUS_CHALLENGER_PROMOTION_ENABLED=true`, `PAPER_AUTONOMOUS_REPLACEMENT_ENABLED=true`, `PAPER_SHADOW_LEDGER_ENABLED=true` (15:55:20Z), `PAPER_SHADOW_LEDGER_GATE_ENABLED=true` (17:18:44Z) och `PAPER_STRATEGY_PROBATION_ENABLED=true` (17:18:46Z) i produktionen. Migrationsledgern senast 121.
 
 **2026-10-28 eftermiddag (rapporterat av VPS-sessionen):**
 
@@ -2648,6 +2659,16 @@ API, alla workers, watchdogen, knowledge-tjänsterna, futures-enheten (inaktiver
 | `PAPER_SHADOW_LEDGER_GATE_ENABLED=true` | 17:18:44Z (ägarens ja; backup `.env.bak-20261028-181844`, bara paper-shadow omstartad) | Inga nya gatebeslut eller körningar sedan; cyklerna rena |
 | `PAPER_STRATEGY_PROBATION_ENABLED=true` | 17:18:46Z (ägarens ja; backup `.env.bak-20261028-181846`), colony omstartad 17:19:15Z efter cykeln 17:19:05Z | Ingen "contract breach"; `strategy_contracts` fick 5 rader 17:18:45Z: Ellen #4 (trend-following-1d, 0,121 affärer/dag, sämsta fönster −2,28 %), Rut #3 (4h A, 0,021, −2,20 %), Selma #1 (4h A stop, 0,022, −2,24 %), 4h A partial (0,021, −2,13 %), 4h A trail (0,021, −2,17 %) |
 | Watchdog | Flyttad från `82f43512` till `5477d32e` med ägarens sudo (root-ägd drop-in) | Körningen 17:41:41Z `Result=success` |
+
+**2026-10-28 kväll (rapporterat av VPS-sessionen):**
+
+| Steg | Vad | Verifiering |
+| --- | --- | --- |
+| `c952da23` (PR #534, runnerns `--spec` ur `SPEC_VERSIONS`) | Hela flottan, före 18:03Z | v6 accepterades, men 4h-SMC-blocken föll nu på `NameError` (nästa rad) |
+| `ba66b78a` (PR #535, grundprofilerna med OKX-avgifter) | API 18:20:00Z, workers 18:20:10–18:21:38Z, colony och realtime-execution 18:22:13–23Z efter cykeln 18:21:53Z, Test-Robot 18:22:25Z | Sviten 19 965 passerade; 0 Traceback. `multi-factor-trend-a-4h-trail-okx-fees` och `trend-following-okx-fees` köade och körda 18:24–18:33Z (16 block, ägarens ja; kön säkerhetskopierad före) |
+| `d10d942b` (PR #536 SMC-byggaren före `__main__`, #537 `--funding-gaps`) | Flottan 19:09–19:11Z | 0 Traceback; de 16 4h-SMC-blocken körda om ("Kör igen" + "Kör nu", ägarens ja) |
+| `14e4b0cc` (PR #538, OKX-historik i UTC, tvåsidiga kandidater i skriptet) | API 19:45:21Z, workers 19:45:30–19:46:58Z, colony och realtime-execution 19:48:04–14Z, Test-Robot 19:48:16Z | Sviten 19 971 passerade; 0 Traceback; #381 utan `PGTZ`-lösning gav samma resultat som med den |
+| S7 alternativ A (ägarens val) | `validate_futures_candidate.py --funding-gaps not-modelled --long-range-approved`, 2026-05-15–2026-10-28, `--anchor test_start --test-days 30` (4 fönster, de 2 första utan funding), hävstång 1, 10 000 USD; 11 SHORT-kandidater och de tvåsidiga #382 och #384 på BTC- och ETH-perparna | Läsläge, inget sparat; utfall i "Futures-validering (P8c2)" |
 
 ## 9. Acceptanskriterier
 

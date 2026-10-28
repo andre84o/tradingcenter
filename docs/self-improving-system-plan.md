@@ -574,7 +574,11 @@ Shadow-dag på Kraken-priser räknas (beslut 2 ovan).
   (`--funding-gaps not-modelled`, utforskande, lagras aldrig; se
   `docs/multi-venue-inventory.md`, "Futures-validering (P8c2)"). Ger det
   inget bra resultat blir det alternativ C: vänta tills den löpande
-  insamlingen ger lång nog fundinghistorik.
+  insamlingen ger lång nog fundinghistorik. **Utfall samma kväll:** ingen
+  SHORT- eller tvåsidig strategi såg lovande ut (de flesta 0–7 affärer på
+  5,5 månader; den enda som klarade grinden, `bearish-trend v5-4h` på BTC,
+  gav −1,45 % och +0,22 % i fönstren med publicerad funding och förlorade
+  på ETH). S7 vilar därför enligt alternativ C.
 - Resultat i `futures_research_validations` får samma försöksräknare och
   samma holdout-regel som spot.
 - **Klart när:** en SHORT-kandidat kan gå från Strategy Lab → Test-Robot →
