@@ -12,6 +12,10 @@ result in ``futures_research_validations`` (migration 113; never in
 ``--strategy KEY`` tests one of the owner's hand-written SHORT strategies
 (``futures_short_strategies``) straight from the code, before it is stored:
 nothing is checkpointed or recorded, only printed.
+``--funding-gaps not-modelled`` (owner's decision 2026-10-28, option A)
+runs the windows that start before the first stored funding rate without
+funding instead of refusing them; the run is exploratory, needs
+``--apply`` to run, and nothing is checkpointed or stored.
 ``--import-json FILE`` stores an earlier printed report's result instead
 (dry-run without ``--apply``); it needs no candidate, symbol or period. A
 period longer than 90 days needs ``--long-range-approved``, the owner's
@@ -38,6 +42,7 @@ from app.config import get_settings
 from app.services.backtest_fees import BacktestFeeUnavailable, backtest_fee
 from app.services.futures_research_validation import (
     MARKET,
+    FUNDING_GAPS_NOT_MODELLED,
     FuturesValidationRefused,
     contract_snapshot,
     futures_strategy_plan,
@@ -95,6 +100,10 @@ async def run(
     start, end, leverage = check_request(args)
     symbol = args.symbol.strip().upper()
     unsaved = getattr(args, "strategy", None)
+    exploratory = getattr(args, "funding_gaps", "refuse") == "not-modelled"
+    if exploratory:
+        # Windows without published funding: printed, never kept.
+        checkpoint_repository = record_repository = None
     if unsaved:
         # A strategy straight from futures_short_strategies, never stored:
         # no checkpoint and no stored result (both need a candidate row).
@@ -110,6 +119,7 @@ async def run(
         "candidate_id": str(candidate["id"]), "market": MARKET, "symbol": symbol,
         "apply": bool(args.apply), "start": start.isoformat(), "end": end.isoformat(),
         **({"unsaved_strategy": candidate["title"], "stored": False} if unsaved else {}),
+        **({"funding_gaps": FUNDING_GAPS_NOT_MODELLED, "stored": False} if exploratory else {}),
         "leverage": str(leverage), "capital": args.capital,
     }
     try:
@@ -155,6 +165,7 @@ async def run(
             tiers=tiers, history=history, plan=plan, start=start, end=end,
             leverage=leverage, initial_capital=Decimal(args.capital),
             checkpoint_repository=checkpoint_repository,
+            funding_gaps=FUNDING_GAPS_NOT_MODELLED if exploratory else "refuse",
         )
     except FuturesValidationRefused as exc:
         report["refused"] = exc.reason_code
@@ -240,6 +251,11 @@ def parser() -> argparse.ArgumentParser:
                         help="with --strategy overbought-fade-short")
     result.add_argument("--no-regime", action="store_true",
                         help="with --strategy: leave out the higher-timeframe regime filter")
+    result.add_argument(
+        "--funding-gaps", choices=("refuse", "not-modelled"), default="refuse",
+        help="not-modelled: run windows before the first stored funding rate without "
+             "funding (exploratory, never stored; owner's decision 2026-10-28)",
+    )
     result.add_argument(
         "--import-json", default=None,
         help="store the result of an earlier printed report (dry-run without --apply)",

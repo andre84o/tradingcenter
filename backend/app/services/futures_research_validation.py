@@ -34,6 +34,16 @@ further. The result is labelled ``okx:FUTURES`` and never mixed with
 Kraken results; nothing here writes a candidate, Challenger or Champion
 (P8a refuses a futures Champion anyway) and nothing touches PAPER, Risk
 Guard, permissions or LIVE.
+
+Funding gaps on OKX history (owner's decision 2026-10-28, option A): OKX
+publishes funding only ~3 months back, while the perps' own trade and mark
+candles start 2026-04-01. ``funding_gaps = "not_modelled"`` runs a window
+that starts before the first stored funding rate without funding
+(``funding_model = not_modelled`` on that window) instead of refusing it;
+a window from the first stored rate on uses the published rates as always.
+Such a result is exploratory: it names every window's funding model and
+``funding_coverage``, is never stored (``futures_validation_record``
+refuses it) and is never OKX futures evidence.
 """
 from __future__ import annotations
 
@@ -103,6 +113,9 @@ from app.services.walk_forward import (
 # v1 checkpoints (empty there) are never reused.
 FUTURES_VALIDATION_VERSION = "futures-validation-v2"
 MARKET = "okx:FUTURES"
+FUNDING_GAPS_REFUSE = "refuse"
+FUNDING_GAPS_NOT_MODELLED = "not_modelled"
+FUNDING_GAPS = (FUNDING_GAPS_REFUSE, FUNDING_GAPS_NOT_MODELLED)
 KRAKEN_PROXY_MARKET = "kraken-price:okx-futures-costs"
 KRAKEN_PROXY_VERSION = "kraken-proxy-v1"
 # Funding is not modelled on Kraken history; the engine still needs a
@@ -858,11 +871,19 @@ async def validate_futures_candidate(
     leverage: Decimal = Decimal("1"),
     initial_capital: Decimal = RESEARCH_WINDOW_CAPITAL_USD,
     checkpoint_repository: Any | None = None,
+    funding_gaps: str = FUNDING_GAPS_REFUSE,
 ) -> dict[str, Any]:
     side = plan["side"]
     base = plan["base_interval"]
     step = timedelta(minutes=base)
     proxy = bool(history.get("kraken_proxy"))
+    if funding_gaps not in FUNDING_GAPS:
+        raise FuturesValidationRefused("funding_gaps_invalid", str(funding_gaps))
+    unfunded_gaps = funding_gaps == FUNDING_GAPS_NOT_MODELLED
+    if unfunded_gaps and (proxy or checkpoint_repository is not None):
+        # The proxy never models funding; an exploratory run is never kept.
+        raise FuturesValidationRefused("funding_gaps_exploratory_only")
+    first_funding = min(history["funding"]) if history["funding"] else None
     market = KRAKEN_PROXY_MARKET if proxy else MARKET
     two_sided = bool(plan.get("two_sided"))
     direction = "both" if two_sided else side.value
@@ -921,23 +942,31 @@ async def validate_futures_candidate(
             if window.test_start - step <= at <= window.test_end
         }
         times = {bar.open_time for bar in trade}
+        unfunded = unfunded_gaps and (first_funding is None or window.test_start < first_funding)
+        window_config, window_benchmark = (
+            (replace(config, funding_model=FUNDING_NOT_MODELLED),
+             replace(benchmark_config, funding_model=FUNDING_NOT_MODELLED))
+            if unfunded else (config, benchmark_config)
+        )
 
         def run(cfg, keyed):
             return run_futures_backtest(
                 config=cfg, spec=spec, tiers=tiers, trade_bars=trade, mark_bars=mark,
-                funding_rates={at: rate for at, rate in funding.items()
-                               if trade[0].open_time <= at <= trade[-1].open_time},
+                funding_rates={} if unfunded else {
+                    at: rate for at, rate in funding.items()
+                    if trade[0].open_time <= at <= trade[-1].open_time
+                },
                 signals={at: value for at, value in keyed.items() if at in times},
             )
 
         try:
-            strategy = run(config, signals)
+            strategy = run(window_config, signals)
             history_bars = [bar for bar in history["trade_bars"]
                             if bar.open_time + step <= window.test_end]
             bench = benchmark_signals(history_bars, side=side, start=window.test_start,
                                       lookback=lookback)
-            hold = run(benchmark_config, bench["buy_and_hold"])
-            trend = run(benchmark_config, bench["sma_trend"])
+            hold = run(window_benchmark, bench["buy_and_hold"])
+            trend = run(window_benchmark, bench["sma_trend"])
         except FuturesBacktestRefused as exc:
             raise FuturesValidationRefused(exc.reason_code, exc.detail) from exc
         result = {
@@ -956,6 +985,8 @@ async def validate_futures_candidate(
             ),
             "rejections": strategy["rejections"][:10],
         }
+        if unfunded_gaps:
+            result["funding_model"] = window_config.funding_model
         results.append(result)
         if checkpoint_repository is not None:
             await checkpoint_repository.save_validation_checkpoint(
@@ -1001,6 +1032,16 @@ async def validate_futures_candidate(
         "checkpoint_fingerprint": fingerprint,
         "windows_reused": reused,
         "windows_saved": saved,
+        **({"funding_gaps": funding_gaps, "funding_coverage": {
+            "first_published_funding": first_funding.isoformat() if first_funding else None,
+            "published_windows": sum(
+                1 for item in results if item["funding_model"] == FUNDING_PUBLISHED
+            ),
+            "not_modelled_windows": sum(
+                1 for item in results if item["funding_model"] == FUNDING_NOT_MODELLED
+            ),
+            "evidence": "exploratory_never_okx_futures_evidence",
+        }} if unfunded_gaps else {}),
     }
 
 
@@ -1030,6 +1071,8 @@ def futures_validation_record(
         raise FuturesValidationRefused("record_source_file_invalid", str(source_file))
     if result.get("market") != MARKET:
         raise FuturesValidationRefused("record_market_invalid", str(result.get("market")))
+    if result.get("funding_gaps", FUNDING_GAPS_REFUSE) != FUNDING_GAPS_REFUSE:
+        raise FuturesValidationRefused("record_funding_not_modelled")
     required = (
         "candidate_id", "symbol", "direction", "leverage", "initial_capital",
         "accounting_currency", "period", "validation_version", "engine_version",

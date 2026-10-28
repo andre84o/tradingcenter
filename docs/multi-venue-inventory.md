@@ -1784,6 +1784,25 @@ beslut 2026-10-24:
   inställningarna (`walk_forward_settings`). Med embargot oförändrat ger 16
   testdagar 4 fönster mellan 2026-07-21 och 2026-10-24; 21 testdagar ger bara
   3.
+- **Fönster utan publicerad funding** (ägarens beslut 2026-10-28, alternativ
+  A för S7): perparnas egna trade- och mark-candles finns från 2026-04-01,
+  men OKX lämnar ut funding bara från cirka 2026-07-27 (vi har lagrat från
+  2026-07-20), och äldre funding går inte att hämta i efterhand.
+  `--funding-gaps not-modelled` kör ett fönster som börjar före den första
+  lagrade fundingraden utan funding (`funding_model = not_modelled` på just
+  det fönstret, och strategi och jämförelser likadant) i stället för att
+  vägra; ett fönster från den första raden och framåt använder de
+  publicerade raderna som vanligt. Kandidat, mark-candles, avgift, kontrakt
+  och grind är oförändrade, och en saknad mark-candle vägrar fortfarande.
+  Körningen är utforskande: varje fönster bär sin `funding_model`,
+  resultatet bär `funding_coverage` (första publicerade rad, antal fönster
+  med och utan funding, `evidence = exploratory_never_okx_futures_evidence`),
+  och skriptet checkpointar och lagrar ingenting
+  (`futures_validation_record` vägrar ett sådant resultat,
+  `record_funding_not_modelled`). Det är aldrig OKX futures-evidens; den
+  kommer bara ur fönster med publicerad funding. Utan flaggan är beteendet
+  som förut. Når resultatet inte upp till något bra, är nästa steg att
+  vänta tills den löpande fundinginsamlingen räcker (ägarens alternativ C).
 
 Motorn fick i P8c2 maximal hålltid (`max_hold_minutes`, stängning vid
 första candle-stängningen på eller efter gränsen) och `require_stop_loss`,
