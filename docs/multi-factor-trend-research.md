@@ -374,3 +374,9 @@ sat after the script's `if __name__ == "__main__"` block, so a run as a
 script (the Test-Robot's) failed with `NameError` although every import
 saw it; it now stands above the block, and the same test file checks that
 every script in `backend/scripts/` ends with its main block.
+
+Its base for the comparison is the profile
+`multi-factor-trend-a-4h-trail-okx-fees`: the same frozen trail (v3) on the
+same development blocks and symbols under the current `FEE_MODEL`
+(`okx-fees-v1`), because the trail's own test of 2026-10-24 ran under the
+legacy fees (`docs/architecture.md`, "SMC only as a filter").
