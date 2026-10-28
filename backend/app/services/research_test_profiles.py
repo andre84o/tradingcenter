@@ -410,6 +410,33 @@ PROFILES: dict[str, dict[str, Any]] = {
         "symbols": ("BTC/USD", "ETH/USD"),
         "development_only": True,
     },
+    # The SMC profiles' bases tested again (owner's request 2026-10-28): the
+    # first tests ran on 2026-10-24 under the legacy fee model and trend
+    # following v3 never ran on BTC with these blocks, so the SMC comparison
+    # needs the same frozen bases on both symbols under FEE_MODEL
+    # okx-fees-v1. Development blocks only; the first tests stay the record.
+    "multi-factor-trend-a-4h-trail-okx-fees": {
+        "label": "Multi-factor A 4h trail, omkörning med OKX-avgifter (jämförelse för SMC)",
+        "added_at": "2026-10-28T18:20:00+00:00",
+        "strategy_family": "multi-factor-trend-a-4h-trail",
+        "spec_version": "v3",
+        "timeframe_minutes": 240,
+        "intelligence_poll_seconds": 14400,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+        "rerun_of": "multi-factor-trend-a-4h-trail",
+    },
+    "trend-following-okx-fees": {
+        "label": "Trend following v3 (1d), omkörning med OKX-avgifter (jämförelse för SMC)",
+        "added_at": "2026-10-28T18:20:00+00:00",
+        "strategy_family": "trend-following-1d",
+        "spec_version": "v3",
+        "timeframe_minutes": 1440,
+        "intelligence_poll_seconds": 900,
+        "symbols": ("BTC/USD", "ETH/USD"),
+        "development_only": True,
+        "rerun_of": "trend-following",
+    },
     "mean-reversion": {
         "label": "Mean reversion v6 (1h)",
         "added_at": "2026-10-21T11:35:03+00:00",
