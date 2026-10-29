@@ -29,6 +29,10 @@ REQUIRED_SYMBOLS = ("BTC/USD", "ETH/USD")
 # promotion).
 VALIDATION_CONTEXT_ENV = "RESEARCH_VALIDATION_CONTEXT"
 ACTIVE_STATUSES = ("pending", "running")
+# A full validation that gave a verdict. Running the same tested version
+# again gives the same verdict (2026-10-29: the autopilot re-queued a
+# rejected DOGE 1d validation every few hours).
+VERDICT_STATUSES = ("completed", "rejected")
 HOLDOUT_NOTE = (
     "The validation period includes the holdout years the Research Hub chain "
     "already looked at; they are historical evidence, not an independent test."
@@ -55,6 +59,24 @@ def active_full_validation(
             if e.get("kind") == KIND
             and str(e.get("candidate_id")) == str(candidate_id)
             and e.get("status") in ACTIVE_STATUSES
+        ),
+        None,
+    )
+
+
+def finished_full_validation(
+    entries: list[dict[str, Any]], candidate_id: str, batches: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """A full validation of exactly these batches (the tested version) that
+    already gave a verdict; a later generation has other batches."""
+    batch_ids = sorted(str(b.get("batch_id")) for b in batches)
+    return next(
+        (
+            e for e in entries
+            if e.get("kind") == KIND
+            and str(e.get("candidate_id")) == str(candidate_id)
+            and e.get("status") in VERDICT_STATUSES
+            and sorted(str(i) for i in e.get("source_batch_ids") or []) == batch_ids
         ),
         None,
     )
@@ -122,6 +144,8 @@ def full_validation_refusals(
             reasons.append(f"{token}_{classification or 'unknown'}")
     if active_full_validation(entries, str(candidate.get("id"))):
         reasons.append("full_validation_already_queued")
+    elif batches and finished_full_validation(entries, str(candidate.get("id")), batches):
+        reasons.append("full_validation_already_ran")
     return reasons
 
 

@@ -3421,7 +3421,12 @@ buttons stay and do the same thing.
   `full_candidate_validation.paper_compatibility_of`), under the autopilot's
   pending-test cap, `requested_by = strategy-lab-autopilot`, and records
   `auto_full_validation_queued` on the proposal. A refusal is silent and is
-  retried the next night; the queue lock refuses a duplicate.
+  retried the next night; the queue lock refuses a duplicate. One tested
+  version gets one full validation: `full_validation_already_ran` refuses a
+  candidate whose newest batches already have a completed or rejected
+  `candidate_validation` entry (2026-10-29: a rejected DOGE 1d validation was
+  re-queued every few hours); a later generation may run again, and a
+  technical failure (`failed`) does not count.
 - *Challenger:* the paper-shadow worker promotes validated candidates with
   a **system decision** (`operator_manual_challenger.promote_autonomously`,
   `autonomous-challenger-promotion-v1`, actor `system:autonomous-chain`)
