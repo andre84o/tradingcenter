@@ -205,11 +205,23 @@ replaces its single `strategy_discovery` call with five steps, in this order:
   evidence pack the worst-case reservations are about 0.53 USD (draft),
   0.04 (DeepSeek), 0.62 (each revision), 0.31 (Kimi): about 2.12 USD per run
   in the worst case. The real cost is lower (thinking and answers rarely use
-  the whole output budget), but `STRATEGY_LAB_DAILY_COST_LIMIT_USD` must
-  leave room for the last Opus reservation, or the run stops at that step.
-- A step without a readable answer, or whose reservation does not fit, fails
-  the run with `panel step <step> gave no readable answer`; nothing is
-  stored. A budget stop before the first call is a skip, as for a single call.
+  the whole output budget).
+- **The whole panel must fit before the first call**
+  (`worst_case_calls`, 2026-10-29). Before the draft, the run sums the five
+  steps' maximum costs at their largest (every draft and review at
+  `MAX_DRAFT_CHARS` two-byte characters) and skips with
+  `strategy_lab_budget: the panel may cost up to … USD, … USD left of … USD
+  today` when today's recorded spend and open reservations plus that sum
+  exceed `STRATEGY_LAB_DAILY_COST_LIMIT_USD`. With the production prompt
+  (about 41 000 bytes) the sum is about 2.51 USD, so a limit of 3.00 starts
+  at most one panel run per UTC day. Before this check, three runs on
+  2026-10-29 (08:00, 11:00, 14:00Z) were paid for up to the step where the
+  cap stopped them and gave nothing.
+- A step without a readable answer fails the run with `panel step <step>
+  gave no readable answer` (reason `unreadable_ai_answer`); a step that the
+  daily budget stopped before its first call (another spender used the room
+  after the check) fails with `panel step <step> stopped by the daily
+  budget: …` (reason `ai_budget`). Nothing is stored in either case.
 - `strategy_lab_discovery_runs.panel` (migration 122) keeps the transcript of
   the steps that ran: step, role, provider, model, calls, cost and answer,
   and for every unreadable attempt its `finish_reason`, output tokens, length

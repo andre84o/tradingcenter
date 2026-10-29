@@ -1144,8 +1144,21 @@ async def run_discovery(
         common_base = {"evidence_fingerprint": fingerprint, "evidence_summary": summary, "universe": universe}
         panel = None
         if settings.strategy_lab_panel_enabled:
-            from app.services.strategy_lab_panel import LEAD_ROLE, run_panel
+            from app.services.strategy_lab_panel import LEAD_ROLE, run_panel, worst_case_calls
 
+            # The whole panel must fit today's budget before its first call:
+            # a run stopped half-way has been paid for and gives nothing.
+            need = sum(
+                (call_max_cost_usd(p, role=r, system=s) for r, s, p in worst_case_calls(prompt, SYSTEM_PROMPT)),
+                Decimal("0"),
+            )
+            used = await repository.ai_budget_used_today(purpose_prefix=AI_USAGE_PREFIX)
+            if used + need > limit:
+                return await skip(
+                    f"{BUDGET_SKIP_PREFIX}: the panel may cost up to {need} USD, "
+                    f"{max(limit - used, Decimal('0'))} USD left of {limit} USD today",
+                    **common_base,
+                )
             refused: list[str] = []
 
             async def panel_ask(**kwargs: Any) -> dict[str, Any] | None:
@@ -1178,10 +1191,17 @@ async def run_discovery(
         }
         if payload is None:
             error = "the AI answer was not a readable JSON object"
+            reason = "unreadable_ai_answer"
             if panel is not None:
-                error = f"panel step {panel['failed_step']} gave no readable answer"
+                failed = next((s for s in panel["steps"] if s["step"] == panel["failed_step"]), None)
+                if failed is not None and failed["calls"] == 0 and refused:
+                    # The step was never called: today's budget stopped it.
+                    error = f"panel step {panel['failed_step']} stopped by the daily budget: {refused[0]}"
+                    reason = "ai_budget"
+                else:
+                    error = f"panel step {panel['failed_step']} gave no readable answer"
             await repository.finish_run(run_id=run_id, status="failed", error=error, **common)
-            return {"status": "failed", "run_id": str(run_id), "reason": "unreadable_ai_answer",
+            return {"status": "failed", "run_id": str(run_id), "reason": reason,
                     **({"failed_step": panel["failed_step"]} if panel is not None else {})}
 
         numbers = evidence_numbers(pack)
