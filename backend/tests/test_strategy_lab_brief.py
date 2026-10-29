@@ -41,7 +41,7 @@ def answer(*proposals):
 
 
 def test_the_default_brief_is_the_owners_slow_trend_brief():
-    assert Settings(_env_file=None).strategy_lab_research_brief == DEFAULT_BRIEF == "slow-trend-v2"
+    assert Settings(_env_file=None).strategy_lab_research_brief == DEFAULT_BRIEF == "slow-trend-v3"
     brief = research_brief(Settings(_env_file=None))
     assert brief["signal_timeframes"] == [240, 1440]
     assert research_brief(settings(strategy_lab_research_brief="")) is None
@@ -57,9 +57,9 @@ def test_the_brief_reaches_the_prompt_and_only_its_timeframes_are_offered():
     outcome, repo = discover(providers, settings(), asked=asked)
     assert asked == [[240, 1440]]
     prompt = providers.calls[0]["prompt"]
-    assert "[INRIKTNING]" in prompt and BRIEFS["slow-trend-v2"]["text"] in prompt
+    assert "[INRIKTNING]" in prompt and BRIEFS["slow-trend-v3"]["text"] in prompt
     assert '"ETH/USD"' not in prompt.split("[UNIVERSUM]")[1].split("\n")[0]  # only 1h there
-    assert repo.runs[0]["evidence_summary"]["research_brief"] == "slow-trend-v2"
+    assert repo.runs[0]["evidence_summary"]["research_brief"] == "slow-trend-v3"
     assert outcome["status"] == "completed" and len(outcome["created"]) == 1
 
 
