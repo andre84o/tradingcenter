@@ -70,8 +70,36 @@ BRIEFS: dict[str, dict[str, Any]] = {
             "låg efter köp och behåll i starka uppgångar."
         ),
     },
+    # Owner's "Kör" 2026-10-29: the v2 round's BTC 4h trend strategy made
+    # money on BTC and ETH with 8-26 trades and 3-7 % drawdown, but left
+    # most of the bull markets on the table (it sold 3 % under EMA50 on 4h).
+    # v3 keeps v2's floors and asks for an exit only on a daily trend break,
+    # with 4h re-entries so the trade count still reaches the floors.
+    "slow-trend-v3": {
+        "version": "slow-trend-v3",
+        "signal_timeframes": [240, 1440],
+        "text": (
+            "Ägarens inriktning (2026-10-29), bindande för varje förslag: "
+            "långsam trendföljning med signal på 4h eller 1d, inga strategier "
+            "på 1h eller kortare. Strategin ska ligga kvar i starka uppgångar: "
+            "gå ur först vid ett trendbrott på dagsbasis (till exempel "
+            "dagsstängning under 1d EMA200, eller 1d EMA50 under 1d EMA200), "
+            "inte vid en rekyl på 4h eller några procent under ett kort "
+            "medelvärde. En släpande stopp ska vara vid (minst 5 × ATR) eller "
+            "saknas, och inget fast vinstmål. Använd 4h-signaler för att gå in "
+            "igen efter en rekyl i en pågående dagstrend, så att antalet "
+            "affärer räcker: sikta på 15–25 affärer per testperiod, eftersom "
+            "testet kräver minst 10 affärer och den fulla valideringen minst "
+            "50 per symbol, och thesis.falsification.min_trades måste vara "
+            "minst 10. Bakgrund: en BTC 4h-trendstrategi som sålde 3 % under "
+            "EMA50 på 4h gick med vinst på BTC och ETH med låg drawdown men "
+            "missade det mesta av uppgångarna och låg långt efter köp och "
+            "behåll; strategier som handlade ofta förlorade på avgifter och "
+            "falska signaler."
+        ),
+    },
 }
-DEFAULT_BRIEF = "slow-trend-v2"
+DEFAULT_BRIEF = "slow-trend-v3"
 
 
 class UnknownResearchBrief(ValueError):

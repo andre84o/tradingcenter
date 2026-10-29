@@ -245,7 +245,7 @@ replaces its single `strategy_discovery` call with five steps, in this order:
 
 Owner's decision 2026-10-28 ("Ja, bygg punkt 1"): discovery follows a written
 research direction instead of searching freely. `STRATEGY_LAB_RESEARCH_BRIEF`
-names it (default `slow-trend-v2`; empty = none; an unknown name skips the
+names it (default `slow-trend-v3`; empty = none; an unknown name skips the
 run). The brief:
 
 - goes into the prompt as `[INRIKTNING]`, binding for the proposer ("a
@@ -277,6 +277,17 @@ needs at least 10 trades and the full validation at least 50 per symbol, and
 20 trades" made the first brief run (`e5b2a853`, 0.926 USD) set `min_trades`
 to 8 and 6, and both proposals (BTC/USD 4h and DOGE/USD 1d trend holding)
 were refused as `out_of_range`.
+
+`slow-trend-v3` (the default since 2026-10-29, the owner's "Kör") keeps v2's
+floors and asks the strategy to stay in strong rises: exit only on a daily
+trend break (for example a daily close under the 1d EMA200), not on a 4h
+pullback, a wide trailing stop (at least 5 × ATR) or none, no fixed target,
+and 4h re-entries inside a running daily trend so the trade count still
+reaches the floors. The v2 round (`2726f86a`, 0.857 USD) gave a BTC 4h trend
+strategy (sell 3 % under the 4h EMA50) that made +20.5 % on BTC and +31.4 % on
+ETH over the four development blocks with 8–26 trades and 3–7 % drawdown, but
+far below buy-and-hold in the bull blocks, and a DOGE 1d strategy with 0–7
+trades per block.
 
 ## PAPER capabilities and tempo (`backend/app/services/strategy_lab_paper_capabilities.py`, prompt v5)
 
@@ -650,7 +661,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `STRATEGY_LAB_DISCOVERY_ENABLED` | `false` | Discovery on or off (kill switch of the `strategy_discovery` role); approval and tests work either way |
-| `STRATEGY_LAB_RESEARCH_BRIEF` | `slow-trend-v2` | The owner's research brief ("Research brief"); empty = none |
+| `STRATEGY_LAB_RESEARCH_BRIEF` | `slow-trend-v3` | The owner's research brief ("Research brief"); empty = none |
 | `STRATEGY_LAB_PANEL_ENABLED` | `false` | Discovery as the AI panel (Claude Opus → DeepSeek → Claude → Kimi → Claude, "AI panel"); off = the single `strategy_discovery` call |
 | `KIMI_API_KEY` | empty | Moonshot Kimi key for the panel's `kimi_review` step |
 | `KIMI_API_BASE_URL` | `https://api.moonshot.ai/v1` | Kimi's OpenAI-compatible API base |
