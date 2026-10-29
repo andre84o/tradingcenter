@@ -111,6 +111,25 @@ def revision_prompt(
     )
 
 
+def worst_case_calls(base_prompt: str, system: str) -> list[tuple[str, str, str]]:
+    """``(role, system, prompt)`` of the five steps at their largest: every
+    draft and review at ``MAX_DRAFT_CHARS`` two-byte characters. Their
+    summed maximum cost is what a whole panel run may reserve, checked
+    before the first call so a run that cannot finish never starts
+    (2026-10-29: runs stopped half-way at the daily cap, already paid for)."""
+    pad = "ä" * MAX_DRAFT_CHARS
+    review = review_prompt(base_prompt, {}) + pad
+    revision = revision_prompt(base_prompt, {}, {}, "DeepSeek", final=False) + pad + pad
+    final = revision_prompt(base_prompt, {}, {}, "Kimi", final=True) + pad + pad
+    return [
+        (LEAD_ROLE, system, base_prompt),
+        (REVIEWERS[0][1], REVIEW_SYSTEM, review),
+        (LEAD_ROLE, system, revision),
+        (REVIEWERS[1][1], REVIEW_SYSTEM, review),
+        (LEAD_ROLE, system, final),
+    ]
+
+
 def _step(name: str, role: str, outcome: dict[str, Any] | None) -> dict[str, Any]:
     outcome = outcome or {}
     return {
@@ -166,4 +185,5 @@ __all__ = [
     "review_prompt",
     "revision_prompt",
     "run_panel",
+    "worst_case_calls",
 ]

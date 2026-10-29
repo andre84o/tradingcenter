@@ -187,11 +187,42 @@ def test_a_reviewer_cannot_slip_an_unchecked_proposal_through():
     assert not [r for r in repo.rows.values() if r["status"] == "proposed"]
 
 
-def test_the_panel_is_skipped_when_its_first_call_does_not_fit_the_budget():
+def test_the_panel_is_skipped_when_the_whole_panel_does_not_fit_the_budget():
+    from app.services.strategy_lab_discovery import SYSTEM_PROMPT, call_max_cost_usd
+    from app.services.strategy_lab_panel import worst_case_calls
+
+    # Enough for the first call, not for all five: no call is made (a run
+    # stopped half-way has been paid for and gives nothing).
     repo, providers = FakeLabRepository(), Providers(full_panel())
-    outcome = discover(repo, providers, cfg=settings(strategy_lab_daily_cost_limit_usd=Decimal("0.05")))
-    assert outcome["status"] == "skipped" and "may cost up to" in outcome["reason"]
-    assert not providers.calls and repo.runs[0]["panel"]["steps"][0]["calls"] == 0
+    outcome = discover(repo, providers, cfg=settings(strategy_lab_daily_cost_limit_usd=Decimal("1.00")))
+    assert outcome["status"] == "skipped" and "the panel may cost up to" in outcome["reason"]
+    assert not providers.calls and getattr(repo, "reservations", 0) == 0
+    assert "panel" not in repo.runs[0]
+    # The check is the five steps at their largest, each above its real prompt.
+    calls = worst_case_calls("p" * 1000, SYSTEM_PROMPT)
+    assert [r for r, _, _ in calls] == [
+        "strategy_panel_lead", "strategy_panel_deepseek", "strategy_panel_lead",
+        "strategy_panel_kimi", "strategy_panel_lead",
+    ]
+    assert all(call_max_cost_usd(p, role=r, system=s) > 0 for r, s, p in calls)
+
+
+def test_a_panel_stopped_by_the_budget_mid_run_is_reported_as_budget_not_unreadable():
+    repo, providers = FakeLabRepository(), Providers(full_panel())
+
+    async def record(result, purpose):
+        # Another spender uses the rest of today's budget after the draft.
+        repo.cost_today = Decimal("10")
+
+    outcome = asyncio.run(run_discovery(
+        settings=settings(), repository=repo, reader=Reader(), providers=providers,
+        queue_payload=None, universe_loader=universe_loader, record_usage=record, force=True,
+    ))
+    assert outcome["status"] == "failed" and outcome["reason"] == "ai_budget"
+    assert outcome["failed_step"] == "deepseek_review" and len(providers.calls) == 1
+    run = repo.runs[0]
+    assert run["error"].startswith("panel step deepseek_review stopped by the daily budget: ")
+    assert run["panel"]["steps"][-1]["calls"] == 0 and not repo.rows
 
 
 def test_without_the_panel_flag_discovery_is_one_deepseek_call():
