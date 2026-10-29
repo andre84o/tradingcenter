@@ -44,8 +44,34 @@ BRIEFS: dict[str, dict[str, Any]] = {
             "starka uppgångar."
         ),
     },
+    # v1's "at most about 20 trades" made the first run (2026-10-28,
+    # e5b2a853) set falsification.min_trades to 8 and 6, below the thesis
+    # floor of 10, so both proposals were refused. v2 states the floors the
+    # strategy must meet anyway: the challenger gate needs at least 10
+    # trades, and the full validation at least 50 per symbol.
+    "slow-trend-v2": {
+        "version": "slow-trend-v2",
+        "signal_timeframes": [240, 1440],
+        "text": (
+            "Ägarens inriktning (2026-10-28), bindande för varje förslag: "
+            "långsam trendföljning med signal på 4h eller 1d, inga strategier "
+            "på 1h eller kortare. Sikta på 15–25 affärer per testperiod: "
+            "testet kräver minst 10 affärer och den fulla valideringen minst "
+            "50 per symbol, så en strategi med bara några få affärer per "
+            "period kan aldrig godkännas, och thesis.falsification.min_trades "
+            "måste vara minst 10. Ligg i marknaden när trenden är uppåt och gå ur vid "
+            "ett tydligt trendbrott: strategin ska fånga det mesta av "
+            "uppgångarna men undvika de stora fallen, så att den kan slå köp "
+            "och behåll över en hel cykel med lägre drawdown. Undvik täta "
+            "in- och utgångar och snäva stopp som skakar ut positionen i en "
+            "pågående trend. Bakgrund: strategier som handlade ofta (50+ "
+            "affärer per period) förlorade på avgifter och falska signaler, "
+            "medan långsamma 4h- och 1d-trendstrategier gick med vinst men "
+            "låg efter köp och behåll i starka uppgångar."
+        ),
+    },
 }
-DEFAULT_BRIEF = "slow-trend-v1"
+DEFAULT_BRIEF = "slow-trend-v2"
 
 
 class UnknownResearchBrief(ValueError):

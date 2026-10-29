@@ -245,7 +245,7 @@ replaces its single `strategy_discovery` call with five steps, in this order:
 
 Owner's decision 2026-10-28 ("Ja, bygg punkt 1"): discovery follows a written
 research direction instead of searching freely. `STRATEGY_LAB_RESEARCH_BRIEF`
-names it (default `slow-trend-v1`; empty = none; an unknown name skips the
+names it (default `slow-trend-v2`; empty = none; an unknown name skips the
 run). The brief:
 
 - goes into the prompt as `[INRIKTNING]`, binding for the proposer ("a
@@ -269,6 +269,14 @@ falls so it can beat buy-and-hold over a whole cycle with lower drawdown.
 The brief only narrows what is proposed; it never changes a gate, a test,
 the autopilot or PAPER. A new brief is a new entry in `BRIEFS`, never an
 edit of an old one.
+
+`slow-trend-v2` (the default since 2026-10-28) is v1 with the trade floors
+stated: aim for 15–25 trades per test period, because the challenger gate
+needs at least 10 trades and the full validation at least 50 per symbol, and
+`thesis.falsification.min_trades` must be at least 10. v1's "at most about
+20 trades" made the first brief run (`e5b2a853`, 0.926 USD) set `min_trades`
+to 8 and 6, and both proposals (BTC/USD 4h and DOGE/USD 1d trend holding)
+were refused as `out_of_range`.
 
 ## PAPER capabilities and tempo (`backend/app/services/strategy_lab_paper_capabilities.py`, prompt v5)
 
@@ -642,7 +650,7 @@ the evidence status of holdout steps, and offers "Testa nästa period".
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `STRATEGY_LAB_DISCOVERY_ENABLED` | `false` | Discovery on or off (kill switch of the `strategy_discovery` role); approval and tests work either way |
-| `STRATEGY_LAB_RESEARCH_BRIEF` | `slow-trend-v1` | The owner's research brief ("Research brief"); empty = none |
+| `STRATEGY_LAB_RESEARCH_BRIEF` | `slow-trend-v2` | The owner's research brief ("Research brief"); empty = none |
 | `STRATEGY_LAB_PANEL_ENABLED` | `false` | Discovery as the AI panel (Claude Opus → DeepSeek → Claude → Kimi → Claude, "AI panel"); off = the single `strategy_discovery` call |
 | `KIMI_API_KEY` | empty | Moonshot Kimi key for the panel's `kimi_review` step |
 | `KIMI_API_BASE_URL` | `https://api.moonshot.ai/v1` | Kimi's OpenAI-compatible API base |

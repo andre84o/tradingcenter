@@ -41,7 +41,7 @@ def answer(*proposals):
 
 
 def test_the_default_brief_is_the_owners_slow_trend_brief():
-    assert Settings(_env_file=None).strategy_lab_research_brief == DEFAULT_BRIEF == "slow-trend-v1"
+    assert Settings(_env_file=None).strategy_lab_research_brief == DEFAULT_BRIEF == "slow-trend-v2"
     brief = research_brief(Settings(_env_file=None))
     assert brief["signal_timeframes"] == [240, 1440]
     assert research_brief(settings(strategy_lab_research_brief="")) is None
@@ -57,9 +57,9 @@ def test_the_brief_reaches_the_prompt_and_only_its_timeframes_are_offered():
     outcome, repo = discover(providers, settings(), asked=asked)
     assert asked == [[240, 1440]]
     prompt = providers.calls[0]["prompt"]
-    assert "[INRIKTNING]" in prompt and BRIEFS["slow-trend-v1"]["text"] in prompt
+    assert "[INRIKTNING]" in prompt and BRIEFS["slow-trend-v2"]["text"] in prompt
     assert '"ETH/USD"' not in prompt.split("[UNIVERSUM]")[1].split("\n")[0]  # only 1h there
-    assert repo.runs[0]["evidence_summary"]["research_brief"] == "slow-trend-v1"
+    assert repo.runs[0]["evidence_summary"]["research_brief"] == "slow-trend-v2"
     assert outcome["status"] == "completed" and len(outcome["created"]) == 1
 
 
@@ -88,3 +88,15 @@ def test_the_reviewers_are_told_to_check_the_brief():
 def test_every_brief_is_complete(name):
     brief = BRIEFS[name]
     assert brief["version"] == name and brief["text"] and brief["signal_timeframes"]
+
+
+def test_the_current_brief_never_asks_for_fewer_trades_than_the_floors():
+    """slow-trend-v1 asked for at most about 20 trades and the proposals set
+    min_trades below the thesis floor of 10 (2026-10-28); v2 names the
+    floors the gate applies anyway."""
+    from app.config import EVIDENCE_MINIMUMS
+    from app.services.strategy_lab_thesis import FALSIFICATION_BOUNDS
+
+    text = BRIEFS[DEFAULT_BRIEF]["text"]
+    assert f"min_trades måste vara minst {FALSIFICATION_BOUNDS['min_trades'][0]}" in " ".join(text.split())
+    assert f"minst {int(EVIDENCE_MINIMUMS['research_challenger_symbol_min_trades'])} per symbol" in text
