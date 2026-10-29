@@ -79,6 +79,25 @@ def test_refused_up_front_when_paper_cannot_run_it_or_it_is_already_promoted():
                                     paper_compatibility=None) == ["candidate_not_found"]
 
 
+@pytest.mark.parametrize("status", ["completed", "rejected"])
+def test_a_tested_version_gets_one_full_validation(status):
+    """2026-10-29: the autopilot re-queued a rejected full validation of the
+    same version every few hours; the verdict would be the same."""
+    ok = (True, [])
+    done = [{"kind": KIND, "candidate_id": CANDIDATE, "status": status, "id": "fv",
+             "source_batch_ids": sorted(b["batch_id"] for b in PASSED)}]
+    assert full_validation_refusals(candidate=_candidate(), batches=PASSED, entries=done,
+                                    paper_compatibility=ok) == ["full_validation_already_ran"]
+    # A later generation (other batches) may take the path again.
+    later = [_batch("BTC/USD", generation=1), _batch("ETH/USD", generation=1)]
+    assert full_validation_refusals(candidate=_candidate(), batches=later, entries=done,
+                                    paper_compatibility=ok) == []
+    # A technical failure gave no verdict and does not block a new run.
+    failed = [{**done[0], "status": "failed"}]
+    assert full_validation_refusals(candidate=_candidate(), batches=PASSED, entries=failed,
+                                    paper_compatibility=ok) == []
+
+
 def test_the_entry_is_the_tested_version_on_both_symbols_over_the_whole_period():
     entry = full_validation_entry(
         candidate_id=CANDIDATE, batches=PASSED, existing_ids=set(),
